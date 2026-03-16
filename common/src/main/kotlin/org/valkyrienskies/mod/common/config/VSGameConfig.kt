@@ -599,5 +599,18 @@ object VSGameConfig {
         }
     }
 
-    class Common
+    class Common {
+
+        @JvmField
+        @ConfigCategory(title = "Block Placement")
+        val BLOCK_PLACEMENT = BlockPlacement()
+
+        class BlockPlacement {
+            @ConfigEntry(
+                description = "If true, VS2 block placement additionally checks ship/world/entity obstructions " +
+                    "so placement is denied when those collision shapes intersect."
+            )
+            var enableExtendedObstructionChecks = true
+        }
+    }
 }
