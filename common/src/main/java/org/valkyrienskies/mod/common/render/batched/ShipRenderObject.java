@@ -20,7 +20,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat;
-import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipEmitterList;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 
 public final class ShipRenderObject implements AutoCloseable {

@@ -18,6 +18,7 @@ import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 import org.valkyrienskies.mod.mixinducks.client.render.NestedShipView;
 import org.valkyrienskies.mod.mixinducks.mod_compat.sodium.SodiumWorldRendererDuck;
 import org.valkyrienskies.mod.common.render.light.ShipLightUpdateScheduler;
+import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 
 @Mixin(LevelRenderer.class)
 public class MixinLevelRenderer implements NestedShipView {
@@ -56,7 +57,22 @@ public class MixinLevelRenderer implements NestedShipView {
     @Inject(method = "renderLevel", at = @At("HEAD"))
     private void vs$updateShipLightBeforeRender(final CallbackInfo ci) {
         // Catch-up ticks must not rebuild the same light grid before a frame can use it.
-        if (vs$shipLightUpdates.beginFrame(level)) SodiumCompat.populateWorldFromShipsForFrame(level);
+        final boolean tickDue = vs$shipLightUpdates.beginFrame(level);
+        // The compute flood is cheap enough to follow the hull every frame; the CPU BFS waits for a tick.
+        final boolean gpuFlood = VsDynamicLight.isGpuFloodActive();
+        if (!tickDue && !gpuFlood) return;
+        Minecraft.getInstance().getProfiler().push("vs_dynamic_lighting");
+        try {
+            SodiumCompat.populateWorldFromShipsForFrame(level);
+            if (gpuFlood) {
+                // The flood reads world opacity over the regions the line above just measured, so the
+                // light storage has to follow it, and the dispatch has to follow both.
+                SodiumCompat.populateLightSectionStorage(level);
+                SodiumCompat.dispatchGpuLightFlood();
+            }
+        } finally {
+            Minecraft.getInstance().getProfiler().pop();
+        }
     }
 
     @Inject(method = "setLevel", at = @At("HEAD"))

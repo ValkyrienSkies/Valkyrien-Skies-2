@@ -1,5 +1,12 @@
 package org.valkyrienskies.mod.common.render.light;
 
+import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+
+import java.util.function.Predicate;
+
+import net.minecraft.core.BlockPos;
 import net.minecraft.client.multiplayer.ClientLevel;
 import org.joml.primitives.AABBdc;
 import org.valkyrienskies.core.api.ships.ClientShip;
@@ -9,10 +16,14 @@ import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
-import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
-import org.valkyrienskies.mod.compat.sodium.light.VsShipLightStorage;
-import org.valkyrienskies.mod.compat.sodium.light.VsShipOccluderList;
-import org.valkyrienskies.mod.compat.sodium.light.VsWorldFromShipLightStorage;
+import org.valkyrienskies.mod.compat.sodium.shader.VsComputeSupport;
+import org.valkyrienskies.mod.compat.sodium.shader.VsGpuLightFlood;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipBiomeColorStorage;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipEmitterList;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipLightStorage;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipOccluderList;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipVoxelCache;
+import org.valkyrienskies.mod.compat.sodium.shader.VsWorldFromShipLightStorage;
 
 public final class VsDynamicLight {
     private static final java.util.concurrent.atomic.AtomicLong LIGHTING_REVISION =
@@ -20,16 +31,30 @@ public final class VsDynamicLight {
 
     public static final int LIGHT_SECTIONS_TEXTURE_UNIT = 6;
     public static final int LIGHT_LUT_TEXTURE_UNIT = 7;
+    public static final int BIOME_SECTIONS_TEXTURE_UNIT = 8;
+    public static final int BIOME_LUT_TEXTURE_UNIT = 9;
     public static final int WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT = 10;
     public static final int WORLD_FROM_SHIP_LUT_TEXTURE_UNIT = 11;
     public static final int SHIP_EMITTER_LIST_TEXTURE_UNIT = 12;
     public static final int SHIP_OCCLUDER_LIST_TEXTURE_UNIT = 13;
 
     private static VsShipLightStorage lightStorage;
+    private static VsShipBiomeColorStorage biomeStorage;
     private static VsWorldFromShipLightStorage worldFromShipStorage;
     private static VsShipEmitterList shipEmitterList;
     private static VsShipOccluderList shipOccluderList;
     private static final ShipGeometryCache<double[]> EMITTERS = new ShipGeometryCache<>();
+    private static final ShipLightFrameCache WORLD_LIGHT_FRAME = new ShipLightFrameCache();
+    private static final java.util.ArrayList<ClientShip> WORLD_LIGHT_SHIPS = new java.util.ArrayList<>();
+    private static VsGpuLightFlood gpuLightFlood;
+    /**
+     * Per-ship voxel lists, shared by both paths. The block scan is the expensive half of projecting
+     * a ship into world lighting, and a ship's blocks only change when someone edits them, so both
+     * the compute flood and the CPU BFS read it from here rather than rescanning per frame.
+     */
+    private static VsShipVoxelCache shipVoxelCache;
+    /** Last render-thread answer from {@link #isGpuFloodActive}, readable from any thread. */
+    private static volatile boolean gpuFloodActive = false;
 
     private VsDynamicLight() {
     }
@@ -39,6 +64,13 @@ public final class VsDynamicLight {
             lightStorage = new VsShipLightStorage();
         }
         return lightStorage;
+    }
+
+    public static VsShipBiomeColorStorage getBiomeStorage() {
+        if (biomeStorage == null) {
+            biomeStorage = new VsShipBiomeColorStorage();
+        }
+        return biomeStorage;
     }
 
     public static VsWorldFromShipLightStorage getWorldFromShipStorage() {
@@ -62,9 +94,82 @@ public final class VsDynamicLight {
         return shipOccluderList;
     }
 
+    public static VsShipVoxelCache getShipVoxelCache() {
+        if (shipVoxelCache == null) {
+            shipVoxelCache = new VsShipVoxelCache();
+        }
+        return shipVoxelCache;
+    }
+
+    public static VsGpuLightFlood getGpuLightFlood() {
+        if (gpuLightFlood == null) {
+            gpuLightFlood = new VsGpuLightFlood();
+        }
+        return gpuLightFlood;
+    }
+
+    /**
+     * Whether the ship-to-world flood runs in compute shaders. False sends every caller down the
+     * original CPU BFS in {@link VsWorldFromShipLightStorage}, which stays fully functional.
+     *
+     * <p>The GL capability probe is context-local, so off the render thread this answers with the
+     * last value the render thread computed. Chunk meshing threads ask via
+     * {@link #shipToWorldBlockLightAt} and only need to know which storage holds live data.
+     */
+    public static boolean isGpuFloodActive() {
+        if (!RenderSystem.isOnRenderThread()) {
+            return gpuFloodActive;
+        }
+        final boolean active = VSGameConfig.CLIENT.isShipToWorldLightingEnabled()
+            && VSGameConfig.CLIENT.getGpuDynamicLightFlood()
+            && VsComputeSupport.isAvailable()
+            && !getGpuLightFlood().isBroken();
+        gpuFloodActive = active;
+        return active;
+    }
+
+    /**
+     * Whether the flood grid is authoritative this frame, i.e. whether the shaders may treat "no section
+     * here" as "no ship light here". False on the CPU path and whenever the compute passes were skipped.
+     */
+    public static boolean isFloodGridValid() {
+        return isGpuFloodActive() && getGpuLightFlood().isGridValid();
+    }
+
+    /**
+     * Ship-emitter contribution to a world block's block light, for entity and block-entity
+     * brightness.
+     *
+     * <p>On the CPU path this is the exact flooded value. On the GPU path the flood lives only in GPU
+     * memory, so it falls back to the emitter list's distance falloff — the same curve the fragment
+     * shaders draw in open air, without occlusion. Reading the real grid back would stall the
+     * pipeline every time an entity asked how bright it is.
+     */
+    public static int shipToWorldBlockLightAt(final BlockPos pos) {
+        if (isGpuFloodActive()) {
+            return getShipEmitterList()
+                .maxLightAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+        }
+        return getWorldFromShipStorage().getBlockLightAt(pos);
+    }
+
     public static void deleteStorages() {
         EMITTERS.clear();
+        WORLD_LIGHT_FRAME.clear();
+        WORLD_LIGHT_SHIPS.clear();
         ShipShadowRenderer.delete();
+        if (gpuLightFlood != null) {
+            gpuLightFlood.delete();
+            gpuLightFlood = null;
+        }
+        if (shipVoxelCache != null) {
+            shipVoxelCache.delete();
+            shipVoxelCache = null;
+        }
+        if (biomeStorage != null) {
+            biomeStorage.delete();
+            biomeStorage = null;
+        }
         if (lightStorage != null) {
             lightStorage.delete();
             lightStorage = null;
@@ -88,6 +193,7 @@ public final class VsDynamicLight {
         EMITTERS.invalidate(shipId);
         ShipShadowRenderer.invalidate(shipId);
         if (worldFromShipStorage != null) worldFromShipStorage.invalidateShipGeometry(shipId);
+        if (shipVoxelCache != null) shipVoxelCache.invalidate(shipId);
     }
 
     public static void invalidateLightingRevision() {
@@ -173,5 +279,140 @@ public final class VsDynamicLight {
         }
         light.pruneUnused();
         light.upload();
+    }
+
+    /**
+     * Rebuilds the ship-to-world storage and the per-frame occluder list. The emitter list is
+     * {@link #prepareFrame}'s, which every renderer runs each frame.
+     *
+     * <p>Nothing here touches Sodium, so both the 0.5-era and the 0.9 compat layers call straight into
+     * it rather than each keeping their own copy of the traversal.
+     *
+     * @param filter decides which ships contribute this frame; {@code null} means all of them. The
+     *               Sodium-generation-specific callers pass a frustum test built from their own
+     *               viewport type, which is the only part of this that differs between them.
+     */
+    public static void populateWorldFromShipsForFrame(final ClientLevel level,
+        final Predicate<ClientShip> filter) {
+        if (!VSGameConfig.CLIENT.isShipToWorldLightingEnabled() || level == null) {
+            return;
+        }
+        final VsWorldFromShipLightStorage storage = getWorldFromShipStorage();
+        final VsShipOccluderList occluders = getShipOccluderList();
+
+        if (isGpuFloodActive()) {
+            // CPU half only. The compute dispatch waits for the world light storage, which the
+            // caller populates next; see dispatchGpuLightFlood.
+            WORLD_LIGHT_FRAME.clear();
+            getGpuLightFlood().prepare(level,
+                VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips(), filter,
+                getShipVoxelCache(), storage, null, occluders);
+            occluders.upload();
+            return;
+        }
+
+        // The CPU flood is reused as is while no ship moved, changed or came into view.
+        final long revision = lightingRevision();
+        WORLD_LIGHT_SHIPS.clear();
+        WORLD_LIGHT_FRAME.begin(level, storage, revision);
+        for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
+            if (filter != null && !filter.test(ship)) {
+                continue;
+            }
+            WORLD_LIGHT_SHIPS.add(ship);
+            WORLD_LIGHT_FRAME.add(ship, ship.getId(), ship.getShipAABB(),
+                ship.getRenderTransform().getShipToWorld(), ship.getActiveChunksSet());
+        }
+        if (WORLD_LIGHT_FRAME.finish() && storage.canReuseUnchangedFrame() && revision == lightingRevision()) {
+            return;
+        }
+
+        final VsShipVoxelCache cache = getShipVoxelCache();
+        storage.setGpuMode(false);
+        storage.beginFrame();
+        cache.beginFrame();
+        occluders.beginFrame();
+        for (final ClientShip ship : WORLD_LIGHT_SHIPS) {
+            storage.populateFromShip(level, ship, cache, null, occluders);
+        }
+        cache.pruneUnused();
+        storage.pruneUnused();
+        storage.upload();
+        occluders.upload();
+        WORLD_LIGHT_FRAME.commit(storage.canReuseUnchangedFrame() && revision == lightingRevision());
+    }
+
+    /**
+     * Runs the compute passes, once {@link #populateLightSectionStorage} has uploaded the world
+     * terrain opacity the flood reads. A no-op on the CPU path.
+     */
+    public static void dispatchGpuLightFlood() {
+        if (!isGpuFloodActive()) {
+            return;
+        }
+        getGpuLightFlood().dispatch(getWorldFromShipStorage(), getLightStorage());
+    }
+
+    public static void populateLightSectionStorage(final ClientLevel level) {
+        final boolean gpuFlood = isGpuFloodActive();
+        if (level == null || (!VSGameConfig.CLIENT.getDynamicShipLighting() && !gpuFlood)) {
+            releaseDisabledResources();
+            return;
+        }
+        final VsShipLightStorage storage = getLightStorage();
+        storage.beginFrame();
+        storage.beginSettleTick(level.getGameTime(), level.getLightEngine().hasLightWork());
+        if (VSGameConfig.CLIENT.getDynamicShipLighting()) {
+            for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
+                final AABBdc aabb = ship.getRenderAABB();
+                if (aabb == null) {
+                    continue;
+                }
+                if (storage.shipNeedsResettle(ship.getId())) {
+                    storage.markAabbDirty(
+                        aabb.minX(), aabb.minY(), aabb.minZ(),
+                        aabb.maxX(), aabb.maxY(), aabb.maxZ());
+                }
+                storage.requestSectionsInAabb(level,
+                    aabb.minX(), aabb.minY(), aabb.minZ(),
+                    aabb.maxX(), aabb.maxY(), aabb.maxZ());
+            }
+        }
+        if (gpuFlood) {
+            // The flood needs world terrain opacity everywhere a ship emitter can reach. Requesting
+            // it here rather than inside the flood keeps this storage's cross-frame cache intact —
+            // requesting after the prune below would have it re-collected from scratch every frame.
+            final DoubleArrayList regions = getGpuLightFlood().floodRegions();
+            for (int i = 0; i + 5 < regions.size(); i += 6) {
+                storage.requestSectionsInAabb(level,
+                    regions.getDouble(i), regions.getDouble(i + 1), regions.getDouble(i + 2),
+                    regions.getDouble(i + 3), regions.getDouble(i + 4), regions.getDouble(i + 5));
+            }
+        }
+        storage.pruneUnused();
+        storage.upload();
+    }
+
+    public static void populateBiomeSectionStorage(final ClientLevel level) {
+        if (level == null || !VSGameConfig.CLIENT.getDynamicShipBiomeTinting()) {
+            if (biomeStorage != null) {
+                biomeStorage.delete();
+                biomeStorage = null;
+            }
+            return;
+        }
+        final VsShipBiomeColorStorage storage = getBiomeStorage();
+        storage.beginFrame();
+        for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
+            final AABBdc aabb = ship.getRenderAABB();
+            if (aabb == null) {
+                continue;
+            }
+            storage.requestSectionsInAabb(level,
+                aabb.minX(), aabb.minY(), aabb.minZ(),
+                aabb.maxX(), aabb.maxY(), aabb.maxZ());
+        }
+        storage.pruneUnused();
+        storage.upload();
     }
 }
