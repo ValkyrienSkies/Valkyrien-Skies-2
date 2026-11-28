@@ -1,9 +1,11 @@
 package org.valkyrienskies.mod.common.util
 
+import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.player.Player
+import net.minecraft.world.level.entity.EntityTypeTest
 import net.minecraft.world.phys.Vec3
 import org.joml.Quaterniond
 import org.joml.Vector3d
@@ -13,12 +15,14 @@ import org.joml.Vector3dc
 import org.joml.primitives.AABBd
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.Ship
+import org.valkyrienskies.mod.api.dimensionId
 import org.valkyrienskies.mod.api.toMinecraft
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.mod.util.BugFixUtil
 import org.valkyrienskies.mod.mixinducks.server.ShipMovementListener
+import java.util.function.Predicate
 
 object EntityDragger {
     fun dragEntitiesWithShips(entities: Iterable<Entity>, preTick: Boolean = false) {
@@ -267,6 +271,36 @@ object EntityDragger {
             }
         }
         return default
+    }
+
+    private val swept = ArrayList<Entity>()
+    private val anyEntity = EntityTypeTest.forClass(Entity::class.java)
+    private val sweepable = Predicate<Entity> { it !is Player && !it.isPassenger && !it.noPhysics && isDraggable(it) }
+
+    /**
+     * Moves entities that a moving ship has entered by that ship's movement, so the hull pushes them instead of closing
+     * over them. The world and other ships clip that move, so a squeezed entity still suffocates.
+     */
+    fun sweepEntitiesFromShips(level: ServerLevel) {
+        for (ship in level.shipObjectWorld.loadedShips) {
+            if (ship.chunkClaimDimension != level.dimensionId) continue
+            if (ship.transform.shipToWorld == ship.prevTickTransform.shipToWorld) continue
+            level.getEntities(anyEntity, ship.worldAABB.toMinecraft(), sweepable, swept)
+            for (entity in swept) {
+                val info = (entity as IEntityDraggingInformationProvider).draggingInformation
+                if (info.lastShipStoodOn == ship.id && info.isEntityBeingDraggedByAShip()) continue
+                val movement = ShipDraggingMath.movement(Vector3d(entity.x, entity.y, entity.z), ship.prevTickTransform.worldToShip, ship.transform.shipToWorld)
+                // Only a hull that moved into the entity pushes it: the entity was less deep at its place against last tick's hull
+                val box = entity.boundingBox
+                val was = box.move(movement.x(), movement.y(), movement.z())
+                val query = EntityShipCollisionUtils.createShipCollisionQuery(entity, box.minmax(was), level, ship.id)
+                val depth = query.penetrationResponse(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ).lengthSquared()
+                if (depth == 0.0 || query.penetrationResponse(was.minX, was.minY, was.minZ, was.maxX, was.maxY, was.maxZ).lengthSquared() >= depth) continue
+                val clipped = EntityShipCollisionUtils.adjustShipDraggingMovement(entity, ship.id, movement).movement
+                entity.setPos(entity.x + clipped.x(), entity.y + clipped.y(), entity.z + clipped.z())
+            }
+            swept.clear()
+        }
     }
 
     /**
