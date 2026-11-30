@@ -68,10 +68,12 @@ public abstract class MixinLocalPlayer extends Entity {
     private boolean vs$sendShipMotion(Entity entity, int vehicleId, boolean onGround) {
         final IEntityDraggingInformationProvider provider = (IEntityDraggingInformationProvider) entity;
         final EntityDraggingInformation info = provider.getDraggingInformation();
-        if (!provider.vs$shouldDrag() || !info.isEntityBeingDraggedByAShip()
-            || info.getLastShipStoodOn() == null) return false;
+        final Long shipId = info.isEntityBeingDraggedByAShip() ? info.getLastShipStoodOn() : info.getSweptBy();
+        info.setSweptBy(null);
+        if (!provider.vs$shouldDrag() || shipId == null
+            || info.getTicksSinceStoodOnShip() >= EntityDraggingInformation.TICKS_TO_DRAG_ENTITIES) return false;
         final Ship ship = VSGameUtilsKt.getShipObjectWorld(level()).getAllShips()
-            .getById(info.getLastShipStoodOn());
+            .getById(shipId);
         if (ship == null) return false;
         if (!VSGameUtilsKt.getAllShips(level()).getSplitPieces(ship.getId()).isEmpty()
             && (info.getSupportPiece() == null || !info.getSupportPiece().getWorldBounds().intersectsAABB(new AABBd(

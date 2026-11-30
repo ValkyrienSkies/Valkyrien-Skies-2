@@ -55,6 +55,7 @@ class EntityDraggingInformation {
     var usesShipInterpolation = false
     var handlingClientMovement = false
     var ignoreNextGroundStand = false
+    var sweptBy: ShipId? = null
     var mountedToEntity: Boolean = false
 
     var lerpPositionOnShip: Vector3dc? = null
