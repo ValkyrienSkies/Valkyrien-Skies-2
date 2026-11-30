@@ -1,10 +1,10 @@
 package org.valkyrienskies.mod.common.util
 
-import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.player.Player
+import net.minecraft.world.level.Level
 import net.minecraft.world.level.entity.EntityTypeTest
 import net.minecraft.world.phys.Vec3
 import org.joml.Quaterniond
@@ -274,6 +274,7 @@ object EntityDragger {
     }
 
     private val swept = ArrayList<Entity>()
+    private val sweptHere = ArrayList<Entity>()
     private val anyEntity = EntityTypeTest.forClass(Entity::class.java)
     private val sweepable = Predicate<Entity> { it !is Player && !it.isPassenger && !it.noPhysics && isDraggable(it) }
 
@@ -281,7 +282,8 @@ object EntityDragger {
      * Moves entities that a moving ship has entered by that ship's movement, so the hull pushes them instead of closing
      * over them. The world and other ships clip that move, so a squeezed entity still suffocates.
      */
-    fun sweepEntitiesFromShips(level: ServerLevel) {
+    fun sweepEntitiesFromShips(level: Level) {
+        val swept = if (level.isClientSide) sweptHere else swept
         for (ship in level.shipObjectWorld.loadedShips) {
             if (ship.chunkClaimDimension != level.dimensionId) continue
             if (ship.transform.shipToWorld == ship.prevTickTransform.shipToWorld) continue
