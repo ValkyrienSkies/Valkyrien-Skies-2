@@ -292,6 +292,7 @@ object EntityDragger {
     private const val MAX_PATH_SAMPLES = 64
     private const val TOUCH_MARGIN = 1.0E-3
     private const val MOVED_EPSILON = 1.0E-6
+    private const val TICKS_PER_SECOND = 20.0
     private val serverCandidates = ArrayList<Entity>()
     private val clientCandidates = ArrayList<Entity>()
     // Per level, so a world left behind takes its ship ids with it
@@ -349,7 +350,7 @@ object EntityDragger {
             info.sweptBy = ship.id
             info.ticksSinceSwept = 0
             info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()))
-            keepMomentum(entity, info, movement)
+            keepMomentum(entity, info, hullVelocity(ship, part, entity).let { v -> movement.dot(v).let { if (it < 0.0) v.fma(-it / movement.lengthSquared(), movement) else v } })
             // Drawn in the hull's frame, the entity moves when the drawn hull reaches it; a piece is not drawn by that frame
             if (level.isClientSide && part.piece == null) {
                 info.presentedDragShip = ship.id
@@ -418,7 +419,7 @@ object EntityDragger {
             val clipped = EntityShipCollisionUtils.adjustShipDraggingMovement(entity, sweeper.id, Vector3d(normal).mul(push), part.piece).movement
             entity.setPos(entity.x + clipped.x(), entity.y + clipped.y(), entity.z + clipped.z())
             (((entity as? ServerPlayer) ?: (entity.controllingPassenger as? ServerPlayer))?.connection as? ShipMovementListener)?.`vs$onShipDrag`(entity, clipped)
-            keepMomentum(entity, info, normal.mul(reach))
+            keepMomentum(entity, info, normal.mul(maxOf(0.0, hullVelocity(sweeper, part, entity).dot(normal))))
         }
         // Ahead of the hull, the entity's place against it moves on with the hull
         else info.sweptPosition = Vector3d(from).add(step)
@@ -467,6 +468,19 @@ object EntityDragger {
             if (inHull(t)) return t
         }
         return 0.0
+    }
+
+    /**
+     * The velocity per tick of [part] at [entity], from the ship's own motion, not from how far its copy moved this
+     * tick, which after a stall covers many ticks.
+     */
+    private fun hullVelocity(ship: Ship, part: Part, entity: Entity): Vector3d {
+        // A piece moves as the ship does, turned as the piece is turned from it
+        val toShip = part.piece?.let { Matrix4d(ship.shipToWorld).mul(it.worldToShip) }
+        val point = Vector3d(entity.x, entity.y, entity.z).also { toShip?.transformPosition(it) }
+        val velocity = Vector3d(ship.angularVelocity).cross(point.sub(ship.transform.positionInWorld)).add(ship.velocity)
+        toShip?.invert()?.transformDirection(velocity)
+        return velocity.div(TICKS_PER_SECOND)
     }
 
     /**
