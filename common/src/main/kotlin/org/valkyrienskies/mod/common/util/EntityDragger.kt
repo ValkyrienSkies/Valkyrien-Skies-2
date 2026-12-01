@@ -37,7 +37,6 @@ import org.valkyrienskies.core.api.ships.properties.ShipId
 import java.util.WeakHashMap
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.sin
 
 object EntityDragger {
     fun dragEntitiesWithShips(entities: Iterable<Entity>, preTick: Boolean = false) {
@@ -325,8 +324,6 @@ object EntityDragger {
         if (shift + turn * part.reach < MOVED_EPSILON) return
         // A hull that moved far in one step can pass an entity that neither its old nor its new box holds
         val area = part.box.toMinecraft().minmax(part.previousBox.toMinecraft()).inflate(turnBulge(part))
-        // How much longer an entity's arc around a turning hull is than the straight way between its ends
-        val arc = (turn / 2.0).let { if (it > 0.0) it / sin(it) else 1.0 }
         // Per metre from the turn's centre, the most an arc bows away from the straight way between two points a quarter of it apart
         val bow = 1.0 - cos(turn / 8.0)
         val centre = part.current.transformPosition(part.pivot, Vector3d())
@@ -351,7 +348,9 @@ object EntityDragger {
             val depthWas = query.penetrationResponse(was.minX, was.minY, was.minZ, was.maxX, was.maxY, was.maxZ).lengthSquared()
             val inside = query.penetrationResponse(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
             val depth = inside.lengthSquared()
-            val reached = if (depthWas == 0.0) shareAfterContact(query, box, movement.length() * arc, along) else 1.0
+            // The way is as long as the hull's shift and turn take it, even where they cancel at its ends
+            val way = shift + turn * centre.distance(entity.x, entity.y, entity.z) + if (carried) info.addedMovementLastTick.length() else 0.0
+            val reached = if (depthWas == 0.0) shareAfterContact(query, box, way, along) else 1.0
             val share = if (depthWas == 0.0) reached else if (depth > depthWas) 1.0 else 0.0
             // An overlap too shallow to search is still separated
             if (share == 0.0 && (depthWas > 0.0 || depth == 0.0)) continue
