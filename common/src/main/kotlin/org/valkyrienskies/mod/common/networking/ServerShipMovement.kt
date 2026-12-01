@@ -42,7 +42,7 @@ object ServerShipMovement {
         val info = (entity as IEntityDraggingInformationProvider).draggingInformation
         val local = Vector3d(packet.x, packet.y, packet.z)
         val pieces = player.serverLevel().shipObjectWorld.allShips.getSplitPieces(ship.id)
-        val piece = if (packet.swept) null else pieces.minByOrNull { it.shipToWorld.transformPosition(local, Vector3d()).distanceSquared(entity.x, entity.y, entity.z) }
+        val piece = pieces.minByOrNull { it.shipToWorld.transformPosition(local, Vector3d()).distanceSquared(entity.x, entity.y, entity.z) }
         val position = (piece?.shipToWorld ?: ship.shipToWorld).transformPosition(local, Vector3d())
         if (!position.isFinite) return
         // The client's copy of the ship may be off by the pose tolerance; keep that error out of the world

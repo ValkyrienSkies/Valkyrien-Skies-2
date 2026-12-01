@@ -79,7 +79,7 @@ public abstract class MixinLocalPlayer extends Entity {
                 entity.getBoundingBox().minX, entity.getBoundingBox().minY - 0.01, entity.getBoundingBox().minZ,
                 entity.getBoundingBox().maxX, entity.getBoundingBox().maxY, entity.getBoundingBox().maxZ)))
             && EntityShipCollisionUtils.recordSupportingShip(entity, ship.getId()) == null) return false;
-        final Vector3d position = (standing ? info.worldToSupport(ship) : ship.getWorldToShip())
+        final Vector3d position = (standing ? info.worldToSupport(ship) : info.worldToSwept(ship))
             .transformPosition(new Vector3d(entity.getX(), entity.getY(), entity.getZ()));
         ValkyrienSkiesMod.getVsCore().getSimplePacketNetworking().sendToServer(new PacketPlayerShipMotion(
             ship.getId(), position.x, position.y, position.z,

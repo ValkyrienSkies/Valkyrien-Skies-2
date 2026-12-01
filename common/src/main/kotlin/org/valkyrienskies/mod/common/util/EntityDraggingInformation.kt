@@ -48,6 +48,7 @@ class EntityDraggingInformation {
     internal var lastPieces: List<ShipPhysicalPiece> = emptyList()
 
     fun worldToSupport(ship: Ship) = supportPiece?.worldToShip ?: ship.worldToShip
+    fun worldToSwept(ship: Ship) = sweptPiece?.worldToShip ?: ship.worldToShip
     fun supportRotation(ship: Ship) = supportPiece?.shipToWorld?.getUnnormalizedRotation(Quaterniond())
         ?: ship.transform.shipToWorldRotation
 
@@ -56,6 +57,7 @@ class EntityDraggingInformation {
     var handlingClientMovement = false
     var ignoreNextGroundStand = false
     var sweptBy: ShipId? = null
+    internal var sweptPiece: ShipPhysicalPiece? = null
     var sweptPosition: Vector3dc? = null
     var sweptElasticity = 0.0
     var ticksSinceSwept = SWEPT_CONTACT_TICKS

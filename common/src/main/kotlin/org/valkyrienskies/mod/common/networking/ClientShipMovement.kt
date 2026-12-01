@@ -27,6 +27,7 @@ object ClientShipMovement {
         entity.setPos(position.x, position.y, position.z)
         val info = (entity as IEntityDraggingInformationProvider).draggingInformation
         info.sweptBy = ship.id
+        info.sweptPiece = null
         info.ticksSinceSwept = 0
         info.sweptPosition = position
         info.sweptElasticity = EntityDragger.contactElasticity(entity, ship.worldToShip)

@@ -348,6 +348,7 @@ object EntityDragger {
             (((entity as? ServerPlayer) ?: (entity.controllingPassenger as? ServerPlayer))?.connection as? ShipMovementListener)?.`vs$onShipDrag`(entity, clipped)
             if (carried) continue
             info.sweptBy = ship.id
+            info.sweptPiece = part.piece
             info.ticksSinceSwept = 0
             info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()))
             keepMomentum(entity, info, hullVelocity(ship, part, entity).let { v -> movement.dot(v).let { if (it < 0.0) v.fma(-it / movement.lengthSquared(), movement) else v } })
