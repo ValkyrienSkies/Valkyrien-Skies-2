@@ -16,10 +16,11 @@ import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.EntityDragger
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
 import org.valkyrienskies.mod.common.playerWrapper
-import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation
 import org.valkyrienskies.mod.common.util.ShipDraggingMath
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
+import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
+import org.valkyrienskies.mod.mixinducks.server.ShipMovementListener
 
 object ServerShipMovement {
     fun enqueue(player: ServerPlayer, packet: PacketPlayerShipMotion) {
@@ -41,7 +42,7 @@ object ServerShipMovement {
         val info = (entity as IEntityDraggingInformationProvider).draggingInformation
         val local = Vector3d(packet.x, packet.y, packet.z)
         val pieces = player.serverLevel().shipObjectWorld.allShips.getSplitPieces(ship.id)
-        val piece = pieces.minByOrNull { it.shipToWorld.transformPosition(local, Vector3d()).distanceSquared(entity.x, entity.y, entity.z) }
+        val piece = if (packet.swept) null else pieces.minByOrNull { it.shipToWorld.transformPosition(local, Vector3d()).distanceSquared(entity.x, entity.y, entity.z) }
         val position = (piece?.shipToWorld ?: ship.shipToWorld).transformPosition(local, Vector3d())
         if (!position.isFinite) return
         // The client's copy of the ship may be off by the pose tolerance; keep that error out of the world
@@ -78,15 +79,9 @@ object ServerShipMovement {
                 .let { entity.setPos(entity.x + it.x(), entity.y + it.y(), entity.z + it.z()) }
             // Rejected as vanilla rejects a move into blocks
             val into = EntityDragger.shipMovedInto(entity, before, ship.id)
-            if (into != null) {
-                if (entity is ServerPlayer) correct(entity, into, before)
-                else {
-                    entity.setPos(before)
-                    player.connection.send(ClientboundMoveVehiclePacket(entity))
-                }
-                return
-            }
+            if (into != null) return correct(player, entity, into, before)
             if (packet.swept) {
+                info.lastShipStoodOn = null
                 info.sweptBy = ship.id
                 info.sweptPosition = Vector3d(entity.x, entity.y, entity.z)
                 info.ticksSinceSwept = packet.ticksSinceContact
@@ -99,11 +94,22 @@ object ServerShipMovement {
         }
     }
 
-    fun correct(player: ServerPlayer, shipID: Long, position: Vec3) {
-        player.setPos(position)
-        val ship = player.serverLevel().shipObjectWorld.allShips.getById(shipID) ?: return
-        val local = ship.worldToShip.transformPosition(Vector3d(position.x, position.y, position.z))
-        vsCore.simplePacketNetworking.sendToClient(PacketShipCorrection(shipID, local.x, local.y, local.z), player.playerWrapper)
+    fun correct(player: ServerPlayer, entity: Entity, shipID: Long, position: Vec3) {
+        val ship = player.serverLevel().shipObjectWorld.allShips.getById(shipID)
+        val known = ship != null && (player as PlayerKnownShipsDuck).vs_isKnownShip(shipID)
+        if (entity === player) {
+            // A client without the ship yet takes vanilla's correction
+            if (!known) return player.connection.teleport(position.x, position.y, position.z, player.yRot, player.xRot)
+            player.setPos(position)
+            player.connection.resetPosition()
+        } else {
+            (player.connection as ShipMovementListener).`vs$onShipDrag`(entity, Vector3d(position.x - entity.x, position.y - entity.y, position.z - entity.z))
+            entity.setPos(position)
+            if (!known) return player.connection.send(ClientboundMoveVehiclePacket(entity))
+        }
+        val local = ship!!.worldToShip.transformPosition(Vector3d(position.x, position.y, position.z))
+        VsMessages.SHIP_CORRECTION.sendToClient(player.playerWrapper,
+            PacketShipCorrection(shipID, local.x, local.y, local.z, if (entity === player) -1 else entity.id, position.x, position.y, position.z))
     }
 
     fun isValid(packet: PacketPlayerShipMotion): Boolean =

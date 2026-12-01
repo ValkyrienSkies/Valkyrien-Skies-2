@@ -40,7 +40,7 @@ public abstract class MixinLocalPlayer extends Entity {
     @Inject(method = "sendPosition", at = @At("HEAD"))
     private void vs$sendFrameChangesImmediately(CallbackInfo ci) {
         final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) this).getDraggingInformation();
-        final Long shipId = info.isEntityBeingDraggedByAShip() ? info.getLastShipStoodOn() : null;
+        final Long shipId = info.isEntityBeingDraggedByAShip() ? info.getLastShipStoodOn() : info.isSwept() ? info.getSweptBy() : null;
         if (!Objects.equals(shipId, vs$lastSentShip)) positionReminder = 20;
     }
 

@@ -260,12 +260,14 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
     @Inject(method = "handleMovePlayer", at = @At("RETURN"))
     private void vs$rejectMoveIntoShip(final ServerboundMovePlayerPacket packet, final CallbackInfo ci) {
         final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) player).getDraggingInformation();
-        if (awaitingPositionFromClient != null || info.getHandlingClientMovement()) return;
+        final Vec3 before = vs$positionBefore;
+        vs$positionBefore = null;
+        if (before == null || awaitingPositionFromClient != null || info.getHandlingClientMovement()) return;
         // The client places its player against its own copies of ships, which lag the server's
-        final Long into = EntityDragger.INSTANCE.shipMovedInto(player, vs$positionBefore, null);
+        final Long into = EntityDragger.INSTANCE.shipMovedInto(player, before, null);
         if (into != null) {
             info.setSweptBy(vs$sweptBy);
-            ServerShipMovement.INSTANCE.correct(player, into, vs$positionBefore);
+            ServerShipMovement.INSTANCE.correct(player, player, into, before);
         }
     }
 
@@ -276,7 +278,27 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
         final Entity vehicle = player.getRootVehicle();
         if (vehicle != player && vehicle.getControllingPassenger() == player) {
             final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) vehicle).getDraggingInformation();
-            if (!info.getHandlingClientMovement()) info.setLastShipStoodOn(null);
+            if (!info.getHandlingClientMovement()) {
+                vs$sweptBy = info.isSwept() ? info.getSweptBy() : null;
+                vs$positionBefore = vehicle.position();
+                info.setLastShipStoodOn(null);
+                info.setSweptBy(null);
+            }
+        }
+    }
+
+    @Inject(method = "handleMoveVehicle", at = @At("RETURN"))
+    private void vs$rejectVehicleMoveIntoShip(final ServerboundMoveVehiclePacket packet, final CallbackInfo ci) {
+        final Vec3 before = vs$positionBefore;
+        vs$positionBefore = null;
+        final Entity vehicle = player.getRootVehicle();
+        if (before == null || vehicle == player || vehicle.getControllingPassenger() != player) return;
+        final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) vehicle).getDraggingInformation();
+        if (info.getHandlingClientMovement()) return;
+        final Long into = EntityDragger.INSTANCE.shipMovedInto(vehicle, before, null);
+        if (into != null) {
+            info.setSweptBy(vs$sweptBy);
+            ServerShipMovement.INSTANCE.correct(player, vehicle, into, before);
         }
     }
 

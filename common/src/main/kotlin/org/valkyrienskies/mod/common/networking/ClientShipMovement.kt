@@ -6,6 +6,7 @@ import net.minecraft.client.player.LocalPlayer
 import org.joml.Vector3d
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
+import org.valkyrienskies.mod.common.util.EntityDragger
 
 object ClientShipMovement {
     private val pending = PendingEntityUpdates<PacketEntityShipMotion>()
@@ -19,13 +20,16 @@ object ClientShipMovement {
 
     fun correct(correction: PacketShipCorrection) {
         val player = Minecraft.getInstance().player ?: return
-        val ship = player.level().shipObjectWorld.allShips.getById(correction.shipID) ?: return
+        val entity = if (correction.vehicleID == -1) player else player.rootVehicle.takeIf { it.id == correction.vehicleID } ?: return
+        val ship = player.level().shipObjectWorld.allShips.getById(correction.shipID)
+            ?: return entity.setPos(correction.worldX, correction.worldY, correction.worldZ)
         val position = ship.shipToWorld.transformPosition(Vector3d(correction.x, correction.y, correction.z))
-        player.setPos(position.x, position.y, position.z)
-        val info = (player as IEntityDraggingInformationProvider).draggingInformation
+        entity.setPos(position.x, position.y, position.z)
+        val info = (entity as IEntityDraggingInformationProvider).draggingInformation
         info.sweptBy = ship.id
         info.ticksSinceSwept = 0
         info.sweptPosition = position
+        info.sweptElasticity = EntityDragger.contactElasticity(entity, ship.worldToShip)
     }
 
     fun receive(packet: PacketEntityShipMotion) {

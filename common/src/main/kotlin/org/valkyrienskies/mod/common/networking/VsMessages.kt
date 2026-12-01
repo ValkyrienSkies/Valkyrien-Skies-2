@@ -99,14 +99,7 @@ object VsMessages {
             VsNetworkDirection.TO_SERVER, vsApi.latestDelivery, vsApi.gameHandlerThread, latestKey = { it.vehicleID },
             boundClass = PacketPlayerShipMotion::class.java)
 
-        SHIP_CORRECTION = ch.message("ship_correction",
-            vsApi.newCompositeCodec(
-                vsApi.varLongCodec, PacketShipCorrection::shipID,
-                vsApi.doubleCodec, PacketShipCorrection::x,
-                vsApi.doubleCodec, PacketShipCorrection::y,
-                vsApi.doubleCodec, PacketShipCorrection::z,
-                ::PacketShipCorrection
-            ),
+        SHIP_CORRECTION = ch.message("ship_correction", fields.SHIP_CORRECTION_CODEC,
             VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread,
             boundClass = PacketShipCorrection::class.java)
 
@@ -211,6 +204,18 @@ internal class VsMessageCodecs(vsApi: VsCoreApi) {
             reader.readVarLong(), reader.readDouble(), reader.readDouble(), reader.readDouble(), reader.readDouble(),
             reader.readFloat(), reader.readBoolean(), reader.readVarInt(), reader.readVarInt() - 1, reader.readBoolean()
         )
+    }
+
+    internal val SHIP_CORRECTION_CODEC: VsCodec<PacketShipCorrection> = object : VsCodec<PacketShipCorrection> {
+        override fun encode(writer: VsWriter, value: PacketShipCorrection) = with(value) {
+            writer.writeVarLong(shipID)
+            writer.writeDouble(x); writer.writeDouble(y); writer.writeDouble(z)
+            writer.writeVarInt(vehicleID + 1)
+            writer.writeDouble(worldX); writer.writeDouble(worldY); writer.writeDouble(worldZ)
+        }
+
+        override fun decode(reader: VsReader) = PacketShipCorrection(reader.readVarLong(), reader.readDouble(), reader.readDouble(),
+            reader.readDouble(), reader.readVarInt() - 1, reader.readDouble(), reader.readDouble(), reader.readDouble())
     }
 
     private val FLUID_PARCEL_STATE: VsCodec<FluidParcelState> = object : VsCodec<FluidParcelState> {

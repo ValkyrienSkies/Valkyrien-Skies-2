@@ -568,7 +568,8 @@ object EntityShipCollisionUtils {
     }
 
     @JvmOverloads
-    fun createShipCollisionQuery(entity: Entity, worldBounds: AABB, world: Level, onlyShip: ShipId? = null): ShipCollisionQuery {
+    fun createShipCollisionQuery(entity: Entity, worldBounds: AABB, world: Level, onlyShip: ShipId? = null,
+        onlyPiece: ShipPhysicalPiece? = null): ShipCollisionQuery {
         val query = ShipCollisionQuery()
         val worldBox = worldBounds.toJOML()
         val localBox = AABBd()
@@ -576,7 +577,7 @@ object EntityShipCollisionUtils {
             if (onlyShip != null && ship.id != onlyShip) continue
             val pieces = world.allShips.getSplitPieces(ship.id)
             if (pieces.isNotEmpty()) {
-                for (piece in pieces) addPieceToQuery(query, entity, world, worldBox, piece)
+                for (piece in pieces) if (onlyPiece == null || piece === onlyPiece) addPieceToQuery(query, entity, world, worldBox, piece)
                 continue
             }
             val transform = ship.transform
