@@ -1,6 +1,12 @@
 package org.valkyrienskies.mod.common.util
 
 import net.minecraft.server.level.ServerPlayer
+import net.minecraft.core.BlockPos
+import org.valkyrienskies.mod.client.ClientBlockStateInfo
+import org.valkyrienskies.mod.common.config.MassDatapackResolver
+import org.valkyrienskies.mod.common.config.VSGameConfig
+import net.minecraft.world.phys.AABB
+import net.minecraft.util.Mth
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.player.Player
@@ -16,7 +22,7 @@ import org.joml.primitives.AABBd
 import org.valkyrienskies.core.util.toAABBd
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.Ship
-import org.valkyrienskies.mod.api.dimensionId
+import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.api.toMinecraft
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.shipObjectWorld
@@ -30,6 +36,7 @@ object EntityDragger {
         for (entity in entities) {
             val info = (entity as? IEntityDraggingInformationProvider)?.draggingInformation ?: continue
             info.presentedDragShip = null
+            info.sweptContactTime = Double.NaN
             info.presentedPiece = null
             info.yawBeforeClientDrag = null
             info.mountedToEntity = entity.vehicle != null
@@ -47,6 +54,32 @@ object EntityDragger {
                     val heading = WorldMountOffset.seatHeading(entity, seat.shipMountedTo.transform.rotation,
                         WorldMountOffset.heading(entity, 1f), entity.yHeadRot, entity.xRot)
                     WorldMountOffset.placeTickTree(entity, 0f, seat.shipMountedTo.shipToWorld, heading)
+                }
+            }
+            if (!info.isEntityBeingDraggedByAShip() && info.isSwept() && entity.vehicle == null &&
+                (!entity.level().isClientSide || entity.isControlledByLocalInstance)) {
+                val sweeper = entity.level().shipObjectWorld.allShips.getById(info.sweptBy!!)
+                val from = info.sweptPosition
+                val step = if (sweeper == null || from == null) null else ShipDraggingMath.movement(from, sweeper.prevTickTransform.worldToShip, sweeper.transform.shipToWorld)
+                // Where the hull last left the entity, against last tick's hull
+                val was = step?.let { entity.boundingBox.move(from!!.x() - entity.x + it.x(), from.y() - entity.y + it.y(), from.z() - entity.z + it.z()).inflate(TOUCH_MARGIN) }
+                val normal = if (was == null) null else EntityShipCollisionUtils.createShipCollisionQuery(entity, was, entity.level(), sweeper!!.id)
+                    .penetrationResponse(was.minX, was.minY, was.minZ, was.maxX, was.maxY, was.maxZ).takeIf { it.lengthSquared() > 0.0 }?.normalize()
+                // The hull pushes along its face's normal by what the entity's own motion since has not covered
+                val push = if (normal == null) 0.0 else step!!.dot(normal) - normal.dot(entity.x - from!!.x(), entity.y - from.y(), entity.z - from.z())
+                // An entity further ahead than the hull moves in a tick is out of its reach
+                if (normal == null || push < -step!!.dot(normal)) info.sweptBy = null
+                else {
+                    if (push > 0.0) {
+                        val clipped = EntityShipCollisionUtils.adjustShipDraggingMovement(entity, sweeper!!.id, Vector3d(normal).mul(push)).movement
+                        entity.setPos(entity.x + clipped.x(), entity.y + clipped.y(), entity.z + clipped.z())
+                        ((entity as? ServerPlayer)?.connection as? ShipMovementListener)?.`vs$onShipDrag`(entity, clipped)
+                        keepMomentum(entity, info, normal.mul(step.dot(normal)))
+                    }
+                    // Ahead of the hull, the entity's place against it moves on with the hull
+                    else info.sweptPosition = Vector3d(from!!).add(step)
+                    info.ticksSinceSwept = 0
+                    if (entity.level().isClientSide) info.presentedDragShip = sweeper!!.id
                 }
             }
             if (ship != null && info.isEntityBeingDraggedByAShip() && entity.vehicle == null) {
@@ -274,8 +307,8 @@ object EntityDragger {
         return default
     }
 
-    private const val SWEPT_CONTACT_TICKS = 2
-    private const val MAX_PUSH_STEPS = 4.0
+    private const val MAX_PATH_SAMPLES = 64
+    private const val TOUCH_MARGIN = 1.0E-3
     private val swept = ArrayList<Entity>()
     private val sweptHere = ArrayList<Entity>()
     private val anyEntity = EntityTypeTest.forClass(Entity::class.java)
@@ -294,6 +327,7 @@ object EntityDragger {
             // A hull that moved far in one step can pass an entity that neither its old nor its new box holds
             val before = ship.shipAABB?.toAABBd(AABBd())?.transform(ship.prevTickTransform.shipToWorld)
             val area = ship.worldAABB.toMinecraft().let { if (before == null) it else it.minmax(before.toMinecraft()) }
+                .inflate(turnBulge(ship))
             level.getEntities(anyEntity, area, if (level.isClientSide) sweepableHere else sweepable, swept)
             for (entity in swept) {
                 val info = (entity as IEntityDraggingInformationProvider).draggingInformation
@@ -305,54 +339,120 @@ object EntityDragger {
                 // Only a hull that moved into the entity pushes it: the entity was less deep at its place against last tick's hull
                 val box = entity.boundingBox
                 val was = box.move(movement.x(), movement.y(), movement.z())
-                val path = box.minmax(was)
+                val path = box.minmax(was).inflate(TOUCH_MARGIN)
                 val query = EntityShipCollisionUtils.createShipCollisionQuery(entity, path, level, ship.id)
                 val depthWas = query.penetrationResponse(was.minX, was.minY, was.minZ, was.maxX, was.maxY, was.maxZ).lengthSquared()
                 val depth = query.penetrationResponse(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ).lengthSquared()
-                // A hull that passed the entity within one step only meets the path between its two places
-                val crossed = path.deflate(1.0E-3)
-                val passed = depthWas == 0.0 && query.penetrationResponse(crossed.minX, crossed.minY, crossed.minZ, crossed.maxX, crossed.maxY, crossed.maxZ).lengthSquared() > 0.0
-                if (depth <= depthWas && !passed) continue
-                val clipped = EntityShipCollisionUtils.adjustShipDraggingMovement(entity, ship.id, movement).movement
+                val reached = if (depthWas == 0.0) shareAfterContact(query, box, movement) else 1.0
+                val share = if (depthWas == 0.0) reached else if (depth > depthWas) 1.0 else 0.0
+                // An overlap too shallow to search is still separated
+                if (share == 0.0 && (depthWas > 0.0 || depth == 0.0)) continue
+                val clipped = EntityShipCollisionUtils.adjustShipDraggingMovement(entity, ship.id, if (share < 1.0 && !carried) motionAfter(ship, entity, share) else Vector3d(movement).mul(share)).movement
                 entity.setPos(entity.x + clipped.x(), entity.y + clipped.y(), entity.z + clipped.z())
                 ((entity as? ServerPlayer)?.connection as? ShipMovementListener)?.`vs$onShipDrag`(entity, clipped)
                 if (carried) continue
-                info.lastShipStoodOn = ship.id
-                info.ticksSinceStoodOnShip = EntityDraggingInformation.TICKS_TO_DRAG_ENTITIES - SWEPT_CONTACT_TICKS
-                if (level.isClientSide) info.sweptBy = ship.id
+                info.sweptBy = ship.id
+                info.ticksSinceSwept = 0
+                info.sweptElasticity = hullElasticity(level, ship, entity.boundingBox.inflate(TOUCH_MARGIN))
+                keepMomentum(entity, info, movement)
+                // Drawn in the hull's frame, the entity moves when the drawn hull reaches it
+                if (level.isClientSide) {
+                    info.presentedDragShip = ship.id
+                    val touched = was.inflate(TOUCH_MARGIN).let { query.penetrationResponse(it.minX, it.minY, it.minZ, it.maxX, it.maxY, it.maxZ).lengthSquared() > 0.0 }
+                    if (!touched && reached > 0.0 && reached < 1.0) info.sweptContactTime = 1.0 - reached
+                }
             }
             swept.clear()
         }
     }
 
+    /** How [ship] carries the point of [entity] over the last [share] of this tick, along its true path. */
+    private fun motionAfter(ship: Ship, entity: Entity, share: Double): Vector3d {
+        val previous = ship.prevTickTransform
+        val current = ship.transform
+        val rotation = Quaterniond(previous.shipToWorldRotation).slerp(current.shipToWorldRotation, 1.0 - share)
+        val center = Vector3d(previous.positionInWorld).lerp(current.positionInWorld, 1.0 - share)
+        val point = Vector3d(entity.x, entity.y, entity.z)
+        val local = rotation.transformInverse(Vector3d(point).sub(center))
+        return current.shipToWorldRotation.transform(local).add(current.positionInWorld).sub(point)
+    }
+
+    /** How far a hull turning this tick bulges past the boxes of its two poses, between them. */
+    private fun turnBulge(ship: Ship): Double {
+        val bounds = ship.shipAABB ?: return 0.0
+        val turn = ship.prevTickTransform.shipToWorldRotation.difference(ship.transform.shipToWorldRotation, Quaterniond()).angle()
+        val reach = Vector3d((bounds.maxX() - bounds.minX()).toDouble(), (bounds.maxY() - bounds.minY()).toDouble(),
+            (bounds.maxZ() - bounds.minZ()).toDouble()).length() * ship.transform.shipToWorldScaling.x()
+        return reach * (1.0 - kotlin.math.cos(turn / 2.0))
+    }
+
     /**
-     * A position sent in one ship's frame can be inside another moving ship, whose client copy lags the server's.
-     * Moves the player out of such a hull along that ship's step, as its sweep would.
+     * The share of this tick's [movement] left after a hull that passed [box] first met it, or 0 if it never did. [box]
+     * plus [movement] is the entity's place against last tick's hull, so larger shares are earlier in the tick.
      */
-    fun pushFromOtherShips(player: ServerPlayer, frame: Long) {
-        val level = player.serverLevel()
-        for (ship in level.shipObjectWorld.loadedShips) {
-            if (ship.id == frame || ship.chunkClaimDimension != level.dimensionId) continue
-            if (ship.transform.shipToWorld == ship.prevTickTransform.shipToWorld) continue
-            if (!ship.worldAABB.intersectsAABB(player.boundingBox.toJOML())) continue
-            val step = ShipDraggingMath.movement(Vector3d(player.x, player.y, player.z), ship.prevTickTransform.worldToShip, ship.transform.shipToWorld)
-            val box = player.boundingBox
-            val far = box.move(step.x() * MAX_PUSH_STEPS, step.y() * MAX_PUSH_STEPS, step.z() * MAX_PUSH_STEPS)
-            val query = EntityShipCollisionUtils.createShipCollisionQuery(player, box.minmax(far), level, ship.id)
-            fun inHull(steps: Double): Boolean {
-                val b = box.move(step.x() * steps, step.y() * steps, step.z() * steps)
-                return query.penetrationResponse(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ).lengthSquared() > 0.0
-            }
-            if (!inHull(0.0) || inHull(MAX_PUSH_STEPS)) continue
+    private fun shareAfterContact(query: ShipCollisionQuery, box: AABB, movement: Vector3dc): Double {
+        fun inHull(t: Double): Boolean {
+            val b = box.move(movement.x() * t, movement.y() * t, movement.z() * t).deflate(1.0E-3)
+            return query.penetrationResponse(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ).lengthSquared() > 0.0
+        }
+        if (inHull(0.0)) {
             var inside = 0.0
-            var clear = MAX_PUSH_STEPS
+            var clear = 1.0
             repeat(16) {
                 val mid = (inside + clear) * 0.5
                 if (inHull(mid)) inside = mid else clear = mid
             }
-            val clipped = EntityShipCollisionUtils.adjustShipDraggingMovement(player, ship.id, Vector3d(step).mul(clear)).movement
-            player.setPos(player.x + clipped.x(), player.y + clipped.y(), player.z + clipped.z())
+            return inside
         }
+        val samples = minOf(MAX_PATH_SAMPLES, Mth.ceil(movement.length() * 2.0 / minOf(box.xsize, box.ysize, box.zsize)))
+        for (i in samples - 1 downTo 1) {
+            val t = i.toDouble() / samples
+            if (inHull(t)) return t
+        }
+        return 0.0
+    }
+
+    /**
+     * Remembers where a hull moving at [velocity] left [entity], and gives the entity that velocity scaled by the
+     * hull's elasticity, so it moves on by itself when the hull slows.
+     */
+    private fun keepMomentum(entity: Entity, info: EntityDraggingInformation, velocity: Vector3dc) {
+        info.sweptPosition = Vector3d(entity.x, entity.y, entity.z)
+        val speed = velocity.length()
+        if (speed == 0.0) return
+        val direction = Vec3(velocity.x() / speed, velocity.y() / speed, velocity.z() / speed)
+        val missing = speed * info.sweptElasticity - entity.deltaMovement.dot(direction)
+        if (missing <= 0.0) return
+        entity.deltaMovement = entity.deltaMovement.add(direction.scale(missing))
+        entity.hasImpulse = true
+    }
+
+    private fun hullElasticity(level: Level, ship: Ship, area: AABB): Double {
+        val local = area.toJOML().transform(ship.worldToShip)
+        var elasticity = 0.0
+        for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
+            Mth.floor(local.maxX), Mth.floor(local.maxY), Mth.floor(local.maxZ))) {
+            val state = level.getBlockState(pos)
+            if (state.isAir) continue
+            val value = if (level.isClientSide) ClientBlockStateInfo.getBlockInfo(state)?.elasticity
+                else MassDatapackResolver.getBlockStateElasticity(state)
+            elasticity = maxOf(elasticity, value ?: VSGameConfig.SERVER.defaultBlockElasticity)
+        }
+        return elasticity.coerceAtMost(1.0)
+    }
+
+    /**
+     * A ship but [except] whose hull [entity] overlaps and did not overlap at [from], as vanilla's check for a move into
+     * blocks, which does not see ship blocks.
+     */
+    fun shipMovedInto(entity: Entity, from: Vec3, except: Long?): Long? {
+        val box = entity.boundingBox.deflate(TOUCH_MARGIN)
+        val was = box.move(from.x - entity.x, from.y - entity.y, from.z - entity.z)
+        val level = entity.level()
+        fun overlaps(bounds: AABB, ship: Long) = EntityShipCollisionUtils.createShipCollisionQuery(entity, bounds, level, ship)
+            .penetrationResponse(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ).lengthSquared() > 0.0
+        return level.shipObjectWorld.loadedShips.getIntersecting(box.toJOML(), level.dimensionId)
+            .firstOrNull { it.id != except && overlaps(box, it.id) && !overlaps(was, it.id) }?.id
     }
 
     /**

@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.common.networking
 
 import io.netty.buffer.Unpooled
 import net.minecraft.network.FriendlyByteBuf
+import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket
 import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket
 import net.minecraft.server.level.ServerPlayer
@@ -13,6 +14,9 @@ import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.EntityDragger
+import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
+import org.valkyrienskies.mod.common.playerWrapper
+import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation
 import org.valkyrienskies.mod.common.util.ShipDraggingMath
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
@@ -47,7 +51,8 @@ object ServerShipMovement {
         val tolerance = VSCoreConfig.SERVER.network.shipPoseTolerance
         if (allowed.distanceToSqr(claimed) <= tolerance * tolerance) position.set(entity.x + allowed.x, entity.y + allowed.y, entity.z + allowed.z)
         val rotation = piece?.shipToWorld?.getUnnormalizedRotation(Quaterniond()) ?: ship.transform.shipToWorldRotation
-        val yaw = ShipDraggingMath.yawToWorld(rotation, packet.yRot).toFloat()
+        val yaw = (if (packet.swept) packet.yRot else ShipDraggingMath.yawToWorld(rotation, packet.yRot)).toFloat()
+        val before = entity.position()
         info.handlingClientMovement = true
         try {
             if (packet.vehicleID == -1) {
@@ -68,12 +73,37 @@ object ServerShipMovement {
             info.handlingClientMovement = false
         }
         if (position.distanceSquared(entity.x, entity.y, entity.z) < 1e-8) {
-            info.applyNetworkShip(ship.id, packet.ticksSinceContact)
-            info.supportPiece = piece
-            if (entity is ServerPlayer) EntityDragger.pushFromOtherShips(entity, ship.id)
-            info.serverRelativePlayerPosition = info.worldToSupport(ship).transformPosition(Vector3d(entity.x, entity.y, entity.z))
-            info.serverRelativePlayerYaw = ShipDraggingMath.yawToShip(rotation, entity.yRot.toDouble())
+            // A point placed in a turned hull's frame leaves the box overlapping it
+            if (packet.swept) EntityShipCollisionUtils.adjustShipDraggingMovement(entity, ship.id, Vector3d()).movement
+                .let { entity.setPos(entity.x + it.x(), entity.y + it.y(), entity.z + it.z()) }
+            // Rejected as vanilla rejects a move into blocks
+            val into = EntityDragger.shipMovedInto(entity, before, ship.id)
+            if (into != null) {
+                if (entity is ServerPlayer) correct(entity, into, before)
+                else {
+                    entity.setPos(before)
+                    player.connection.send(ClientboundMoveVehiclePacket(entity))
+                }
+                return
+            }
+            if (packet.swept) {
+                info.sweptBy = ship.id
+                info.sweptPosition = Vector3d(entity.x, entity.y, entity.z)
+                info.ticksSinceSwept = packet.ticksSinceContact
+            } else {
+                info.applyNetworkShip(ship.id, packet.ticksSinceContact)
+                info.supportPiece = piece
+                info.serverRelativePlayerPosition = info.worldToSupport(ship).transformPosition(Vector3d(entity.x, entity.y, entity.z))
+                info.serverRelativePlayerYaw = ShipDraggingMath.yawToShip(rotation, entity.yRot.toDouble())
+            }
         }
+    }
+
+    fun correct(player: ServerPlayer, shipID: Long, position: Vec3) {
+        player.setPos(position)
+        val ship = player.serverLevel().shipObjectWorld.allShips.getById(shipID) ?: return
+        val local = ship.worldToShip.transformPosition(Vector3d(position.x, position.y, position.z))
+        vsCore.simplePacketNetworking.sendToClient(PacketShipCorrection(shipID, local.x, local.y, local.z), player.playerWrapper)
     }
 
     fun isValid(packet: PacketPlayerShipMotion): Boolean =

@@ -30,7 +30,7 @@ import java.util.UUID
  * Bump [CHANNEL_VERSION] whenever any codec here changes.
  */
 object VsMessages {
-    const val CHANNEL_VERSION = 1
+    const val CHANNEL_VERSION = 2
 
     lateinit var PLAYER_DRIVING: VsNetworkMessageType<PacketPlayerDriving>; private set
     lateinit var STOP_CHUNK_UPDATES: VsNetworkMessageType<PacketStopChunkUpdates>; private set
@@ -40,6 +40,7 @@ object VsMessages {
     lateinit var ENTITY_SHIP_MOTION: VsiNetworkMessageType<PacketEntityShipMotion>; private set
     lateinit var MOB_SHIP_ROTATION: VsNetworkMessageType<PacketMobShipRotation>; private set
     lateinit var PLAYER_SHIP_MOTION: VsNetworkMessageType<PacketPlayerShipMotion>; private set
+    lateinit var SHIP_CORRECTION: VsNetworkMessageType<PacketShipCorrection>; private set
     lateinit var CHANGE_KNOWN_SHIPS: VsNetworkMessageType<PacketChangeKnownShips>; private set
     lateinit var PHYSICS_DEBUG: VsNetworkMessageType<PacketPhysicsDebug>; private set
     lateinit var FLUID_PARCEL: VsNetworkMessageType<PacketFluidParcel>; private set
@@ -97,6 +98,17 @@ object VsMessages {
         PLAYER_SHIP_MOTION = ch.message("player_ship_motion", fields.PLAYER_SHIP_MOTION_CODEC,
             VsNetworkDirection.TO_SERVER, vsApi.latestDelivery, vsApi.gameHandlerThread, latestKey = { it.vehicleID },
             boundClass = PacketPlayerShipMotion::class.java)
+
+        SHIP_CORRECTION = ch.message("ship_correction",
+            vsApi.newCompositeCodec(
+                vsApi.varLongCodec, PacketShipCorrection::shipID,
+                vsApi.doubleCodec, PacketShipCorrection::x,
+                vsApi.doubleCodec, PacketShipCorrection::y,
+                vsApi.doubleCodec, PacketShipCorrection::z,
+                ::PacketShipCorrection
+            ),
+            VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread,
+            boundClass = PacketShipCorrection::class.java)
 
         CHANGE_KNOWN_SHIPS = ch.message("change_known_ships",
             vsApi.newCompositeCodec(
@@ -192,11 +204,12 @@ internal class VsMessageCodecs(vsApi: VsCoreApi) {
             writer.writeBoolean(onGround)
             writer.writeVarInt(ticksSinceContact)
             writer.writeVarInt(vehicleID + 1)
+            writer.writeBoolean(swept)
         }
 
         override fun decode(reader: VsReader) = PacketPlayerShipMotion(
             reader.readVarLong(), reader.readDouble(), reader.readDouble(), reader.readDouble(), reader.readDouble(),
-            reader.readFloat(), reader.readBoolean(), reader.readVarInt(), reader.readVarInt() - 1
+            reader.readFloat(), reader.readBoolean(), reader.readVarInt(), reader.readVarInt() - 1, reader.readBoolean()
         )
     }
 

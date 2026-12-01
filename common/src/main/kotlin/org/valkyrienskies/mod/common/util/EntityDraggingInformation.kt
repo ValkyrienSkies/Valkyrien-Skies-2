@@ -56,6 +56,11 @@ class EntityDraggingInformation {
     var handlingClientMovement = false
     var ignoreNextGroundStand = false
     var sweptBy: ShipId? = null
+    var sweptPosition: Vector3dc? = null
+    var sweptElasticity = 0.0
+    var ticksSinceSwept = SWEPT_CONTACT_TICKS
+    // Share of the tick before the hull reached the entity; NaN if none
+    var sweptContactTime = Double.NaN
     var mountedToEntity: Boolean = false
 
     var lerpPositionOnShip: Vector3dc? = null
@@ -89,7 +94,10 @@ class EntityDraggingInformation {
         shouldImpulseMovement = false
         changedShipLastTick = false
         if (ticksSinceStoodOnShip < TICKS_TO_DRAG_ENTITIES) ticksSinceStoodOnShip++
+        if (ticksSinceSwept < SWEPT_CONTACT_TICKS) ticksSinceSwept++
     }
+
+    fun isSwept() = sweptBy != null && ticksSinceSwept < SWEPT_CONTACT_TICKS
 
     private fun clearRelativeState() {
         supportPiece = null
@@ -131,6 +139,8 @@ class EntityDraggingInformation {
     companion object {
         // Max number of ticks we will drag an entity after the entity has jumped off the ship
         const val TICKS_TO_DRAG_ENTITIES = 25 //Why was this private?
+        // Ticks a sweep contact lasts unless a push renews it
+        const val SWEPT_CONTACT_TICKS = 2
     }
 }
 

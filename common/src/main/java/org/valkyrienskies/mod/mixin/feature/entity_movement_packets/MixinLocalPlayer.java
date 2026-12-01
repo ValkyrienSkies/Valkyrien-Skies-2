@@ -68,24 +68,23 @@ public abstract class MixinLocalPlayer extends Entity {
     private boolean vs$sendShipMotion(Entity entity, int vehicleId, boolean onGround) {
         final IEntityDraggingInformationProvider provider = (IEntityDraggingInformationProvider) entity;
         final EntityDraggingInformation info = provider.getDraggingInformation();
-        final Long shipId = info.isEntityBeingDraggedByAShip() ? info.getLastShipStoodOn() : info.getSweptBy();
-        info.setSweptBy(null);
-        if (!provider.vs$shouldDrag() || shipId == null
-            || info.getTicksSinceStoodOnShip() >= EntityDraggingInformation.TICKS_TO_DRAG_ENTITIES) return false;
+        final boolean standing = info.isEntityBeingDraggedByAShip();
+        final Long shipId = standing ? info.getLastShipStoodOn() : info.isSwept() ? info.getSweptBy() : null;
+        if (!provider.vs$shouldDrag() || shipId == null) return false;
         final Ship ship = VSGameUtilsKt.getShipObjectWorld(level()).getAllShips()
             .getById(shipId);
         if (ship == null) return false;
-        if (!VSGameUtilsKt.getAllShips(level()).getSplitPieces(ship.getId()).isEmpty()
+        if (standing && !VSGameUtilsKt.getAllShips(level()).getSplitPieces(ship.getId()).isEmpty()
             && (info.getSupportPiece() == null || !info.getSupportPiece().getWorldBounds().intersectsAABB(new AABBd(
                 entity.getBoundingBox().minX, entity.getBoundingBox().minY - 0.01, entity.getBoundingBox().minZ,
                 entity.getBoundingBox().maxX, entity.getBoundingBox().maxY, entity.getBoundingBox().maxZ)))
             && EntityShipCollisionUtils.recordSupportingShip(entity, ship.getId()) == null) return false;
-        final Vector3d position = info.worldToSupport(ship)
+        final Vector3d position = (standing ? info.worldToSupport(ship) : ship.getWorldToShip())
             .transformPosition(new Vector3d(entity.getX(), entity.getY(), entity.getZ()));
         ValkyrienSkiesMod.getVsCore().getSimplePacketNetworking().sendToServer(new PacketPlayerShipMotion(
             ship.getId(), position.x, position.y, position.z,
-            ShipDraggingMath.yawToShip(info.supportRotation(ship), entity.getYRot()), entity.getXRot(), onGround,
-            info.getTicksSinceStoodOnShip(), vehicleId));
+            standing ? ShipDraggingMath.yawToShip(info.supportRotation(ship), entity.getYRot()) : entity.getYRot(), entity.getXRot(), onGround,
+            standing ? info.getTicksSinceStoodOnShip() : info.getTicksSinceSwept(), vehicleId, !standing));
         if (vehicleId == -1) vs$lastSentShip = ship.getId();
         return true;
     }

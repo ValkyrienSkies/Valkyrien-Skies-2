@@ -17,6 +17,17 @@ object ClientShipMovement {
         }
     }
 
+    fun correct(correction: PacketShipCorrection) {
+        val player = Minecraft.getInstance().player ?: return
+        val ship = player.level().shipObjectWorld.allShips.getById(correction.shipID) ?: return
+        val position = ship.shipToWorld.transformPosition(Vector3d(correction.x, correction.y, correction.z))
+        player.setPos(position.x, position.y, position.z)
+        val info = (player as IEntityDraggingInformationProvider).draggingInformation
+        info.sweptBy = ship.id
+        info.ticksSinceSwept = 0
+        info.sweptPosition = position
+    }
+
     fun receive(packet: PacketEntityShipMotion) {
         val level = Minecraft.getInstance().level ?: return
         pending.useContext(level)
