@@ -40,7 +40,7 @@ public abstract class MixinLocalPlayer extends Entity {
     @Inject(method = "sendPosition", at = @At("HEAD"))
     private void vs$sendFrameChangesImmediately(CallbackInfo ci) {
         final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) this).getDraggingInformation();
-        final Long shipId = info.isEntityBeingDraggedByAShip() ? info.getLastShipStoodOn() : info.isSwept() ? info.getSweptBy() : null;
+        final Long shipId = info.sendsStanding() ? info.getLastShipStoodOn() : info.isSwept() ? info.getSweptBy() : null;
         if (!Objects.equals(shipId, vs$lastSentShip)) positionReminder = 20;
     }
 
@@ -68,7 +68,7 @@ public abstract class MixinLocalPlayer extends Entity {
     private boolean vs$sendShipMotion(Entity entity, int vehicleId, boolean onGround) {
         final IEntityDraggingInformationProvider provider = (IEntityDraggingInformationProvider) entity;
         final EntityDraggingInformation info = provider.getDraggingInformation();
-        final boolean standing = info.isEntityBeingDraggedByAShip();
+        final boolean standing = info.sendsStanding();
         final Long shipId = standing ? info.getLastShipStoodOn() : info.isSwept() ? info.getSweptBy() : null;
         if (!provider.vs$shouldDrag() || shipId == null) return false;
         final Ship ship = VSGameUtilsKt.getShipObjectWorld(level()).getAllShips()

@@ -128,6 +128,9 @@ class EntityDraggingInformation {
         return (lastShipStoodOn != null) && (ticksSinceStoodOnShip < TICKS_TO_DRAG_ENTITIES) && !mountedToEntity
     }
 
+    /** Whether moves are sent in the frame of the ship stood on: not while another ship pushes the entity. */
+    fun sendsStanding() = isEntityBeingDraggedByAShip() && !(isSwept() && sweptBy != lastShipStoodOn)
+
     fun bestRelativeEntityPosition(): Vector3dc? {
         return if (serverRelativePlayerPosition != null) {
             serverRelativePlayerPosition!!

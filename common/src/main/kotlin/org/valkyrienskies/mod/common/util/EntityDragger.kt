@@ -35,7 +35,9 @@ import org.joml.Matrix4dc
 import org.joml.primitives.AABBdc
 import org.valkyrienskies.core.api.ships.properties.ShipId
 import java.util.WeakHashMap
+import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.sin
 
 object EntityDragger {
     fun dragEntitiesWithShips(entities: Iterable<Entity>, preTick: Boolean = false) {
@@ -319,9 +321,15 @@ object EntityDragger {
 
     private fun sweepPart(level: Level, ship: Ship, part: Part, candidates: MutableList<Entity>) {
         val shift = part.previous.transformPosition(part.pivot, Vector3d()).distance(part.current.transformPosition(part.pivot, Vector3d()))
-        if (shift + turn(part) * part.reach < MOVED_EPSILON) return
+        val turn = turn(part)
+        if (shift + turn * part.reach < MOVED_EPSILON) return
         // A hull that moved far in one step can pass an entity that neither its old nor its new box holds
         val area = part.box.toMinecraft().minmax(part.previousBox.toMinecraft()).inflate(turnBulge(part))
+        // How much longer an entity's arc around a turning hull is than the straight way between its ends
+        val arc = (turn / 2.0).let { if (it > 0.0) it / sin(it) else 1.0 }
+        // Per metre from the turn's centre, the most an arc bows away from the straight way between two points a quarter of it apart
+        val bow = 1.0 - cos(turn / 8.0)
+        val centre = part.current.transformPosition(part.pivot, Vector3d())
         level.getEntities(anyEntity, area, if (level.isClientSide) sweepableHere else sweepable, candidates)
         for (entity in candidates) {
             val info = (entity as IEntityDraggingInformationProvider).draggingInformation
@@ -333,27 +341,36 @@ object EntityDragger {
             // Only a hull that moved into the entity pushes it: the entity was less deep at its place against last tick's hull
             val box = entity.boundingBox
             val was = box.move(movement.x(), movement.y(), movement.z())
-            val path = box.minmax(was).inflate(TOUCH_MARGIN)
+            // A turning hull takes the entity's place along an arc, not the straight way between its ends
+            val along = { share: Double -> motionAfter(part, entity, share).apply { if (carried) fma(-share, info.addedMovementLastTick) } }
+            val path = (1..3).fold(box.minmax(was)) { bounds, quarter ->
+                along(quarter / 4.0).let { bounds.minmax(box.move(it.x(), it.y(), it.z())) }
+            }.inflate(TOUCH_MARGIN + bow * (centre.distance(entity.x, entity.y, entity.z) + box.size))
             val query = EntityShipCollisionUtils.createShipCollisionQuery(entity, path, level, ship.id, part.piece)
             if (query.isEmpty) continue
             val depthWas = query.penetrationResponse(was.minX, was.minY, was.minZ, was.maxX, was.maxY, was.maxZ).lengthSquared()
-            val depth = query.penetrationResponse(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ).lengthSquared()
-            val reached = if (depthWas == 0.0) shareAfterContact(query, box, movement) else 1.0
+            val inside = query.penetrationResponse(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
+            val depth = inside.lengthSquared()
+            val reached = if (depthWas == 0.0) shareAfterContact(query, box, movement.length() * arc, along) else 1.0
             val share = if (depthWas == 0.0) reached else if (depth > depthWas) 1.0 else 0.0
             // An overlap too shallow to search is still separated
             if (share == 0.0 && (depthWas > 0.0 || depth == 0.0)) continue
             val clipped = EntityShipCollisionUtils.adjustShipDraggingMovement(entity, ship.id,
-                if (share < 1.0 && !carried) motionAfter(part, entity, share) else Vector3d(movement).mul(share), part.piece).movement
+                if (share < 1.0) along(share) else Vector3d(movement), part.piece).movement
             entity.setPos(entity.x + clipped.x(), entity.y + clipped.y(), entity.z + clipped.z())
             (((entity as? ServerPlayer) ?: (entity.controllingPassenger as? ServerPlayer))?.connection as? ShipMovementListener)?.`vs$onShipDrag`(entity, clipped)
-            if (carried) continue
             info.sweptBy = ship.id
             info.sweptPiece = part.piece
             info.ticksSinceSwept = 0
             info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()))
-            keepMomentum(entity, info, hullVelocity(ship, part, entity).let { v -> movement.dot(v).let { if (it < 0.0) v.fma(-it / movement.lengthSquared(), movement) else v } })
+            val contact = contactPoint(entity, (if (depth > 0.0) inside else Vector3d(movement)).normalize())
+            // A carried entity's motion is its own on the ship that carries it
+            val velocity = hullVelocity(ship, part.piece, contact).apply {
+                if (carried) info.lastShipStoodOn?.let { level.shipObjectWorld.allShips.getById(it) }?.let { sub(hullVelocity(it, info.supportPiece, contact)) }
+            }
+            keepMomentum(entity, info, velocity.let { v -> movement.dot(v).let { if (it < 0.0) v.fma(-it / movement.lengthSquared(), movement) else v } })
             // Drawn in the hull's frame, the entity moves when the drawn hull reaches it; a piece is not drawn by that frame
-            if (level.isClientSide && part.piece == null) {
+            if (level.isClientSide && part.piece == null && !carried) {
                 info.presentedDragShip = ship.id
                 val touched = was.inflate(TOUCH_MARGIN).let { query.penetrationResponse(it.minX, it.minY, it.minZ, it.maxX, it.maxY, it.maxZ).lengthSquared() > 0.0 }
                 if (!touched && reached > 0.0 && reached < 1.0) info.sweptContactTime = 1.0 - reached
@@ -414,13 +431,13 @@ object EntityDragger {
         // The hull pushes along its face's normal by what the entity's own motion since has not covered
         val reach = step.dot(normal)
         val push = reach - normal.dot(entity.x - from.x(), entity.y - from.y(), entity.z - from.z())
-        // An entity further ahead than the hull moves in a tick is out of its reach
-        if (push < -reach) return run { info.sweptBy = null }
+        // A hull that moves away from the entity, or an entity further ahead than the hull moves in a tick, is out of its reach
+        if (reach < -MOVED_EPSILON || push < -reach) return run { info.sweptBy = null }
         if (push > 0.0) {
             val clipped = EntityShipCollisionUtils.adjustShipDraggingMovement(entity, sweeper.id, Vector3d(normal).mul(push), part.piece).movement
             entity.setPos(entity.x + clipped.x(), entity.y + clipped.y(), entity.z + clipped.z())
             (((entity as? ServerPlayer) ?: (entity.controllingPassenger as? ServerPlayer))?.connection as? ShipMovementListener)?.`vs$onShipDrag`(entity, clipped)
-            keepMomentum(entity, info, normal.mul(maxOf(0.0, hullVelocity(sweeper, part, entity).dot(normal))))
+            keepMomentum(entity, info, normal.mul(maxOf(0.0, hullVelocity(sweeper, part.piece, contactPoint(entity, normal)).dot(normal))))
         }
         // Ahead of the hull, the entity's place against it moves on with the hull
         else info.sweptPosition = Vector3d(from).add(step)
@@ -439,19 +456,22 @@ object EntityDragger {
         return currentRotation.transform(local).add(currentCenter).sub(point)
     }
 
+    // A rotation is also its quaternion negated, whose angle is the long way round
     private fun turn(part: Part) = part.previous.getUnnormalizedRotation(Quaterniond()).normalize()
-        .difference(part.current.getUnnormalizedRotation(Quaterniond()).normalize(), Quaterniond()).angle()
+        .difference(part.current.getUnnormalizedRotation(Quaterniond()).normalize(), Quaterniond()).angle().let { minOf(it, 2.0 * PI - it) }
 
     /** How far a part turning this tick bulges past the boxes of its two poses, between them. */
     private fun turnBulge(part: Part) = part.reach * (1.0 - cos(turn(part) / 2.0))
 
     /**
-     * The share of this tick's [movement] left after a hull that passed [box] first met it, or 0 if it never did. [box]
-     * plus [movement] is the entity's place against last tick's hull, so larger shares are earlier in the tick.
+     * The share of this tick left after a hull that passed [box] first met it, or 0 if it never did. [box] moved by
+     * [along] a share is the entity's place against the hull as it stood that share of the tick ago, so larger shares
+     * are earlier; [length] is how long that way is.
      */
-    private fun shareAfterContact(query: ShipCollisionQuery, box: AABB, movement: Vector3dc): Double {
+    private fun shareAfterContact(query: ShipCollisionQuery, box: AABB, length: Double, along: (Double) -> Vector3dc): Double {
         fun inHull(t: Double): Boolean {
-            val b = box.move(movement.x() * t, movement.y() * t, movement.z() * t).deflate(1.0E-3)
+            val place = along(t)
+            val b = box.move(place.x(), place.y(), place.z()).deflate(1.0E-3)
             return query.penetrationResponse(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ).lengthSquared() > 0.0
         }
         if (inHull(0.0)) {
@@ -463,7 +483,7 @@ object EntityDragger {
             }
             return inside
         }
-        val samples = minOf(MAX_PATH_SAMPLES, Mth.ceil(movement.length() * 2.0 / minOf(box.xsize, box.ysize, box.zsize)))
+        val samples = minOf(MAX_PATH_SAMPLES, Mth.ceil(length * 2.0 / minOf(box.xsize, box.ysize, box.zsize)))
         for (i in samples - 1 downTo 1) {
             val t = i.toDouble() / samples
             if (inHull(t)) return t
@@ -472,16 +492,21 @@ object EntityDragger {
     }
 
     /**
-     * The velocity per tick of [part] at [entity], from the ship's own motion, not from how far its copy moved this
-     * tick, which after a stall covers many ticks.
+     * The velocity per tick of [ship], or its [piece], at the point [at], from the ship's own motion, not from how far
+     * its copy moved this tick, which after a stall covers many ticks.
      */
-    private fun hullVelocity(ship: Ship, part: Part, entity: Entity): Vector3d {
+    private fun hullVelocity(ship: Ship, piece: ShipPhysicalPiece?, at: Vector3dc): Vector3d {
         // A piece moves as the ship does, turned as the piece is turned from it
-        val toShip = part.piece?.let { Matrix4d(ship.shipToWorld).mul(it.worldToShip) }
-        val point = Vector3d(entity.x, entity.y, entity.z).also { toShip?.transformPosition(it) }
+        val toShip = piece?.let { Matrix4d(ship.shipToWorld).mul(it.worldToShip) }
+        val point = Vector3d(at).also { toShip?.transformPosition(it) }
         val velocity = Vector3d(ship.angularVelocity).cross(point.sub(ship.transform.positionInWorld)).add(ship.velocity)
         toShip?.invert()?.transformDirection(velocity)
         return velocity.div(TICKS_PER_SECOND)
+    }
+
+    /** The middle of [entity]'s side that meets a hull whose face points along [normal]. */
+    private fun contactPoint(entity: Entity, normal: Vector3dc): Vector3d = entity.boundingBox.let {
+        Vector3d(it.center.x - normal.x() * it.xsize / 2, it.center.y - normal.y() * it.ysize / 2, it.center.z - normal.z() * it.zsize / 2)
     }
 
     /**

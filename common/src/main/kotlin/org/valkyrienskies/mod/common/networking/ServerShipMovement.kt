@@ -45,6 +45,17 @@ object ServerShipMovement {
         val piece = pieces.minByOrNull { it.shipToWorld.transformPosition(local, Vector3d()).distanceSquared(entity.x, entity.y, entity.z) }
         val position = (piece?.shipToWorld ?: ship.shipToWorld).transformPosition(local, Vector3d())
         if (!position.isFinite) return
+        // Contact is the server's own: once its hull has left, a lagging client's hull would only pull, so only the look is taken
+        val contact = info.isSwept() && info.sweptBy == ship.id
+        if (packet.swept && !contact) position.set(entity.x, entity.y, entity.z)
+        if (packet.swept) {
+            // A hull never pulls: of a place the client's lagging hull left it at, the way toward this hull is not taken
+            val box = entity.boundingBox.let { it.minmax(it.move(position.x - entity.x, position.y - entity.y, position.z - entity.z)) }
+            val out = EntityShipCollisionUtils.createShipCollisionQuery(entity, box, entity.level(), ship.id, piece)
+                .penetrationResponse(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
+            val toward = out.dot(position.x - entity.x, position.y - entity.y, position.z - entity.z)
+            if (toward < 0.0) position.fma(-toward / out.lengthSquared(), out)
+        }
         // The client's copy of the ship may be off by the pose tolerance; keep that error out of the world
         val claimed = Vec3(position.x - entity.x, position.y - entity.y, position.z - entity.z)
         val allowed = Entity.collideBoundingBox(entity, claimed, entity.boundingBox, entity.level(),
@@ -81,10 +92,8 @@ object ServerShipMovement {
             val into = EntityDragger.shipMovedInto(entity, before, ship.id)
             if (into != null) return correct(player, entity, into, before)
             if (packet.swept) {
-                info.lastShipStoodOn = null
-                info.sweptBy = ship.id
-                info.sweptPosition = Vector3d(entity.x, entity.y, entity.z)
-                info.ticksSinceSwept = packet.ticksSinceContact
+                // Support is the server's own: a client's report only moves the contact's place
+                if (contact) info.sweptPosition = Vector3d(entity.x, entity.y, entity.z)
             } else {
                 info.applyNetworkShip(ship.id, packet.ticksSinceContact)
                 info.supportPiece = piece
@@ -107,7 +116,19 @@ object ServerShipMovement {
             entity.setPos(position)
             if (!known) return player.connection.send(ClientboundMoveVehiclePacket(entity))
         }
-        val local = ship!!.worldToShip.transformPosition(Vector3d(position.x, position.y, position.z))
+        // A portal piece moves unlike the ship, so the point is sent in the frame of the piece it lies at
+        val piece = player.serverLevel().shipObjectWorld.allShips.getSplitPieces(shipID).minByOrNull { val b = it.worldBounds
+            Vector3d(position.x.coerceIn(b.minX(), b.maxX()), position.y.coerceIn(b.minY(), b.maxY()), position.z.coerceIn(b.minZ(), b.maxZ()))
+                .distanceSquared(position.x, position.y, position.z) }
+        val local = (piece?.worldToShip ?: ship!!.worldToShip).transformPosition(Vector3d(position.x, position.y, position.z))
+        // The client takes the contact this correction gives, so the server takes it too
+        (entity as IEntityDraggingInformationProvider).draggingInformation.apply {
+            sweptBy = shipID
+            sweptPiece = piece
+            ticksSinceSwept = 0
+            sweptPosition = Vector3d(position.x, position.y, position.z)
+            sweptElasticity = EntityDragger.contactElasticity(entity, worldToSwept(ship!!))
+        }
         VsMessages.SHIP_CORRECTION.sendToClient(player.playerWrapper,
             PacketShipCorrection(shipID, local.x, local.y, local.z, if (entity === player) -1 else entity.id, position.x, position.y, position.z))
     }
