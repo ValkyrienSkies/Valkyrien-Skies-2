@@ -17,6 +17,7 @@ import org.valkyrienskies.mod.common.util.EntityDragger
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
 import org.valkyrienskies.mod.common.playerWrapper
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation
+import org.valkyrienskies.mod.common.util.ShipCollisionDamage
 import org.valkyrienskies.mod.common.util.ShipDraggingMath
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
@@ -91,6 +92,7 @@ object ServerShipMovement {
             // Rejected as vanilla rejects a move into blocks
             val into = EntityDragger.shipMovedInto(entity, before, ship.id)
             if (into != null) return correct(player, entity, into, before)
+            if (info.strikes.accept(entity.position(), entity.level().gameTime, ship.id) && packet.swept) ShipCollisionDamage.carried(entity, ship, piece)
             if (packet.swept) {
                 // Support is the server's own: a client's report only moves the contact's place
                 if (contact) info.sweptPosition = Vector3d(entity.x, entity.y, entity.z)
@@ -106,6 +108,7 @@ object ServerShipMovement {
     fun correct(player: ServerPlayer, entity: Entity, shipID: Long, position: Vec3) {
         val ship = player.serverLevel().shipObjectWorld.allShips.getById(shipID)
         val known = ship != null && (player as PlayerKnownShipsDuck).vs_isKnownShip(shipID)
+        ShipCollisionDamage.settle(entity, false)
         if (entity === player) {
             // A client without the ship yet takes vanilla's correction
             if (!known) return player.connection.teleport(position.x, position.y, position.z, player.yRot, player.xRot)
