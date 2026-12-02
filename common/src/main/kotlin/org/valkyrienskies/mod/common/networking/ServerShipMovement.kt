@@ -92,7 +92,8 @@ object ServerShipMovement {
             // Rejected as vanilla rejects a move into blocks
             val into = EntityDragger.shipMovedInto(entity, before, ship.id)
             if (into != null) return correct(player, entity, into, before)
-            if (info.strikes.accept(entity.position(), entity.level().gameTime, ship.id) && packet.swept) ShipCollisionDamage.carried(entity, ship, piece)
+            info.strikes.accept(entity.position(), entity.level().gameTime, ship.id)
+            if (packet.swept) ShipCollisionDamage.carried(entity, ship, piece)
             if (packet.swept) {
                 // Support is the server's own: a client's report only moves the contact's place
                 if (contact) info.sweptPosition = Vector3d(entity.x, entity.y, entity.z)

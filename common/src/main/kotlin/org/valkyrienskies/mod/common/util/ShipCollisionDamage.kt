@@ -56,7 +56,7 @@ object ShipCollisionDamage {
         private var fall = 0.0
         private var fallAge = FALL_MOVES
 
-        fun accept(position: Vec3, now: Long, frame: ShipId?): Boolean {
+        fun accept(position: Vec3, now: Long, frame: ShipId?) {
             // A move into another frame is offset by the client's ship lag; bunched packets cover a client tick each
             moved = placed && frame == this.frame
             if (moved) {
@@ -69,20 +69,19 @@ object ShipCollisionDamage {
                     fallAge = 0
                 }
             }
-            val changed = frame != this.frame
             this.frame = frame
             x = position.x
             y = position.y
             z = position.z
             tick = now
             placed = true
-            return changed
         }
 
-        fun settle(until: Long) {
+        fun settle(until: Long, teleported: Boolean) {
             placed = false
             moved = false
             noStrikeUntil = until
+            if (teleported) fallAge = FALL_MOVES + 1
         }
 
         internal fun velocity(now: Long): Vector3d? = if (moved && now - tick <= 1) Vector3d(vx, vy, vz) else null
@@ -108,7 +107,7 @@ object ShipCollisionDamage {
     @JvmStatic
     fun settle(entity: Entity, teleport: Boolean) {
         (entity as IEntityDraggingInformationProvider).draggingInformation.strikes
-            .settle(entity.level().gameTime + if (teleport) TELEPORT_TICKS else SETTLE_TICKS)
+            .settle(entity.level().gameTime + if (teleport) TELEPORT_TICKS else SETTLE_TICKS, teleport)
     }
 
     /** The share of a part's velocity its step this tick shows; 0 for a jump no velocity explains. */
@@ -157,7 +156,7 @@ object ShipCollisionDamage {
         if ((hits[entity]?.speed ?: 0.0) < speed) hits[entity] = Hit(speed, block, landing)
     }
 
-    /** A client's first report that [ship] carries [entity]: a deck under it rose into it, a landing. */
+    /** A client's report that [ship] carries [entity]: a deck under it rose into it, a landing. */
     fun carried(entity: Entity, ship: Ship, piece: ShipPhysicalPiece?) {
         if (entity !is LivingEntity) return
         val feet = entity.boundingBox.let { AABB(it.minX, it.minY - 0.05, it.minZ, it.maxX, it.minY, it.maxZ) }
@@ -182,8 +181,9 @@ object ShipCollisionDamage {
     fun strike(level: Level) {
         teleported.removeIf { id -> level.shipObjectWorld.allShips.getById(id).let { it == null || it.chunkClaimDimension == level.dimensionId } }
         if (hits.isEmpty()) return
-        val struck = hits.entries.map { it.toPair() }
-        hits.clear()
+        hits.keys.removeIf { it.isRemoved }
+        val struck = hits.entries.filter { it.key.level() === level }.map { it.toPair() }
+        struck.forEach { hits.remove(it.first) }
         for ((entity, hit) in struck) {
             if (!entity.isAlive) continue
             val state = level.getBlockState(hit.block)
