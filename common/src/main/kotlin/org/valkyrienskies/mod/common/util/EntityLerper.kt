@@ -4,7 +4,7 @@ import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.LivingEntity
 import org.joml.Vector3d
 import org.joml.Quaterniondc
-import org.valkyrienskies.mod.mixinducks.client.ShipWalkAnimation
+import org.valkyrienskies.mod.mixinducks.client.ShipWalkAnimationDuck
 import kotlin.math.sqrt
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.Ship
@@ -13,6 +13,7 @@ object EntityLerper {
     fun prepareTick(entity: Entity) {
         val info = (entity as? IEntityDraggingInformationProvider)?.draggingInformation ?: return
         info.pendingWalkAnimation = null
+        info.pendingBodyRotation = false
         if (!info.usesShipInterpolation || entity.isControlledByLocalInstance) return
         entity.lerpTo(entity.x, entity.y, entity.z, entity.yRot, entity.xRot, 0, true)
         entity.lerpHeadTo(entity.yHeadRot, 0)
@@ -32,12 +33,16 @@ object EntityLerper {
             val dx = next.x - carried.x
             val dy = if (includeVertical) next.y - carried.y else 0.0
             val dz = next.z - carried.z
-            (entity as? ShipWalkAnimation)?.`vs$updateShipWalkAnimation`(sqrt(dx * dx + dy * dy + dz * dz).toFloat())
+            (entity as? ShipWalkAnimationDuck)?.`vs$updateShipWalkAnimation`(sqrt(dx * dx + dy * dy + dz * dz).toFloat())
             info.pendingWalkAnimation = null
         }
         info.relativePositionOnShip = position
-        info.addedMovementLastTick = carried.sub(before)
         lerpLookStep(info, ship, entity)
+        if (info.pendingBodyRotation) {
+            (entity as? ShipWalkAnimationDuck)?.`vs$updateShipBodyRotation`(next.x - carried.x, next.z - carried.z)
+            info.pendingBodyRotation = false
+        }
+        info.addedMovementLastTick = carried.sub(before)
     }
 
     /** Seat position is owned by the mount, but the ship-relative look targets still advance. */
