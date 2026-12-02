@@ -74,6 +74,7 @@ class EntityDraggingInformation {
 
     // Null unless vanilla requested an animation update before ship interpolation this tick.
     var pendingWalkAnimation: Boolean? = null
+    var pendingBodyRotation = false
 
     var serverRelativePlayerPosition: Vector3dc? = null
     var serverRelativePlayerYaw: Double? = null
@@ -109,6 +110,7 @@ class EntityDraggingInformation {
         lerpSteps = 0
         headLerpSteps = 0
         pendingWalkAnimation = null
+        pendingBodyRotation = false
         ignoreNextGroundStand = false
         usesShipInterpolation = false
     }

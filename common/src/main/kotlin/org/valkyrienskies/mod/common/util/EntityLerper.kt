@@ -13,6 +13,7 @@ object EntityLerper {
     fun prepareTick(entity: Entity) {
         val info = (entity as? IEntityDraggingInformationProvider)?.draggingInformation ?: return
         info.pendingWalkAnimation = null
+        info.pendingBodyRotation = false
         if (!info.usesShipInterpolation || entity.isControlledByLocalInstance) return
         entity.lerpTo(entity.x, entity.y, entity.z, entity.yRot, entity.xRot, 0, true)
         entity.lerpHeadTo(entity.yHeadRot, 0)
@@ -36,8 +37,12 @@ object EntityLerper {
             info.pendingWalkAnimation = null
         }
         info.relativePositionOnShip = position
-        info.addedMovementLastTick = carried.sub(before)
         lerpLookStep(info, ship, entity)
+        if (info.pendingBodyRotation) {
+            (entity as? ShipWalkAnimation)?.`vs$updateShipBodyRotation`(next.x - carried.x, next.z - carried.z)
+            info.pendingBodyRotation = false
+        }
+        info.addedMovementLastTick = carried.sub(before)
     }
 
     /** Seat position is owned by the mount, but the ship-relative look targets still advance. */
