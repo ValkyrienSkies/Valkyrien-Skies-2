@@ -110,12 +110,12 @@ object ShipCollisionDamage {
             .settle(entity.level().gameTime + if (teleport) TELEPORT_TICKS else SETTLE_TICKS, teleport)
     }
 
-    /** The share of a part's velocity its step this tick shows; 0 for a jump no velocity explains. */
+    /** The share of a part's velocity its step this tick shows; 0 for a teleport or a portal's jump. */
     fun pace(ship: Ship, piece: ShipPhysicalPiece?, shift: Double, turn: Double, centre: Vector3dc, reach: Double): Double {
         if (teleported.contains(ship.id)) return 0.0
         val speed = EntityDragger.hullVelocity(ship, piece, centre).length()
         val spin = ship.angularVelocity.length() / 20.0
-        if (shift > 4.0 * speed + 0.25 || turn > 4.0 * spin + 0.05) return 0.0
+        if (piece != null && (shift > 4.0 * speed + 0.25 || turn > 4.0 * spin + 0.05)) return 0.0
         val moving = speed + spin * reach
         return if (moving > 0.0) minOf(1.0, (shift + turn * reach) / moving) else 1.0
     }
