@@ -4,7 +4,7 @@ import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.LivingEntity
 import org.joml.Vector3d
 import org.joml.Quaterniondc
-import org.valkyrienskies.mod.mixinducks.client.ShipWalkAnimation
+import org.valkyrienskies.mod.mixinducks.client.ShipWalkAnimationDuck
 import kotlin.math.sqrt
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.Ship
@@ -33,13 +33,13 @@ object EntityLerper {
             val dx = next.x - carried.x
             val dy = if (includeVertical) next.y - carried.y else 0.0
             val dz = next.z - carried.z
-            (entity as? ShipWalkAnimation)?.`vs$updateShipWalkAnimation`(sqrt(dx * dx + dy * dy + dz * dz).toFloat())
+            (entity as? ShipWalkAnimationDuck)?.`vs$updateShipWalkAnimation`(sqrt(dx * dx + dy * dy + dz * dz).toFloat())
             info.pendingWalkAnimation = null
         }
         info.relativePositionOnShip = position
         lerpLookStep(info, ship, entity)
         if (info.pendingBodyRotation) {
-            (entity as? ShipWalkAnimation)?.`vs$updateShipBodyRotation`(next.x - carried.x, next.z - carried.z)
+            (entity as? ShipWalkAnimationDuck)?.`vs$updateShipBodyRotation`(next.x - carried.x, next.z - carried.z)
             info.pendingBodyRotation = false
         }
         info.addedMovementLastTick = carried.sub(before)

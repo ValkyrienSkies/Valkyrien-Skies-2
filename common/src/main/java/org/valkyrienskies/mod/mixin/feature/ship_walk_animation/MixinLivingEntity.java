@@ -12,10 +12,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation;
 import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
-import org.valkyrienskies.mod.mixinducks.client.ShipWalkAnimation;
+import org.valkyrienskies.mod.mixinducks.client.ShipWalkAnimationDuck;
 
 @Mixin(LivingEntity.class)
-public abstract class MixinLivingEntity implements ShipWalkAnimation {
+public abstract class MixinLivingEntity implements ShipWalkAnimationDuck {
     @Shadow
     protected abstract void updateWalkAnimation(float distance);
 
