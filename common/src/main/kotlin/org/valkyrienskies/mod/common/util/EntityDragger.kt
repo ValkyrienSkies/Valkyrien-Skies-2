@@ -300,8 +300,10 @@ object EntityDragger {
     private val serverPieces = WeakHashMap<Level, HashMap<ShipId, List<ShipPhysicalPiece>>>()
     private val clientPieces = WeakHashMap<Level, HashMap<ShipId, List<ShipPhysicalPiece>>>()
     private val anyEntity = EntityTypeTest.forClass(Entity::class.java)
-    private val sweepable = Predicate<Entity> { !it.isPassenger && !it.noPhysics && isDraggable(it) }
-    private val sweepableHere = Predicate<Entity> { (it !is Player || it.isControlledByLocalInstance) && !it.isPassenger && !it.noPhysics && isDraggable(it) }
+    private val sweepable = Predicate<Entity> { !it.isPassenger && !movesThroughBlocks(it) && isDraggable(it) }
+    private val sweepableHere = Predicate<Entity> { (it !is Player || it.isControlledByLocalInstance) && !it.isPassenger && !movesThroughBlocks(it) && isDraggable(it) }
+
+    private fun movesThroughBlocks(entity: Entity) = entity.noPhysics || (entity as IEntityDraggingInformationProvider).draggingInformation.ticksThroughBlocks
 
     /**
      * Moves entities that a moving ship has entered by that ship's movement, so the hull pushes them instead of closing
