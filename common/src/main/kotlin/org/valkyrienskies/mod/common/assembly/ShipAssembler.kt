@@ -5,6 +5,7 @@ import net.minecraft.core.Vec3i
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.Clearable
+import net.minecraft.world.entity.player.Player
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.LevelReader
@@ -224,6 +225,16 @@ object ShipAssembler {
                 Math.subtractExact(destinationCorner.z, sourceCorner.z)))
     }
 
+    // Call before removing the source blocks, or Create controllers will disassemble their contraptions
+    private fun discardCapturedEntities(template: StructureTemplateFillFromVoxelSet) {
+        for (entity in template.`vs$getCapturedEntities`()) {
+            for (passenger in entity.indirectPassengers) {
+                if (passenger !is Player && passenger.type.canSerialize()) passenger.discard()
+            }
+            entity.discard()
+        }
+    }
+
     data class MoveContext(val wasSuccessful: Boolean, val fromCenter: Vector3d, val toCenter: Vector3d)
     private val failedMove = MoveContext(false, Vector3d(), Vector3d())
 
@@ -270,7 +281,8 @@ object ShipAssembler {
             level, blocks,
             fromShip, fromShip?.let { listOf(it) } ?: emptyList(),
             SingleItemMap(fromId, fromCenter, Vector3d()),
-            minStructurePos, maxStructurePos
+            minStructurePos, maxStructurePos,
+            removeOriginal
         )
 
         // ========== Pause Chunk Updates
@@ -288,6 +300,7 @@ object ShipAssembler {
 
         // ========== Removing Old Blocks
         if (removeOriginal) {
+            discardCapturedEntities(template)
             for (pos in blocks) {
                 level.getBlockEntity(pos)?.let {
                     if (it is Clearable) {
@@ -620,7 +633,8 @@ object ShipAssembler {
 
                 FractionalFluidLifecycle.beginMove(level, filteredBlocks, pending.fromShip, pending.toShip,
                     pending.minB, cornerOfShip, false).use { fluidTransfer ->
-                if (filteredBlocksWithState.size <= 8) {
+                if (filteredBlocksWithState.size <= 8 &&
+                    filteredBlocks.none { MovedBlockEntityTags.controlsMovingEntities(level.getBlockEntity(it)) }) {
                     val destPositions = ArrayList<BlockPos>(filteredBlocksWithState.size)
                     val tags = filteredBlocksWithState.map { (pos, _) -> level.getBlockEntity(pos)?.saveWithFullMetadata() }
                     for ((index, entry) in filteredBlocksWithState.withIndex()) {
@@ -662,8 +676,10 @@ object ShipAssembler {
                         level, filteredBlocks,
                         pending.fromShip,pending.fromShip?.let { listOf(it) } ?: emptyList(),
                         SingleItemMap(fromId, fromCenter, Vector3d()),
-                        pending.minB, pending.maxB
+                        pending.minB, pending.maxB,
+                        true
                     )
+                    discardCapturedEntities(template)
 
                     for (pos in filteredBlocks) {
                         level.getBlockEntity(pos)?.let {

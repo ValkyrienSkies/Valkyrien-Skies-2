@@ -6,9 +6,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -24,10 +27,17 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.mod.api.ValkyrienSkies;
 import org.valkyrienskies.mod.common.assembly.ICopyableBlock;
+import org.valkyrienskies.mod.compat.LoadedMods;
+import org.valkyrienskies.mod.compat.create.CreateContraptionCapture;
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet;
 
 @Mixin(value = StructureTemplate.class)
@@ -53,15 +63,41 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     private static void addToLists(StructureTemplate.StructureBlockInfo blockInfo, List<StructureTemplate.StructureBlockInfo> basicBlocks, List<StructureTemplate.StructureBlockInfo> blocksWithEntities, List<StructureTemplate.StructureBlockInfo> specialBlocks) {}
 
     @Unique
+    private final List<Entity> vs$capturedEntities = new ArrayList<>();
+
+    @Unique
+    private static final String VS_RELOCATE_TILE = "valkyrienskies$relocateHangingTile";
+
+    // Hanging entities ignore a TileX/Y/Z more than 16 blocks from their Pos
+    @ModifyVariable(method = "createEntityIgnoreException", at = @At("HEAD"), argsOnly = true)
+    private static CompoundTag vs$moveHangingTile(CompoundTag tag) {
+        if (!tag.contains(VS_RELOCATE_TILE)) return tag;
+        tag.remove(VS_RELOCATE_TILE);
+        ListTag pos = tag.getList("Pos", Tag.TAG_DOUBLE);
+        if (pos.size() != 3) return tag;
+        tag.putInt("TileX", Mth.floor(pos.getDouble(0)));
+        tag.putInt("TileY", Mth.floor(pos.getDouble(1)));
+        tag.putInt("TileZ", Mth.floor(pos.getDouble(2)));
+        return tag;
+    }
+
+    @Override
+    public @NotNull List<Entity> vs$getCapturedEntities() {
+        return vs$capturedEntities;
+    }
+
+    @Override
     public void vs$fillFromVoxelSet(@NotNull Level level, @NotNull Iterable<BlockPos> voxels,
         @Nullable ServerShip ship, @NotNull List<ServerShip> shipsBeingCopied, @NotNull Map<Long, Vector3d> centerPositions,
-        @NotNull BlockPos min, @NotNull BlockPos max) {
+        @NotNull BlockPos min, @NotNull BlockPos max, boolean onlyOwnedEntities) {
+        Set<BlockPos> ownedVoxels = onlyOwnedEntities ? new HashSet<>() : null;
 
         List<StructureTemplate.StructureBlockInfo> basicBlocks = Lists.newArrayList();
         List<StructureTemplate.StructureBlockInfo> blocksWithEntities = Lists.newArrayList();
         List<StructureTemplate.StructureBlockInfo> specialBlocks = Lists.newArrayList();
 
         for (BlockPos currentWorldPos : voxels) {
+            if (ownedVoxels != null) ownedVoxels.add(currentWorldPos.immutable());
             BlockPos relativePos = currentWorldPos.subtract(min);
             BlockState blockState = level.getBlockState(currentWorldPos);
 
@@ -95,7 +131,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         this.palettes.clear();
         this.palettes.add(PaletteInvoker.invokeInit(finalBlockList));
 
-        this.vs$fillEntities(level, ship, min, max);
+        this.vs$fillEntities(level, ship, min, max, ownedVoxels);
     }
 
     @Unique
@@ -103,16 +139,19 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         Level level,
         ServerShip ship,
         BlockPos min,
-        BlockPos max
+        BlockPos max,
+        @Nullable Set<BlockPos> ownedVoxels
     ) {
         this.entityInfoList.clear();
+        this.vs$capturedEntities.clear();
 
         AABB bounds = new AABB(
             min.getX(), min.getY(), min.getZ(),
             max.getX() + 1.0, max.getY() + 1.0, max.getZ() + 1.0
         );
+        if (ownedVoxels != null) bounds = bounds.inflate(1.0);
 
-        for (Entity entity : level.getEntitiesOfClass(
+        List<Entity> entities = new ArrayList<>(level.getEntitiesOfClass(
             Entity.class,
             bounds,
             (e) -> {
@@ -123,11 +162,25 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
                     && (
                         (ship == null && entityShip == null)
                         || (ship != null && entityShip != null && ship.getId() == entityShip.getId())
-                    );
+                    )
+                    && (ownedVoxels == null || vs$isOwnedBy(e, ownedVoxels));
             }
-        )) {
-            // Position relative to the copied structure's minimum corner.
-            Vec3 relativePos = entity.position().subtract(
+        ));
+
+        if (ownedVoxels != null && LoadedMods.getCreate()) {
+            // Contraption entities can be outside the bounds, far from their controller
+            Set<Entity> seen = new HashSet<>(entities);
+            for (Entity contraption : CreateContraptionCapture.findControlledContraptions(level, ownedVoxels)) {
+                if (!contraption.isPassenger() && seen.add(contraption)) entities.add(contraption);
+            }
+        }
+
+        for (Entity entity : entities) {
+            // Even-sized paintings are centred on a block edge, which would floor to the wrong block
+            Vec3 worldPos = entity instanceof HangingEntity hanging
+                ? Vec3.atCenterOf(hanging.getPos())
+                : entity.position();
+            Vec3 relativePos = worldPos.subtract(
                 min.getX(),
                 min.getY(),
                 min.getZ()
@@ -141,6 +194,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
 
             CompoundTag entityNbt = new CompoundTag();
             entity.saveWithoutId(entityNbt);
+            if (entity instanceof HangingEntity) entityNbt.putBoolean(VS_RELOCATE_TILE, true);
             entityNbt.putString(
                 "id",
                 BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()
@@ -153,6 +207,23 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
                     entityNbt
                 )
             );
+            this.vs$capturedEntities.add(entity);
         }
+    }
+
+    @Unique
+    private static boolean vs$isOwnedBy(Entity entity, Set<BlockPos> voxels) {
+        if (LoadedMods.getCreate()) {
+            Boolean controlled = CreateContraptionCapture.isControlledBy(entity, voxels);
+            if (controlled != null) return controlled;
+        }
+        if (entity instanceof HangingEntity hanging) {
+            BlockPos pos = hanging.getPos();
+            if (voxels.contains(pos) || voxels.contains(pos.relative(hanging.getDirection().getOpposite()))) {
+                return true;
+            }
+        }
+        BlockPos pos = entity.blockPosition();
+        return voxels.contains(pos) || voxels.contains(pos.below());
     }
 }
