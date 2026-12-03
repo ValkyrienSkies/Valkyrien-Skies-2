@@ -442,6 +442,7 @@ object EntityDragger {
         }
         // Ahead of the hull, the entity's place against it moves on with the hull
         else info.sweptPosition = Vector3d(from).add(step)
+        info.sweptPiece = part.piece
         info.ticksSinceSwept = 0
         if (level.isClientSide && part.piece == null) info.presentedDragShip = sweeper.id
     }
