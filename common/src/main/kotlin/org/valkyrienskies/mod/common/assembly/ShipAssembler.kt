@@ -5,6 +5,7 @@ import net.minecraft.core.Vec3i
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.Clearable
+import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
@@ -18,6 +19,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlac
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessor
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorType
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate
+import net.minecraft.world.phys.AABB
 import org.joml.Matrix4dc
 import org.joml.Quaterniond
 import org.joml.RoundingMode
@@ -233,6 +235,15 @@ object ShipAssembler {
             }
             entity.discard()
         }
+    }
+
+    // Conservative: the template path applies the exact ownership check, the fast path moves no entities
+    private fun mayOwnEntities(level: Level, min: BlockPos, max: BlockPos): Boolean {
+        val bounds = AABB(
+            min.x.toDouble(), min.y.toDouble(), min.z.toDouble(),
+            max.x + 1.0, max.y + 1.0, max.z + 1.0
+        ).inflate(1.0)
+        return level.getEntitiesOfClass(Entity::class.java, bounds) { !it.isPassenger && it !is Player }.isNotEmpty()
     }
 
     data class MoveContext(val wasSuccessful: Boolean, val fromCenter: Vector3d, val toCenter: Vector3d)
@@ -634,7 +645,8 @@ object ShipAssembler {
                 FractionalFluidLifecycle.beginMove(level, filteredBlocks, pending.fromShip, pending.toShip,
                     pending.minB, cornerOfShip, false).use { fluidTransfer ->
                 if (filteredBlocksWithState.size <= 8 &&
-                    filteredBlocks.none { MovedBlockEntityTags.controlsMovingEntities(level.getBlockEntity(it)) }) {
+                    filteredBlocks.none { MovedBlockEntityTags.controlsMovingEntities(level.getBlockEntity(it)) } &&
+                    !mayOwnEntities(level, pending.minB, pending.maxB)) {
                     val destPositions = ArrayList<BlockPos>(filteredBlocksWithState.size)
                     val tags = filteredBlocksWithState.map { (pos, _) -> level.getBlockEntity(pos)?.saveWithFullMetadata() }
                     for ((index, entry) in filteredBlocksWithState.withIndex()) {

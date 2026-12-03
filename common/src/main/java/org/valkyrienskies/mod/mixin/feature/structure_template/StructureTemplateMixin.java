@@ -1,7 +1,10 @@
 package org.valkyrienskies.mod.mixin.feature.structure_template;
 
 import com.google.common.collect.Lists;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.Map;
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -11,6 +14,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -68,6 +72,9 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     @Unique
     private static final String VS_RELOCATE_TILE = "valkyrienskies$relocateHangingTile";
 
+    @Unique
+    private static final String VS_LOAD_PASSENGERS = "valkyrienskies$loadPassengers";
+
     // Hanging entities ignore a TileX/Y/Z more than 16 blocks from their Pos
     @ModifyVariable(method = "createEntityIgnoreException", at = @At("HEAD"), argsOnly = true)
     private static CompoundTag vs$moveHangingTile(CompoundTag tag) {
@@ -79,6 +86,31 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         tag.putInt("TileY", Mth.floor(pos.getDouble(1)));
         tag.putInt("TileZ", Mth.floor(pos.getDouble(2)));
         return tag;
+    }
+
+    // Vanilla drops the Passengers tag on placement, so a rider (eg. a parrot on a Create seat) would be lost
+    @WrapOperation(
+        method = "createEntityIgnoreException",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/EntityType;create(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/world/level/Level;)Ljava/util/Optional;")
+    )
+    private static Optional<Entity> vs$createWithPassengers(CompoundTag tag, Level level, Operation<Optional<Entity>> original) {
+        if (!tag.contains(VS_LOAD_PASSENGERS)) return original.call(tag, level);
+        tag.remove(VS_LOAD_PASSENGERS);
+        ListTag pos = tag.getList("Pos", Tag.TAG_DOUBLE);
+        if (tag.contains(Entity.PASSENGERS_TAG, Tag.TAG_LIST)) vs$preparePassengers(tag, pos);
+        return Optional.ofNullable(EntityType.loadEntityRecursive(tag, level, e -> e));
+    }
+
+    @Unique
+    private static void vs$preparePassengers(CompoundTag vehicle, ListTag pos) {
+        ListTag passengers = vehicle.getList(Entity.PASSENGERS_TAG, Tag.TAG_COMPOUND);
+        for (int i = 0; i < passengers.size(); i++) {
+            CompoundTag passenger = passengers.getCompound(i);
+            // Keep the UUID: Create contraptions map seated passengers by it. Safe because the originals are discarded
+            // Start at the vehicle's new position; positionRider fixes the offset on the next tick
+            if (pos.size() == 3) passenger.put("Pos", pos.copy());
+            vs$preparePassengers(passenger, pos);
+        }
     }
 
     @Override
@@ -195,6 +227,8 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
             CompoundTag entityNbt = new CompoundTag();
             entity.saveWithoutId(entityNbt);
             if (entity instanceof HangingEntity) entityNbt.putBoolean(VS_RELOCATE_TILE, true);
+            // Only when the originals are discarded, as passengers keep their UUIDs
+            if (ownedVoxels != null) entityNbt.putBoolean(VS_LOAD_PASSENGERS, true);
             entityNbt.putString(
                 "id",
                 BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()
