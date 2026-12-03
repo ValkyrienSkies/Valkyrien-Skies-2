@@ -475,21 +475,17 @@ object EntityDragger {
             val b = box.move(place.x(), place.y(), place.z()).deflate(1.0E-3)
             return query.penetrationResponse(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ).lengthSquared() > 0.0
         }
-        if (inHull(0.0)) {
-            var inside = 0.0
-            var clear = 1.0
-            repeat(16) {
-                val mid = (inside + clear) * 0.5
-                if (inHull(mid)) inside = mid else clear = mid
-            }
-            return inside
+        val samples = maxOf(1, minOf(MAX_PATH_SAMPLES, Mth.ceil(length * 2.0 / minOf(box.xsize, box.ysize, box.zsize))))
+        // The earliest sample in the hull, so a hull with two walls is met at its first
+        val first = (samples - 1 downTo 1).firstOrNull { inHull(it.toDouble() / samples) }
+        if (first == null && !inHull(0.0)) return 0.0
+        var inside = (first ?: 0).toDouble() / samples
+        var clear = ((first ?: 0) + 1).toDouble() / samples
+        repeat(16) {
+            val mid = (inside + clear) * 0.5
+            if (inHull(mid)) inside = mid else clear = mid
         }
-        val samples = minOf(MAX_PATH_SAMPLES, Mth.ceil(length * 2.0 / minOf(box.xsize, box.ysize, box.zsize)))
-        for (i in samples - 1 downTo 1) {
-            val t = i.toDouble() / samples
-            if (inHull(t)) return t
-        }
-        return 0.0
+        return inside
     }
 
     /**
@@ -517,7 +513,7 @@ object EntityDragger {
     private fun keepMomentum(entity: Entity, info: EntityDraggingInformation, velocity: Vector3dc) {
         info.sweptPosition = Vector3d(entity.x, entity.y, entity.z)
         val speed = velocity.length()
-        if (speed == 0.0) return
+        if (speed == 0.0 || !speed.isFinite()) return
         val direction = Vec3(velocity.x() / speed, velocity.y() / speed, velocity.z() / speed)
         val missing = speed * info.sweptElasticity - entity.deltaMovement.dot(direction)
         if (missing <= 0.0) return
