@@ -9,6 +9,8 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.server.network.ServerGamePacketListenerImpl
 import net.minecraft.world.entity.Entity
+import net.minecraft.world.level.Level
+import net.minecraft.world.level.border.WorldBorder
 import org.joml.Matrix4d
 import org.joml.Quaterniond
 import org.joml.Vector3d
@@ -42,7 +44,11 @@ class ServerShipMovementTest {
         every { player.serverLevel() } returns level
         every { player.level() } returns level
         every { level.shipObjectWorld } returns world
+        every { (level as Level).shipObjectWorld } returns world
         every { level.dimensionId } returns "test"
+        every { level.getEntityCollisions(any(), any()) } returns emptyList()
+        every { level.getBlockCollisions(any(), any()) } returns emptyList()
+        every { level.worldBorder } returns WorldBorder()
         every { ship.chunkClaimDimension } returns "test"
         every { ship.id } returns 2L
         every { ship.shipToWorld } returns Matrix4d().translation(100.0, 0.0, 0.0)
@@ -103,6 +109,7 @@ class ServerShipMovementTest {
         every { vehicle.id } returns 17
         every { vehicle.controllingPassenger } returns player
         every { (vehicle as IEntityDraggingInformationProvider).draggingInformation } returns vehicleInfo
+        every { vehicle.level() } returns level
         every { vehicle.x } answers { position.x }
         every { vehicle.y } answers { position.y }
         every { vehicle.z } answers { position.z }

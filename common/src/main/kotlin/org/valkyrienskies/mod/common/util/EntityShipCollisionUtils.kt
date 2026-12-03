@@ -207,17 +207,29 @@ object EntityShipCollisionUtils {
             val pieces = level.allShips.getSplitPieces(ship.id)
             fun overlaps(toShip: Matrix4dc, piece: ShipPhysicalPiece?): Boolean {
                 val local = worldBox.transform(toShip, AABBd()).toMinecraft()
+                var query: ShipCollisionQuery? = null
+                var shapes: ShipCollisionQuery.ShipShapes? = null
                 for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
                     Mth.floor(local.maxX), Mth.floor(local.maxY), Mth.floor(local.maxZ))) {
                     val state = level.getBlockState(pos)
                     if (!state.isSuffocating(level, pos)) continue
                     for (box in state.getCollisionShape(level, pos).toAabbs()) {
                         val block = box.move(pos)
-                        if (block.intersects(local) && (piece == null ||
-                            ClippedShipBox.clip(block.toJOML(), piece)?.intersects(worldBox) == true)) return true
+                        if (!block.intersects(local)) continue
+                        if (piece != null) {
+                            if (ClippedShipBox.clip(block.toJOML(), piece)?.intersects(worldBox) == true) return true
+                            continue
+                        }
+                        // The local box grows on a rotated ship, so test these blocks against the world box exactly
+                        if (shapes == null) {
+                            query = ShipCollisionQuery()
+                            shapes = query.addShip(ship.shipToWorld)
+                        }
+                        shapes.addBox(block.minX, block.minY, block.minZ, block.maxX, block.maxY, block.maxZ)
                     }
                 }
-                return false
+                return query != null && query.penetrationResponse(bounds.minX, bounds.minY, bounds.minZ,
+                    bounds.maxX, bounds.maxY, bounds.maxZ).lengthSquared() > 0.0
             }
             if (pieces.isEmpty()) {
                 if (overlaps(ship.worldToShip, null)) return true
@@ -556,7 +568,8 @@ object EntityShipCollisionUtils {
     }
 
     @JvmOverloads
-    fun createShipCollisionQuery(entity: Entity, worldBounds: AABB, world: Level, onlyShip: ShipId? = null): ShipCollisionQuery {
+    fun createShipCollisionQuery(entity: Entity, worldBounds: AABB, world: Level, onlyShip: ShipId? = null,
+        onlyPiece: ShipPhysicalPiece? = null): ShipCollisionQuery {
         val query = ShipCollisionQuery()
         val worldBox = worldBounds.toJOML()
         val localBox = AABBd()
@@ -564,7 +577,7 @@ object EntityShipCollisionUtils {
             if (onlyShip != null && ship.id != onlyShip) continue
             val pieces = world.allShips.getSplitPieces(ship.id)
             if (pieces.isNotEmpty()) {
-                for (piece in pieces) addPieceToQuery(query, entity, world, worldBox, piece)
+                for (piece in pieces) if (onlyPiece == null || piece === onlyPiece) addPieceToQuery(query, entity, world, worldBox, piece)
                 continue
             }
             val transform = ship.transform

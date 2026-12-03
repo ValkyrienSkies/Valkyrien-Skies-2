@@ -179,6 +179,7 @@ public abstract class MixinMinecraft
             FluidOcclusionRenderer.prune(shipObjectWorld);
             ClientShipMovement.INSTANCE.tick();
             EntityDragger.INSTANCE.dragEntitiesWithShips(level.entitiesForRendering(), false);
+            EntityDragger.INSTANCE.sweepEntitiesFromShips(level);
             if(player != null && level.isClientSide) ((PlayerKnownShipsDuck)player).vs_flushKnownShips();
         }
         org.valkyrienskies.mod.client.network.VsNetworkClient.flush();

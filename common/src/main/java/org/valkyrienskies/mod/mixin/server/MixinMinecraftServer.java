@@ -306,6 +306,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         for (final ServerLevel level : getAllLevels()) {
             org.valkyrienskies.mod.common.hooks.VSGameEvents.INSTANCE.getShipPositionsUpdated().emit(level);
             EntityDragger.INSTANCE.dragEntitiesWithShips(level.getAllEntities(), false);
+            EntityDragger.INSTANCE.sweepEntitiesFromShips(level);
             VanillaFluidFlowWindProvider.INSTANCE.tick(level);
             if (LoadedMods.getWeather2())
                 Weather2Compat.INSTANCE.tick(level);

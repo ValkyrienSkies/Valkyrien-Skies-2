@@ -48,6 +48,7 @@ class EntityDraggingInformation {
     internal var lastPieces: List<ShipPhysicalPiece> = emptyList()
 
     fun worldToSupport(ship: Ship) = supportPiece?.worldToShip ?: ship.worldToShip
+    fun worldToSwept(ship: Ship) = sweptPiece?.worldToShip ?: ship.worldToShip
     fun supportRotation(ship: Ship) = supportPiece?.shipToWorld?.getUnnormalizedRotation(Quaterniond())
         ?: ship.transform.shipToWorldRotation
 
@@ -55,7 +56,15 @@ class EntityDraggingInformation {
     var usesShipInterpolation = false
     var handlingClientMovement = false
     var ignoreNextGroundStand = false
+    var sweptBy: ShipId? = null
+    internal var sweptPiece: ShipPhysicalPiece? = null
+    var sweptPosition: Vector3dc? = null
+    var sweptElasticity = 0.0
+    var ticksSinceSwept = SWEPT_CONTACT_TICKS
+    // Share of the tick before the hull reached the entity; NaN if none
+    var sweptContactTime = Double.NaN
     var mountedToEntity: Boolean = false
+    var ticksThroughBlocks = false
 
     var lerpPositionOnShip: Vector3dc? = null
     var relativeVelocityOnShip: Vector3dc? = null
@@ -89,7 +98,10 @@ class EntityDraggingInformation {
         shouldImpulseMovement = false
         changedShipLastTick = false
         if (ticksSinceStoodOnShip < TICKS_TO_DRAG_ENTITIES) ticksSinceStoodOnShip++
+        if (ticksSinceSwept < SWEPT_CONTACT_TICKS) ticksSinceSwept++
     }
+
+    fun isSwept() = sweptBy != null && ticksSinceSwept < SWEPT_CONTACT_TICKS
 
     private fun clearRelativeState() {
         supportPiece = null
@@ -119,6 +131,9 @@ class EntityDraggingInformation {
         return (lastShipStoodOn != null) && (ticksSinceStoodOnShip < TICKS_TO_DRAG_ENTITIES) && !mountedToEntity
     }
 
+    /** Whether moves are sent in the frame of the ship stood on: not while another ship pushes the entity. */
+    fun sendsStanding() = isEntityBeingDraggedByAShip() && !(isSwept() && sweptBy != lastShipStoodOn)
+
     fun bestRelativeEntityPosition(): Vector3dc? {
         return if (serverRelativePlayerPosition != null) {
             serverRelativePlayerPosition!!
@@ -132,6 +147,8 @@ class EntityDraggingInformation {
     companion object {
         // Max number of ticks we will drag an entity after the entity has jumped off the ship
         const val TICKS_TO_DRAG_ENTITIES = 25 //Why was this private?
+        // Ticks a sweep contact lasts unless a push renews it
+        const val SWEPT_CONTACT_TICKS = 2
     }
 }
 

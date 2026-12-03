@@ -224,6 +224,12 @@ public abstract class MixinGameRenderer {
                         vs$renderPositionSnapshots.computeIfAbsent(entity, EntityRenderPosition::capture)
                             .applyYaw(entity, (float) carried.yaw(frame, tickDelta));
                     }
+                    final double contact = entityDraggingInformation.getSweptContactTime();
+                    if (entityShouldBeHere == null && shipObject != null && !Double.isNaN(contact)) {
+                        entityShouldBeHere = tickDelta < contact ? new Vector3d(entity.xo, entity.yo, entity.zo)
+                            : shipObject.getRenderTransform().getShipToWorld().transformPosition(
+                                shipObject.getTransform().getWorldToShip().transformPosition(new Vector3d(entity.getX(), entity.getY(), entity.getZ())));
+                    }
                     if (entityShouldBeHere == null && shipObject != null && shipWorld.getAllShips().getSplitPieces(lastShipStoodOn).isEmpty()) {
                         entityShouldBeHere = ShipDraggingMath.renderPosition(
                             new Vector3d(entity.xo, entity.yo, entity.zo),
