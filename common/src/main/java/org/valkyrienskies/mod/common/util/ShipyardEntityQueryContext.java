@@ -8,6 +8,7 @@ public final class ShipyardEntityQueryContext {
 
     private record Query(AABB box, long owner) {}
     private static final ThreadLocal<Deque<Query>> SHIP_SPACE_QUERIES = ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<AABB> WORLD_ONLY_QUERY = new ThreadLocal<>();
 
     private ShipyardEntityQueryContext() {
     }
@@ -24,6 +25,19 @@ public final class ShipyardEntityQueryContext {
     public static boolean acceptsSection(AABB box, Long sectionOwner) {
         Query query = find(box);
         return query == null || sectionOwner != null && query.owner == sectionOwner;
+    }
+
+    public static boolean isWorldOnlyQuery(final AABB aabb) {
+        return WORLD_ONLY_QUERY.get() == aabb;
+    }
+
+    public static void runWorldOnlyQuery(final AABB aabb, final Runnable query) {
+        WORLD_ONLY_QUERY.set(aabb);
+        try {
+            query.run();
+        } finally {
+            WORLD_ONLY_QUERY.remove();
+        }
     }
 
     public static void pushShipSpaceQuery(final AABB aabb, long owner) {

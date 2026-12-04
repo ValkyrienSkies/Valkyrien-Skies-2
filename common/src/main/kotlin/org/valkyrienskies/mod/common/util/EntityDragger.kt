@@ -329,7 +329,9 @@ object EntityDragger {
         // Per metre from the turn's centre, the most an arc bows away from the straight way between two points a quarter of it apart
         val bow = 1.0 - cos(turn / 8.0)
         val centre = part.current.transformPosition(part.pivot, Vector3d())
-        level.getEntities(anyEntity, area, if (level.isClientSide) sweepableHere else sweepable, candidates)
+        ShipyardEntityQueryContext.runWorldOnlyQuery(area) {
+            level.getEntities(anyEntity, area, if (level.isClientSide) sweepableHere else sweepable, candidates)
+        }
         for (entity in candidates) {
             val info = (entity as IEntityDraggingInformationProvider).draggingInformation
             if (info.lastShipStoodOn == ship.id && info.isEntityBeingDraggedByAShip()) continue
