@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.common.render.batched;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -7,29 +9,37 @@ import com.mojang.blaze3d.vertex.VertexBuffer;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.ArrayList;
-import java.util.IdentityHashMap;
+import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
-import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
+import org.joml.FrustumIntersection;
 import org.joml.Matrix4d;
 import org.joml.Matrix4f;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
-import org.lwjgl.opengl.GL20;
+import org.joml.primitives.AABBdc;
+import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.GL11;
-import org.valkyrienskies.mod.client.render.ShipMaterialStack;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.system.MemoryUtil;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.api.render.ShipRenderView;
 import org.valkyrienskies.mod.api.render.ShipGeometryMask;
@@ -43,9 +53,13 @@ import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.render.NativeShipPieces;
 import org.valkyrienskies.mod.common.render.light.ShipShadowRenderer;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.render.light.ShipShadowRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
-
+import org.valkyrienskies.mod.compat.lod.LodCompat;
+import org.valkyrienskies.mod.compat.lod.LodDepth;
+import org.valkyrienskies.mod.compat.lod.LodOcclusionTest;
+import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
 
 public final class ShipBatchRenderer {
 
@@ -55,7 +69,8 @@ public final class ShipBatchRenderer {
     private final IdentityHashMap<ClientLevel, Long2ObjectMap<ShipRenderObject>> inactiveLevels = new IdentityHashMap<>();
     private final ShipSectionCompiler compiler = new ShipSectionCompiler();
     private final LongOpenHashSet presentScratch = new LongOpenHashSet();
-    private final ArrayList<ShipRenderObject> drawOrder = new ArrayList<>();
+    /** Loaded ships first, then distant ships. Rebuilt every frame. */
+    private final ArrayList<BatchedShipDrawable> drawOrder = new ArrayList<>();
 
     private final ArrayList<ShipFrameData> frameData = new ArrayList<>();
     private final ArrayList<ShipFrameData> translucentShips = new ArrayList<>();
@@ -68,55 +83,124 @@ public final class ShipBatchRenderer {
     private int currentFrameToken = 0;
     private long lastLightPopulationGameTime = Long.MIN_VALUE;
 
-    private final ShipTransformStorage transformStorage = new ShipTransformStorage();
+    private final ShipBatchedShaderCache shaderCache = new ShipBatchedShaderCache();
+    private final ShipTransformStorage fallbackTransformStorage = new ShipTransformStorage();
+    private boolean fallbackTransformsUploaded = false;
     private static final int SHIP_TRANSFORMS_TEXTURE_UNIT = 4;
+
+    private AnimatedSpriteIndex animatedSpriteIndex;
 
     private final Matrix4d localToCameraRelScratch = new Matrix4d();
     private final Matrix4d modelViewScratch = new Matrix4d();
-    private final Matrix4f localToCameraRelFloat = new Matrix4f();
+    private final Matrix4f clipMatrixScratch = new Matrix4f();
     private final Vector3d cameraInShip = new Vector3d();
+    private final float[] shipFog = new float[2];
     private ClientLevel currentLevel;
+
+    // Prepared frame state.
+    private double preparedCamX, preparedCamY, preparedCamZ;
+    private boolean hasDeferredShips;
+    private int deferredDrawnFrameToken = -1;
+    private int activeLayerMask = 0;
+    private int deferredActiveLayerMask = 0;
+    private boolean frameDynamicLight;
+    private boolean frameShipLight;
+    private boolean frameAnyGlow;
+    private boolean frameAnyLod;
+    private int frameEmitterCount;
+    private float frameShadeStrength;
+
+    private FloatBuffer matrixUploadBuf = MemoryUtil.memAllocFloat(16);
+    private IntBuffer multiCounts = MemoryUtil.memAllocInt(128);
+    private PointerBuffer multiOffsets = MemoryUtil.memAllocPointer(128);
+    private IntBuffer multiBaseVertices = MemoryUtil.memAllocInt(128);
+    private int multiCapacity = 128;
 
     private static final int MAX_SHIP_REMESH_PER_FRAME = 2;
 
     private static final class ShipFrameData {
         final Matrix4f modelView = new Matrix4f();
+        final Matrix4f localToCameraRel = new Matrix4f();
+        final FrustumIntersection shipFrustum = new FrustumIntersection();
         double camShipX, camShipY, camShipZ;
-        ClientShip ship;
-        ShipPhysicalPiece piece;
-        int clipStart, clipCount;
+        float camRelRefX, camRelRefY, camRelRefZ;
+        boolean positiveScale;
         boolean visible;
-        ShipMesh mesh;
-        ShipMaterialStack materials;
-        boolean blended;
-        int claimX, claimZ;
-        double distanceSquared;
-        // Slot of this ship's matrix in transformStorage (= the ShipIndex uniform value).
-        int transformIndex;
-        // ChunkOffset for the merged opaque buffers: ship reference R minus the camera in ship space.
-        // The opaque vertices are stored relative to R, so this single offset covers the whole ship.
-        float opaqueOffsetX, opaqueOffsetY, opaqueOffsetZ;
-        // Translucent sections sorted back-to-front, computed once here and used by the translucent
-        // layer's drawLayer (translucent stays per-section so its ordering is preserved).
-        final ShipTranslucentOrder<ShipSectionMesh> translucentOrder =
-            new ShipTranslucentOrder<>(ShipBatchRenderer::sortTranslucentSections);
+        // Reaches past the distance where a LOD mod paints over Minecraft's image: drawn by drawDeferredShips.
+        boolean deferred;
+        int featureMask;
+        int visibleLayerMask;
+        // ChunkOffset for the arena buffers: ship reference R minus the camera in ship space.
+        float mergedOffsetX, mergedOffsetY, mergedOffsetZ;
+
+        final ArrayList<ShipMesh.SectionRecord> visibleSections = new ArrayList<>();
+        float[] visibleSectionDistSq = new float[16];
+        int[] sortedOrderIndices = new int[16];
+
+        int fallbackTransformIndex = -1;
+
+        void clearVisibleSections() {
+            visibleSections.clear();
+            visibleLayerMask = 0;
+        }
+
+        void addVisibleSection(final ShipMesh.SectionRecord sec, final float distSq) {
+            final int idx = visibleSections.size();
+            if (idx >= visibleSectionDistSq.length) {
+                final int newLen = visibleSectionDistSq.length * 2;
+                visibleSectionDistSq = Arrays.copyOf(visibleSectionDistSq, newLen);
+                sortedOrderIndices = Arrays.copyOf(sortedOrderIndices, newLen);
+            }
+            visibleSections.add(sec);
+            visibleSectionDistSq[idx] = distSq;
+            sortedOrderIndices[idx] = idx;
+            visibleLayerMask |= sec.layerMask;
+        }
+
+        void sortVisibleSectionsFrontToBack() {
+            ShipSectionSort.sortIndices(visibleSections.size(), visibleSectionDistSq, sortedOrderIndices);
+        }
     }
 
     private ShipBatchRenderer() {
     }
 
-    public static boolean usesMesh(ClientLevel level, ClientShip ship) {
-        return ShipRendererKt.getUsesBatchedRenderer(ship) || (!ShipRendererKt.getUsesTerrainChunkRenderer(ship) && SplitShipRenderer.split(level, ship.getId()));
+    public void setAnimatedSpriteIndex(final TextureAtlas atlas, final List<TextureAtlasSprite> animatedSprites) {
+        if (animatedSpriteIndex == null) {
+            animatedSpriteIndex = new AnimatedSpriteIndex();
+        }
+        animatedSpriteIndex.rebuildIfNeeded(atlas, animatedSprites);
+    }
+
+    public void markVisibleAnimatedSprites(final Consumer<TextureAtlasSprite> marker) {
+        if (preparedFrameToken != currentFrameToken) {
+            return;
+        }
+        for (int shipIdx = 0; shipIdx < frameData.size(); shipIdx++) {
+            final ShipFrameData data = frameData.get(shipIdx);
+            if (!data.visible) {
+                continue;
+            }
+            final ArrayList<ShipMesh.SectionRecord> visible = data.visibleSections;
+            for (int i = 0; i < visible.size(); i++) {
+                final TextureAtlasSprite[] sprites = visible.get(i).animatedSprites;
+                if (sprites == null) {
+                    continue;
+                }
+                for (int s = 0; s < sprites.length; s++) {
+                    marker.accept(sprites[s]);
+                }
+            }
+        }
     }
 
     public void markSectionDirty(final long shipId, final int sx, final int sy, final int sz) {
-        synchronized (inactiveLevels) {
-            final ShipRenderObject renderObject = ships.get(shipId);
-            if (renderObject != null) renderObject.markSectionDirty(sx, sy, sz);
-            for (final var meshes : inactiveLevels.values()) {
-                final ShipRenderObject inactive = meshes.get(shipId);
-                if (inactive != null) inactive.markSectionDirty(sx, sy, sz);
-            }
+        final ShipRenderObject renderObject;
+        synchronized (ships) {
+            renderObject = ships.get(shipId);
+        }
+        if (renderObject != null) {
+            renderObject.markSectionDirty(sx, sy, sz);
         }
     }
 
@@ -192,7 +276,7 @@ public final class ShipBatchRenderer {
                     ships.put(ship.getId(), renderObject);
                 }
             }
-            if (renderObject.ensureCompiled(level, dispatcher, compiler, reMeshBudget > 0)) {
+            if (renderObject.ensureCompiled(level, dispatcher, compiler, animatedSpriteIndex, reMeshBudget > 0)) {
                 reMeshBudget--;
             }
         }
@@ -209,8 +293,11 @@ public final class ShipBatchRenderer {
                 }
             }
             drawOrder.clear();
-            for (final ShipRenderObject ship : ships.values()) drawOrder.add(ship);
+            for (final ShipRenderObject ship : ships.values()) {
+                drawOrder.add(ship);
+            }
         }
+        DistantShips.collect(level, dispatcher, compiler, animatedSpriteIndex, ships, drawOrder);
     }
 
     public void drawLayer(final RenderType renderType, final PoseStack poseStack,
@@ -218,14 +305,288 @@ public final class ShipBatchRenderer {
         final Frustum frustum) {
 
         final int layerIndex = ShipSectionMesh.layerIndex(renderType);
-        final ShipRenderView view = ShipRenderViews.getCurrent();
-        if (view != null && view.getLevel() != currentLevel) beginFrame(view.getLevel());
-        if (layerIndex < 0 || ships.isEmpty()) {
+        if (layerIndex < 0 || drawOrder.isEmpty()) {
             return;
         }
         RenderSystem.assertOnRenderThread();
 
-        prepareFrameData(poseStack, camX, camY, camZ, frustum);
+        prepareFrameData(poseStack, camX, camY, camZ, projectionMatrix, frustum);
+        drawPreparedLayer(renderType, layerIndex, camX, camY, camZ, projectionMatrix, false);
+    }
+
+    public void drawDeferredShips(final Matrix4f projectionMatrix) {
+        if (!hasDeferredShips || preparedFrameToken != currentFrameToken
+            || deferredDrawnFrameToken == currentFrameToken || drawOrder.isEmpty()) {
+            return;
+        }
+        RenderSystem.assertOnRenderThread();
+        deferredDrawnFrameToken = currentFrameToken;
+        for (final RenderType layer : ShipSectionMesh.CHUNK_LAYERS) {
+            drawPreparedLayer(layer, ShipSectionMesh.layerIndex(layer), preparedCamX, preparedCamY, preparedCamZ,
+                projectionMatrix, true);
+        }
+    }
+
+    private void drawPreparedLayer(final RenderType renderType, final int layerIndex,
+        final double camX, final double camY, final double camZ, final Matrix4f projectionMatrix,
+        final boolean deferredPass) {
+
+        final int layerBit = 1 << layerIndex;
+        final int activeMask = deferredPass ? deferredActiveLayerMask : activeLayerMask;
+        if ((activeMask & layerBit) == 0) {
+            return;
+        }
+
+        // Tripwire (index 4) and failed compiles fall back to Mojang's ShaderInstance.
+        if (ShipBatchedShaderCache.shaderNamesForLayer(layerIndex) == null) {
+            drawPreparedLayerFallback(renderType, layerIndex, camX, camY, camZ, projectionMatrix, deferredPass);
+            return;
+        }
+        for (int shipIdx = 0; shipIdx < frameData.size(); shipIdx++) {
+            final ShipFrameData data = frameData.get(shipIdx);
+            if (!data.visible || data.deferred != deferredPass || (data.visibleLayerMask & layerBit) == 0) {
+                continue;
+            }
+            if (shaderCache.get(layerIndex, data.featureMask) == null) {
+                drawPreparedLayerFallback(renderType, layerIndex, camX, camY, camZ, projectionMatrix, deferredPass);
+                return;
+            }
+        }
+
+        renderType.setupRenderState();
+
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        GlStateManager._bindTexture(RenderSystem.getShaderTexture(0));
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + 2);
+        GlStateManager._bindTexture(RenderSystem.getShaderTexture(2));
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+
+        if (frameDynamicLight) {
+            VsDynamicLight.getLightStorage().bind(
+                VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT, VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
+        }
+        if (frameShipLight && frameAnyGlow) {
+            VsDynamicLight.getShipEmitterList().bind(VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
+        }
+        if (frameAnyLod) {
+            LodCompat.bindDepthTextureOnly();
+        }
+
+        shipFog[0] = RenderSystem.getShaderFogStart();
+        shipFog[1] = RenderSystem.getShaderFogEnd();
+        LodCompat.adjustShipFog(shipFog);
+        final float[] fogColor = RenderSystem.getShaderFogColor();
+        final int fogShape = RenderSystem.getShaderFogShape().getIndex();
+        final float[] colorMod = RenderSystem.getShaderColor();
+        final int originX = (int) Math.floor(camX);
+        final int originY = (int) Math.floor(camY);
+        final int originZ = (int) Math.floor(camZ);
+        final RenderTarget viewport = frameAnyLod ? Minecraft.getInstance().getMainRenderTarget() : null;
+        final LodDepth lodDepth = frameAnyLod ? LodCompat.currentDepth() : null;
+
+        final boolean sorted = ShipSectionMesh.isSorted(layerIndex);
+        ShipBatchedShaderCache.CompiledProgram activeProg = null;
+        int activeFeatureMask = -1;
+
+        for (int shipIdx = 0; shipIdx < frameData.size(); shipIdx++) {
+            final ShipFrameData data = frameData.get(shipIdx);
+            if (!data.visible || data.deferred != deferredPass || (data.visibleLayerMask & layerBit) == 0) {
+                continue;
+            }
+            final ShipMesh mesh = drawOrder.get(shipIdx).getMesh();
+            if (mesh == null) {
+                continue;
+            }
+
+            final ShipBatchedShaderCache.CompiledProgram prog = shaderCache.get(layerIndex, data.featureMask);
+            if (prog == null) {
+                continue;
+            }
+            if (prog != activeProg) {
+                activeProg = prog;
+                activeFeatureMask = data.featureMask;
+                GlStateManager._glUseProgram(prog.programId);
+
+                if (prog.uProjMat >= 0) {
+                    uploadMatrix4f(prog.uProjMat, projectionMatrix);
+                }
+                if (prog.uColorModulator >= 0) {
+                    GL20.glUniform4f(prog.uColorModulator, colorMod[0], colorMod[1], colorMod[2], colorMod[3]);
+                }
+                if (prog.uFogStart >= 0) GL20.glUniform1f(prog.uFogStart, shipFog[0]);
+                if (prog.uFogEnd >= 0) GL20.glUniform1f(prog.uFogEnd, shipFog[1]);
+                if (prog.uFogColor >= 0) GL20.glUniform4f(prog.uFogColor, fogColor[0], fogColor[1], fogColor[2], fogColor[3]);
+                if (prog.uFogShape >= 0) GL20.glUniform1i(prog.uFogShape, fogShape);
+
+                if (prog.uRenderOrigin >= 0) {
+                    GL20.glUniform3i(prog.uRenderOrigin, originX, originY, originZ);
+                }
+                if (prog.uShipEmitterCount >= 0) {
+                    GL20.glUniform1i(prog.uShipEmitterCount, frameShipLight ? frameEmitterCount : 0);
+                }
+                if (prog.uShipShadeStrength >= 0) {
+                    GL20.glUniform1f(prog.uShipShadeStrength, frameShadeStrength);
+                }
+                if ((activeFeatureMask & ShipBatchedShaderCache.FEAT_SHIP_SHADOWS) != 0) {
+                    ShipShadowRenderer.bindCachedOnUnitZero(
+                        prog.uShipShadowStrength, -1,
+                        prog.uShipShadowSoftness, prog.uShipShadowBlurGrowth,
+                        prog.uShipShadowMap, prog.uShipShadowCompare, prog.uShipShadowMapEnabled,
+                        prog.uShipShadowOrigin, prog.uShipShadowHeight, prog.uShipShadowCascades);
+                }
+                if ((activeFeatureMask & ShipBatchedShaderCache.FEAT_LOD_OCCLUSION) != 0 && lodDepth != null) {
+                    if (prog.uLodOcclusion >= 0) GL20.glUniform1i(prog.uLodOcclusion, 1);
+                    if (prog.uLodViewport >= 0 && viewport != null) {
+                        GL20.glUniform2f(prog.uLodViewport, viewport.width, viewport.height);
+                    }
+                    if (prog.uLodDepthParams >= 0) {
+                        GL20.glUniform4f(prog.uLodDepthParams, lodDepth.projectionA, lodDepth.projectionB,
+                            lodDepth.ndcScale, lodDepth.ndcBias);
+                    }
+                    if (prog.uLodEmptyDepth >= 0) GL20.glUniform1f(prog.uLodEmptyDepth, lodDepth.emptyDepth);
+                }
+            }
+
+            if (prog.uModelViewMat >= 0) {
+                uploadMatrix4f(prog.uModelViewMat, data.modelView);
+            }
+            if (prog.uLocalToCameraRel >= 0) {
+                uploadMatrix4f(prog.uLocalToCameraRel, data.localToCameraRel);
+            }
+
+            if (sorted) {
+                final ArrayList<ShipMesh.SectionRecord> visible = data.visibleSections;
+                final int[] order = data.sortedOrderIndices;
+                for (int i = visible.size() - 1; i >= 0; i--) {
+                    final ShipMesh.SectionRecord sec = visible.get(order[i]);
+                    if (sec.sortedMesh == null) {
+                        continue;
+                    }
+                    final VertexBuffer buffer = sec.sortedMesh.getBuffer(layerIndex);
+                    if (buffer == null) {
+                        continue;
+                    }
+                    if (prog.uChunkOffset >= 0) {
+                        GL20.glUniform3f(prog.uChunkOffset,
+                            (float) (sec.originX - data.camShipX),
+                            (float) (sec.originY - data.camShipY),
+                            (float) (sec.originZ - data.camShipZ));
+                    }
+                    buffer.bind();
+                    buffer.draw();
+                }
+            } else {
+                final ShipLayerArena arena = mesh.arenas[layerIndex];
+                if (arena == null || arena.isEmpty()) {
+                    continue;
+                }
+                final int drawCount = buildVisibleArenaDraws(data, layerIndex);
+                if (drawCount <= 0) {
+                    continue;
+                }
+                if (prog.uChunkOffset >= 0) {
+                    GL20.glUniform3f(prog.uChunkOffset, data.mergedOffsetX, data.mergedOffsetY, data.mergedOffsetZ);
+                }
+                arena.drawMulti(multiCounts, multiOffsets, multiBaseVertices, drawCount);
+            }
+        }
+
+        GlStateManager._glUseProgram(0);
+        LodCompat.unbindShipShader();
+        VertexBuffer.unbind();
+        renderType.clearRenderState();
+    }
+
+    private int buildVisibleArenaDraws(final ShipFrameData data, final int layerIndex) {
+        final ArrayList<ShipMesh.SectionRecord> visible = data.visibleSections;
+        final int[] order = data.sortedOrderIndices;
+        final int count = visible.size();
+        int drawCount = 0;
+        for (int i = 0; i < count; i++) {
+            final ShipMesh.SectionRecord sec = visible.get(order[i]);
+            final ShipLayerArena.Slice slice = sec.slices[layerIndex];
+            if (slice == null) {
+                continue;
+            }
+            final int bucketMask = QuadBucketer.visibleBucketMask(
+                data.camRelRefX, data.camRelRefY, data.camRelRefZ, data.positiveScale,
+                slice.negXMax, slice.posXMin,
+                slice.negYMax, slice.posYMin,
+                slice.negZMax, slice.posZMin);
+            int quadCursor = slice.firstQuad;
+            int runStart = -1;
+            int runQuads = 0;
+            for (int b = 0; b < QuadBucketer.BUCKET_COUNT; b++) {
+                final int bQuads = slice.bucketCounts[b];
+                if ((bucketMask & (1 << b)) != 0 && bQuads > 0) {
+                    if (runStart < 0) {
+                        runStart = quadCursor;
+                    }
+                    runQuads += bQuads;
+                } else if (runQuads > 0) {
+                    drawCount = appendMultiRun(runStart, runQuads, drawCount);
+                    runStart = -1;
+                    runQuads = 0;
+                }
+                quadCursor += bQuads;
+            }
+            if (runQuads > 0) {
+                drawCount = appendMultiRun(runStart, runQuads, drawCount);
+            }
+        }
+        return drawCount;
+    }
+
+    private int appendMultiRun(final int startQuad, final int totalQuads, int drawCount) {
+        int remaining = totalQuads;
+        int curQuad = startQuad;
+        while (remaining > 0) {
+            final int chunk = Math.min(remaining, ShipLayerArena.MAX_SHORT_QUADS);
+            ensureMultiCapacity(drawCount + 1);
+            multiCounts.put(drawCount, chunk * ShipLayerArena.INDICES_PER_QUAD);
+            multiOffsets.put(drawCount, 0L);
+            multiBaseVertices.put(drawCount, curQuad * 4);
+            drawCount++;
+            curQuad += chunk;
+            remaining -= chunk;
+        }
+        return drawCount;
+    }
+
+    private void ensureMultiCapacity(final int needed) {
+        if (needed <= multiCapacity) {
+            return;
+        }
+        final int newCap = Math.max(needed, multiCapacity * 2);
+        final IntBuffer newCounts = MemoryUtil.memAllocInt(newCap);
+        final PointerBuffer newOffsets = MemoryUtil.memAllocPointer(newCap);
+        final IntBuffer newBases = MemoryUtil.memAllocInt(newCap);
+
+        MemoryUtil.memCopy(MemoryUtil.memAddress(multiCounts), MemoryUtil.memAddress(newCounts),
+            (long) multiCapacity * Integer.BYTES);
+        MemoryUtil.memCopy(MemoryUtil.memAddress(multiOffsets), MemoryUtil.memAddress(newOffsets),
+            (long) multiCapacity * PointerBuffer.POINTER_SIZE);
+        MemoryUtil.memCopy(MemoryUtil.memAddress(multiBaseVertices), MemoryUtil.memAddress(newBases),
+            (long) multiCapacity * Integer.BYTES);
+
+        MemoryUtil.memFree(multiCounts);
+        MemoryUtil.memFree(multiOffsets);
+        MemoryUtil.memFree(multiBaseVertices);
+        multiCounts = newCounts;
+        multiOffsets = newOffsets;
+        multiBaseVertices = newBases;
+        multiCapacity = newCap;
+    }
+
+    private void uploadMatrix4f(final int location, final Matrix4f matrix) {
+        matrixUploadBuf.clear();
+        matrix.get(matrixUploadBuf);
+        GL20.glUniformMatrix4fv(location, false, matrixUploadBuf);
+    }
+
+    private void drawPreparedLayerFallback(final RenderType renderType, final int layerIndex,
+        final double camX, final double camY, final double camZ, final Matrix4f projectionMatrix,
+        final boolean deferredPass) {
 
         final boolean splitTripwire = hasPieces && renderType == RenderType.tripwire();
         drawPreparedLayer(renderType, layerIndex, poseStack, projectionMatrix, camX, camY, camZ, splitTripwire, false);
@@ -249,6 +610,19 @@ public final class ShipBatchRenderer {
             return;
         }
 
+        if (usingBatchedShader && !fallbackTransformsUploaded) {
+            fallbackTransformStorage.beginFrame();
+            for (int i = 0; i < frameData.size(); i++) {
+                final ShipFrameData data = frameData.get(i);
+                if (data.visible) {
+                    data.fallbackTransformIndex =
+                        fallbackTransformStorage.append(data.modelView, data.localToCameraRel);
+                }
+            }
+            fallbackTransformStorage.upload();
+            fallbackTransformsUploaded = true;
+        }
+
         for (int k = 0; k < 12; ++k) {
             shader.setSampler("Sampler" + k, RenderSystem.getShaderTexture(k));
         }
@@ -261,84 +635,103 @@ public final class ShipBatchRenderer {
         if (shader.COLOR_MODULATOR != null) {
             shader.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
         }
-        if (shader.FOG_START != null) {
-            shader.FOG_START.set(RenderSystem.getShaderFogStart());
-        }
-        if (shader.FOG_END != null) {
-            shader.FOG_END.set(RenderSystem.getShaderFogEnd());
-        }
-        if (shader.FOG_COLOR != null) {
-            shader.FOG_COLOR.set(RenderSystem.getShaderFogColor());
-        }
-        if (shader.FOG_SHAPE != null) {
-            shader.FOG_SHAPE.set(RenderSystem.getShaderFogShape().getIndex());
-        }
-        if (shader.TEXTURE_MATRIX != null) {
-            shader.TEXTURE_MATRIX.set(RenderSystem.getTextureMatrix());
-        }
-        if (shader.GAME_TIME != null) {
-            shader.GAME_TIME.set(RenderSystem.getShaderGameTime());
-        }
+        shipFog[0] = RenderSystem.getShaderFogStart();
+        shipFog[1] = RenderSystem.getShaderFogEnd();
+        LodCompat.adjustShipFog(shipFog);
+        if (shader.FOG_START != null) shader.FOG_START.set(shipFog[0]);
+        if (shader.FOG_END != null) shader.FOG_END.set(shipFog[1]);
+        if (shader.FOG_COLOR != null) shader.FOG_COLOR.set(RenderSystem.getShaderFogColor());
+        if (shader.FOG_SHAPE != null) shader.FOG_SHAPE.set(RenderSystem.getShaderFogShape().getIndex());
+        if (shader.TEXTURE_MATRIX != null) shader.TEXTURE_MATRIX.set(RenderSystem.getTextureMatrix());
+        if (shader.GAME_TIME != null) shader.GAME_TIME.set(RenderSystem.getShaderGameTime());
         RenderSystem.setupShaderLights(shader);
         shader.apply();
 
         int shipIndexLoc = -1;
         if (usingBatchedShader) {
             final int programId = shader.getId();
-            if (renderType == RenderType.solid()) {
-                ShipRenderViews.recordTerrain(poseStack, projectionMatrix, camX, camY, camZ);
-            }
-            transformStorage.bind(SHIP_TRANSFORMS_TEXTURE_UNIT);
+            ShipShadowRenderer.bind(programId);
+            fallbackTransformStorage.bind(SHIP_TRANSFORMS_TEXTURE_UNIT);
             final int samplerLoc = GL20.glGetUniformLocation(programId, "ShipTransforms");
-            if (samplerLoc >= 0) {
-                GL20.glUniform1i(samplerLoc, SHIP_TRANSFORMS_TEXTURE_UNIT);
-            }
+            if (samplerLoc >= 0) GL20.glUniform1i(samplerLoc, SHIP_TRANSFORMS_TEXTURE_UNIT);
             shipIndexLoc = GL20.glGetUniformLocation(programId, "ShipIndex");
 
-            bindLighting(programId, camX, camY, camZ);
+            setFeatureUniform(programId, "u_VsDynamicShipLighting", frameDynamicLight);
+            setFeatureUniform(programId, "u_VsShipToWorldLighting", frameShipLight);
+            setFeatureUniform(programId, "u_VsBetterShipShading", VSGameConfig.CLIENT.getBetterVanillaShipShading());
+            LodCompat.bindShipShader(programId);
+            if (frameDynamicLight) {
+                VsDynamicLight.getLightStorage().bind(
+                    VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT, VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
+            }
+            bindSamplerUniform(programId, "u_VsLightSections", VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT);
+            bindSamplerUniform(programId, "u_VsLightLut", VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
+            if (frameShipLight) VsDynamicLight.getShipEmitterList().bind(VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
+            bindSamplerUniform(programId, "u_VsShipEmitters", VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
+            final int emitterCountLoc = GL20.glGetUniformLocation(programId, "u_VsShipEmitterCount");
+            if (emitterCountLoc >= 0) {
+                GL20.glUniform1i(emitterCountLoc, frameShipLight ? frameEmitterCount : 0);
+            }
+
+            final int originX = (int) Math.floor(camX);
+            final int originY = (int) Math.floor(camY);
+            final int originZ = (int) Math.floor(camZ);
+            final int originLoc = GL20.glGetUniformLocation(programId, "u_VsRenderOrigin");
+            if (originLoc >= 0) GL20.glUniform3i(originLoc, originX, originY, originZ);
+            final int fracLoc = GL20.glGetUniformLocation(programId, "u_VsCameraFrac");
+            if (fracLoc >= 0) {
+                GL20.glUniform3f(fracLoc, (float) (camX - originX), (float) (camY - originY), (float) (camZ - originZ));
+            }
         }
 
         final Uniform modelViewUniform = shader.MODEL_VIEW_MATRIX;
         final Uniform chunkOffsetUniform = shader.CHUNK_OFFSET;
-        final boolean translucent = renderType == RenderType.translucent();
-        final ShipMaterialUniforms materialUniforms = usingBatchedShader ? ShipMaterialUniforms.forShader(shader) : null;
-        final int clipRange = hasPieces ? GL20.glGetUniformLocation(shader.getId(), "vs_ClipRange") : -1;
-        final boolean useBlendedOrder = translucent && !translucentShips.isEmpty();
-        final boolean depthWrite = useBlendedOrder && GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
-        final int previousTable = materialUniforms == null ? -1 : materialUniforms.bindTable(ShipRenderViews.getMaterialTable());
-        try {
-            for (final ShipFrameData data : useBlendedOrder ? translucentShips : frameData) {
-                if (!data.visible || data.mesh == null || (data.blended && !translucent && renderType != RenderType.tripwire())) {
-                    continue;
-                }
-                if (separatePieces && (data.piece != null) != piecesOnly) continue;
-                if (data.clipCount != 0 && clipRange < 0) continue;
-                if (clipRange >= 0) GL20.glUniform2i(clipRange, data.clipStart, data.clipCount);
-                if (materialUniforms != null) materialUniforms.select(data.materials);
-                if (translucent) {
-                    if (!data.blended && data.translucentOrder.sections().isEmpty()) continue;
-                    setShipTransform(data, usingBatchedShader, shipIndexLoc, modelViewUniform);
-                    if (data.blended) {
-                        RenderSystem.depthMask(false);
-                        try {
-                            drawBlendedHull(data, chunkOffsetUniform, materialUniforms);
-                            drawSections(data, layerIndex, chunkOffsetUniform, materialUniforms);
-                        } finally {
-                            RenderSystem.depthMask(depthWrite);
-                        }
-                    } else {
-                        drawSections(data, layerIndex, chunkOffsetUniform, materialUniforms);
+        final boolean sorted = ShipSectionMesh.isSorted(layerIndex);
+        final int layerBit = 1 << layerIndex;
+
+        for (int shipIdx = 0; shipIdx < frameData.size(); shipIdx++) {
+            final ShipFrameData data = frameData.get(shipIdx);
+            if (!data.visible || data.deferred != deferredPass || (data.visibleLayerMask & layerBit) == 0) {
+                continue;
+            }
+            final ShipMesh mesh = drawOrder.get(shipIdx).getMesh();
+            if (mesh == null) {
+                continue;
+            }
+            if (sorted) {
+                final ArrayList<ShipMesh.SectionRecord> visible = data.visibleSections;
+                final int[] order = data.sortedOrderIndices;
+                boolean shipTransformSet = false;
+                for (int i = visible.size() - 1; i >= 0; i--) {
+                    final ShipMesh.SectionRecord sec = visible.get(order[i]);
+                    if (sec.sortedMesh == null) continue;
+                    final VertexBuffer buffer = sec.sortedMesh.getBuffer(layerIndex);
+                    if (buffer == null) continue;
+                    if (!shipTransformSet) {
+                        setFallbackShipTransform(data, usingBatchedShader, shipIndexLoc, modelViewUniform);
+                        shipTransformSet = true;
                     }
-                } else {
-                    final VertexBuffer buffer = data.mesh.getOpaque(layerIndex);
-                    if (buffer == null) {
-                        continue;
+                    if (chunkOffsetUniform != null) {
+                        chunkOffsetUniform.set(
+                            (float) (sec.originX - data.camShipX),
+                            (float) (sec.originY - data.camShipY),
+                            (float) (sec.originZ - data.camShipZ));
+                        chunkOffsetUniform.upload();
                     }
-                    setShipTransform(data, usingBatchedShader, shipIndexLoc, modelViewUniform);
-                    setOpaqueOrigin(data, chunkOffsetUniform, materialUniforms);
                     buffer.bind();
                     buffer.draw();
                 }
+            } else {
+                final ShipLayerArena arena = mesh.arenas[layerIndex];
+                if (arena == null || arena.isEmpty()) continue;
+                final int drawCount = buildVisibleArenaDraws(data, layerIndex);
+                if (drawCount <= 0) continue;
+                setFallbackShipTransform(data, usingBatchedShader, shipIndexLoc, modelViewUniform);
+                if (chunkOffsetUniform != null) {
+                    chunkOffsetUniform.set(data.mergedOffsetX, data.mergedOffsetY, data.mergedOffsetZ);
+                    chunkOffsetUniform.upload();
+                }
+                arena.drawMulti(multiCounts, multiOffsets, multiBaseVertices, drawCount);
             }
         } finally {
             if (clipRange >= 0) GL20.glUniform2i(clipRange, 0, 0);
@@ -350,59 +743,16 @@ public final class ShipBatchRenderer {
             chunkOffsetUniform.set(0.0f, 0.0f, 0.0f);
         }
         shader.clear();
+        LodCompat.unbindShipShader();
         VertexBuffer.unbind();
         renderType.clearRenderState();
     }
 
-    private static void drawSections(final ShipFrameData data, final int layer, final Uniform chunkOffset,
-        final ShipMaterialUniforms uniforms) {
-        for (final ShipSectionMesh section : data.translucentOrder.sections()) {
-            final VertexBuffer buffer = section.getBuffer(layer);
-            if (buffer == null) continue;
-            if (uniforms != null && data.materials != null) {
-                uniforms.origin(section.originX - data.claimX, section.originY, section.originZ - data.claimZ);
-            }
-            if (chunkOffset != null) {
-                chunkOffset.set((float) (section.originX - data.camShipX),
-                    (float) (section.originY - data.camShipY), (float) (section.originZ - data.camShipZ));
-                chunkOffset.upload();
-            }
-            buffer.bind();
-            buffer.draw();
-        }
-    }
-
-    private static void setOpaqueOrigin(final ShipFrameData data, final Uniform chunkOffset,
-        final ShipMaterialUniforms uniforms) {
-        if (chunkOffset != null) {
-            chunkOffset.set(data.opaqueOffsetX, data.opaqueOffsetY, data.opaqueOffsetZ);
-            chunkOffset.upload();
-        }
-        if (uniforms != null && data.materials != null) {
-            uniforms.origin(data.mesh.refX - data.claimX, data.mesh.refY, data.mesh.refZ - data.claimZ);
-        }
-    }
-
-    private static void drawBlendedHull(final ShipFrameData data, final Uniform chunkOffset,
-        final ShipMaterialUniforms uniforms) {
-        setOpaqueOrigin(data, chunkOffset, uniforms);
-        for (int layer = 0; layer < ShipSectionMesh.CHUNK_LAYERS.length; layer++) {
-            final RenderType type = ShipSectionMesh.CHUNK_LAYERS[layer];
-            if (type == RenderType.translucent() || type == RenderType.tripwire()) continue;
-            final VertexBuffer buffer = data.mesh.getOpaque(layer);
-            if (buffer == null) continue;
-            uniforms.setDeferredLayer(type);
-            buffer.bind();
-            buffer.draw();
-        }
-        uniforms.setDeferredLayer(RenderType.translucent());
-    }
-
-    private static void setShipTransform(final ShipFrameData data, final boolean usingBatchedShader,
+    private static void setFallbackShipTransform(final ShipFrameData data, final boolean usingBatchedShader,
         final int shipIndexLoc, final Uniform modelViewUniform) {
         if (usingBatchedShader) {
             if (shipIndexLoc >= 0) {
-                GL20.glUniform1i(shipIndexLoc, data.transformIndex);
+                GL20.glUniform1i(shipIndexLoc, data.fallbackTransformIndex);
             }
         } else if (modelViewUniform != null) {
             modelViewUniform.set(data.modelView);
@@ -483,129 +833,155 @@ public final class ShipBatchRenderer {
     }
 
     private void prepareFrameData(final PoseStack levelPoseStack, final double camX, final double camY,
-        final double camZ, final Frustum frustum) {
-        final ShipRenderView view = ShipRenderViews.getCurrent();
-        final Frustum viewFrustum = view == null ? frustum : view.getFrustum();
-        final Matrix4f cameraMatrix = levelPoseStack.last().pose();
-        if (preparedFrameToken == currentFrameToken && preparedView == view && preparedFrustum == viewFrustum
-            && camX == preparedCameraX && camY == preparedCameraY && camZ == preparedCameraZ
-            && preparedCameraMatrix.equals(cameraMatrix)) {
+        final double camZ, final Matrix4f projectionMatrix, final Frustum frustum) {
+        if (preparedFrameToken == currentFrameToken) {
             return;
         }
         preparedFrameToken = currentFrameToken;
-        preparedView = view;
-        preparedFrustum = viewFrustum;
-        preparedCameraX = camX;
-        preparedCameraY = camY;
-        preparedCameraZ = camZ;
-        preparedCameraMatrix.set(cameraMatrix);
+        fallbackTransformsUploaded = false;
 
-        transformStorage.beginFrame();
-        translucentShips.clear();
-        hasPieces = false;
-        boolean hasBlended = false;
-        int count = 0;
-        final var allShips = VSGameUtilsKt.getAllShips(currentLevel);
-        final boolean worldHasPieces = !allShips.getSplitShipIds().isEmpty();
-        for (final ShipRenderObject object : drawOrder) {
-            final List<ShipPhysicalPiece> pieces = worldHasPieces ? allShips.getSplitPieces(object.ship.getId()) : List.of();
-            for (int i = 0; i < Math.max(1, pieces.size()); i++) {
-                final var piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
-                if (count == frameData.size()) frameData.add(new ShipFrameData());
-                final ShipFrameData data = frameData.get(count++);
-                prepareInstance(object, data, piece, viewFrustum, levelPoseStack, camX, camY, camZ);
-                hasPieces |= piece != null;
-                hasBlended |= data.visible && data.blended;
+        while (frameData.size() < drawOrder.size()) {
+            frameData.add(new ShipFrameData());
+        }
+        while (frameData.size() > drawOrder.size()) {
+            frameData.remove(frameData.size() - 1);
+        }
+
+        preparedCamX = camX;
+        preparedCamY = camY;
+        preparedCamZ = camZ;
+        hasDeferredShips = false;
+        activeLayerMask = 0;
+        deferredActiveLayerMask = 0;
+        frameAnyGlow = false;
+        frameAnyLod = false;
+
+        frameDynamicLight = VSGameConfig.CLIENT.getDynamicShipLighting();
+        frameShipLight = VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
+        final boolean shipShadows = ShipShadowRenderer.isActive();
+        final boolean betterShading = VSGameConfig.CLIENT.getBetterVanillaShipShading();
+        frameShadeStrength = (float) Math.max(0.0, Math.min(1.0, VSGameConfig.CLIENT.getShipShadeStrength()));
+
+        int baseFeatures = 0;
+        if (frameDynamicLight) baseFeatures |= ShipBatchedShaderCache.FEAT_DYNAMIC_LIGHT;
+        if (shipShadows) baseFeatures |= ShipBatchedShaderCache.FEAT_SHIP_SHADOWS;
+        if (betterShading) baseFeatures |= ShipBatchedShaderCache.FEAT_BETTER_SHADING;
+
+        final boolean lodDepthAvailable = VSGameConfig.CLIENT.getDistantShips().getHideShipsBehindLodTerrain()
+            && LodCompat.isDepthAvailableThisFrame();
+        final float lodNearClip = lodDepthAvailable ? Math.max(0.0f, LodCompat.nearClipDistanceBlocks() - 2.0f) : Float.POSITIVE_INFINITY;
+        final double lodNearClipSq = Float.isFinite(lodNearClip) ? (double) lodNearClip * lodNearClip : Double.POSITIVE_INFINITY;
+
+        final VsShipEmitterList emitterList = frameShipLight ? VsDynamicLight.getShipEmitterList() : null;
+        frameEmitterCount = emitterList != null ? emitterList.size() : 0;
+
+        final float overpaint = LodCompat.overpaintDistanceBlocks();
+        final double overpaintSq = Float.isFinite(overpaint) ? (double) overpaint * overpaint : Double.POSITIVE_INFINITY;
+        final LodOcclusionTest lodOcclusion = LodCompat.occlusionTest();
+        final Vector3d camScratch = cameraInShip;
+
+        for (int i = 0; i < drawOrder.size(); i++) {
+            final BatchedShipDrawable renderObject = drawOrder.get(i);
+            final ShipFrameData data = frameData.get(i);
+            data.deferred = false;
+            data.clearVisibleSections();
+
+            final AABBdc worldAABB = renderObject.renderWorldAABB();
+            if ((frustum != null && !frustum.isVisible(VectorConversionsMCKt.toMinecraft(worldAABB)))
+                || (lodOcclusion != null && lodOcclusion.isHidden(worldAABB))) {
+                data.visible = false;
+                continue;
             }
-        }
-        while (frameData.size() > count) frameData.remove(frameData.size() - 1);
-        if (hasBlended) {
-            for (final ShipFrameData data : frameData) {
-                if (!data.visible || data.mesh == null) continue;
-                data.distanceSquared = data.piece == null ? data.ship.getRenderTransform().getPosition().distanceSquared(camX, camY, camZ)
-                    : data.piece.getWorldBounds().center(cameraInShip).distanceSquared(camX, camY, camZ);
-                translucentShips.add(data);
+
+            camScratch.set(camX, camY, camZ).sub(renderObject.renderPosition());
+            renderObject.renderRotation().transformInverse(camScratch);
+            final Vector3dc scaling = renderObject.renderScaling();
+            camScratch.x /= scaling.x();
+            camScratch.y /= scaling.y();
+            camScratch.z /= scaling.z();
+            camScratch.add(renderObject.renderPositionInModel());
+            data.camShipX = camScratch.x;
+            data.camShipY = camScratch.y;
+            data.camShipZ = camScratch.z;
+            data.positiveScale = scaling.x() > 0.0 && scaling.y() > 0.0 && scaling.z() > 0.0;
+
+            ShipRenderMatrices.prepare(renderObject.renderShipToWorld(), levelPoseStack.last().pose(),
+                camX, camY, camZ, data.camShipX, data.camShipY, data.camShipZ,
+                localToCameraRelScratch, modelViewScratch, data.modelView, data.localToCameraRel);
+
+            clipMatrixScratch.set(projectionMatrix).mul(data.modelView);
+            data.shipFrustum.set(clipMatrixScratch);
+
+            final ShipMesh mesh = renderObject.getMesh();
+            if (renderObject.isEmpty() || mesh == null) {
+                // Keep empty-mesh ships visible so block-entity-only ships still render their block entities.
+                data.visible = true;
+                continue;
             }
-            translucentShips.sort((a, b) -> Double.compare(b.distanceSquared, a.distanceSquared));
-        }
-        transformStorage.upload();
-    }
 
-    private void prepareInstance(ShipRenderObject renderObject, ShipFrameData data, ShipPhysicalPiece piece,
-        Frustum viewFrustum, PoseStack levelPoseStack, double camX, double camY, double camZ) {
-        data.ship = renderObject.ship;
-        data.piece = piece;
-        data.clipStart = 0;
-        data.clipCount = piece == null ? 0 : piece.getClippingPlanes().size();
-        data.mesh = renderObject.getMesh();
-        data.materials = null;
-        data.blended = false;
+            final float offX = (float) (mesh.refX - data.camShipX);
+            final float offY = (float) (mesh.refY - data.camShipY);
+            final float offZ = (float) (mesh.refZ - data.camShipZ);
+            data.mergedOffsetX = offX;
+            data.mergedOffsetY = offY;
+            data.mergedOffsetZ = offZ;
+            data.camRelRefX = -offX;
+            data.camRelRefY = -offY;
+            data.camRelRefZ = -offZ;
 
-        final ClientShip ship = renderObject.ship;
-        if (!ShipRenderViews.shouldRenderShip(ship)) {
-            data.visible = false;
-            return;
-        }
-        if (renderObject.isEmpty()) {
-            data.translucentOrder.clear();
+            mesh.ensureBounds();
+            if (!data.shipFrustum.testAab(
+                mesh.localMinX + offX - 0.5f, mesh.localMinY + offY - 0.5f, mesh.localMinZ + offZ - 0.5f,
+                mesh.localMaxX + offX + 0.5f, mesh.localMaxY + offY + 0.5f, mesh.localMaxZ + offZ + 0.5f)) {
+                data.visible = false;
+                continue;
+            }
+
+            final ArrayList<ShipMesh.SectionRecord> sections = mesh.sections;
+            final int totalSections = sections.size();
+            for (int s = 0; s < totalSections; s++) {
+                final ShipMesh.SectionRecord sec = sections.get(s);
+                if (!data.shipFrustum.testAab(
+                    sec.minX + offX - 0.5f, sec.minY + offY - 0.5f, sec.minZ + offZ - 0.5f,
+                    sec.maxX + offX + 0.5f, sec.maxY + offY + 0.5f, sec.maxZ + offZ + 0.5f)) {
+                    continue;
+                }
+                final float dx = sec.centerX - data.camRelRefX;
+                final float dy = sec.centerY - data.camRelRefY;
+                final float dz = sec.centerZ - data.camRelRefZ;
+                data.addVisibleSection(sec, dx * dx + dy * dy + dz * dz);
+            }
+
+            if (data.visibleSections.isEmpty()) {
+                data.visible = false;
+                continue;
+            }
+
             data.visible = true;
-            return;
+            data.sortVisibleSectionsFrontToBack();
+
+            final double farthestSq = overpaintSq != Double.POSITIVE_INFINITY || lodNearClipSq != Double.POSITIVE_INFINITY
+                ? VSClientGameUtils.farthestCornerDistanceSq(worldAABB, camX, camY, camZ)
+                : 0.0;
+            if (overpaintSq != Double.POSITIVE_INFINITY && farthestSq > overpaintSq) {
+                data.deferred = true;
+                hasDeferredShips = true;
+                deferredActiveLayerMask |= data.visibleLayerMask;
+            } else {
+                activeLayerMask |= data.visibleLayerMask;
+            }
+
+            int features = baseFeatures;
+            if (frameEmitterCount > 0 && emitterList.intersectsGlobalBounds(worldAABB)) {
+                features |= ShipBatchedShaderCache.FEAT_SHIP_GLOW;
+                frameAnyGlow = true;
+            }
+            if (lodDepthAvailable && (data.deferred || farthestSq > lodNearClipSq)) {
+                features |= ShipBatchedShaderCache.FEAT_LOD_OCCLUSION;
+                frameAnyLod = true;
+            }
+            data.featureMask = features;
         }
-
-        if (viewFrustum != null
-            && !viewFrustum.isVisible(VectorConversionsMCKt.toMinecraft(piece == null ? ship.getRenderAABB() : piece.getWorldBounds()))) {
-            data.visible = false;
-            return;
-        }
-        data.visible = true;
-
-        final ShipTransform transform = ship.getRenderTransform();
-        data.materials = ShipRenderViews.materialsFor(ship);
-        if (data.materials != null) {
-            data.claimX = ship.getChunkClaim().getXStart() << 4;
-            data.claimZ = ship.getChunkClaim().getZStart() << 4;
-            data.blended = data.materials.getBlended() &&
-                ShipMaterialUniforms.forShader(VSRenderTypes.Companion.getShipBatchedTranslucentShader()) != null;
-        }
-        if (piece == null) cameraInShip(transform, camX, camY, camZ, cameraInShip);
-        else piece.getWorldToShip().transformPosition(cameraInShip.set(camX, camY, camZ));
-        data.camShipX = cameraInShip.x;
-        data.camShipY = cameraInShip.y;
-        data.camShipZ = cameraInShip.z;
-
-        ShipRenderMatrices.prepare(piece == null ? transform.getShipToWorld() : piece.getShipToWorld(), levelPoseStack.last().pose(),
-            camX, camY, camZ, data.camShipX, data.camShipY, data.camShipZ,
-            localToCameraRelScratch, modelViewScratch, data.modelView, localToCameraRelFloat);
-
-        data.transformIndex = transformStorage.append(data.modelView, localToCameraRelFloat);
-
-        if (data.clipCount != 0) data.clipStart = transformStorage.appendPlanes(piece.getClippingPlanes(), camX, camY, camZ);
-
-        final ShipMesh mesh = data.mesh;
-        data.opaqueOffsetX = (float) (mesh.refX - data.camShipX);
-        data.opaqueOffsetY = (float) (mesh.refY - data.camShipY);
-        data.opaqueOffsetZ = (float) (mesh.refZ - data.camShipZ);
-
-        if (!mesh.translucentSections.isEmpty()) {
-            data.translucentOrder.update(mesh, mesh.translucentSections.values(),
-                data.camShipX, data.camShipY, data.camShipZ);
-        } else {
-            data.translucentOrder.clear();
-        }
-    }
-
-    private static void sortTranslucentSections(final ArrayList<ShipSectionMesh> sections,
-        final double cx, final double cy, final double cz) {
-        sections.sort((a, b) ->
-            Double.compare(sectionCenterDistSq(b, cx, cy, cz), sectionCenterDistSq(a, cx, cy, cz)));
-    }
-
-    private static double sectionCenterDistSq(final ShipSectionMesh mesh,
-        final double cx, final double cy, final double cz) {
-        final double dx = mesh.originX + 8.0 - cx;
-        final double dy = mesh.originY + 8.0 - cy;
-        final double dz = mesh.originZ + 8.0 - cz;
-        return dx * dx + dy * dy + dz * dz;
     }
 
     public void renderBlockEntities(final ClientLevel level, final PoseStack poseStack,
@@ -616,12 +992,16 @@ public final class ShipBatchRenderer {
         final BlockEntityRenderDispatcher dispatcher =
             Minecraft.getInstance().getBlockEntityRenderDispatcher();
         final Vec3 cam = camera.getPosition();
-        final ShipRenderView view = ShipRenderViews.getCurrent();
-        for (final ShipRenderObject renderObject : List.copyOf(drawOrder)) {
-            if (!ShipRenderViews.shouldRenderShip(renderObject.ship)) continue;
-            final var pieces = VSGameUtilsKt.getAllShips(level).getSplitPieces(renderObject.ship.getId());
-            if (pieces.isEmpty() && view != null && !renderObject.isEmpty()
-                && !view.getFrustum().isVisible(VectorConversionsMCKt.toMinecraft(renderObject.ship.getRenderAABB()))) continue;
+        final boolean hasFrame = preparedFrameToken == currentFrameToken;
+
+        for (int shipIdx = 0; shipIdx < drawOrder.size(); shipIdx++) {
+            if (!(drawOrder.get(shipIdx) instanceof final ShipRenderObject renderObject)) {
+                continue;
+            }
+            final ShipFrameData data = hasFrame && shipIdx < frameData.size() ? frameData.get(shipIdx) : null;
+            if (data != null && !data.visible) {
+                continue;
+            }
             final List<BlockEntity> shipBlockEntities = renderObject.getBlockEntities(level);
             if (shipBlockEntities.isEmpty()) {
                 continue;
@@ -635,6 +1015,22 @@ public final class ShipBatchRenderer {
                     continue;
                 }
                 final BlockPos pos = blockEntity.getBlockPos();
+                if (data != null) {
+                    final var renderer = dispatcher.getRenderer(blockEntity);
+                    if (renderer == null) {
+                        continue;
+                    }
+                    if (!renderer.shouldRenderOffScreen(blockEntity)) {
+                        final float rx = (float) (pos.getX() - data.camShipX);
+                        final float ry = (float) (pos.getY() - data.camShipY);
+                        final float rz = (float) (pos.getZ() - data.camShipZ);
+                        if (!data.shipFrustum.testAab(
+                            rx - 2.0f, ry - 2.0f, rz - 2.0f,
+                            rx + 3.0f, ry + 3.0f, rz + 3.0f)) {
+                            continue;
+                        }
+                    }
+                }
                 poseStack.pushPose();
                 VSClientGameUtils.transformRenderWithShip(transform, poseStack, pos,
                     cam.x(), cam.y(), cam.z());
@@ -648,6 +1044,9 @@ public final class ShipBatchRenderer {
         NativeShipPieces.release();
         ShipMaskTarget.clearPool();
         freeShipMeshes();
+        shaderCache.clear();
+        compiler.close();
+        ShipLayerArena.deleteSharedIndexBuffer();
         VsDynamicLight.deleteStorages();
     }
 
@@ -681,10 +1080,9 @@ public final class ShipBatchRenderer {
             ships.clear();
         }
         drawOrder.clear();
+        DistantShips.freeMeshes();
         frameData.clear();
-        translucentShips.clear();
-        ShipMaterialUniforms.release();
-        transformStorage.delete();
+        fallbackTransformStorage.delete();
         preparedFrameToken = -1;
         preparedView = null;
         currentLevel = null;

@@ -10,7 +10,8 @@ import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.mod.api.SeatedControllingPlayer
 import org.valkyrienskies.mod.api.shipWorld
 import org.valkyrienskies.mod.client.ClientBlockStateInfo
-import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager
+import org.valkyrienskies.mod.common.distant.DistantShipServer
+import org.valkyrienskies.mod.common.render.batched.DistantShips
 import org.valkyrienskies.mod.common.entity.ShipMountingEntity
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.fluid.ClientFluidTypes
@@ -27,11 +28,45 @@ import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
  */
 object VSGamePackets {
 
-    fun register() = VsMessages.register(vsCore)
+    fun register() = with(vsCore.simplePacketNetworking) {
+        PacketPlayerDriving::class.register()
+        PacketStopChunkUpdates::class.register()
+        PacketRestartChunkUpdates::class.register()
+        PacketSyncVSEntityTypes::class.register()
+        PacketSyncBlockStateInfo::class.register()
+        PacketEntityShipMotion::class.register()
+        PacketMobShipRotation::class.register()
+        PacketPlayerShipMotion::class.register()
+        PacketChangeKnownShips::class.register()
+        PacketPhysicsDebug::class.register()
+        PacketFluidParcel::class.register()
+        PacketFluidParcelBatch::class.register()
+        PacketGravitronFreeze::class.register()
+        PacketShipRenderDistance::class.register()
+        PacketDistantShip::class.register()
+        PacketDistantShipTransforms::class.register()
+        PacketRemoveDistantShips::class.register()
+    }
 
-    fun registerHandlers() {
-        VsMessages.FLUID_PARCEL.onReceiveFromServer { packet ->
-            Minecraft.getInstance().connection?.let { FluidParcelRenderer.enqueue(packet, it) }
+    fun registerHandlers() = with(vsCore.simplePacketNetworking) {
+        PacketShipRenderDistance::class.registerServerHandler { packet, iPlayer ->
+            val player = (iPlayer as MinecraftPlayer).player as ServerPlayer
+            player.server.execute { DistantShipServer.setRenderDistance(player, packet.blocks, packet.dimension) }
+        }
+        PacketDistantShip::class.registerClientHandler { packet ->
+            Minecraft.getInstance().execute { DistantShips.onShip(packet) }
+        }
+        PacketDistantShipTransforms::class.registerClientHandler { packet ->
+            Minecraft.getInstance().execute { DistantShips.onTransforms(packet) }
+        }
+        PacketRemoveDistantShips::class.registerClientHandler { packet ->
+            Minecraft.getInstance().execute { DistantShips.onRemove(packet) }
+        }
+
+        PacketFluidParcel::class.registerClientHandler { packet ->
+            Minecraft.getInstance().connection?.let {
+                org.valkyrienskies.mod.common.fluid.FluidParcelRenderer.enqueue(packet, it)
+            }
         }
         VsMessages.FLUID_PARCEL_BATCH.onReceiveFromServer { batch ->
             Minecraft.getInstance().connection?.let { FluidParcelRenderer.enqueue(batch.packets(), it) }

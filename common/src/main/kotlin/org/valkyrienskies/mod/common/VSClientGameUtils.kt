@@ -9,8 +9,7 @@ import net.minecraft.world.phys.Vec3
 import net.minecraft.world.level.block.RenderShape
 import org.joml.Matrix4d
 import org.joml.Matrix4f
-import org.joml.Vector3d
-import org.joml.primitives.AABBd
+import org.joml.primitives.AABBdc
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.properties.ShipTransform
 import org.valkyrienskies.mod.common.util.toJOML
@@ -19,7 +18,8 @@ import net.minecraft.world.entity.Entity
 import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext
 import org.valkyrienskies.mod.common.world.forEachRayImage
 import org.valkyrienskies.mod.common.util.multiply
-import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames
+import kotlin.math.abs
+import kotlin.math.max
 
 object VSClientGameUtils {
 
@@ -77,6 +77,14 @@ object VSClientGameUtils {
             }
         }
         return null
+    }
+
+    @JvmStatic
+    fun farthestCornerDistanceSq(aabb: AABBdc, x: Double, y: Double, z: Double): Double {
+        val dx = max(abs(aabb.minX() - x), abs(aabb.maxX() - x))
+        val dy = max(abs(aabb.minY() - y), abs(aabb.maxY() - y))
+        val dz = max(abs(aabb.minZ() - z), abs(aabb.maxZ() - z))
+        return dx * dx + dy * dy + dz * dz
     }
 
     @JvmStatic
