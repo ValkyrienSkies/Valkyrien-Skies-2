@@ -151,6 +151,28 @@ dependencies {
 
 tasks.named('test') { useJUnitPlatform() }
 
+// In-world gametests (Fabric API gametest). `./gradlew :fabric:runGametest` boots a headless test server, runs every
+// test registered under the `fabric-gametest` entrypoint, and exits non-zero if any fail.
+sourceSets {
+    gametest {
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+    }
+}
+
+loom {
+    runs {
+        gametest {
+            server()
+            name "Game Test"
+            source sourceSets.gametest
+            vmArg "-Dfabric-api.gametest"
+            vmArg "-Dfabric-api.gametest.report-file=${project.buildDir}/gametest/junit.xml"
+            runDir "build/gametest"
+        }
+    }
+}
+
 // Copy the VS common access widener to the generated resources folder
 //
 // Note: We have to do this because fabric can't find the access widener unless its in the fabric project
