@@ -12,6 +12,7 @@ import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener
 import net.minecraft.tags.TagKey
 import net.minecraft.util.profiling.ProfilerFiller
 import net.minecraft.world.level.BlockGetter
+import net.minecraft.world.level.EmptyBlockGetter
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.entity.BlockEntity
@@ -55,7 +56,7 @@ private data class VSBlockStateInfo(
     val mass: Double,
     val friction: Double,
     val elasticity: Double,
-    val hardness: Double,
+    val hardness: Double?,
     val type: VsiBlockType?,
     val noCollision: Boolean?,
     val fluidBoundary: String?,
@@ -85,7 +86,12 @@ object MassDatapackResolver : BlockStateInfoProvider {
         map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.elasticity
 
     fun getBlockStateHardness(blockState: BlockState): Double? =
-        map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.hardness
+        map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.hardness ?: try {
+            blockState.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).toDouble()
+        } catch (exception: Exception) {
+            logger.warn("Could not read hardness for $blockState during block registration", exception)
+            null
+        }
 
     override fun getBlockStateType(blockState: BlockState): VsiBlockType? {
         val vsState = mcBlockStateToVs[blockState] ?: return null
@@ -201,7 +207,7 @@ object MassDatapackResolver : BlockStateInfoProvider {
             val weight = element.asJsonObject["mass"]?.asDouble ?: VSGameConfig.SERVER.defaultBlockMass
             val friction = element.asJsonObject["friction"]?.asDouble ?: VSGameConfig.SERVER.defaultBlockFriction
             val elasticity = element.asJsonObject["elasticity"]?.asDouble ?: VSGameConfig.SERVER.defaultBlockElasticity
-            val hardness = element.asJsonObject["hardness"]?.asDouble ?: VSGameConfig.SERVER.defaultBlockHardness
+            val hardness = element.asJsonObject["hardness"]?.asDouble
 
             val priority = element.asJsonObject["priority"]?.asInt ?: decideDefaultPriority(origin)
 
@@ -472,7 +478,7 @@ object MassDatapackResolver : BlockStateInfoProvider {
                         })
                         .elasticity(vsBlockStateInfo?.elasticity ?: VSGameConfig.SERVER.defaultBlockElasticity)
                         .friction(vsBlockStateInfo?.friction ?: VSGameConfig.SERVER.defaultBlockFriction)
-                        .hardness(vsBlockStateInfo?.hardness ?: VSGameConfig.SERVER.defaultBlockHardness) // Unused for now, placeholder for later
+                        .hardness(getBlockStateHardness(blockState) ?: VSGameConfig.SERVER.defaultBlockHardness)
                         .build()
 
                     val fluidState = if (!blockState.fluidState.isEmpty) {

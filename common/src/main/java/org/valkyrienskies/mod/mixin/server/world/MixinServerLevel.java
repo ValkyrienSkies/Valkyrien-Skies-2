@@ -473,10 +473,8 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
             if (ImpactFractureHandler.INSTANCE.getEnabled()) {
                 ImpactFractureHandler.INSTANCE.tick(ServerLevel.class.cast(this));
             }
-            if (FractureEventHandler.INSTANCE.getEnabled()) {
-                FractureEventHandler.INSTANCE.tick(ServerLevel.class.cast(this));
-            }
         }
+        FractureEventHandler.tick(ServerLevel.class.cast(this));
 
         DragInfoReporter.INSTANCE.tick((ServerLevel) (Object) this);
 
