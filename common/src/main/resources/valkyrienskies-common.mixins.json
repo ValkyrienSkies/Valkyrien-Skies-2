@@ -397,6 +397,7 @@
     "server.world.MixinChunkMap$TrackedEntity",
     "server.world.MixinChunkMapClose",
     "server.world.MixinChunkMapShipyard",
+    "server.world.MixinDistanceManager",
     "server.world.MixinServerLevel",
     "world.chunk.MixinLevelChunk",
     "world.chunk.MixinServerChunkCache",
