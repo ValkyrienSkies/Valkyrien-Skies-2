@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.mixin.world.chunk;
 
+import org.valkyrienskies.mod.common.fluid.FractionalFluidSources;
+import org.valkyrienskies.mod.common.fluid.RetainedFluidBlockInteractions;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -148,8 +150,8 @@ public abstract class MixinLevelChunk extends ChunkAccess implements VSLevelChun
         registerTickContainerInLevel((ServerLevel) level);
         this.unsaved = true;
         if (level instanceof ServerLevel serverLevel) {
-            final org.valkyrienskies.mod.common.fluid.FractionalFluidSources sources =
-                org.valkyrienskies.mod.common.fluid.FractionalFluidSources.Companion.forLevel(serverLevel);
+            final FractionalFluidSources sources =
+                FractionalFluidSources.Companion.forLevel(serverLevel);
             if (sources != null) sources.clearChunk(VSGameUtilsKt.getDimensionId(serverLevel), chunkPos.x, chunkPos.z);
         }
     }

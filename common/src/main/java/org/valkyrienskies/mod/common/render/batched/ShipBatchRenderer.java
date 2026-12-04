@@ -41,11 +41,17 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.system.MemoryUtil;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.mod.api.render.ShipRenderView;
+import org.valkyrienskies.mod.api.render.ShipGeometryMask;
+import org.valkyrienskies.mod.client.render.ShipMaskTerrain;
+import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.core.api.ships.properties.ShipTransform;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.VSRenderTypes;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
+import org.valkyrienskies.mod.common.render.NativeShipPieces;
+import org.valkyrienskies.mod.common.render.light.ShipShadowRenderer;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.light.ShipShadowRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
@@ -59,14 +65,21 @@ public final class ShipBatchRenderer {
 
     public static final ShipBatchRenderer INSTANCE = new ShipBatchRenderer();
 
-    private final Long2ObjectMap<ShipRenderObject> ships = new Long2ObjectOpenHashMap<>();
+    private Long2ObjectMap<ShipRenderObject> ships = new Long2ObjectOpenHashMap<>();
+    private final IdentityHashMap<ClientLevel, Long2ObjectMap<ShipRenderObject>> inactiveLevels = new IdentityHashMap<>();
     private final ShipSectionCompiler compiler = new ShipSectionCompiler();
     private final LongOpenHashSet presentScratch = new LongOpenHashSet();
     /** Loaded ships first, then distant ships. Rebuilt every frame. */
     private final ArrayList<BatchedShipDrawable> drawOrder = new ArrayList<>();
 
     private final ArrayList<ShipFrameData> frameData = new ArrayList<>();
+    private final ArrayList<ShipFrameData> translucentShips = new ArrayList<>();
+    private boolean hasPieces;
     private int preparedFrameToken = -1;
+    private ShipRenderView preparedView;
+    private Frustum preparedFrustum;
+    private final Matrix4f preparedCameraMatrix = new Matrix4f();
+    private double preparedCameraX, preparedCameraY, preparedCameraZ;
     private int currentFrameToken = 0;
     private long lastLightPopulationGameTime = Long.MIN_VALUE;
 
@@ -192,22 +205,28 @@ public final class ShipBatchRenderer {
     }
 
     public void markSectionLightDirty(final long shipId, final int sx, final int sy, final int sz) {
-        final ShipRenderObject renderObject;
-        synchronized (ships) {
-            renderObject = ships.get(shipId);
-        }
-        if (renderObject != null) {
-            renderObject.markSectionLightDirty(sx, sy, sz);
+        synchronized (inactiveLevels) {
+            final ShipRenderObject renderObject = ships.get(shipId);
+            if (renderObject != null) renderObject.markSectionLightDirty(sx, sy, sz);
+            for (final var meshes : inactiveLevels.values()) {
+                final ShipRenderObject inactive = meshes.get(shipId);
+                if (inactive != null) inactive.markSectionLightDirty(sx, sy, sz);
+            }
         }
     }
 
     public void onShipUnload(final long shipId) {
         final ShipRenderObject removed;
-        synchronized (ships) {
+        synchronized (inactiveLevels) {
             removed = ships.remove(shipId);
+            for (final var meshes : inactiveLevels.values()) {
+                final ShipRenderObject inactive = meshes.remove(shipId);
+                if (inactive != null) inactive.close();
+            }
         }
         if (removed != null) {
             drawOrder.remove(removed);
+            preparedFrameToken = -1;
             removed.close();
         }
     }
@@ -223,10 +242,15 @@ public final class ShipBatchRenderer {
             freeAll();
             return;
         }
-        if (currentLevel != null && level != currentLevel) {
-            freeShipMeshes();
+        if (currentLevel != level) {
+            synchronized (inactiveLevels) {
+                if (currentLevel != null) inactiveLevels.put(currentLevel, ships);
+                final var next = inactiveLevels.remove(level);
+                ships = next == null ? new Long2ObjectOpenHashMap<>() : next;
+                lastLightPopulationGameTime = Long.MIN_VALUE;
+                currentLevel = level;
+            }
         }
-        currentLevel = level;
 
         final long gameTime = level.getGameTime();
         if (gameTime != lastLightPopulationGameTime) {
@@ -237,13 +261,15 @@ public final class ShipBatchRenderer {
         presentScratch.clear();
 
         int reMeshBudget = MAX_SHIP_REMESH_PER_FRAME;
+        final String dimension = VSGameUtilsKt.getDimensionId(level);
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
-            if (!ShipRendererKt.getUsesBatchedRenderer(ship)) {
+            if (!dimension.equals(ship.getChunkClaimDimension())
+                || !usesMesh(level, ship)) {
                 continue;
             }
             presentScratch.add(ship.getId());
             ShipRenderObject renderObject;
-            synchronized (ships) {
+            synchronized (inactiveLevels) {
                 renderObject = ships.get(ship.getId());
                 if (renderObject == null) {
                     renderObject = new ShipRenderObject(ship);
@@ -255,7 +281,7 @@ public final class ShipBatchRenderer {
             }
         }
 
-        synchronized (ships) {
+        synchronized (inactiveLevels) {
             if (ships.size() != presentScratch.size()) {
                 final var it = ships.long2ObjectEntrySet().iterator();
                 while (it.hasNext()) {
@@ -562,9 +588,16 @@ public final class ShipBatchRenderer {
         final double camX, final double camY, final double camZ, final Matrix4f projectionMatrix,
         final boolean deferredPass) {
 
+        final boolean splitTripwire = hasPieces && renderType == RenderType.tripwire();
+        drawPreparedLayer(renderType, layerIndex, poseStack, projectionMatrix, camX, camY, camZ, splitTripwire, false);
+        if (splitTripwire) drawPreparedLayer(renderType, layerIndex, poseStack, projectionMatrix, camX, camY, camZ, true, true);
+    }
+
+    private void drawPreparedLayer(RenderType renderType, int layerIndex, PoseStack poseStack, Matrix4f projectionMatrix,
+        double camX, double camY, double camZ, boolean separatePieces, boolean piecesOnly) {
         renderType.setupRenderState();
 
-        ShaderInstance shader = VSRenderTypes.Companion.shipBatchedShaderFor(renderType);
+        ShaderInstance shader = VSRenderTypes.Companion.shipBatchedShaderFor(piecesOnly ? RenderType.translucent() : renderType);
         final boolean usingBatchedShader = shader != null;
         if (shader == null) {
             shader = VSRenderTypes.Companion.shipShaderFor(renderType);
@@ -700,6 +733,10 @@ public final class ShipBatchRenderer {
                 }
                 arena.drawMulti(multiCounts, multiOffsets, multiBaseVertices, drawCount);
             }
+        } finally {
+            if (clipRange >= 0) GL20.glUniform2i(clipRange, 0, 0);
+            if (materialUniforms != null) materialUniforms.select(null);
+            ShipMaterialUniforms.restoreTable(previousTable);
         }
 
         if (chunkOffsetUniform != null) {
@@ -721,6 +758,66 @@ public final class ShipBatchRenderer {
             modelViewUniform.set(data.modelView);
             modelViewUniform.upload();
         }
+    }
+
+    static void cameraInShip(final ShipTransform transform, final double camX, final double camY,
+        final double camZ, final Vector3d camScratch) {
+        camScratch.set(camX, camY, camZ).sub(transform.getPosition());
+        transform.getRotation().transformInverse(camScratch);
+        final Vector3dc scaling = transform.getScaling();
+        camScratch.x /= scaling.x();
+        camScratch.y /= scaling.y();
+        camScratch.z /= scaling.z();
+        camScratch.add(transform.getPositionInModel());
+    }
+
+    static void bindLighting(final int programId, final double camX, final double camY, final double camZ) {
+        ShipShadowRenderer.bind(programId);
+        final boolean dynamicLight = VSGameConfig.CLIENT.getDynamicShipLighting();
+        final boolean shipLight = VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
+        setFeatureUniform(programId, "u_VsDynamicShipLighting", dynamicLight);
+        setFeatureUniform(programId, "u_VsShipToWorldLighting", shipLight);
+        setFeatureUniform(programId, "u_VsBetterShipShading", VSGameConfig.CLIENT.getBetterVanillaShipShading());
+        if (dynamicLight) {
+            VsDynamicLight.getLightStorage().bind(
+                VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT, VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
+        }
+
+        bindSamplerUniform(programId, "u_VsLightSections", VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT);
+        bindSamplerUniform(programId, "u_VsLightLut", VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
+        if (shipLight) VsDynamicLight.getShipEmitterList().bind(VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
+        bindSamplerUniform(programId, "u_VsShipEmitters", VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
+        final int emitterCountLoc = GL20.glGetUniformLocation(programId, "u_VsShipEmitterCount");
+        if (emitterCountLoc >= 0) {
+            GL20.glUniform1i(emitterCountLoc, shipLight ? VsDynamicLight.getShipEmitterList().size() : 0);
+        }
+
+        final int originX = (int) Math.floor(camX);
+        final int originY = (int) Math.floor(camY);
+        final int originZ = (int) Math.floor(camZ);
+        final int originLoc = GL20.glGetUniformLocation(programId, "u_VsRenderOrigin");
+        if (originLoc >= 0) {
+            GL20.glUniform3i(originLoc, originX, originY, originZ);
+        }
+        final int fracLoc = GL20.glGetUniformLocation(programId, "u_VsCameraFrac");
+        if (fracLoc >= 0) {
+            GL20.glUniform3f(fracLoc,
+                (float) (camX - originX), (float) (camY - originY), (float) (camZ - originZ));
+        }
+    }
+
+    public ShipGeometryMask geometryMask(final ShipMaskTarget target, final ClientShip ship, final ShipRenderView view,
+        final ShipMaskTerrain terrain) {
+        final ShaderInstance shader = VSRenderTypes.Companion.getShipMaskShader();
+        if (shader == null || !ShipRendererKt.getUsesBatchedRenderer(ship)) return null;
+        final ShipRenderObject object;
+        synchronized (inactiveLevels) {
+            final var meshes = currentLevel == view.getLevel() ? ships : inactiveLevels.get(view.getLevel());
+            object = meshes == null ? null : meshes.get(ship.getId());
+        }
+        if (object == null || object.ship != ship || object.isEmpty()) return null;
+        return target.render(terrain, ship.getRenderAABB(), () ->
+            ShipMaskDraw.draw(shader, terrain, ship, object.getMesh(), ShipRenderViews.materialsFor(ship)));
     }
 
     private static void bindSamplerUniform(final int programId, final String name, final int unit) {
@@ -889,9 +986,8 @@ public final class ShipBatchRenderer {
 
     public void renderBlockEntities(final ClientLevel level, final PoseStack poseStack,
         final MultiBufferSource bufferSource, final Camera camera, final float partialTick) {
-        if (drawOrder.isEmpty()) {
-            return;
-        }
+        if (currentLevel != null && currentLevel != level && ShipRenderViews.getCurrent() != null) beginFrame(level);
+        if (drawOrder.isEmpty()) return;
         RenderSystem.assertOnRenderThread();
         final BlockEntityRenderDispatcher dispatcher =
             Minecraft.getInstance().getBlockEntityRenderDispatcher();
@@ -913,6 +1009,11 @@ public final class ShipBatchRenderer {
             final ShipTransform transform = renderObject.ship.getRenderTransform();
             for (int i = 0; i < shipBlockEntities.size(); i++) {
                 final BlockEntity blockEntity = shipBlockEntities.get(i);
+                if (!pieces.isEmpty()) {
+                    ShipPieceBuffers.draw(pieces, blockEntity.getBlockPos(), poseStack, cam, bufferSource,
+                        (pose, buffers) -> dispatcher.render(blockEntity, partialTick, pose, buffers));
+                    continue;
+                }
                 final BlockPos pos = blockEntity.getBlockPos();
                 if (data != null) {
                     final var renderer = dispatcher.getRenderer(blockEntity);
@@ -940,6 +1041,8 @@ public final class ShipBatchRenderer {
     }
 
     public void freeAll() {
+        NativeShipPieces.release();
+        ShipMaskTarget.clearPool();
         freeShipMeshes();
         shaderCache.clear();
         compiler.close();
@@ -947,8 +1050,30 @@ public final class ShipBatchRenderer {
         VsDynamicLight.deleteStorages();
     }
 
+    public void releaseLevel(final ClientLevel level) {
+        ShipMaskTarget.clearPool();
+        synchronized (inactiveLevels) {
+            final Long2ObjectMap<ShipRenderObject> meshes;
+            if (currentLevel == level) {
+                meshes = ships;
+                ships = new Long2ObjectOpenHashMap<>();
+                drawOrder.clear();
+                frameData.clear();
+                translucentShips.clear();
+                preparedView = null;
+                currentLevel = null;
+                preparedFrameToken = -1;
+            } else {
+                meshes = inactiveLevels.remove(level);
+            }
+            if (meshes != null) meshes.values().forEach(ShipRenderObject::close);
+        }
+    }
+
     private void freeShipMeshes() {
-        synchronized (ships) {
+        synchronized (inactiveLevels) {
+            for (final var meshes : inactiveLevels.values()) meshes.values().forEach(ShipRenderObject::close);
+            inactiveLevels.clear();
             for (final ShipRenderObject renderObject : ships.values()) {
                 renderObject.close();
             }
@@ -959,6 +1084,7 @@ public final class ShipBatchRenderer {
         frameData.clear();
         fallbackTransformStorage.delete();
         preparedFrameToken = -1;
+        preparedView = null;
         currentLevel = null;
         lastLightPopulationGameTime = Long.MIN_VALUE;
     }

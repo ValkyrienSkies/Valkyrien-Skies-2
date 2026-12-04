@@ -1,7 +1,9 @@
 package org.valkyrienskies.mod.common.util
 
 import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.core.BlockPos
 import net.minecraft.core.SectionPos
+import net.minecraft.world.level.ChunkPos
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.util.Mth
 import net.minecraft.core.Direction
@@ -21,6 +23,7 @@ import org.joml.primitives.AABBi
 import org.valkyrienskies.core.api.bodies.VsBody
 import org.valkyrienskies.core.api.bodies.shape.BodyShapeData
 import org.valkyrienskies.core.api.ships.Ship
+import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.core.internal.collision.VsiConvexPolygonc
 import org.valkyrienskies.core.internal.collision.createPolygonsFromBodyShapeData
 import org.valkyrienskies.core.util.extend
@@ -31,6 +34,7 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getLoadedShipManagingPos
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.vsCore
+import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
 import org.valkyrienskies.mod.util.BugFixUtil
 import java.util.concurrent.ConcurrentHashMap
@@ -46,6 +50,7 @@ object EntityShipCollisionUtils {
     private val recentlySpawnedShips = ConcurrentHashMap<ShipId, Long>()
     private const val SPAWN_GRACE_PERIOD_TICKS = 100L // ~5 seconds
     private val playerUnloadedShipBlockStartTicks = ConcurrentHashMap<Long, Long>()
+    private val clientPlayerUnloadedShipBlockStartTicks = ConcurrentHashMap<Long, Long>()
     private val playerClientSyncBlockStartTicks = ConcurrentHashMap<Int, Long>()
     private const val PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS = 200L // ~10 seconds
 
@@ -62,6 +67,11 @@ object EntityShipCollisionUtils {
     }
 
     @JvmStatic
+    fun clearSpawnGracePeriods() {
+        recentlySpawnedShips.clear()
+    }
+
+    @JvmStatic
     fun isInSpawnGracePeriod(shipId: ShipId): Boolean {
         return recentlySpawnedShips.containsKey(shipId)
     }
@@ -71,12 +81,16 @@ object EntityShipCollisionUtils {
         return uuid.leastSignificantBits xor java.lang.Long.rotateLeft(uuid.mostSignificantBits, 1) xor shipId
     }
 
+    // Separate per side: in singleplayer the other thread would otherwise reset this side's timeout every tick
+    private fun unloadedShipBlockStartTicks(entity: Entity) =
+        if (entity.level().isClientSide) clientPlayerUnloadedShipBlockStartTicks else playerUnloadedShipBlockStartTicks
+
     private fun shouldBlockPlayerForUnloadedShip(entity: Entity, ship: Ship, currentTick: Long): Boolean {
         if (entity !is Player) {
             return true
         }
         val key = playerShipBlockKey(entity, ship.id)
-        val firstBlockedTick = playerUnloadedShipBlockStartTicks.putIfAbsent(key, currentTick) ?: currentTick
+        val firstBlockedTick = unloadedShipBlockStartTicks(entity).putIfAbsent(key, currentTick) ?: currentTick
         return currentTick - firstBlockedTick <= PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS
     }
 
@@ -117,7 +131,8 @@ object EntityShipCollisionUtils {
         // briefly letting an entity fall through it. Accepted deliberately for the perf win; the
         // proper fix is a spatial index keyed on activeChunks-derived world bounds, not worldAABB.
         return level.allShips.getIntersecting(aabb, level.dimensionId).filter { ship ->
-            getShipyardChunkAABBAround(ship).toAABBd(AABBd()).transform(ship.shipToWorld).intersectsAABB(aabb)
+            level.allShips.getSplitPieces(ship.id).isNotEmpty() ||
+                getShipyardChunkAABBAround(ship).toAABBd(AABBd()).transform(ship.shipToWorld).intersectsAABB(aabb)
         }
     }
 
@@ -145,14 +160,15 @@ object EntityShipCollisionUtils {
                     if (isInSpawnGracePeriod(ship.id)) {
                         return@all true // pretend it's loaded → don't block movement
                     }
-                    val aabbInShip = AABBd(aabb).transform(ship.worldToShip)
-                    val chunksLoaded = areAllChunksLoaded(ship, aabbInShip, level)
-                    if (chunksLoaded) {
-                        playerUnloadedShipBlockStartTicks.remove(playerShipBlockKey(entity, ship.id))
-                        return@all true
-                    }
                     if (entity is PlayerKnownShipsDuck && !entity.vs_isKnownShip(ship.id)) {
                         return@all !shouldBlockPlayerForUnloadedShip(entity, ship, currentTick)
+                    }
+                    val pieces = level.allShips.getSplitPieces(ship.id)
+                    val chunksLoaded = if (pieces.isEmpty()) areAllChunksLoaded(ship, AABBd(aabb).transform(ship.worldToShip), level)
+                        else pieces.all { !it.worldBounds.intersectsAABB(aabb) || areAllChunksLoaded(ship, AABBd(aabb).transform(it.worldToShip), level) }
+                    if (chunksLoaded) {
+                        unloadedShipBlockStartTicks(entity).remove(playerShipBlockKey(entity, ship.id))
+                        return@all true
                     }
                     !shouldBlockPlayerForUnloadedShip(entity, ship, currentTick)
                 }
@@ -167,11 +183,14 @@ object EntityShipCollisionUtils {
         val maxX = (Mth.floor(aABB.maxX() + 1.0E-7) + 1) shr 4
         val minZ = (Mth.floor(aABB.minZ() - 1.0E-7) - 1) shr 4
         val maxZ = (Mth.floor(aABB.maxZ() + 1.0E-7) + 1) shr 4
+        // Client getChunk returns an empty placeholder for shipyard chunks that have not arrived
+        val clientShipChunks = (level.chunkSource as? ClientChunkCacheDuck)?.`vs$getShipChunks`()
 
         for (chunkX in minX..maxX) {
             for (chunkZ in minZ..maxZ) {
                 if (ship.activeChunksSet.contains(chunkX, chunkZ) &&
-                    level.getChunkForCollisions(chunkX, chunkZ) == null
+                    if (clientShipChunks != null) !clientShipChunks.containsKey(ChunkPos.asLong(chunkX, chunkZ))
+                    else level.getChunkForCollisions(chunkX, chunkZ) == null
                 ) {
                     return false
                 }
@@ -179,6 +198,44 @@ object EntityShipCollisionUtils {
         }
 
         return true
+    }
+
+    @JvmStatic
+    fun isInsideShipWall(level: Level, bounds: AABB): Boolean {
+        val worldBox = bounds.toJOML()
+        for (ship in level.shipObjectWorld.loadedShips.getIntersecting(worldBox, level.dimensionId)) {
+            val pieces = level.allShips.getSplitPieces(ship.id)
+            fun overlaps(toShip: Matrix4dc, piece: ShipPhysicalPiece?): Boolean {
+                val local = worldBox.transform(toShip, AABBd()).toMinecraft()
+                var query: ShipCollisionQuery? = null
+                var shapes: ShipCollisionQuery.ShipShapes? = null
+                for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
+                    Mth.floor(local.maxX), Mth.floor(local.maxY), Mth.floor(local.maxZ))) {
+                    val state = level.getBlockState(pos)
+                    if (!state.isSuffocating(level, pos)) continue
+                    for (box in state.getCollisionShape(level, pos).toAabbs()) {
+                        val block = box.move(pos)
+                        if (!block.intersects(local)) continue
+                        if (piece != null) {
+                            if (ClippedShipBox.clip(block.toJOML(), piece)?.intersects(worldBox) == true) return true
+                            continue
+                        }
+                        // The local box grows on a rotated ship, so test these blocks against the world box exactly
+                        if (shapes == null) {
+                            query = ShipCollisionQuery()
+                            shapes = query.addShip(ship.shipToWorld)
+                        }
+                        shapes.addBox(block.minX, block.minY, block.minZ, block.maxX, block.maxY, block.maxZ)
+                    }
+                }
+                return query != null && query.penetrationResponse(bounds.minX, bounds.minY, bounds.minZ,
+                    bounds.maxX, bounds.maxY, bounds.maxZ).lengthSquared() > 0.0
+            }
+            if (pieces.isEmpty()) {
+                if (overlaps(ship.worldToShip, null)) return true
+            } else if (pieces.any { it.worldBounds.intersectsAABB(worldBox) && overlaps(it.worldToShip, it) }) return true
+        }
+        return false
     }
 
     @JvmStatic
@@ -263,14 +320,35 @@ object EntityShipCollisionUtils {
     }
 
     @JvmStatic
-    fun findSupportingShip(entity: Entity): Ship? {
+    fun findSupportingShip(entity: Entity): Ship? = findSupport(entity, false, null)
+
+    @JvmStatic
+    @JvmOverloads
+    fun recordSupportingShip(entity: Entity, onlyShip: ShipId? = null): Ship? = findSupport(entity, true, onlyShip)
+
+    private fun findSupport(entity: Entity, record: Boolean, onlyShip: ShipId?): Ship? {
         val bounds = entity.boundingBox
         val feet = AABB(bounds.minX, bounds.minY - 0.01, bounds.minZ,
             bounds.maxX, bounds.minY + 0.01, bounds.maxZ).toJOML()
         val level = entity.level()
         val previous = (entity as IEntityDraggingInformationProvider).draggingInformation.lastShipStoodOn
         var support: Ship? = null
+        var selectedPiece: ShipPhysicalPiece? = null
         for (ship in level.shipObjectWorld.loadedShips.getIntersecting(feet, level.dimensionId)) {
+            if (onlyShip != null && ship.id != onlyShip) continue
+            val pieces = level.allShips.getSplitPieces(ship.id)
+            if (pieces.isNotEmpty()) {
+                for (piece in pieces) {
+                    val query = ShipCollisionQuery()
+                    addPieceToQuery(query, entity, level, feet, piece)
+                    if (query.hasStandingSupport(bounds.minX,bounds.minY,bounds.minZ,bounds.maxX,bounds.maxY,bounds.maxZ) &&
+                        (support == null || ship.id == previous || (support.id != previous && ship.id < support.id))) {
+                        support = ship
+                        selectedPiece = piece
+                    }
+                }
+                continue
+            }
             val local = feet.transform(ship.worldToShip, AABBd()).toMinecraft()
             if (BugFixUtil.isCollisionBoxTooBig(local)) continue
             val query = ShipCollisionQuery()
@@ -278,23 +356,32 @@ object EntityShipCollisionUtils {
             for (shape in level.getBlockCollisions(entity, local)) shape.forAllBoxes(shapes::addBox)
             if (query.hasStandingSupport(bounds.minX, bounds.minY, bounds.minZ,
                     bounds.maxX, bounds.maxY, bounds.maxZ)) {
-                if (ship.id == previous) return ship
-                if (support == null || ship.id < support.id) support = ship
+                if (ship.id == previous || support == null || (support.id != previous && ship.id < support.id)) {
+                    support = ship
+                    selectedPiece = null
+                }
             }
+        }
+        if (record && support != null) {
+            val info = entity.draggingInformation
+            info.lastShipStoodOn = support.id
+            info.supportPiece = selectedPiece
         }
         return support
     }
 
     data class DraggingCollisionResult(val movement: Vector3dc, val landedOnWorld: Boolean)
 
-    fun adjustShipDraggingMovement(entity: Entity, carryingShip: ShipId, movement: Vector3dc): DraggingCollisionResult {
+    @JvmOverloads
+    fun adjustShipDraggingMovement(entity: Entity, carryingShip: ShipId, movement: Vector3dc,
+        carrierPiece: ShipPhysicalPiece? = null): DraggingCollisionResult {
         val box = entity.boundingBox
         val level = entity.level()
         var landedOnWorld = false
         fun collideExternal(start: AABB, requested: Vector3dc): Vector3d {
             return MovementSubsteps.resolve(requested) { step, offset ->
                 val bounds = start.move(offset.toMinecraft())
-                val polygons = getShipPolygonsCollidingWithEntity(entity, step.toMinecraft(), bounds, level, carryingShip)
+                val polygons = shipPolygons(entity, step.toMinecraft(), bounds, level, carryingShip, carrierPiece)
                 val clipped = if (polygons.isEmpty()) step else collider.adjustEntityMovementForPolygonCollisions(
                     step, bounds.toJOML(), 0.0, polygons, false
                 ).first
@@ -481,12 +568,18 @@ object EntityShipCollisionUtils {
     }
 
     @JvmOverloads
-    fun createShipCollisionQuery(entity: Entity, worldBounds: AABB, world: Level, onlyShip: ShipId? = null): ShipCollisionQuery {
+    fun createShipCollisionQuery(entity: Entity, worldBounds: AABB, world: Level, onlyShip: ShipId? = null,
+        onlyPiece: ShipPhysicalPiece? = null): ShipCollisionQuery {
         val query = ShipCollisionQuery()
         val worldBox = worldBounds.toJOML()
         val localBox = AABBd()
         for (ship in world.shipObjectWorld.loadedShips.getIntersecting(worldBox, world.dimensionId)) {
             if (onlyShip != null && ship.id != onlyShip) continue
+            val pieces = world.allShips.getSplitPieces(ship.id)
+            if (pieces.isNotEmpty()) {
+                for (piece in pieces) if (onlyPiece == null || piece === onlyPiece) addPieceToQuery(query, entity, world, worldBox, piece)
+                continue
+            }
             val transform = ship.transform
             worldBox.transform(transform.worldToShip, localBox)
             val localBounds = localBox.toMinecraft()
@@ -508,6 +601,11 @@ object EntityShipCollisionUtils {
         entityBoundingBox: AABB,
         world: Level,
         excludedShip: ShipId? = null
+    ): List<VsiConvexPolygonc> = shipPolygons(entity, movement, entityBoundingBox, world, excludedShip, null)
+
+    private fun shipPolygons(
+        entity: Entity?, movement: Vec3, entityBoundingBox: AABB, world: Level,
+        excludedShip: ShipId?, excludedPiece: ShipPhysicalPiece?
     ): List<VsiConvexPolygonc> {
         if (world.shipObjectWorld.loadedShips.isEmpty()) {
             return emptyList()
@@ -519,7 +617,19 @@ object EntityShipCollisionUtils {
         val entityBoxWithMovementJoml = entityBoxWithMovement.toJOML()
         val entityBoundingBoxInShipCoordinates = AABBd()
         for (shipObject in world.shipObjectWorld.loadedShips.getIntersecting(entityBoundingBoxExtended, world.dimensionId)) {
-            if (shipObject.id == excludedShip) continue
+            if (shipObject.id == excludedShip && excludedPiece == null) continue
+            val pieces = world.allShips.getSplitPieces(shipObject.id)
+            if (pieces.isNotEmpty()) {
+                for (piece in pieces) {
+                    if (piece === excludedPiece) continue
+                    forPieceBoxes(entity, world, entityBoxWithMovementJoml, piece, { box ->
+                        collidingPolygons.add(collider.createPolygonFromAABB(box, piece.shipToWorld, shipObject.id))
+                    }) {
+                        collidingPolygons.add(collider.createPolygonFromPointsAndNormals(it.vertices, it.axes, null, shipObject.id))
+                    }
+                }
+                continue
+            }
             val shipTransform = shipObject.transform
             entityBoxWithMovementJoml.transform(shipTransform.worldToShip, entityBoundingBoxInShipCoordinates)
             if (BugFixUtil.isCollisionBoxTooBig(entityBoundingBoxInShipCoordinates.toMinecraft())) {
@@ -547,6 +657,31 @@ object EntityShipCollisionUtils {
             }
         }
         return collidingPolygons
+    }
+
+    private fun addPieceToQuery(query: ShipCollisionQuery, entity: Entity?, level: Level, bounds: AABBd, piece: ShipPhysicalPiece) {
+        if (!piece.worldBounds.intersectsAABB(bounds)) return
+        val shapes = query.addShip(piece.shipToWorld)
+        forPieceBoxes(entity, level, bounds, piece, { b ->
+            shapes.addBox(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ)
+        }) { query.addClipped(it.vertices, it.axes) }
+    }
+
+    private fun forPieceBoxes(entity: Entity?, level: Level, bounds: AABBd, piece: ShipPhysicalPiece,
+        whole: (AABBd) -> Unit, accept: (ClippedShipBox) -> Unit) {
+        if (!piece.worldBounds.intersectsAABB(bounds)) return
+        val local = AABBd(bounds).intersection(piece.worldBounds).transform(piece.worldToShip).toMinecraft()
+        if (BugFixUtil.isCollisionBoxTooBig(local)) return
+        for (shape in level.getBlockCollisions(entity, local.inflate(1e-7))) {
+            shape.forAllBoxes { x0,y0,z0,x1,y1,z1 ->
+                val box = AABBd(x0,y0,z0,x1,y1,z1)
+                when (ClippedShipBox.classify(box, piece)) {
+                    ClippedShipBox.Location.RETAINED -> whole(box)
+                    ClippedShipBox.Location.CUT -> ClippedShipBox.clip(box, piece)?.takeIf { it.intersects(bounds) }?.let(accept)
+                    ClippedShipBox.Location.REMOVED -> Unit
+                }
+            }
+        }
     }
 
     fun getBodyPolygonsCollidingWithEntity(

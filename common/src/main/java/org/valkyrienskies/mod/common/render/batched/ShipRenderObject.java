@@ -128,7 +128,8 @@ public final class ShipRenderObject extends BatchedShipDrawable {
             blockEntities.clear();
             final boolean flywheel = LoadedMods.getFlywheel() == LoadedMods.FlywheelVersion.V1;
             ship.getActiveChunksSet().forEach((x, z) -> {
-                final LevelChunk chunk = level.getChunk(x, z);
+                final LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
+                if (chunk == null) return;
                 for (final BlockEntity blockEntity : chunk.getBlockEntities().values()) {
                     if (flywheel && FlywheelCompat.INSTANCE.tryAddBlockEntity(blockEntity)) {
                         continue;

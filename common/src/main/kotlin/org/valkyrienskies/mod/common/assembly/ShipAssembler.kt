@@ -17,17 +17,20 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlac
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessor
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorType
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate
+import org.joml.Matrix4dc
 import org.joml.Quaterniond
 import org.joml.RoundingMode
 import org.joml.Vector3d
 import org.joml.Vector3i
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
+import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.core.api.ships.properties.ShipId
 import org.valkyrienskies.core.api.util.GameTickOnly
 import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.mod.common.assembly.ShipAssembler.assembleToShipFull
+import org.valkyrienskies.mod.common.allShips
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.executeIf
 import org.valkyrienskies.mod.common.fluid.FractionalFluidLifecycle
@@ -94,14 +97,21 @@ object ShipAssembler {
         return minCorner to maxCorner
     }
 
-    @JvmStatic
-    private fun getDistinctChunksFromBlockPosSet(blocks: Set<BlockPos>): Set<ChunkPos> {
-        val chunkSet = hashSetOf<ChunkPos>()
-        for (blockPos in blocks) {
-            val chunkPos = ChunkPos(blockPos)
-            chunkSet.add(chunkPos)
+    private fun destinationCorner(center: Vector3i, offset: Vector3d): BlockPos =
+        Vector3d(center).sub(offset).ceil().let { BlockPos(it.x.toInt(), it.y.toInt(), it.z.toInt()) }
+
+    internal fun chunksForMove(
+        blocks: Set<BlockPos>, sourceCorner: BlockPos, destinationCorner: BlockPos
+    ): Pair<Set<ChunkPos>, Set<ChunkPos>> {
+        val sourceChunks = linkedSetOf<ChunkPos>()
+        val destinationChunks = linkedSetOf<ChunkPos>()
+        val dx = destinationCorner.x - sourceCorner.x
+        val dz = destinationCorner.z - sourceCorner.z
+        for (pos in blocks) {
+            sourceChunks.add(ChunkPos(pos))
+            destinationChunks.add(ChunkPos((pos.x + dx) shr 4, (pos.z + dz) shr 4))
         }
-        return chunkSet
+        return sourceChunks to destinationChunks
     }
 
     data class AssembleContext(val ship: ServerShip, val fromCenter: Vector3d, val toCenter: Vector3d)
@@ -112,6 +122,21 @@ object ShipAssembler {
         val parentCom = fromShip.shipToWorld.transformPosition(Vector3d(fromShip.inertiaData.centerOfMass))
         val r = newWorldCom.sub(parentCom)
         return Vector3d(fromShip.velocity).add(Vector3d(fromShip.angularVelocity).cross(r))
+    }
+
+    internal fun dominantPiece(pieces: List<ShipPhysicalPiece>, blocks: Iterable<BlockPos>): ShipPhysicalPiece? {
+        if (pieces.isEmpty()) return null
+        val counts = IntArray(pieces.size)
+        val world = Vector3d()
+        val cell = Vector3i()
+        for (pos in blocks) {
+            for ((i, piece) in pieces.withIndex()) {
+                piece.shipToWorld.transformPosition(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, world)
+                if (piece.blockPositionAt(world, cell) != null) counts[i]++
+            }
+        }
+        val best = counts.indices.maxByOrNull { counts[it] } ?: return null
+        return if (counts[best] > 0) pieces[best] else null
     }
 
     @JvmStatic
@@ -135,7 +160,12 @@ object ShipAssembler {
 
         val fromShip = level.getLoadedShipManagingPos(fromCenter) ?: level.getShipManagingPos(fromCenter)
         val oldScale = fromShip?.transform?.scaling?.x() ?: 1.0
-        val worldOldCenter = fromShip?.shipToWorld?.transformPosition(fromCenter.get(Vector3d())) ?: fromCenter.get(Vector3d())
+        val piece = fromShip?.let { dominantPiece(level.allShips.getSplitPieces(it.id), blocks) }
+        val sourceToWorld: Matrix4dc? = piece?.shipToWorld ?: fromShip?.shipToWorld
+        val image = if (piece == null || fromShip == null) Quaterniond() else
+            piece.shipToWorld.getNormalizedRotation(Quaterniond())
+                .mul(Quaterniond(fromShip.transform.shipToWorldRotation).conjugate()).normalize()
+        val worldOldCenter = sourceToWorld?.transformPosition(fromCenter.get(Vector3d())) ?: fromCenter.get(Vector3d())
 
         val toShip = level.shipObjectWorld.createNewShipAtBlock(Vector3i(worldOldCenter, RoundingMode.FLOOR), false, scale * oldScale, level.dimensionId)
         toShip.isStatic = fromShip == null || fromShip.isStatic
@@ -157,17 +187,16 @@ object ShipAssembler {
         }
 
         //teleport fn uses COM as center of ship, so it calculates such offset that centerOfShip will be "center" instead
-        val posOffset =
-            Vector3d(toShip.inertiaData.centerOfMass)
-                .sub(Vector3d(toCenter))
-                .let { fromShip?.shipToWorld?.transformDirection(it) ?: it }
+        val comOffset = Vector3d(toShip.inertiaData.centerOfMass).sub(Vector3d(toCenter))
+        val posOffset = fromShip?.shipToWorld?.transformDirection(Vector3d(comOffset)) ?: comOffset
+        val imagePosOffset = sourceToWorld?.transformDirection(Vector3d(comOffset)) ?: comOffset
 
         (toShip as VsiServerShip).unsafeSetKinematics(vsCore.newBodyKinematics(
-            splitVelocity(fromShip, fromCenter, posOffset),
-            fromShip?.angularVelocity ?: Vector3d(),
+            image.transform(splitVelocity(fromShip, fromCenter, posOffset)),
+            image.transform(Vector3d(fromShip?.angularVelocity ?: Vector3d())),
             vsCore.newBodyTransform(
-                (fromShip?.shipToWorld?.transformPosition(Vector3d(fromCenter)) ?: fromCenter).add(posOffset),
-                fromShip?.transform?.shipToWorldRotation ?: Quaterniond(),
+                (sourceToWorld?.transformPosition(Vector3d(fromCenter)) ?: fromCenter).add(imagePosOffset),
+                fromShip?.transform?.shipToWorldRotation?.let { Quaterniond(image).mul(it) } ?: Quaterniond(),
                 Vector3d(scale * oldScale, scale * oldScale, scale * oldScale),
                 toCenter
             )
@@ -223,7 +252,7 @@ object ShipAssembler {
             .div(2.0)
         val fromCenter = offset.get(Vector3d()).add(oldMin)
 
-        val cornerOfShip = Vector3d(toCenter).sub(offset).ceil().let { BlockPos(it.x.toInt(), it.y.toInt(), it.z.toInt()) }
+        val cornerOfShip = destinationCorner(toCenter, offset)
         FractionalFluidLifecycle.beginMove(level, blocks, fromShip, toShip, minStructurePos, cornerOfShip, !removeOriginal).use { fluidTransfer ->
         var wasSplittingEnabled = true
         if (fromShip is LoadedServerShip) {
@@ -246,21 +275,8 @@ object ShipAssembler {
 
         // ========== Pause Chunk Updates
 
-        val toChunkCenter = ChunkPos(toCenter.x.toInt() shr 4, toCenter.z.toInt() shr 4)
-
-        val fromChunkX = ((minStructurePos.x + maxStructurePos.x) / 2) shr 4
-        val fromChunkZ = ((minStructurePos.z + maxStructurePos.z) / 2) shr 4
-
-        val deltaX = fromChunkX - toChunkCenter.x
-        val deltaZ = fromChunkZ - toChunkCenter.z
-
-        val chunksToBeUpdated = mutableMapOf<ChunkPos, Pair<ChunkPos, ChunkPos>>()
-        getDistinctChunksFromBlockPosSet(blocks).forEach { sourcePos ->
-            val destPos = ChunkPos(sourcePos.x - deltaX, sourcePos.z - deltaZ)
-            chunksToBeUpdated[sourcePos] = Pair(sourcePos, destPos)
-        }
-        val chunkPairs = chunksToBeUpdated.values.toList()
-        val chunkPoses = chunkPairs.flatMap { it.toList() }
+        val (sourceChunks, destChunks) = chunksForMove(blocks, minStructurePos, cornerOfShip)
+        val chunkPoses = sourceChunks + destChunks
         val chunkPosesJOML = chunkPoses.map { it.toJOML() }
 
         level.players().forEach { player ->
@@ -277,8 +293,7 @@ object ShipAssembler {
                     if (it is Clearable) {
                         Clearable.tryClear(it)
                     } else {
-                        // Clear all NBT if it doesn't implement IClearable
-                        it.load(CompoundTag())
+                        MovedBlockEntityTags.clearBeforeRemoval(it)
                     }
                     // Without this, copycats still drop their items
                     level.removeBlockEntity(pos)
@@ -431,9 +446,8 @@ object ShipAssembler {
             val minB: BlockPos,
             val maxB: BlockPos,
             val fromCenter: Vector3d,
-            val toCenter: Vector3i,
+            val destinationCorner: BlockPos,
             val offset: Vector3d,
-            val sourceChunks: Set<ChunkPos>,
             val destChunks: Set<ChunkPos>
         )
 
@@ -467,20 +481,14 @@ object ShipAssembler {
             )
 
             val toCenter = toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
-            val toChunkCenter = ChunkPos(toCenter.x.toInt() shr 4, toCenter.z.toInt() shr 4)
-            val fromChunkX = ((minB.x + maxB.x) / 2) shr 4
-            val fromChunkZ = ((minB.z + maxB.z) / 2) shr 4
-            val deltaX = fromChunkX - toChunkCenter.x
-            val deltaZ = fromChunkZ - toChunkCenter.z
-
-            val sourceChunks = getDistinctChunksFromBlockPosSet(blockSet)
-            val destChunks = sourceChunks.map { ChunkPos(it.x - deltaX, it.z - deltaZ) }.toSet()
+            val destinationCorner = destinationCorner(toCenter, offset)
+            val (sourceChunks, destChunks) = chunksForMove(blockSet, minB, destinationCorner)
 
             allSourceChunkPoses.addAll(sourceChunks)
             allDestChunkPoses.addAll(destChunks)
 
             pendingAssemblies.add(PendingAssembly(
-                blockSet, fromShip, toShip, minB, maxB, fromCenter, toCenter, offset, sourceChunks, destChunks
+                blockSet, fromShip, toShip, minB, maxB, fromCenter, destinationCorner, offset, destChunks
             ))
         }
 
@@ -605,10 +613,7 @@ object ShipAssembler {
             try {
                 VSAssemblyEvents.beforeCopy.emit(VSAssemblyEvents.BeforeCopy(level, oldMin, oldMax, fromCenter, pending.fromShip, filteredBlocks, eventData))
 
-                val cornerOfShip = Vector3d(pending.toCenter)
-                    .sub(offset)
-                    .ceil()
-                    .let { BlockPos(it.x.toInt(), it.y.toInt(), it.z.toInt()) }
+                val cornerOfShip = pending.destinationCorner
                 val centerOfShip = cornerOfShip.toJOMLD().add(offset)
 
                 val removeFlags = Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE or Block.UPDATE_SUPPRESS_DROPS or Block.UPDATE_MOVE_BY_PISTON
@@ -617,8 +622,9 @@ object ShipAssembler {
                     pending.minB, cornerOfShip, false).use { fluidTransfer ->
                 if (filteredBlocksWithState.size <= 8) {
                     val destPositions = ArrayList<BlockPos>(filteredBlocksWithState.size)
-                    for ((srcPos, state) in filteredBlocksWithState) {
-                        val beTag = level.getBlockEntity(srcPos)?.saveWithFullMetadata()
+                    val tags = filteredBlocksWithState.map { (pos, _) -> level.getBlockEntity(pos)?.saveWithFullMetadata() }
+                    for ((index, entry) in filteredBlocksWithState.withIndex()) {
+                        val (srcPos, state) = entry
                         val dx = srcPos.x - pending.minB.x
                         val dy = srcPos.y - pending.minB.y
                         val dz = srcPos.z - pending.minB.z
@@ -626,7 +632,7 @@ object ShipAssembler {
                         destPositions.add(destPos)
 
                         level.getBlockEntity(srcPos)?.let {
-                            if (it is Clearable) Clearable.tryClear(it) else it.load(CompoundTag())
+                            if (it is Clearable) Clearable.tryClear(it) else MovedBlockEntityTags.clearBeforeRemoval(it)
                             level.removeBlockEntity(srcPos)
                         }
                         val srcChunk = level.getChunkAt(srcPos)
@@ -634,7 +640,7 @@ object ShipAssembler {
 
                         val destChunk = level.getChunkAt(destPos)
                         destChunk.setBlockState(destPos, state, false)
-                        beTag?.let { tag ->
+                        tags[index]?.let { tag ->
                             tag.putInt("x", destPos.x)
                             tag.putInt("y", destPos.y)
                             tag.putInt("z", destPos.z)
@@ -661,7 +667,7 @@ object ShipAssembler {
 
                     for (pos in filteredBlocks) {
                         level.getBlockEntity(pos)?.let {
-                            if (it is Clearable) Clearable.tryClear(it) else it.load(CompoundTag())
+                            if (it is Clearable) Clearable.tryClear(it) else MovedBlockEntityTags.clearBeforeRemoval(it)
                             level.removeBlockEntity(pos)
                         }
                         level.setBlock(pos, Blocks.AIR.defaultBlockState(), removeFlags)

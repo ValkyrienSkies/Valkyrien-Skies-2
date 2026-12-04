@@ -28,6 +28,7 @@ import org.joml.Vector3dc;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -36,6 +37,8 @@ import org.valkyrienskies.core.internal.world.VsiServerShipWorld;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
+import org.valkyrienskies.mod.common.networking.ServerShipMovement;
+import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
 import org.valkyrienskies.mod.mixinducks.server.ShipMovementListener;
@@ -91,6 +94,12 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
     @Shadow
     private Vec3 awaitingPositionFromClient;
 
+    @Unique
+    private Long vs$sweptBy;
+
+    @Unique
+    private Vec3 vs$positionBefore;
+
     @Shadow
     private int awaitingTeleportTime;
 
@@ -110,31 +119,6 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
             return 0;
         }
     }
-
-    @WrapOperation(
-        at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/world/phys/Vec3;subtract(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"
-        ),
-        method = "handleUseItemOn"
-    )
-    private Vec3 skipDistanceCheck2(final Vec3 instance, final Vec3 vec3, final Operation<Vec3> subtract) {
-        return VSGameUtilsKt.toWorldCoordinates(player.level(), subtract.call(instance, vec3));
-    }
-
-    /*
-    @WrapOperation(
-        at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/world/level/ChunkPos;getChessboardDistance(Lnet/minecraft/world/level/ChunkPos;)I"
-        ),
-        method = "handleUseItemOn"
-    )
-    private int skipDistanceCheck(final ChunkPos instance, final ChunkPos chunkPos, final Operation<Integer> getChessboardDistance) {
-        return 0;
-    }
-
-     */
 
     @WrapOperation(
         method = "handleMovePlayer",
@@ -217,6 +201,7 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
         at = @At("HEAD")
     )
     void onDisconnect(final Component reason, final CallbackInfo ci) {
+        org.valkyrienskies.mod.common.networking.VsNetworkPlatform.detachServer(this.player);
         final VsiServerShipWorld world = VSGameUtilsKt.getShipObjectWorld(this.server);
         if (world != null) {
             world.onDisconnect(VSGameUtilsKt.getPlayerWrapper(this.player));
@@ -264,7 +249,26 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
         shift = At.Shift.AFTER))
     private void vs$receiveWorldMovement(ServerboundMovePlayerPacket packet, CallbackInfo ci) {
         final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) player).getDraggingInformation();
-        if (!info.getHandlingClientMovement()) info.setLastShipStoodOn(null);
+        if (!info.getHandlingClientMovement()) {
+            vs$sweptBy = info.isSwept() ? info.getSweptBy() : null;
+            vs$positionBefore = player.position();
+            info.setLastShipStoodOn(null);
+            info.setSweptBy(null);
+        }
+    }
+
+    @Inject(method = "handleMovePlayer", at = @At("RETURN"))
+    private void vs$rejectMoveIntoShip(final ServerboundMovePlayerPacket packet, final CallbackInfo ci) {
+        final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) player).getDraggingInformation();
+        final Vec3 before = vs$positionBefore;
+        vs$positionBefore = null;
+        if (before == null || awaitingPositionFromClient != null || info.getHandlingClientMovement()) return;
+        // The client places its player against its own copies of ships, which lag the server's
+        final Long into = EntityDragger.INSTANCE.shipMovedInto(player, before, null);
+        if (into != null) {
+            info.setSweptBy(vs$sweptBy);
+            ServerShipMovement.INSTANCE.correct(player, player, into, before);
+        }
     }
 
     @Inject(method = "handleMoveVehicle", at = @At(value = "INVOKE",
@@ -274,7 +278,27 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
         final Entity vehicle = player.getRootVehicle();
         if (vehicle != player && vehicle.getControllingPassenger() == player) {
             final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) vehicle).getDraggingInformation();
-            if (!info.getHandlingClientMovement()) info.setLastShipStoodOn(null);
+            if (!info.getHandlingClientMovement()) {
+                vs$sweptBy = info.isSwept() ? info.getSweptBy() : null;
+                vs$positionBefore = vehicle.position();
+                info.setLastShipStoodOn(null);
+                info.setSweptBy(null);
+            }
+        }
+    }
+
+    @Inject(method = "handleMoveVehicle", at = @At("RETURN"))
+    private void vs$rejectVehicleMoveIntoShip(final ServerboundMoveVehiclePacket packet, final CallbackInfo ci) {
+        final Vec3 before = vs$positionBefore;
+        vs$positionBefore = null;
+        final Entity vehicle = player.getRootVehicle();
+        if (before == null || vehicle == player || vehicle.getControllingPassenger() != player) return;
+        final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) vehicle).getDraggingInformation();
+        if (info.getHandlingClientMovement()) return;
+        final Long into = EntityDragger.INSTANCE.shipMovedInto(vehicle, before, null);
+        if (into != null) {
+            info.setSweptBy(vs$sweptBy);
+            ServerShipMovement.INSTANCE.correct(player, vehicle, into, before);
         }
     }
 

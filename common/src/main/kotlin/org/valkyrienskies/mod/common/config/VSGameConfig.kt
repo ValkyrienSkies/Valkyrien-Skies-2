@@ -160,7 +160,7 @@ object VSGameConfig {
         }
 
         @ConfigEntry(
-            description = "The default ship renderer. Changes rebuild client render state. FLYWHEEL requires an active Flywheel 1.x backend; otherwise ships use VANILLA."
+            description = "The default ship renderer. Changes rebuild client render state. FLYWHEEL draws hulls with the terrain renderer if its 1.x backend is unavailable or shader packs are off and an addon registers a material selector or requests a geometry mask."
         )
         var defaultRenderer = ShipRenderer.BATCHED
 
@@ -545,7 +545,7 @@ object VSGameConfig {
         var defaultBlockFriction = 0.5
 
         @ConfigEntry(
-            description = "Default block hardness (unused value, placeholder for later)"
+            description = "Fallback hardness when a block has no datapack override and its Minecraft hardness cannot be read during registration"
         )
         var defaultBlockHardness = 1.0
 

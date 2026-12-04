@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.mixin.entity;
 
+import org.valkyrienskies.mod.common.world.RayQuery;
 import static org.valkyrienskies.mod.common.util.VectorConversionsMCKt.toJOML;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
@@ -31,6 +32,8 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
+import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames;
 import org.valkyrienskies.core.api.ships.LoadedShip;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.core.api.ships.properties.ShipTransform;
@@ -147,13 +150,15 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
                         }
 
                         final ShipTransform shipTransform;
-                        if (shipDraggedBy instanceof ClientShip) {
+                        if (RayQuery.frameTime() != null && shipDraggedBy instanceof ClientShip) {
                             shipTransform = ((ClientShip) shipDraggedBy).getRenderTransform();
                         } else {
                             shipTransform = shipDraggedBy.getShipTransform();
                         }
+                        ShipPhysicalPiece piece = dragProvider.getDraggingInformation().getSupportPiece();
+                        if (piece != null && RayQuery.frameTime() != null && shipDraggedBy instanceof ClientShip) piece = ShipPieceRenderFrames.rendered(piece);
                         final Vec3 worldEyePosition = VectorConversionsMCKt.toMinecraft(
-                            shipTransform.getShipToWorld().transformPosition(VectorConversionsMCKt.toJOML(localEyePosition))
+                            (piece == null ? shipTransform.getShipToWorld() : piece.getShipToWorld()).transformPosition(VectorConversionsMCKt.toJOML(localEyePosition))
                         );
                         cir.setReturnValue(worldEyePosition);
                     }
@@ -164,7 +169,7 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
         final LoadedShip shipMountedTo = shipMountedToData.getShipMountedTo();
 
         final ShipTransform shipTransform;
-        if (shipMountedTo instanceof ClientShip) {
+        if (RayQuery.frameTime() != null && shipMountedTo instanceof ClientShip) {
             shipTransform = ((ClientShip) shipMountedTo).getRenderTransform();
         } else {
             shipTransform = shipMountedTo.getTransform();
@@ -185,18 +190,13 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
      */
     @Inject(method = "getEyePosition()Lnet/minecraft/world/phys/Vec3;", at = @At("HEAD"), cancellable = true)
     private void preGetEyePositionServer(final CallbackInfoReturnable<Vec3> cir) {
-        final ShipMountedToData shipMountedToData = VSGameUtilsKt.getShipMountedToData(Entity.class.cast(this), null);
+        final ShipMountedToData shipMountedToData = VSGameUtilsKt.getShipMountedToData(Entity.class.cast(this), 1.0f);
         if (shipMountedToData == null) {
             return;
         }
         final LoadedShip shipMountedTo = shipMountedToData.getShipMountedTo();
 
-        final ShipTransform shipTransform;
-        if (shipMountedTo instanceof ClientShip) {
-            shipTransform = ((ClientShip) shipMountedTo).getRenderTransform();
-        } else {
-            shipTransform = shipMountedTo.getShipTransform();
-        }
+        final ShipTransform shipTransform = shipMountedTo.getTransform();
         final Vector3dc basePos = shipTransform.getShipToWorldMatrix()
             .transformPosition(shipMountedToData.getMountPosInShip(), new Vector3d());
         final Vector3dc eyeRelativePos = shipTransform.getShipCoordinatesToWorldCoordinatesRotation().transform(
@@ -212,7 +212,18 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
      */
     @Inject(method = "shouldRender", at = @At("HEAD"), cancellable = true)
     private void onShouldRender(double d, double e, double f, CallbackInfoReturnable<Boolean> cir) {
-        final ShipMountedToData mountedTo = VSGameUtilsKt.getShipMountedToData(Entity.class.cast(this), null);
+        if (RayQuery.frameTime() != null) {
+            Entity self = (Entity) (Object) this;
+            var pose = RayQuery.visualSeat(self);
+            if (pose != null) {
+                AABB visual = pose.bounds(self.getBoundingBoxForCulling().move(-self.getX(), -self.getY(), -self.getZ()));
+                double distance = org.valkyrienskies.mod.common.util.EntityRenderPosition.seatedCullDistance(
+                    visual, new Vec3(d,e,f), self.getBoundingBox().getSize());
+                cir.setReturnValue(shouldRenderAtSqrDistance(distance));
+            }
+            return;
+        }
+        final ShipMountedToData mountedTo = VSGameUtilsKt.getShipMountedToData(Entity.class.cast(this), RayQuery.frameTime());
         if (mountedTo != null) {
             final LoadedShip ship = mountedTo.getShipMountedTo();
             final ShipTransform shipTransform = ship instanceof ClientShip
@@ -220,22 +231,15 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
                 : ship.getTransform();
             final Vector3dc renderPosition = shipTransform.getShipToWorld()
                 .transformPosition(mountedTo.getMountPosInShip(), new Vector3d());
-            cir.setReturnValue(shouldRenderAtSqrDistance(renderPosition.distanceSquared(d, e, f)));
+            Entity self = (Entity) (Object) this;
+            AABB local = self.getBoundingBoxForCulling().move(-self.getX(), -self.getY(), -self.getZ());
+            double distance = org.valkyrienskies.mod.common.util.EntityRenderPosition.seatedCullDistance(local,
+                shipTransform.getShipToWorld(), renderPosition, new Vec3(d,e,f), self.getBoundingBox().getSize());
+            cir.setReturnValue(shouldRenderAtSqrDistance(distance));
             return;
         }
 
-        if (this.draggingInformation.isEntityBeingDraggedByAShip()) {
-            final Ship ship = VSGameUtilsKt.getShipObjectWorld(this.level).getAllShips().getById(this.draggingInformation.getLastShipStoodOn());
-            if (ship != null) {
-                final ShipTransform shipTransform = (ship instanceof ClientShip ? ((ClientShip) ship).getRenderTransform() : ship.getTransform());
-                final Vector3dc relativePosition = this.draggingInformation.bestRelativeEntityPosition();
-                if (relativePosition != null) {
-                    final Vector3dc renderPosition = shipTransform.getShipToWorld()
-                        .transformPosition(relativePosition, new Vector3d());
-                    cir.setReturnValue(shouldRenderAtSqrDistance(renderPosition.distanceSquared(d, e, f)));
-                }
-            }
-        }
+        // Standing and carried entities already have the presented position for vanilla's distance check.
     }
 
     // region shadow functions and fields

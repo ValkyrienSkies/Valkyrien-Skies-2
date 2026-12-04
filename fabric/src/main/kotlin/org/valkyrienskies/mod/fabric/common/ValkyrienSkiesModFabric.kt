@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.fabric.common
 
+import org.valkyrienskies.mod.common.fluid.ExteriorFluidFog
+import org.valkyrienskies.mod.common.fluid.RetainedFluidRenderer
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererCallback
 import fuzs.forgeconfigapiport.api.config.v2.ForgeConfigRegistry
@@ -112,15 +114,17 @@ class ValkyrienSkiesModFabric : ModInitializer {
     override fun onInitialize() {
         if (hasInitialized.getAndSet(true)) return
 
+        // Listen first: Forge Config API Port loads CLIENT and COMMON configs during register().
+        ModConfigEvents.reloading(ValkyrienSkiesMod.MOD_ID).register (VSConfigUpdater::update)
+        ModConfigEvents.loading(ValkyrienSkiesMod.MOD_ID).register (VSConfigUpdater::update)
+
         ForgeConfigRegistry.INSTANCE.apply {
             register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.SERVER, VSConfigUpdater.SERVER_SPEC, "valkyrienskies/valkyrienskies-server.toml")
             register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.SERVER, VSConfigUpdater.CORE_SERVER_SPEC, "valkyrienskies/vs-core-server.toml")
             register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.COMMON, VSConfigUpdater.COMMON_SPEC, "valkyrienskies/valkyrienskies-common.toml")
             register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.CLIENT, VSConfigUpdater.CLIENT_SPEC, "valkyrienskies/valkyrienskies-client.toml")
+            register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.CLIENT, VSConfigUpdater.CORE_CLIENT_SPEC, "valkyrienskies/vs-core-client.toml")
         }
-
-        ModConfigEvents.reloading(ValkyrienSkiesMod.MOD_ID).register (VSConfigUpdater::update)
-        ModConfigEvents.loading(ValkyrienSkiesMod.MOD_ID).register (VSConfigUpdater::update)
 
         ValkyrienSkiesMod.TEST_CHAIR = TestChairBlock
         ValkyrienSkiesMod.TEST_HINGE = TestHingeBlock
@@ -426,10 +430,10 @@ class ValkyrienSkiesModFabric : ModInitializer {
                 VSRenderTypes.shipCutoutShader = shaderInstance
             }
             context.register(ResourceLocation("vs_exterior_fluid_fog"), DefaultVertexFormat.POSITION) { shader ->
-                org.valkyrienskies.mod.common.fluid.ExteriorFluidFog.setShader(shader)
+                ExteriorFluidFog.setShader(shader)
             }
             context.register(ResourceLocation("vs_retained_fluid"), DefaultVertexFormat.NEW_ENTITY) { shader ->
-                org.valkyrienskies.mod.common.fluid.RetainedFluidRenderer.setShader(shader)
+                RetainedFluidRenderer.setShader(shader)
             }
             context.register(ResourceLocation("rendertype_ship_translucent"), DefaultVertexFormat.BLOCK) { shaderInstance: ShaderInstance? ->
                 VSRenderTypes.shipTranslucentShader = shaderInstance
@@ -445,6 +449,15 @@ class ValkyrienSkiesModFabric : ModInitializer {
             }
             context.register(ResourceLocation("rendertype_ship_batched_translucent"), DefaultVertexFormat.BLOCK) { shaderInstance: ShaderInstance? ->
                 VSRenderTypes.shipBatchedTranslucentShader = shaderInstance
+            }
+            context.register(ResourceLocation("rendertype_ship_material"), DefaultVertexFormat.BLOCK) {
+                VSRenderTypes.shipMaterialShader = it
+            }
+            context.register(ResourceLocation("rendertype_ship_terrain_mask"), DefaultVertexFormat.BLOCK) {
+                VSRenderTypes.shipTerrainMaskShader = it
+            }
+            context.register(ResourceLocation("rendertype_ship_batched_mask"), DefaultVertexFormat.BLOCK) {
+                VSRenderTypes.shipMaskShader = it
             }
         }
 

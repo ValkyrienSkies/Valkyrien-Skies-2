@@ -27,6 +27,8 @@ uniform vec3 u_VsCameraFrac;
 
 uniform mat4 ProjMat;
 uniform vec3 ChunkOffset;
+uniform vec3 vs_MaterialOrigin;
+out vec3 vs_ShipPos;
 uniform int FogShape;
 
 out float vertexDistance;
