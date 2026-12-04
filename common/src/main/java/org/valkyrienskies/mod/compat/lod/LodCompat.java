@@ -48,6 +48,8 @@ public final class LodCompat {
     private static final LodDepth DEPTH = new LodDepth();
     private static final float[] FOG = new float[2];
     private static boolean depthBound;
+    private static long depthFrame = Long.MIN_VALUE;
+    private static boolean depthAvailable;
 
     private LodCompat() {
     }
@@ -150,6 +152,39 @@ public final class LodCompat {
         return combined;
     }
 
+    public static float nearClipDistanceBlocks() {
+        final Minecraft minecraft = Minecraft.getInstance();
+        float distance = Float.POSITIVE_INFINITY;
+        for (final LodRenderBackend backend : backends()) {
+            try {
+                distance = Math.min(distance, backend.nearClipDistanceBlocks(minecraft.getFrameTime()));
+            } catch (final Throwable t) {
+                disable(backend, t);
+                return Float.POSITIVE_INFINITY;
+            }
+        }
+        return distance;
+    }
+
+    public static boolean isDepthAvailableThisFrame() {
+        if (depthFrame != frame) {
+            depthFrame = frame;
+            depthAvailable = depthThisFrame(DEPTH);
+        }
+        return depthAvailable;
+    }
+
+    public static LodDepth currentDepth() {
+        return DEPTH;
+    }
+
+    public static void bindDepthTextureOnly() {
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + DEPTH_TEXTURE_UNIT);
+        GlStateManager._bindTexture(DEPTH.textureId);
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        depthBound = true;
+    }
+
     private static boolean depthThisFrame(final LodDepth out) {
         for (final LodRenderBackend backend : backends()) {
             try {
@@ -168,17 +203,14 @@ public final class LodCompat {
      */
     public static void bindShipShader(final int programId) {
         final boolean enabled = VSGameConfig.CLIENT.getDistantShips().getHideShipsBehindLodTerrain();
-        final boolean occlude = enabled && depthThisFrame(DEPTH);
+        final boolean occlude = enabled && isDepthAvailableThisFrame();
         logOcclusionState(enabled, occlude);
         setInt(programId, "u_VsLodOcclusion", occlude ? 1 : 0);
+        setInt(programId, "u_VsLodDepth", DEPTH_TEXTURE_UNIT);
         if (!occlude) {
             return;
         }
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + DEPTH_TEXTURE_UNIT);
-        GlStateManager._bindTexture(DEPTH.textureId);
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-        depthBound = true;
-        setInt(programId, "u_VsLodDepth", DEPTH_TEXTURE_UNIT);
+        bindDepthTextureOnly();
 
         final RenderTarget target = Minecraft.getInstance().getMainRenderTarget();
         final int viewport = GL20.glGetUniformLocation(programId, "u_VsLodViewport");

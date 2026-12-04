@@ -117,6 +117,12 @@ final class DhLodBackend implements LodRenderBackend {
      */
     @Override
     public float overpaintDistanceBlocks(final float partialTick) {
+        final float nearClip = nearClipDistanceBlocks(partialTick);
+        return Float.isFinite(nearClip) ? (nearClip + 16.0f) * 1.5f : Float.POSITIVE_INFINITY;
+    }
+
+    @Override
+    public float nearClipDistanceBlocks(final float partialTick) {
         if (renderedFrame != LodCompat.currentFrame()) {
             return Float.POSITIVE_INFINITY;
         }
@@ -124,7 +130,7 @@ final class DhLodBackend implements LodRenderBackend {
         if (proxy == null) {
             return Float.POSITIVE_INFINITY;
         }
-        return (proxy.getNearClipPlaneDistanceInBlocks(partialTick) + 16.0f) * 1.5f;
+        return proxy.getNearClipPlaneDistanceInBlocks(partialTick);
     }
 
     @Override

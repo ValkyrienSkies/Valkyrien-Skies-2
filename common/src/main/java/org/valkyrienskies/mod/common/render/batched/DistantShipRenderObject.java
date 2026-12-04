@@ -1,14 +1,11 @@
 package org.valkyrienskies.mod.common.render.batched;
 
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
-import java.util.Arrays;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.joml.Matrix4d;
 import org.joml.Matrix4dc;
 import org.joml.Quaterniond;
@@ -42,7 +39,6 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     private final double[] to = new double[DistantShipTransforms.SIZE];
     private long blendStartNanos;
     private long blendNanos;
-    private long lastUpdateNanos;
     private long poseFrame = Long.MIN_VALUE;
 
     private final Vector3d position = new Vector3d();
@@ -54,14 +50,9 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     private final AABBd worldAABB = new AABBd();
 
     // Mesh, built on the render thread when needed.
-    private final Long2ObjectOpenHashMap<ShipSectionCompiler.CompiledSection> sections = new Long2ObjectOpenHashMap<>();
-    private final boolean[] changedLayers = new boolean[ShipSectionCompiler.LAYER_COUNT];
     private ShipMesh mesh;
     private boolean meshEmpty = true;
     private boolean meshDirty = true;
-    private int refX;
-    private int refY;
-    private int refZ;
 
     /** The ship's loaded counterpart is drawing, so this copy is not. */
     boolean suppressed;
@@ -163,9 +154,13 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     }
 
     void buildMesh(final ClientLevel level, final BlockRenderDispatcher dispatcher,
-        final ShipSectionCompiler compiler, final DistantShipBlockView view) {
+        final ShipSectionCompiler compiler, final DistantShipBlockView view,
+        final AnimatedSpriteIndex spriteIndex) {
         meshDirty = false;
-        closeSections();
+        if (mesh != null) {
+            mesh.close();
+            mesh = null;
+        }
         final LongArrayList positions = new LongArrayList(snapshot.blocks.keySet());
         int minX = Integer.MAX_VALUE;
         int minZ = Integer.MAX_VALUE;
@@ -174,13 +169,8 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
             minX = Math.min(minX, SectionPos.x(pos));
             minZ = Math.min(minZ, SectionPos.z(pos));
         }
-        if (minX != Integer.MAX_VALUE) {
-            refX = minX << 4;
-            refY = level.getMinBuildHeight();
-            refZ = minZ << 4;
-        }
-        Arrays.fill(changedLayers, true);
-        if (!positions.isEmpty()) {
+        if (minX != Integer.MAX_VALUE && !positions.isEmpty()) {
+            mesh = new ShipMesh(minX << 4, level.getMinBuildHeight(), minZ << 4);
             // Tint with the biome below the ship. Unloaded chunks report the default biome.
             final var biome = level.getBiome(BlockPos.containing(
                 (worldAABB.minX() + worldAABB.maxX()) * 0.5,
@@ -188,13 +178,12 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
                 (worldAABB.minZ() + worldAABB.maxZ()) * 0.5));
             view.set(level, snapshot, biome);
             try {
-                compiler.compileSections(level, dispatcher, view, snapshot.blocks::get, positions,
-                    refX, refY, refZ, sections, changedLayers);
+                compiler.compileSectionsIntoMesh(level, dispatcher, view, null, snapshot.blocks::get,
+                    positions, mesh, spriteIndex);
             } finally {
                 view.clear();
             }
         }
-        mesh = ShipMesh.rebuild(mesh, sections, changedLayers, compiler, refX, refY, refZ);
         meshEmpty = mesh == null || mesh.isEmpty();
     }
 
@@ -204,16 +193,8 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
             mesh.close();
             mesh = null;
         }
-        closeSections();
         meshEmpty = true;
         meshDirty = true;
-    }
-
-    private void closeSections() {
-        for (final ShipSectionCompiler.CompiledSection section : sections.values()) {
-            section.close();
-        }
-        sections.clear();
     }
 
     @Override

@@ -1,44 +1,74 @@
 #version 330 core
 
-#moj_import <fog.glsl>
-#moj_import <fakelight.glsl>
-#moj_import <vs_dynamic_light.glsl>
-#moj_import <vs_ship_glow_grid.glsl>
-#moj_import <vs_ship_shadows.glsl>
-#moj_import <vs_lod_occlusion.glsl>
+#ifndef VS_BATCHED_SPECIALIZED
+#define VS_LOD_OCCLUSION
+#define VS_DYNAMIC_LIGHT
+#define VS_SHIP_GLOW
+#define VS_SHIP_SHADOWS
+#define VS_BETTER_SHADING
+#define VS_LEGACY_RUNTIME_GATES
+#endif
 
+#moj_import <fog.glsl>
+#ifdef VS_BETTER_SHADING
+#moj_import <fakelight.glsl>
+#endif
+#ifdef VS_DYNAMIC_LIGHT
+#moj_import <vs_dynamic_light.glsl>
+#endif
+#ifdef VS_SHIP_GLOW
+#moj_import <vs_ship_glow_grid.glsl>
+#endif
+#ifdef VS_SHIP_SHADOWS
+#moj_import <vs_ship_shadows.glsl>
+#endif
+#ifdef VS_LOD_OCCLUSION
+#moj_import <vs_lod_occlusion.glsl>
+#endif
 
 uniform sampler2D Sampler0;   // block atlas
+#if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_GLOW) || defined(VS_SHIP_SHADOWS)
 uniform sampler2D Sampler2;   // lightmap
+uniform ivec3 u_VsRenderOrigin;
+#endif
 
 uniform vec4 ColorModulator;
 uniform float FogStart;
 uniform float FogEnd;
 uniform vec4 FogColor;
 
-uniform ivec3 u_VsRenderOrigin;
+#ifdef VS_LEGACY_RUNTIME_GATES
 uniform int u_VsDynamicShipLighting;
 uniform int u_VsShipToWorldLighting;
 uniform int u_VsBetterShipShading;
+#endif
 
 in float vertexDistance;
 in vec4 vertexColor;
 in vec2 texCoord0;
+#if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_GLOW) || defined(VS_SHIP_SHADOWS)
 in vec2 v_BakedLightCoord;
 in vec3 v_CameraRelWorldPos;
-in vec3 v_VsViewPos;
-flat in float v_IsShaded;
 flat in float v_Fullbright;
+#endif
+#ifdef VS_LOD_OCCLUSION
+in vec3 v_VsViewPos;
+#endif
+#ifdef VS_BETTER_SHADING
+flat in float v_IsShaded;
+#endif
+#if defined(VS_BATCHED_SPECIALIZED) && (defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING))
+in vec3 v_InWorldNormal;
+#endif
 
 out vec4 fragColor;
 
 void main() {
+#ifdef VS_LOD_OCCLUSION
     if (vs_behindLodTerrain(v_VsViewPos)) {
         discard;
     }
-
-    vec3 v_WorldNormal = normalize(cross(dFdx(v_CameraRelWorldPos), dFdy(v_CameraRelWorldPos)));
-    if (!gl_FrontFacing) v_WorldNormal = -v_WorldNormal;
+#endif
 
     vec4 tex = texture(Sampler0, texCoord0);
     vec4 color = tex * vertexColor * ColorModulator;
@@ -46,15 +76,33 @@ void main() {
         discard;
     }
 
+#if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING)
+#ifdef VS_BATCHED_SPECIALIZED
+    vec3 v_WorldNormal = normalize(v_InWorldNormal);
+#else
+    vec3 v_WorldNormal = normalize(cross(dFdx(v_CameraRelWorldPos), dFdy(v_CameraRelWorldPos)));
+#endif
+    if (!gl_FrontFacing) v_WorldNormal = -v_WorldNormal;
+#endif
+
+#if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_GLOW) || defined(VS_SHIP_SHADOWS)
+#if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS)
     vec3 relPos = v_CameraRelWorldPos - v_WorldNormal * 0.02;
+#else
+    vec3 relPos = v_CameraRelWorldPos;
+#endif
     vec3 worldPos = vec3(ivec3(floor(relPos)) + u_VsRenderOrigin) + fract(relPos);
 
-    vec2 lightCoord = clamp(v_BakedLightCoord, VS_UV_MIN, VS_UV_MAX);
+    vec2 lightCoord = clamp(v_BakedLightCoord, 1.0 / 32.0, 31.0 / 32.0);
     float worldAo = 1.0;
     if (v_Fullbright > 0.5) {
-        lightCoord = vec2(VS_UV_MAX);
+        lightCoord = vec2(31.0 / 32.0);
     } else {
-        if (u_VsDynamicShipLighting != 0) {
+#ifdef VS_DYNAMIC_LIGHT
+#ifdef VS_LEGACY_RUNTIME_GATES
+        if (u_VsDynamicShipLighting != 0)
+#endif
+        {
             VsLightAo vsLight;
             vsLight.light = vec2(0.0);
             vsLight.ao = 1.0;
@@ -65,26 +113,43 @@ void main() {
                 vec2 flatLight;
                 if (vs_lightFlat(worldPos, flatLight)) {
                     lightCoord = vec2(max(flatLight.x, v_BakedLightCoord.x), flatLight.y);
-                } else {
-                    lightCoord = clamp(v_BakedLightCoord, VS_UV_MIN, VS_UV_MAX);
                 }
             }
-
         }
-        if (u_VsShipToWorldLighting != 0) {
-            float shipGlow = vs_shipGlowSmooth(worldPos, v_WorldNormal);
+#endif
+#ifdef VS_SHIP_GLOW
+#ifdef VS_LEGACY_RUNTIME_GATES
+        if (u_VsShipToWorldLighting != 0)
+#endif
+        {
+            float shipGlow = vs_shipGlowSmooth(worldPos, vec3(0.0));
             if (shipGlow > 0.0) {
                 lightCoord.x = max(lightCoord.x, (shipGlow + 0.5) / 16.0);
             }
         }
+#endif
     }
 
+#ifdef VS_SHIP_SHADOWS
+    vec4 lightSample = v_Fullbright < 0.5
+        ? vs_shipShadowLight(Sampler2, lightCoord, worldPos + v_WorldNormal * 0.06, v_WorldNormal)
+        : texture(Sampler2, lightCoord);
+#else
     vec4 lightSample = texture(Sampler2, lightCoord);
-    if (v_Fullbright < 0.5) {
-        lightSample = vs_shipShadowLight(Sampler2, lightCoord, worldPos + v_WorldNormal * 0.06, v_WorldNormal);
-    }
+#endif
     color.rgb *= lightSample.rgb * worldAo;
-    if (u_VsBetterShipShading != 0 && v_IsShaded > 0.5) color.rgb *= vanillaShadeFromNormal(v_WorldNormal);
+#endif
+
+#ifdef VS_BETTER_SHADING
+#ifdef VS_LEGACY_RUNTIME_GATES
+    if (u_VsBetterShipShading != 0 && v_IsShaded > 0.5)
+#else
+    if (v_IsShaded > 0.5)
+#endif
+    {
+        color.rgb *= vanillaShadeFromNormal(v_WorldNormal);
+    }
+#endif
 
     fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
 }

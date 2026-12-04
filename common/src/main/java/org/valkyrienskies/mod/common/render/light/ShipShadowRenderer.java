@@ -161,24 +161,54 @@ public final class ShipShadowRenderer {
         return new Geometry(result, dynamic[0], shapeBounds);
     }
 
+    public static boolean isActive() {
+        return VSGameConfig.CLIENT.getShipShadows() && ready && VSGameConfig.CLIENT.getShipShadowStrength() > 0.0;
+    }
+
     public static void bind(final int programId) {
         final boolean enabled = VSGameConfig.CLIENT.getShipShadows() && ready;
-        setStrength(programId, "u_VsShipShadowStrength", enabled ? VSGameConfig.CLIENT.getShipShadowStrength() : 0.0);
-        setStrength(programId, "u_VsShipShadeStrength", VSGameConfig.CLIENT.getShipShadeStrength());
+        final int shadowStrength = GL20.glGetUniformLocation(programId, "u_VsShipShadowStrength");
+        final int shadeStrength = GL20.glGetUniformLocation(programId, "u_VsShipShadeStrength");
         final int softness = GL20.glGetUniformLocation(programId, "u_VsShipShadowSoftness");
+        final int blurGrowth = GL20.glGetUniformLocation(programId, "u_VsShipShadowBlurGrowth");
+        if (shadowStrength >= 0) {
+            GL20.glUniform1f(shadowStrength, clamp01(enabled ? VSGameConfig.CLIENT.getShipShadowStrength() : 0.0));
+        }
+        if (shadeStrength >= 0) {
+            GL20.glUniform1f(shadeStrength, clamp01(VSGameConfig.CLIENT.getShipShadeStrength()));
+        }
         if (softness >= 0) {
             GL20.glUniform1f(softness, (float) Math.max(0.0, Math.min(4.0, VSGameConfig.CLIENT.getShipShadowSoftness())));
         }
-        final int growth = GL20.glGetUniformLocation(programId, "u_VsShipShadowBlurGrowth");
-        if (growth >= 0) {
-            GL20.glUniform1f(growth, (float) Math.max(0.0, Math.min(0.5, VSGameConfig.CLIENT.getShipShadowBlurGrowth())));
+        if (blurGrowth >= 0) {
+            GL20.glUniform1f(blurGrowth, (float) Math.max(0.0, Math.min(0.5, VSGameConfig.CLIENT.getShipShadowBlurGrowth())));
         }
         MAP.bind(programId, LAYOUT, enabled);
     }
 
-    private static void setStrength(final int programId, final String name, final double value) {
-        final int location = GL20.glGetUniformLocation(programId, name);
-        if (location >= 0) GL20.glUniform1f(location, (float) Math.max(0.0, Math.min(1.0, value)));
+    public static void bindCachedOnUnitZero(
+        final int uShadowStrength, final int uShadeStrength,
+        final int uSoftness, final int uBlurGrowth,
+        final int uMap, final int uCompare, final int uEnabled,
+        final int uOrigin, final int uHeight, final int uCascades) {
+        final boolean enabled = VSGameConfig.CLIENT.getShipShadows() && ready;
+        if (uShadowStrength >= 0) {
+            GL20.glUniform1f(uShadowStrength, clamp01(enabled ? VSGameConfig.CLIENT.getShipShadowStrength() : 0.0));
+        }
+        if (uShadeStrength >= 0) {
+            GL20.glUniform1f(uShadeStrength, clamp01(VSGameConfig.CLIENT.getShipShadeStrength()));
+        }
+        if (uSoftness >= 0) {
+            GL20.glUniform1f(uSoftness, (float) Math.max(0.0, Math.min(4.0, VSGameConfig.CLIENT.getShipShadowSoftness())));
+        }
+        if (uBlurGrowth >= 0) {
+            GL20.glUniform1f(uBlurGrowth, (float) Math.max(0.0, Math.min(0.5, VSGameConfig.CLIENT.getShipShadowBlurGrowth())));
+        }
+        MAP.bindCached(LAYOUT, enabled, uMap, uCompare, uEnabled, uOrigin, uHeight, uCascades, 0);
+    }
+
+    private static float clamp01(final double value) {
+        return (float) Math.max(0.0, Math.min(1.0, value));
     }
 
     public static void delete() {

@@ -8,6 +8,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
@@ -30,6 +31,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
+import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
 
 @Mixin(LevelRenderer.class)
 public abstract class MixinLevelRenderer {
@@ -165,8 +167,14 @@ public abstract class MixinLevelRenderer {
         method = "renderLevel",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;isChunkCompiled(Lnet/minecraft/core/BlockPos;)Z")
     )
-    private boolean isInShipyardBorder(LevelRenderer instance, BlockPos blockPos, Operation<Boolean> original){
+    private boolean isInShipyardBorder(LevelRenderer instance, BlockPos blockPos, Operation<Boolean> original,
+        @Local final Entity entity){
         if(original.call(instance, blockPos)) return true;
+        if (VSGameUtilsKt.getShipMountedTo(entity) != null
+            || (entity instanceof final IEntityDraggingInformationProvider provider
+                && provider.getDraggingInformation().isEntityBeingDraggedByAShip())) {
+            return true;
+        }
         if(VSGameUtilsKt.isBlockInShipyard(level, blockPos)) {
             if (VSGameUtilsKt.getLoadedShipManagingPos(level, blockPos) != null) {
                 return true;

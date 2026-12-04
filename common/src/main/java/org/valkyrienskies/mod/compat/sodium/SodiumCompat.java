@@ -551,25 +551,34 @@ public class SodiumCompat {
         renderBatchedShips(renderLayer, matrices, x, y, z);
     }
 
+    private static final PoseStack BATCHED_POSE_STACK = new PoseStack();
+    private static final Matrix4f BATCHED_PROJECTION = new Matrix4f();
+
     public static void renderBatchedShips(RenderType renderLayer, ChunkRenderMatrices matrices,
             double x, double y, double z) {
         if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) {
             return;
         }
-        final PoseStack poseStack = new PoseStack();
-        poseStack.last().pose().set(matrices.modelView());
-        final Matrix4f projection = new Matrix4f(matrices.projection());
-        final Frustum frustum = ShipRenderFrustum.create(poseStack.last().pose(), projection, x, y, z);
-
         if (renderLayer == RenderType.solid()) {
+            syncBatchedAnimatedSpriteIndex();
             ShipBatchRenderer.INSTANCE.beginFrame(net.minecraft.client.Minecraft.getInstance().level);
-            if (ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
-                markBatchedShipAnimatedSpritesActive();
+            if (!ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
+                return;
             }
-            drawBatchedLayers(false, poseStack, x, y, z, projection, frustum);
+            BATCHED_POSE_STACK.last().pose().set(matrices.modelView());
+            BATCHED_PROJECTION.set(matrices.projection());
+            final Frustum frustum = ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
+            drawBatchedLayers(false, BATCHED_POSE_STACK, x, y, z, BATCHED_PROJECTION, frustum);
+            ShipBatchRenderer.INSTANCE.markVisibleAnimatedSprites(SpriteUtil::markSpriteActive);
         } else if (renderLayer == RenderType.translucent()) {
+            if (!ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
+                return;
+            }
+            BATCHED_POSE_STACK.last().pose().set(matrices.modelView());
+            BATCHED_PROJECTION.set(matrices.projection());
+            final Frustum frustum = ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
             // Sorted layers (translucent, tripwire) draw after the terrain they blend over.
-            drawBatchedLayers(true, poseStack, x, y, z, projection, frustum);
+            drawBatchedLayers(true, BATCHED_POSE_STACK, x, y, z, BATCHED_PROJECTION, frustum);
         }
     }
 
@@ -584,26 +593,21 @@ public class SodiumCompat {
     }
 
     private static TextureAtlas cachedBlockAtlas = null;
-    private static List<TextureAtlasSprite> cachedAnimatedBlockSprites = null;
 
-    public static void markBatchedShipAnimatedSpritesActive() {
+    private static void syncBatchedAnimatedSpriteIndex() {
         final TextureAtlas atlas = Minecraft.getInstance().getModelManager()
             .getAtlas(TextureAtlas.LOCATION_BLOCKS);
-        if (atlas == null) {
+        if (atlas == null || atlas == cachedBlockAtlas) {
             return;
         }
-        if (atlas != cachedBlockAtlas || cachedAnimatedBlockSprites == null) {
-            cachedBlockAtlas = atlas;
-            cachedAnimatedBlockSprites = new ArrayList<>();
-            for (final TextureAtlasSprite sprite : ((TextureAtlasAccessor) atlas).vs$getTexturesByName().values()) {
-                if (SpriteUtil.hasAnimation(sprite)) {
-                    cachedAnimatedBlockSprites.add(sprite);
-                }
+        cachedBlockAtlas = atlas;
+        final List<TextureAtlasSprite> animated = new ArrayList<>();
+        for (final TextureAtlasSprite sprite : ((TextureAtlasAccessor) atlas).vs$getTexturesByName().values()) {
+            if (SpriteUtil.hasAnimation(sprite)) {
+                animated.add(sprite);
             }
         }
-        for (int i = 0; i < cachedAnimatedBlockSprites.size(); i++) {
-            SpriteUtil.markSpriteActive(cachedAnimatedBlockSprites.get(i));
-        }
+        ShipBatchRenderer.INSTANCE.setAnimatedSpriteIndex(atlas, animated);
     }
 
     private static void renderShipsForPass(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,

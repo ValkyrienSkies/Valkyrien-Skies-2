@@ -138,6 +138,11 @@ public final class DistantShips {
             return;
         }
         syncLevel(current);
+        final boolean levelChanged = current != sentLevel;
+        if (!levelChanged && --ticksUntilViewDistanceCheck > 0) {
+            return;
+        }
+        ticksUntilViewDistanceCheck = VIEW_DISTANCE_CHECK_INTERVAL_TICKS;
         final String dimension = VSGameUtilsKt.getDimensionId(current);
         final int distance = viewDistanceBlocks(minecraft);
         if (!levelChanged && distance == sentDistance && dimension.equals(sentDimension)) {
@@ -177,8 +182,8 @@ public final class DistantShips {
      * @param loaded the batched renderer's loaded ships, by ship id
      */
     static void collect(final ClientLevel current, final BlockRenderDispatcher dispatcher,
-        final ShipSectionCompiler compiler, final Long2ObjectMap<ShipRenderObject> loaded,
-        final List<BatchedShipDrawable> out) {
+        final ShipSectionCompiler compiler, final AnimatedSpriteIndex spriteIndex,
+        final Long2ObjectMap<ShipRenderObject> loaded, final List<BatchedShipDrawable> out) {
         syncLevel(current);
         if (SHIPS.isEmpty()) {
             return;
@@ -212,7 +217,7 @@ public final class DistantShips {
             ship.updatePose(frame);
             if (ship.needsMesh() && builds > 0) {
                 builds--;
-                ship.buildMesh(current, dispatcher, compiler, VIEW);
+                ship.buildMesh(current, dispatcher, compiler, VIEW, spriteIndex);
             }
             if (ship.getMesh() != null) {
                 out.add(ship);
