@@ -210,8 +210,11 @@ jobs:
           name: Test publishing orchestration
           command: python3 -m unittest discover -s ci/tests
       - run:
+          name: Assemble common and compile its tests
+          command: "./gradlew :common:assemble :common:testClasses -Pkotlin.compiler.execution.strategy=in-process --no-daemon --stacktrace --max-workers 1"
+      - run:
           name: Build
-          command: "./gradlew build --no-daemon --stacktrace --max-workers 1"
+          command: "./gradlew build -Pkotlin.compiler.execution.strategy=in-process --no-daemon --stacktrace --max-workers 1"
       - store_test_results:
           path: common/build/test-results
       - store_artifacts:
