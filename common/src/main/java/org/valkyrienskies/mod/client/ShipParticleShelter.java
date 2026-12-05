@@ -31,7 +31,7 @@ public final class ShipParticleShelter {
         }
     }
 
-    static Long2FloatOpenHashMap[] memo(final ClientLevel level, final long shipId) {
+    private static Long2FloatOpenHashMap[] memo(final ClientLevel level, final long shipId) {
         if (memoLevel.get() != level) {
             MEMO.clear();
             memoLevel = new WeakReference<>(level);
@@ -39,8 +39,8 @@ public final class ShipParticleShelter {
         return MEMO.computeIfAbsent(shipId, id -> new Long2FloatOpenHashMap[27]);
     }
 
-    public static float at(final ClientLevel level, final ClientShip ship, final Long2FloatOpenHashMap[] memos,
-        final Matrix4dc toShip, final Vector3dc local, final Vector3dc velocity, final double x, final double y, final double z) {
+    public static float at(final ClientLevel level, final ClientShip ship, final Matrix4dc toShip, final Vector3dc local,
+        final Vector3dc velocity, final double x, final double y, final double z) {
         final var performance = VSGameConfig.CLIENT.getPerformance();
         final int reach = performance.getParticleShelterReach();
         final AABBic box = ship.getShipAABB();
@@ -62,6 +62,7 @@ public final class ShipParticleShelter {
         final int dy = along.y > edge ? 1 : along.y < -edge ? -1 : 0;
         final int dz = along.z > edge ? 1 : along.z < -edge ? -1 : 0;
         final int direction = (dx + 1) * 9 + (dy + 1) * 3 + dz + 1;
+        final Long2FloatOpenHashMap[] memos = memo(level, ship.getId());
         Long2FloatOpenHashMap memo = memos[direction];
         if (memo == null) {
             memo = memos[direction] = new Long2FloatOpenHashMap();

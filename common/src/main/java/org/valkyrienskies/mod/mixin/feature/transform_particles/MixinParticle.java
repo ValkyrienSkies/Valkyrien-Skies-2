@@ -179,7 +179,7 @@ public abstract class MixinParticle implements ParticleDuck {
             this.xo += d.x();
             this.yo += d.y();
             this.zo += d.z();
-            vs$carry(ShipParticleCarry.state.ship, ShipParticleCarry.state.piece);
+            vs$carry(ShipParticleCarry.ship, ShipParticleCarry.state.piece);
         }
     }
 
@@ -199,8 +199,8 @@ public abstract class MixinParticle implements ParticleDuck {
     @Override
     public void vs$tickStart() {
         final ShipParticleState s = vs$state;
-        final ClientShip ship = s.ship;
-        if (!ShipParticlePlacement.loaded(level, ship)) {
+        final ClientShip ship = VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips().getById(s.shipId);
+        if (ship == null) {
             vs$release();
             return;
         }
@@ -235,6 +235,7 @@ public abstract class MixinParticle implements ParticleDuck {
         ShipParticleCarry.level = level;
         ShipParticleCarry.thread = Thread.currentThread();
         ShipParticleCarry.state = s;
+        ShipParticleCarry.ship = ship;
         ShipParticleCarry.toWorld = toWorld;
         ShipParticleCarry.toShip = toShip;
         vs$moved = false;
@@ -266,7 +267,7 @@ public abstract class MixinParticle implements ParticleDuck {
         if (s.landed && !removed) {
             vs$release();
             // On another ship's deck it rides with that ship
-            final ClientShip under = ShipParticlePlacement.shipUnder(level, s.ship, x, y, z);
+            final ClientShip under = ShipParticlePlacement.shipUnder(level, ShipParticleCarry.ship, x, y, z);
             if (under != null) {
                 under.getWorldToShip().transformPosition(vs$point.set(x, y, z));
                 vs$carry(under, ShipParticlePlacement.pieceAt(level, under, vs$point, vs$point.x, vs$point.y, vs$point.z, x, y, z));
@@ -282,18 +283,22 @@ public abstract class MixinParticle implements ParticleDuck {
     @Override
     public void vs$drawStart(final float partialTick) {
         final ShipParticleState s = vs$state;
-        final ShipPhysicalPiece piece = s.piece == null ? null : ShipParticlePlacement.pieceAt(
-            ShipParticlePlacement.drawnPieces(level, s.ship), vs$point.set(s.hx, s.hy, s.hz), s.lx, s.ly, s.lz, x, y, z);
-        final Matrix4dc frame = piece != null ? ShipPieceRenderFrames.rendered(piece).getShipToWorld()
-            : s.ship.getRenderTransform().getShipToWorld();
-        final Vector3d at = frame.transformPosition(vs$point.set(
-            Mth.lerp(partialTick, s.lxo, s.lx), Mth.lerp(partialTick, s.lyo, s.ly), Mth.lerp(partialTick, s.lzo, s.lz)));
         s.x = x;
         s.y = y;
         s.z = z;
         s.xo = xo;
         s.yo = yo;
         s.zo = zo;
+        final ClientShip ship = VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips().getById(s.shipId);
+        if (ship == null) {
+            return;
+        }
+        final ShipPhysicalPiece piece = s.piece == null ? null : ShipParticlePlacement.pieceAt(
+            level, ship, vs$point.set(s.hx, s.hy, s.hz), s.lx, s.ly, s.lz, x, y, z);
+        final Matrix4dc frame = piece != null ? ShipPieceRenderFrames.rendered(piece).getShipToWorld()
+            : ship.getRenderTransform().getShipToWorld();
+        final Vector3d at = frame.transformPosition(vs$point.set(
+            Mth.lerp(partialTick, s.lxo, s.lx), Mth.lerp(partialTick, s.lyo, s.ly), Mth.lerp(partialTick, s.lzo, s.lz)));
         this.xo = this.x = at.x;
         this.yo = this.y = at.y;
         this.zo = this.z = at.z;
@@ -319,7 +324,7 @@ public abstract class MixinParticle implements ParticleDuck {
         final ShipParticleState s = vs$state;
         final AABB placed = ShipParticleCarry.place(box);
         ShipParticleCarry.level = null;
-        ShipParticleCarry.colliding = s.ship;
+        ShipParticleCarry.colliding = ShipParticleCarry.ship;
         try {
             final Vector3d step = ShipParticleCarry.toShip.transformDirection(new Vector3d(movement.x, movement.y, movement.z));
             final AABB onHull = box.move(s.lx - s.sx, s.ly - s.sy, s.lz - s.sz);

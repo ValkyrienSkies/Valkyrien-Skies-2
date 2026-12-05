@@ -5,7 +5,7 @@ import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
 
 public final class ShipParticleState {
-    public final ClientShip ship;
+    public final long shipId;
 
     public ShipPhysicalPiece piece;
 
@@ -24,7 +24,7 @@ public final class ShipParticleState {
     public double x, y, z, xo, yo, zo;
 
     public ShipParticleState(final ClientShip ship, final ShipPhysicalPiece piece) {
-        this.ship = ship;
+        this.shipId = ship.getId();
         this.piece = piece;
     }
 }

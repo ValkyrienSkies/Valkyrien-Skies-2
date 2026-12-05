@@ -57,7 +57,7 @@ public abstract class MixinLevelRenderer {
                 velocityX, velocityY, velocityZ);
             ShipParticleCarry.level = level;
             if (particle != null) {
-                ((ParticleDuck) particle).vs$carry(parent.ship, parent.piece);
+                ((ParticleDuck) particle).vs$carry(ShipParticleCarry.ship, parent.piece);
             }
             cir.setReturnValue(particle);
             return;
