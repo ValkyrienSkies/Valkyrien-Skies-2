@@ -9,13 +9,18 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4dc;
 import org.valkyrienskies.mod.client.ShipParticlePlacement;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
+import org.valkyrienskies.mod.client.ShipParticleCarry;
+import org.valkyrienskies.mod.client.ShipParticleState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.mixinducks.client.ParticleDuck;
 
 @Mixin(LevelRenderer.class)
 public abstract class MixinLevelRenderer {
@@ -44,6 +49,20 @@ public abstract class MixinLevelRenderer {
         final double velocityZ,
         final CallbackInfoReturnable<Particle> cir
     ) {
+        if (ShipParticleCarry.active(level)) {
+            final ShipParticleState parent = ShipParticleCarry.state;
+            final Vector3dc d = parent.offset;
+            ShipParticleCarry.level = null;
+            final Particle particle = addParticleInternal(parameters, alwaysSpawn, canSpawnOnMinimal, x + d.x(), y + d.y(), z + d.z(),
+                velocityX, velocityY, velocityZ);
+            ShipParticleCarry.level = level;
+            if (particle != null) {
+                ((ParticleDuck) particle).vs$carry(ShipParticleCarry.ship, parent.piece);
+            }
+            cir.setReturnValue(particle);
+            return;
+        }
+
         final ClientShip ship = VSGameUtilsKt.getLoadedShipManagingPos(level, Mth.floor(x) >> 4, Mth.floor(z) >> 4);
 
         if (ship == null) {
@@ -52,31 +71,25 @@ public abstract class MixinLevelRenderer {
         }
 
         final var pieces = VSGameUtilsKt.getAllShips(level).getSplitPieces(ship.getId());
+        final Matrix4dc frame;
+        ShipPhysicalPiece piece = null;
         if (!pieces.isEmpty()) {
-            final var piece = ShipParticlePlacement.piece(pieces, x, y, z);
+            piece = ShipParticlePlacement.piece(pieces, x, y, z);
             if (piece == null) {
                 cir.setReturnValue(null);
                 return;
             }
-            final var p = piece.getShipToWorld().transformPosition(new Vector3d(x, y, z));
-            final var v = ShipParticlePlacement.velocity(piece, ship, velocityX, velocityY, velocityZ);
-            cir.setReturnValue(addParticleInternal(parameters, alwaysSpawn, canSpawnOnMinimal, p.x, p.y, p.z, v.x, v.y, v.z));
-            return;
+            frame = piece.getShipToWorld();
+        } else {
+            frame = ship.getShipToWorld();
         }
-        final Matrix4dc transform = ship.getRenderTransform().getShipToWorldMatrix();
-        // in-world position
-        final Vector3d p = transform.transformPosition(new Vector3d(x, y, z));
-
-        // in-world velocity
-        final Vector3d v = transform
-            // Rotate velocity wrt ship transform
-            .transformDirection(new Vector3d(velocityX, velocityY, velocityZ))
-            // Tack on the ships linear velocity (multiplied by 1/20 because particle velocity is given per tick)
-            .fma(0.05, ship.getVelocity());
-
-        // Return and re-call this method with new coords
-        cir.setReturnValue(
-            addParticleInternal(parameters, alwaysSpawn, canSpawnOnMinimal, p.x, p.y, p.z, v.x, v.y, v.z));
+        final Vector3d p = frame.transformPosition(new Vector3d(x, y, z));
+        final Vector3d v = ShipParticlePlacement.upright(frame, new Vector3d(velocityX, velocityY, velocityZ));
+        final Particle particle = addParticleInternal(parameters, alwaysSpawn, canSpawnOnMinimal, p.x, p.y, p.z, v.x, v.y, v.z);
+        if (particle != null) {
+            ((ParticleDuck) particle).vs$carry(ship, piece);
+        }
+        cir.setReturnValue(particle);
     }
 
 }
