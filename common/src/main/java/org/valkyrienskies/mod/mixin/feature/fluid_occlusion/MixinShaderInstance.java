@@ -56,7 +56,8 @@ public abstract class MixinShaderInstance {
 
         vs$restoreFluidTextures();
         final ClientLevel level = FluidOcclusionRenderContext.getLevel();
-        if (FluidOcclusionRenderContext.isActive() && level != null) {
+        if (FluidOcclusionRenderContext.isActive() && level != null
+            && FluidOcclusionRenderer.hasActiveCandidates(level)) {
             vs$fluidTextures = new FluidOcclusionTextureState();
             try {
                 FluidOcclusionRenderer.setupForProgram(
@@ -71,7 +72,7 @@ public abstract class MixinShaderInstance {
                 throw exception;
             }
         } else {
-            FluidOcclusionRenderer.disableForProgram(programId);
+            FluidOcclusionRenderer.disableAndCleanup(programId, level);
         }
     }
 }

@@ -44,6 +44,7 @@ import org.valkyrienskies.mod.common.fluid.FloodedFluidClientCache;
 import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.fluid.FluidTopologyClientCache;
 import org.valkyrienskies.mod.common.fluid.ShipFluidInteraction;
+import org.valkyrienskies.mod.common.render.batched.DistantShips;
 import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.networking.ClientShipMovement;
 import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
@@ -181,6 +182,7 @@ public abstract class MixinMinecraft
             EntityDragger.INSTANCE.dragEntitiesWithShips(level.entitiesForRendering(), false);
             EntityDragger.INSTANCE.sweepEntitiesFromShips(level);
             if(player != null && level.isClientSide) ((PlayerKnownShipsDuck)player).vs_flushKnownShips();
+            DistantShips.tick((Minecraft) (Object) this);
         }
         org.valkyrienskies.mod.client.network.VsNetworkClient.flush();
     }
@@ -235,6 +237,7 @@ public abstract class MixinMinecraft
         FluidParcelRenderer.clear();
         ClientFluidTypes.clear();
         org.valkyrienskies.mod.client.debug.ShipDebugRenderer.clear();
+        DistantShips.onDisconnect();
         if (shipObjectWorld != null) {
             deleteShipObjectWorldClient();
         } else {
