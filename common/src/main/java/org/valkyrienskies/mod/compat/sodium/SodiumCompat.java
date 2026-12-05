@@ -346,9 +346,9 @@ public class SodiumCompat {
     }
 
     public static void setupShipShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices, Matrix4fc transformMatrix) {
-        ShipShadowRenderer.bind(
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
         ShipThing shipInterface = (ShipThing) program.getInterface();
+        org.valkyrienskies.mod.common.render.light.ShipShadowRenderer.bind(
+            shipInterface.shadowUniforms(program.handle()));
         shipInterface.setupState();
         if (currentPiece != null) previousPlaneTexture = NativeShipPieces.bind(program.handle(), currentPiece, pieceCamera.x, pieceCamera.y, pieceCamera.z);
         if (maskMode != 0) GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "vs_MaskMode"), maskMode);
@@ -764,9 +764,8 @@ public class SodiumCompat {
     }
 
     public static void setupWorldShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices) {
-        ShipShadowRenderer.bind(
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
         WorldThing wt = (WorldThing) program.getInterface();
+        org.valkyrienskies.mod.common.render.light.ShipShadowRenderer.bind(wt.shadowUniforms(program.handle()));
         wt.setupState();
         wt.setProjectionMatrix(matrices.projection());
         wt.setModelViewMatrix(matrices.modelView());

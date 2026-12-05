@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.compat.flooding.shaders;
 
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.nio.ByteBuffer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -17,13 +18,18 @@ import org.valkyrienskies.mod.common.fluid.FluidOcclusionTextureState;
 public final class ShaderFluidFog {
     public static final int TEXTURE_UNIT = 13;
     public static final int WATER_FIELD_UNIT = 12;
+    private static final Int2ObjectOpenHashMap<Uniforms> UNIFORMS = new Int2ObjectOpenHashMap<>();
     private static TextureTarget distance;
     private static boolean ready;
+
+    private record Uniforms(int enabled, int waterPath, int worldWater, int waterColor) { }
 
     private ShaderFluidFog() { }
 
     public static void clear() {
         NativeFluidCompat.clear();
+        UNIFORMS.clear();
+        ExteriorFluidFog.clearUniformCache();
         ready = false;
         if (distance != null) distance.destroyBuffers();
         distance = null;
@@ -32,6 +38,7 @@ public final class ShaderFluidFog {
     public static void prepare() {
         ready = false;
         if (!NativeFluidCompat.active()) return;
+        if (!ExteriorFluidFog.needsRenderForCamera()) return;
         final var target = Minecraft.getInstance().getMainRenderTarget();
         final int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         final int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
@@ -55,16 +62,20 @@ public final class ShaderFluidFog {
     }
 
     public static void bind(final int program) {
-        final int enabled = GL20.glGetUniformLocation(program, "vs_ExteriorFogEnabled");
-        if (enabled < 0) return;
-        GL20.glUniform1i(enabled, ready ? 1 : 0);
+        final Uniforms uniforms = UNIFORMS.computeIfAbsent(program, p -> new Uniforms(
+            GL20.glGetUniformLocation(p, "vs_ExteriorFogEnabled"),
+            GL20.glGetUniformLocation(p, "vs_ExteriorWaterPath"),
+            GL20.glGetUniformLocation(p, "vs_ExteriorWorldWater"),
+            GL20.glGetUniformLocation(p, "vs_ExteriorWaterColor")));
+        if (uniforms.enabled < 0) return;
+        GL20.glUniform1i(uniforms.enabled, ready ? 1 : 0);
         if (!ready) return;
         final int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0 + TEXTURE_UNIT);
         GL33.glBindSampler(TEXTURE_UNIT, 0);
         GlStateManager._bindTexture(distance.getColorTextureId());
-        GL20.glUniform1i(GL20.glGetUniformLocation(program, "vs_ExteriorWaterPath"), TEXTURE_UNIT);
-        if (GL20.glGetUniformLocation(program, "vs_ExteriorWorldWater") >= 0) {
+        if (uniforms.waterPath >= 0) GL20.glUniform1i(uniforms.waterPath, TEXTURE_UNIT);
+        if (uniforms.worldWater >= 0) {
             ExteriorFluidFog.bindWaterField(program, WATER_FIELD_UNIT);
             final var client = Minecraft.getInstance();
             final var camera = client.gameRenderer.getMainCamera().getPosition();
@@ -73,12 +84,11 @@ public final class ShaderFluidFog {
             FluidOcclusionRenderer.setupForProgram(program, client.level, camera.x, camera.y, camera.z);
         }
         GlStateManager._activeTexture(active);
-        final int waterColor = GL20.glGetUniformLocation(program, "vs_ExteriorWaterColor");
-        if (waterColor < 0) return;
+        if (uniforms.waterColor < 0) return;
         final var minecraft = Minecraft.getInstance();
         final int color = minecraft.level.getBiome(BlockPos.containing(minecraft.gameRenderer.getMainCamera().getPosition()))
             .value().getWaterFogColor();
-        GL20.glUniform3f(waterColor,
+        GL20.glUniform3f(uniforms.waterColor,
             ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f, (color & 255) / 255.0f);
     }
 }

@@ -182,8 +182,14 @@ final class ShipLayerArena implements AutoCloseable {
             counts.position(0).limit(drawCount);
             indexOffsets.position(0).limit(drawCount);
             baseVertices.position(0).limit(drawCount);
-            GL32.glMultiDrawElementsBaseVertex(GL11.GL_TRIANGLES, counts, GL11.GL_UNSIGNED_SHORT, indexOffsets,
-                baseVertices);
+            try {
+                GL32.glMultiDrawElementsBaseVertex(GL11.GL_TRIANGLES, counts, GL11.GL_UNSIGNED_SHORT, indexOffsets,
+                    baseVertices);
+            } finally {
+                counts.clear();
+                indexOffsets.clear();
+                baseVertices.clear();
+            }
         }
     }
 

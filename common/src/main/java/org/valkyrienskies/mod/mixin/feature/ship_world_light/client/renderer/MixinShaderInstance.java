@@ -22,29 +22,35 @@ public abstract class MixinShaderInstance {
     private boolean vs$swlChecked = false;
 
     @Unique
-    private boolean vs$swlIsTerrainShader = false;
+    private boolean vs$swlIsShipShader = false;
+
+    @Unique
+    private VsShipWorldLightTerrainUniforms.Locations vs$swlLocations = null;
 
     @Inject(method = "apply()V", at = @At("TAIL"), require = 0)
     private void vs$applyShipWorldLightUniforms(final CallbackInfo ci) {
         if (!this.vs$swlChecked) {
             this.vs$swlChecked = true;
-            this.vs$swlIsTerrainShader =
-                GL20.glGetUniformLocation(this.programId, "u_VsShipLightCameraPos") >= 0;
+            if (GL20.glGetUniformLocation(this.programId, "u_VsShipLightCameraPos") >= 0) {
+                this.vs$swlLocations = VsShipWorldLightTerrainUniforms.lookup(this.programId);
+            }
+            this.vs$swlIsShipShader = ((ShaderInstance) (Object) this).getName().contains("rendertype_ship_");
         }
-        if (!this.vs$swlIsTerrainShader) {
+        final VsShipWorldLightTerrainUniforms.Locations locations = this.vs$swlLocations;
+        if (locations == null) {
             return;
         }
 
         if (VsShipWorldLightRenderContext.isInWorldTerrainLayer()) {
-            VsShipWorldLightTerrainUniforms.setupForProgram(this.programId,
+            VsShipWorldLightTerrainUniforms.setupForProgram(locations,
                 VsShipWorldLightRenderContext.getCamX(),
                 VsShipWorldLightRenderContext.getCamY(),
                 VsShipWorldLightRenderContext.getCamZ());
-        } else if (((ShaderInstance) (Object) this).getName().contains("rendertype_ship_")) {
-            final var camera = ShipRenderViews.getCameraPosition();
-            VsShipWorldLightTerrainUniforms.setupForProgram(this.programId, camera.x, camera.y, camera.z);
+        } else if (this.vs$swlIsShipShader) {
+            final var camera = net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+            VsShipWorldLightTerrainUniforms.setupForProgram(locations, camera.x, camera.y, camera.z);
         } else {
-            VsShipWorldLightTerrainUniforms.disableForProgram(this.programId);
+            VsShipWorldLightTerrainUniforms.disableForProgram(locations);
         }
     }
 }

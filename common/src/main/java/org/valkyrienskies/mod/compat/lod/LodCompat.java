@@ -197,30 +197,47 @@ public final class LodCompat {
         return false;
     }
 
+    public static final class ShipShaderUniforms {
+        private final int occlusion;
+        private final int depth;
+        private final int viewport;
+        private final int depthParams;
+        private final int emptyDepth;
+
+        private ShipShaderUniforms(final int programId) {
+            occlusion = GL20.glGetUniformLocation(programId, "u_VsLodOcclusion");
+            depth = GL20.glGetUniformLocation(programId, "u_VsLodDepth");
+            viewport = GL20.glGetUniformLocation(programId, "u_VsLodViewport");
+            depthParams = GL20.glGetUniformLocation(programId, "u_VsLodDepthParams");
+            emptyDepth = GL20.glGetUniformLocation(programId, "u_VsLodEmptyDepth");
+        }
+
+        public static ShipShaderUniforms lookup(final int programId) {
+            return new ShipShaderUniforms(programId);
+        }
+    }
+
     /**
      * Set the LOD uniforms of a batched ship shader. Call after {@code ShaderInstance.apply()}, with the program
      * bound. Ships are only tested against LOD depth when a LOD mod drew terrain this frame.
      */
-    public static void bindShipShader(final int programId) {
+    public static void bindShipShader(final ShipShaderUniforms uniforms) {
         final boolean enabled = VSGameConfig.CLIENT.getDistantShips().getHideShipsBehindLodTerrain();
         final boolean occlude = enabled && isDepthAvailableThisFrame();
         logOcclusionState(enabled, occlude);
-        setInt(programId, "u_VsLodOcclusion", occlude ? 1 : 0);
-        setInt(programId, "u_VsLodDepth", DEPTH_TEXTURE_UNIT);
+        if (uniforms.occlusion >= 0) GL20.glUniform1i(uniforms.occlusion, occlude ? 1 : 0);
+        if (uniforms.depth >= 0) GL20.glUniform1i(uniforms.depth, DEPTH_TEXTURE_UNIT);
         if (!occlude) {
             return;
         }
         bindDepthTextureOnly();
 
         final RenderTarget target = Minecraft.getInstance().getMainRenderTarget();
-        final int viewport = GL20.glGetUniformLocation(programId, "u_VsLodViewport");
-        if (viewport >= 0) GL20.glUniform2f(viewport, target.width, target.height);
-        final int params = GL20.glGetUniformLocation(programId, "u_VsLodDepthParams");
-        if (params >= 0) {
-            GL20.glUniform4f(params, DEPTH.projectionA, DEPTH.projectionB, DEPTH.ndcScale, DEPTH.ndcBias);
+        if (uniforms.viewport >= 0) GL20.glUniform2f(uniforms.viewport, target.width, target.height);
+        if (uniforms.depthParams >= 0) {
+            GL20.glUniform4f(uniforms.depthParams, DEPTH.projectionA, DEPTH.projectionB, DEPTH.ndcScale, DEPTH.ndcBias);
         }
-        final int empty = GL20.glGetUniformLocation(programId, "u_VsLodEmptyDepth");
-        if (empty >= 0) GL20.glUniform1f(empty, DEPTH.emptyDepth);
+        if (uniforms.emptyDepth >= 0) GL20.glUniform1f(uniforms.emptyDepth, DEPTH.emptyDepth);
     }
 
     private static String loggedOcclusionState = "";
@@ -311,10 +328,5 @@ public final class LodCompat {
         final Vec3 position = camera.getPosition();
         return !level.effects().isFoggyAt(Mth.floor(position.x), Mth.floor(position.z))
             && !minecraft.gui.getBossOverlay().shouldCreateWorldFog();
-    }
-
-    private static void setInt(final int programId, final String name, final int value) {
-        final int location = GL20.glGetUniformLocation(programId, name);
-        if (location >= 0) GL20.glUniform1i(location, value);
     }
 }
