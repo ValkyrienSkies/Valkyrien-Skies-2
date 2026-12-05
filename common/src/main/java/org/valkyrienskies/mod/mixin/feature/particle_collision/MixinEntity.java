@@ -10,6 +10,8 @@ import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.valkyrienskies.core.api.ships.Ship;
+import org.valkyrienskies.mod.client.ShipParticleCarry;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils;
 
@@ -32,7 +34,7 @@ public class MixinEntity {
         @Local(argsOnly = true) final AABB entityBoundingBox,
         @Local(argsOnly = true) final Level level
     ) {
-        if (entity != null || !level.isClientSide) {
+        if (entity != null || !level.isClientSide || ShipParticleCarry.inShipyard) {
             return movement;
         }
         final double maxDist = VSGameConfig.CLIENT.getPerformance().getMaxParticleShipCollisionDistance();
@@ -43,6 +45,8 @@ public class MixinEntity {
         if (camera == null || entityBoundingBox.getCenter().distanceToSqr(camera.getPosition()) > maxDist * maxDist) {
             return movement;
         }
-        return EntityShipCollisionUtils.INSTANCE.adjustEntityMovementForShipCollisions(null, movement, entityBoundingBox, level);
+        final Ship carrier = ShipParticleCarry.colliding;
+        return EntityShipCollisionUtils.INSTANCE.adjustEntityMovementForShipCollisions(null, movement, entityBoundingBox, level,
+            carrier == null ? null : carrier.getId());
     }
 }
