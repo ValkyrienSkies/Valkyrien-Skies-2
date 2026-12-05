@@ -1,9 +1,11 @@
 package org.valkyrienskies.mod.common.world;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.junit.jupiter.api.Test;
 
@@ -21,6 +23,20 @@ class TerrainCandidateQueueTest {
         final LongOpenHashSet second = new LongOpenHashSet();
         assertFalse(queue.drainTo(second));
         assertTrue(second.isEmpty());
+    }
+
+    @Test
+    void repeatedEventsDoNotRenewAge() {
+        final TerrainCandidateQueue queue = new TerrainCandidateQueue(8);
+        final LongLinkedOpenHashSet backlog = new LongLinkedOpenHashSet();
+        queue.offer(90);
+        queue.offer(2);
+        queue.drainTo(backlog);
+        queue.offer(8);
+        queue.offer(90);
+        queue.offer(7);
+        queue.drainTo(backlog);
+        assertArrayEquals(new long[] {90, 2, 8, 7}, backlog.toLongArray());
     }
 
     @Test

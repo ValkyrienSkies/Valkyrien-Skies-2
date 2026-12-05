@@ -190,7 +190,7 @@ public abstract class MixinChunkMap implements TerrainCandidateSource {
     @Unique
     private final TerrainCandidateQueue vs$terrainCandidateQueue = new TerrainCandidateQueue(65536);
 
-    @Inject(method = "onFullChunkStatusChange", at = @At("HEAD"))
+    @Inject(method = "onFullChunkStatusChange(Lnet/minecraft/world/level/ChunkPos;Lnet/minecraft/server/level/FullChunkStatus;)V", at = @At("HEAD"))
     private void vs$queueTerrainCandidate(final ChunkPos chunkPos, final FullChunkStatus status,
         final CallbackInfo ci) {
         if (status.isOrAfter(FullChunkStatus.FULL)) {
