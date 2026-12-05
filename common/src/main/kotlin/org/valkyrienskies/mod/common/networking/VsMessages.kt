@@ -46,6 +46,7 @@ object VsMessages {
     lateinit var FLUID_PARCEL: VsNetworkMessageType<PacketFluidParcel>; private set
     lateinit var FLUID_PARCEL_BATCH: VsNetworkMessageType<PacketFluidParcelBatch>; private set
     lateinit var GRAVITRON_FREEZE: VsNetworkMessageType<PacketGravitronFreeze>; private set
+    lateinit var COLLISION_SOUND: VsNetworkMessageType<PacketCollisionSound>; private set
 
     fun register(vsApi: VsiCore) {
         val fields = VsMessageCodecs(vsApi)
@@ -130,6 +131,19 @@ object VsMessages {
         GRAVITRON_FREEZE = ch.message("gravitron_freeze",
             vsApi.newCompositeCodec(vsApi.newEnumCodec<InteractionHand>(), PacketGravitronFreeze::hand, ::PacketGravitronFreeze),
             VsNetworkDirection.TO_SERVER, boundClass = PacketGravitronFreeze::class.java)
+
+        COLLISION_SOUND = ch.message("collision_sound",
+            vsApi.newCompositeCodec(
+                vsApi.newStringCodec(256), PacketCollisionSound::sound,
+                vsApi.doubleCodec, PacketCollisionSound::x,
+                vsApi.doubleCodec, PacketCollisionSound::y,
+                vsApi.doubleCodec, PacketCollisionSound::z,
+                vsApi.floatCodec, PacketCollisionSound::volume,
+                vsApi.floatCodec, PacketCollisionSound::pitch,
+                ::PacketCollisionSound
+            ),
+            VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread,
+            boundClass = PacketCollisionSound::class.java)
     }
 }
 
