@@ -477,7 +477,7 @@ object VSGameConfig {
         var defaultBlockFriction = 0.5
 
         @ConfigEntry(
-            description = "Default block hardness (unused value, placeholder for later)"
+            description = "Fallback hardness when a block has no datapack override and its Minecraft hardness cannot be read during registration"
         )
         var defaultBlockHardness = 1.0
 

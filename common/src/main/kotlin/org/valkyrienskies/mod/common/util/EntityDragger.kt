@@ -331,7 +331,9 @@ object EntityDragger {
         val bow = 1.0 - cos(turn / 8.0)
         val centre = part.current.transformPosition(part.pivot, Vector3d())
         val pace = if (level.isClientSide) 0.0 else ShipCollisionDamage.pace(ship, part.piece, shift, turn, centre, part.reach)
-        level.getEntities(anyEntity, area, if (level.isClientSide) sweepableHere else sweepable, candidates)
+        ShipyardEntityQueryContext.runWorldOnlyQuery(area) {
+            level.getEntities(anyEntity, area, if (level.isClientSide) sweepableHere else sweepable, candidates)
+        }
         for (entity in candidates) {
             val info = (entity as IEntityDraggingInformationProvider).draggingInformation
             if (info.lastShipStoodOn == ship.id && info.isEntityBeingDraggedByAShip()) continue

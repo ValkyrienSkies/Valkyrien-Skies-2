@@ -49,6 +49,8 @@ import org.valkyrienskies.mod.common.portals.ShipPortalRegistry
 import org.valkyrienskies.mod.common.util.BuoyancyHandlerAttachment
 import org.valkyrienskies.mod.common.util.GameToPhysicsAdapter
 import org.valkyrienskies.mod.common.util.FractureEventHandler
+import org.valkyrienskies.mod.common.util.ImpactCrackOverlay
+import org.valkyrienskies.core.api.events.BlockCrackEvents
 import org.valkyrienskies.mod.common.util.ImpactFractureHandler
 import org.valkyrienskies.mod.common.util.ShipCollisionDamage
 import org.valkyrienskies.mod.common.util.ShipGravityAttachment
@@ -204,6 +206,9 @@ object ValkyrienSkiesMod {
 
         core.fractureEvent.on { event ->
             FractureEventHandler.onFracture(event)
+        }
+        (core as? BlockCrackEvents)?.blockCrackEvent?.on { event ->
+            currentServer?.getLevelFromDimensionId(event.dimensionId)?.let { ImpactCrackOverlay.update(it, event) }
         }
         ImpactFractureHandler.enabled = false
 
