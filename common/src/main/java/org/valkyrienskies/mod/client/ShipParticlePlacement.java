@@ -5,6 +5,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
+import it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.List;
 import org.joml.Matrix4dc;
@@ -35,12 +36,14 @@ public final class ShipParticlePlacement {
         ClientShip loaded;
         List<ShipPhysicalPiece> pieces;
         FluidTopologyClientCache.CachedSnapshot topology;
+        Long2FloatOpenHashMap[] shelter;
     }
 
     private static final Long2ObjectOpenHashMap<ShipTick> TICKS = new Long2ObjectOpenHashMap<>();
 
     public static void forgetTicks() {
         TICKS.clear();
+        ShipParticleShelter.tick();
     }
 
     private static ShipTick tick(final ClientLevel level, final ClientShip ship) {
@@ -51,6 +54,7 @@ public final class ShipParticlePlacement {
             tick.loaded = world.getLoadedShips().getById(ship.getId());
             tick.pieces = VSGameUtilsKt.getAllShips(level).getSplitPieces(ship.getId());
             tick.topology = FluidTopologyClientCache.get(world, ship.getId());
+            tick.shelter = ShipParticleShelter.memo(level, ship.getId());
             TICKS.put(ship.getId(), tick);
         }
         return tick;
@@ -129,7 +133,15 @@ public final class ShipParticlePlacement {
         return null;
     }
 
-    public static boolean heldAir(final ClientLevel level, final ClientShip ship, final Vector3dc local) {
+    public static double openAir(final ClientLevel level, final ClientShip ship, final Matrix4dc toShip, final Vector3dc local,
+        final Vector3dc velocity, final double x, final double y, final double z) {
+        if (!(velocity.lengthSquared() >= 1e-8) || heldAir(level, ship, local)) {
+            return 0.0;
+        }
+        return 1.0 - ShipParticleShelter.at(level, ship, tick(level, ship).shelter, toShip, local, velocity, x, y, z);
+    }
+
+    private static boolean heldAir(final ClientLevel level, final ClientShip ship, final Vector3dc local) {
         final var topology = tick(level, ship).topology;
         if (topology == null) {
             return false;

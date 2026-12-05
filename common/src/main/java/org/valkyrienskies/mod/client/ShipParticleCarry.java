@@ -2,6 +2,8 @@ package org.valkyrienskies.mod.client;
 
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -10,6 +12,7 @@ import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.joml.primitives.AABBic;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.mod.common.config.VSGameConfig;
 
 public final class ShipParticleCarry {
     private ShipParticleCarry() {}
@@ -28,6 +31,12 @@ public final class ShipParticleCarry {
 
     public static boolean active(final Object level) {
         return level == ShipParticleCarry.level && Thread.currentThread() == thread;
+    }
+
+    public static boolean collidesWithShips(final AABB box) {
+        final double maxDist = VSGameConfig.CLIENT.getPerformance().getMaxParticleShipCollisionDistance();
+        final Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+        return maxDist > 0.0 && camera != null && box.getCenter().distanceToSqr(camera.getPosition()) <= maxDist * maxDist;
     }
 
     public static Vector3dc offset() {

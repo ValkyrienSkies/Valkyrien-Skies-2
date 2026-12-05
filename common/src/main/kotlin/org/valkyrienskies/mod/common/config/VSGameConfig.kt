@@ -125,6 +125,28 @@ object VSGameConfig {
                 max = 256.0
             )
             var maxParticleShipCollisionDistance = 48
+
+            @ConfigEntry(
+                description = "How far a moving ship's blocks shelter the particles it carries from the " +
+                    "passing air. Set to 0 to disable sheltering.",
+                min = 0.0,
+                max = 8.0
+            )
+            var particleShelterReach = 4
+
+            @ConfigEntry(
+                description = "Maximum distance from the camera at which carried particles are sheltered.",
+                min = 0.0,
+                max = 256.0
+            )
+            var maxParticleShelterDistance = 32
+
+            @ConfigEntry(
+                description = "Maximum ship block reads per client tick for particle sheltering.",
+                min = 0.0,
+                max = 4096.0
+            )
+            var maxParticleShelterReadsPerTick = 256
         }
 
         @ConfigEntry(

@@ -220,7 +220,8 @@ public abstract class MixinParticle implements ParticleDuck {
             s.driftZ -= uz;
         }
         s.velocity.set(u);
-        s.air.set(s.velocity).mul(ShipParticlePlacement.heldAir(level, ship, vs$point.set(s.lx, s.ly, s.lz)) ? 0.0 : -1.0);
+        final Matrix4dc toShip = s.piece != null ? s.piece.getWorldToShip() : ship.getWorldToShip();
+        s.air.set(s.velocity).mul(-ShipParticlePlacement.openAir(level, ship, toShip, vs$point.set(s.lx, s.ly, s.lz), s.velocity, x, y, z));
         s.lastOffset.set(s.offset);
         s.offset.add(dx, dy, dz);
         this.setPos(x - s.lastOffset.x, y - s.lastOffset.y, z - s.lastOffset.z);
@@ -235,7 +236,7 @@ public abstract class MixinParticle implements ParticleDuck {
         ShipParticleCarry.thread = Thread.currentThread();
         ShipParticleCarry.state = s;
         ShipParticleCarry.toWorld = toWorld;
-        ShipParticleCarry.toShip = s.piece != null ? s.piece.getWorldToShip() : ship.getWorldToShip();
+        ShipParticleCarry.toShip = toShip;
         vs$moved = false;
         vs$friction = false;
     }
@@ -323,7 +324,7 @@ public abstract class MixinParticle implements ParticleDuck {
             final Vector3d step = ShipParticleCarry.toShip.transformDirection(new Vector3d(movement.x, movement.y, movement.z));
             final AABB onHull = box.move(s.lx - s.sx, s.ly - s.sy, s.lz - s.sz);
             Vec3 onShip = new Vec3(step.x, step.y, step.z);
-            if (ShipParticleCarry.nearHull(onHull.expandTowards(onShip))) {
+            if (ShipParticleCarry.collidesWithShips(placed) && ShipParticleCarry.nearHull(onHull.expandTowards(onShip))) {
                 ShipParticleCarry.inShipyard = true;
                 onShip = original.call(entity, onShip, onHull, world, hits);
                 ShipParticleCarry.inShipyard = false;
