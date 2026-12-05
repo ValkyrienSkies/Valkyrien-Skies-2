@@ -282,11 +282,13 @@ object EntityShipCollisionUtils {
     /**
      * @return [movement] modified such that the entity collides with ships.
      */
+    @JvmOverloads
     fun adjustEntityMovementForShipCollisions(
         entity: Entity?,
         movement: Vec3,
         entityBoundingBox: AABB,
-        world: Level
+        world: Level,
+        excludedShip: ShipId? = null
     ): Vec3 {
         // Inflate the bounding box more for players than other entities, to give players a better collision result.
         // Note that this increases the cost of doing collision, so we only do it for the players
@@ -300,7 +302,7 @@ object EntityShipCollisionUtils {
                 entity, movement,
                 entityBoundingBox.inflate(inflation, inflation + stepHeight / 2, inflation)
                     .move(0.0, stepHeight / 2, 0.0),
-                world
+                world, excludedShip
             )
 
         if (collidingShipPolygons.isEmpty()) {
