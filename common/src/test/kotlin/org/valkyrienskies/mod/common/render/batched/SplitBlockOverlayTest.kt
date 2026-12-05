@@ -45,7 +45,6 @@ class SplitBlockOverlayTest {
             every { ship.id } returns 1L
             every { ships.getSplitPieces(1L) } returns pieces
             assertEquals(0.0, level.squaredDistanceToPhysicalBlock(cell, exit))
-            // nearest retained face of the cell is at x = 0
             assertEquals(100.5 * 100.5, level.squaredDistanceToPhysicalBlock(cell.west(), exit))
         }
     }

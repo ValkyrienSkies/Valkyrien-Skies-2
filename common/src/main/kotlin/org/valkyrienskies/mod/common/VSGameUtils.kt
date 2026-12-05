@@ -278,14 +278,7 @@ fun Level.squaredDistanceToUseHit(hit: BlockHitResult, observer: Vec3): Double {
     return squaredDistanceToCell(piece.shipToWorld, piece.worldToShip, hit.blockPos, eye)
 }
 
-/**
- * Squared world distance from [eye] to the closest point of the unit cell at [pos] placed by [shipToWorld].
- *
- * Measuring to the cell's center instead makes reach checks scale-dependent: on a ship scaled by s the center
- * sits s/2 blocks behind the face the player clicked, so the server rejected interactions the client allowed.
- * The point is found by clamping the eye in ship space, which is exact for rotation + uniform scale; for any
- * other transform it still lies on the cell, so the result is never smaller than the true distance.
- */
+
 private fun squaredDistanceToCell(shipToWorld: Matrix4dc, worldToShip: Matrix4dc, pos: BlockPos, eye: Vec3): Double {
     val point = worldToShip.transformPosition(eye.x, eye.y, eye.z, Vector3d())
     point.x = point.x.coerceIn(pos.x.toDouble(), pos.x + 1.0)

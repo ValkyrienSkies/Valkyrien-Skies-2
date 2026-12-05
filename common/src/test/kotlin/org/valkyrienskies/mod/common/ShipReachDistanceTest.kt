@@ -20,10 +20,6 @@ import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.internal.ships.VsiQueryableShipData
 
-/**
- * Server reach checks on scaled ships must measure to the block's surface, not its center: at 10x the center
- * of a block is 5 blocks behind the face the client clicked, which made block placement fail server-side.
- */
 class ShipReachDistanceTest {
     companion object {
         @JvmStatic @BeforeAll fun bootstrap() { SharedConstants.tryDetectVersion(); Bootstrap.bootStrap() }
@@ -35,7 +31,6 @@ class ShipReachDistanceTest {
 
     @BeforeEach fun setUp() {
         mockkStatic("org.valkyrienskies.mod.common.VSGameUtilsKt")
-        // 10x ship whose cell occupies world [0,10]^3, rotated a quarter turn so axes don't trivially line up
         val toWorld = Matrix4d().translation(5.0, 5.0, 5.0).rotateY(Math.PI / 2).scale(10.0)
             .translate(-cell.x - 0.5, -cell.y - 0.5, -cell.z - 0.5)
         val ships = mockk<VsiQueryableShipData<Ship>>()
@@ -51,7 +46,7 @@ class ShipReachDistanceTest {
     @AfterEach fun tearDown() = unmockkStatic("org.valkyrienskies.mod.common.VSGameUtilsKt")
 
     @Test fun `reach on a 10x ship is measured to the block face`() {
-        val eye = Vec3(13.0, 5.0, 5.0) // 3 blocks from the +x face, 8 from the center
+        val eye = Vec3(13.0, 5.0, 5.0)
         assertEquals(9.0, level.squaredDistanceToPhysicalBlock(cell, eye), 1e-6)
         val hit = BlockHitResult(Vec3.atCenterOf(cell), Direction.UP, cell, false)
         assertEquals(9.0, level.squaredDistanceToUseHit(hit, eye), 1e-6)
