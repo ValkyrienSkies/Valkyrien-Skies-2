@@ -81,11 +81,11 @@ public final class ShipParticlePlacement {
     }
 
     public static double openAir(final ClientLevel level, final ClientShip ship, final Matrix4dc toShip, final Vector3dc local,
-        final Vector3dc velocity, final double x, final double y, final double z) {
+        final Vector3dc velocity) {
         if (!(velocity.lengthSquared() >= 1e-8) || heldAir(level, ship, local)) {
             return 0.0;
         }
-        return 1.0 - ShipParticleShelter.at(level, ship, toShip, local, velocity, x, y, z);
+        return 1.0 - ShipParticleShelter.at(level, ship, toShip, local, velocity);
     }
 
     private static boolean heldAir(final ClientLevel level, final ClientShip ship, final Vector3dc local) {

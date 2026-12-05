@@ -221,7 +221,7 @@ public abstract class MixinParticle implements ParticleDuck {
         }
         s.velocity.set(u);
         final Matrix4dc toShip = s.piece != null ? s.piece.getWorldToShip() : ship.getWorldToShip();
-        s.air.set(s.velocity).mul(-ShipParticlePlacement.openAir(level, ship, toShip, vs$point.set(s.lx, s.ly, s.lz), s.velocity, x, y, z));
+        s.air.set(s.velocity).mul(-ShipParticlePlacement.openAir(level, ship, toShip, vs$point.set(s.lx, s.ly, s.lz), s.velocity));
         s.lastOffset.set(s.offset);
         s.offset.add(dx, dy, dz);
         this.setPos(x - s.lastOffset.x, y - s.lastOffset.y, z - s.lastOffset.z);

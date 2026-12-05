@@ -40,6 +40,7 @@ import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.core.api.ships.properties.ChunkClaim;
 import org.valkyrienskies.core.internal.world.VsiClientShipWorld;
 import org.valkyrienskies.core.internal.world.chunks.VsiTerrainUpdate;
+import org.valkyrienskies.mod.client.ShipParticleShelter;
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager;
 import org.valkyrienskies.mod.common.VS2ChunkAllocator;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
@@ -228,7 +229,10 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
 
         this.level.onChunkLoaded(pos);
         final ClientShip loadedShip = VSGameUtilsKt.getLoadedShipManagingPos(this.level, x, z);
-        if (loadedShip != null) VsDynamicLight.invalidateShipEmitters(loadedShip.getId());
+        if (loadedShip != null) {
+            VsDynamicLight.invalidateShipEmitters(loadedShip.getId());
+            ShipParticleShelter.invalidate(loadedShip.getId());
+        }
         if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM) {
             // getVSRenderer() only returns SODIUM if the mod is installed.
             // Methods of SodiumCompat check if Sodium is present but calling them

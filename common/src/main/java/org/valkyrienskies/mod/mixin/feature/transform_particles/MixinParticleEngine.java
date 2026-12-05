@@ -1,9 +1,11 @@
 package org.valkyrienskies.mod.mixin.feature.transform_particles;
 
 import com.llamalad7.mixinextras.sugar.Local;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleEngine;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -19,9 +21,12 @@ public class MixinParticleEngine {
     private static final String PARTICLE_RENDER =
         "Lnet/minecraft/client/particle/Particle;render(Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/client/Camera;F)V";
 
+    @Shadow
+    protected ClientLevel level;
+
     @Inject(method = "tick", at = @At("HEAD"))
-    private void tickShelter(final CallbackInfo ci) {
-        ShipParticleShelter.tick();
+    private void pruneShelter(final CallbackInfo ci) {
+        ShipParticleShelter.prune(level);
     }
 
     @Inject(method = "tick", at = @At("RETURN"))
