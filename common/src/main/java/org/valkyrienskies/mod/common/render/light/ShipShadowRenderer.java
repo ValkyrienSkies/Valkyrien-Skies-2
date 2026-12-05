@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.common.render.light;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import java.util.BitSet;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,6 +15,7 @@ import org.joml.Vector3d;
 import org.joml.primitives.AABBi;
 import org.joml.primitives.AABBd;
 import org.joml.primitives.AABBic;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
@@ -169,25 +171,10 @@ public final class ShipShadowRenderer {
         return VSGameConfig.CLIENT.getShipShadows() && ready && VSGameConfig.CLIENT.getShipShadowStrength() > 0.0;
     }
 
-    public static void bind(final int programId) {
-        final boolean enabled = VSGameConfig.CLIENT.getShipShadows() && ready;
-        final int shadowStrength = GL20.glGetUniformLocation(programId, "u_VsShipShadowStrength");
-        final int shadeStrength = GL20.glGetUniformLocation(programId, "u_VsShipShadeStrength");
-        final int softness = GL20.glGetUniformLocation(programId, "u_VsShipShadowSoftness");
-        final int blurGrowth = GL20.glGetUniformLocation(programId, "u_VsShipShadowBlurGrowth");
-        if (shadowStrength >= 0) {
-            GL20.glUniform1f(shadowStrength, clamp01(enabled ? VSGameConfig.CLIENT.getShipShadowStrength() : 0.0));
-        }
-        if (shadeStrength >= 0) {
-            GL20.glUniform1f(shadeStrength, clamp01(VSGameConfig.CLIENT.getShipShadeStrength()));
-        }
-        if (softness >= 0) {
-            GL20.glUniform1f(softness, (float) Math.max(0.0, Math.min(4.0, VSGameConfig.CLIENT.getShipShadowSoftness())));
-        }
-        if (blurGrowth >= 0) {
-            GL20.glUniform1f(blurGrowth, (float) Math.max(0.0, Math.min(0.5, VSGameConfig.CLIENT.getShipShadowBlurGrowth())));
-        }
-        MAP.bind(programId, LAYOUT, enabled);
+    public static void bind(final ShipShadowUniforms uniforms) {
+        bindCached(uniforms.shadowStrength, uniforms.shadeStrength, uniforms.softness, uniforms.blurGrowth,
+            uniforms.map, uniforms.compare, uniforms.enabled, uniforms.origin, uniforms.height, uniforms.cascades,
+            GlStateManager._getActiveTexture() - GL13.GL_TEXTURE0);
     }
 
     public static void bindCachedOnUnitZero(
@@ -195,6 +182,16 @@ public final class ShipShadowRenderer {
         final int uSoftness, final int uBlurGrowth,
         final int uMap, final int uCompare, final int uEnabled,
         final int uOrigin, final int uHeight, final int uCascades) {
+        bindCached(uShadowStrength, uShadeStrength, uSoftness, uBlurGrowth,
+            uMap, uCompare, uEnabled, uOrigin, uHeight, uCascades, 0);
+    }
+
+    private static void bindCached(
+        final int uShadowStrength, final int uShadeStrength,
+        final int uSoftness, final int uBlurGrowth,
+        final int uMap, final int uCompare, final int uEnabled,
+        final int uOrigin, final int uHeight, final int uCascades,
+        final int activeTextureUnit) {
         final boolean enabled = VSGameConfig.CLIENT.getShipShadows() && ready;
         if (uShadowStrength >= 0) {
             GL20.glUniform1f(uShadowStrength, clamp01(enabled ? VSGameConfig.CLIENT.getShipShadowStrength() : 0.0));
@@ -208,7 +205,7 @@ public final class ShipShadowRenderer {
         if (uBlurGrowth >= 0) {
             GL20.glUniform1f(uBlurGrowth, (float) Math.max(0.0, Math.min(0.5, VSGameConfig.CLIENT.getShipShadowBlurGrowth())));
         }
-        MAP.bindCached(LAYOUT, enabled, uMap, uCompare, uEnabled, uOrigin, uHeight, uCascades, 0);
+        MAP.bindCached(LAYOUT, enabled, uMap, uCompare, uEnabled, uOrigin, uHeight, uCascades, activeTextureUnit);
     }
 
     private static float clamp01(final double value) {

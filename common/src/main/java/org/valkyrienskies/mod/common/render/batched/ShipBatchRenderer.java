@@ -14,6 +14,7 @@ import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -54,6 +55,7 @@ import org.valkyrienskies.mod.common.render.NativeShipPieces;
 import org.valkyrienskies.mod.common.render.light.ShipShadowRenderer;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.light.ShipShadowRenderer;
+import org.valkyrienskies.mod.common.render.light.ShipShadowUniforms;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
@@ -86,6 +88,7 @@ public final class ShipBatchRenderer {
     private final ShipBatchedShaderCache shaderCache = new ShipBatchedShaderCache();
     private final ShipTransformStorage fallbackTransformStorage = new ShipTransformStorage();
     private boolean fallbackTransformsUploaded = false;
+    private final WeakHashMap<ShaderInstance, FallbackUniforms> fallbackUniforms = new WeakHashMap<>();
     private static final int SHIP_TRANSFORMS_TEXTURE_UNIT = 4;
 
     private AnimatedSpriteIndex animatedSpriteIndex;
@@ -649,38 +652,34 @@ public final class ShipBatchRenderer {
 
         int shipIndexLoc = -1;
         if (usingBatchedShader) {
-            final int programId = shader.getId();
-            ShipShadowRenderer.bind(programId);
+            final FallbackUniforms uniforms = fallbackUniforms.computeIfAbsent(shader,
+                s -> new FallbackUniforms(s.getId()));
+            ShipShadowRenderer.bind(uniforms.shadow);
             fallbackTransformStorage.bind(SHIP_TRANSFORMS_TEXTURE_UNIT);
-            final int samplerLoc = GL20.glGetUniformLocation(programId, "ShipTransforms");
-            if (samplerLoc >= 0) GL20.glUniform1i(samplerLoc, SHIP_TRANSFORMS_TEXTURE_UNIT);
-            shipIndexLoc = GL20.glGetUniformLocation(programId, "ShipIndex");
+            setInt(uniforms.shipTransforms, SHIP_TRANSFORMS_TEXTURE_UNIT);
+            shipIndexLoc = uniforms.shipIndex;
 
-            setFeatureUniform(programId, "u_VsDynamicShipLighting", frameDynamicLight);
-            setFeatureUniform(programId, "u_VsShipToWorldLighting", frameShipLight);
-            setFeatureUniform(programId, "u_VsBetterShipShading", VSGameConfig.CLIENT.getBetterVanillaShipShading());
-            LodCompat.bindShipShader(programId);
+            setInt(uniforms.dynamicShipLighting, frameDynamicLight ? 1 : 0);
+            setInt(uniforms.shipToWorldLighting, frameShipLight ? 1 : 0);
+            setInt(uniforms.betterShipShading, VSGameConfig.CLIENT.getBetterVanillaShipShading() ? 1 : 0);
+            LodCompat.bindShipShader(uniforms.lod);
             if (frameDynamicLight) {
                 VsDynamicLight.getLightStorage().bind(
                     VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT, VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
             }
-            bindSamplerUniform(programId, "u_VsLightSections", VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT);
-            bindSamplerUniform(programId, "u_VsLightLut", VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
+            setInt(uniforms.lightSections, VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT);
+            setInt(uniforms.lightLut, VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
             if (frameShipLight) VsDynamicLight.getShipEmitterList().bind(VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
-            bindSamplerUniform(programId, "u_VsShipEmitters", VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
-            final int emitterCountLoc = GL20.glGetUniformLocation(programId, "u_VsShipEmitterCount");
-            if (emitterCountLoc >= 0) {
-                GL20.glUniform1i(emitterCountLoc, frameShipLight ? frameEmitterCount : 0);
-            }
+            setInt(uniforms.shipEmitters, VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
+            setInt(uniforms.shipEmitterCount, frameShipLight ? frameEmitterCount : 0);
 
             final int originX = (int) Math.floor(camX);
             final int originY = (int) Math.floor(camY);
             final int originZ = (int) Math.floor(camZ);
-            final int originLoc = GL20.glGetUniformLocation(programId, "u_VsRenderOrigin");
-            if (originLoc >= 0) GL20.glUniform3i(originLoc, originX, originY, originZ);
-            final int fracLoc = GL20.glGetUniformLocation(programId, "u_VsCameraFrac");
-            if (fracLoc >= 0) {
-                GL20.glUniform3f(fracLoc, (float) (camX - originX), (float) (camY - originY), (float) (camZ - originZ));
+            if (uniforms.renderOrigin >= 0) GL20.glUniform3i(uniforms.renderOrigin, originX, originY, originZ);
+            if (uniforms.cameraFrac >= 0) {
+                GL20.glUniform3f(uniforms.cameraFrac,
+                    (float) (camX - originX), (float) (camY - originY), (float) (camZ - originZ));
             }
         }
 
@@ -760,76 +759,40 @@ public final class ShipBatchRenderer {
         }
     }
 
-    static void cameraInShip(final ShipTransform transform, final double camX, final double camY,
-        final double camZ, final Vector3d camScratch) {
-        camScratch.set(camX, camY, camZ).sub(transform.getPosition());
-        transform.getRotation().transformInverse(camScratch);
-        final Vector3dc scaling = transform.getScaling();
-        camScratch.x /= scaling.x();
-        camScratch.y /= scaling.y();
-        camScratch.z /= scaling.z();
-        camScratch.add(transform.getPositionInModel());
+    private static void setInt(final int location, final int value) {
+        if (location >= 0) GL20.glUniform1i(location, value);
     }
 
-    static void bindLighting(final int programId, final double camX, final double camY, final double camZ) {
-        ShipShadowRenderer.bind(programId);
-        final boolean dynamicLight = VSGameConfig.CLIENT.getDynamicShipLighting();
-        final boolean shipLight = VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
-        setFeatureUniform(programId, "u_VsDynamicShipLighting", dynamicLight);
-        setFeatureUniform(programId, "u_VsShipToWorldLighting", shipLight);
-        setFeatureUniform(programId, "u_VsBetterShipShading", VSGameConfig.CLIENT.getBetterVanillaShipShading());
-        if (dynamicLight) {
-            VsDynamicLight.getLightStorage().bind(
-                VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT, VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
-        }
+    private static final class FallbackUniforms {
+        final ShipShadowUniforms shadow;
+        final LodCompat.ShipShaderUniforms lod;
+        final int shipTransforms;
+        final int shipIndex;
+        final int dynamicShipLighting;
+        final int shipToWorldLighting;
+        final int betterShipShading;
+        final int lightSections;
+        final int lightLut;
+        final int shipEmitters;
+        final int shipEmitterCount;
+        final int renderOrigin;
+        final int cameraFrac;
 
-        bindSamplerUniform(programId, "u_VsLightSections", VsDynamicLight.LIGHT_SECTIONS_TEXTURE_UNIT);
-        bindSamplerUniform(programId, "u_VsLightLut", VsDynamicLight.LIGHT_LUT_TEXTURE_UNIT);
-        if (shipLight) VsDynamicLight.getShipEmitterList().bind(VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
-        bindSamplerUniform(programId, "u_VsShipEmitters", VsDynamicLight.SHIP_EMITTER_LIST_TEXTURE_UNIT);
-        final int emitterCountLoc = GL20.glGetUniformLocation(programId, "u_VsShipEmitterCount");
-        if (emitterCountLoc >= 0) {
-            GL20.glUniform1i(emitterCountLoc, shipLight ? VsDynamicLight.getShipEmitterList().size() : 0);
+        FallbackUniforms(final int programId) {
+            shadow = ShipShadowUniforms.lookup(programId);
+            lod = LodCompat.ShipShaderUniforms.lookup(programId);
+            shipTransforms = GL20.glGetUniformLocation(programId, "ShipTransforms");
+            shipIndex = GL20.glGetUniformLocation(programId, "ShipIndex");
+            dynamicShipLighting = GL20.glGetUniformLocation(programId, "u_VsDynamicShipLighting");
+            shipToWorldLighting = GL20.glGetUniformLocation(programId, "u_VsShipToWorldLighting");
+            betterShipShading = GL20.glGetUniformLocation(programId, "u_VsBetterShipShading");
+            lightSections = GL20.glGetUniformLocation(programId, "u_VsLightSections");
+            lightLut = GL20.glGetUniformLocation(programId, "u_VsLightLut");
+            shipEmitters = GL20.glGetUniformLocation(programId, "u_VsShipEmitters");
+            shipEmitterCount = GL20.glGetUniformLocation(programId, "u_VsShipEmitterCount");
+            renderOrigin = GL20.glGetUniformLocation(programId, "u_VsRenderOrigin");
+            cameraFrac = GL20.glGetUniformLocation(programId, "u_VsCameraFrac");
         }
-
-        final int originX = (int) Math.floor(camX);
-        final int originY = (int) Math.floor(camY);
-        final int originZ = (int) Math.floor(camZ);
-        final int originLoc = GL20.glGetUniformLocation(programId, "u_VsRenderOrigin");
-        if (originLoc >= 0) {
-            GL20.glUniform3i(originLoc, originX, originY, originZ);
-        }
-        final int fracLoc = GL20.glGetUniformLocation(programId, "u_VsCameraFrac");
-        if (fracLoc >= 0) {
-            GL20.glUniform3f(fracLoc,
-                (float) (camX - originX), (float) (camY - originY), (float) (camZ - originZ));
-        }
-    }
-
-    public ShipGeometryMask geometryMask(final ShipMaskTarget target, final ClientShip ship, final ShipRenderView view,
-        final ShipMaskTerrain terrain) {
-        final ShaderInstance shader = VSRenderTypes.Companion.getShipMaskShader();
-        if (shader == null || !ShipRendererKt.getUsesBatchedRenderer(ship)) return null;
-        final ShipRenderObject object;
-        synchronized (inactiveLevels) {
-            final var meshes = currentLevel == view.getLevel() ? ships : inactiveLevels.get(view.getLevel());
-            object = meshes == null ? null : meshes.get(ship.getId());
-        }
-        if (object == null || object.ship != ship || object.isEmpty()) return null;
-        return target.render(terrain, ship.getRenderAABB(), () ->
-            ShipMaskDraw.draw(shader, terrain, ship, object.getMesh(), ShipRenderViews.materialsFor(ship)));
-    }
-
-    private static void bindSamplerUniform(final int programId, final String name, final int unit) {
-        final int loc = GL20.glGetUniformLocation(programId, name);
-        if (loc >= 0) {
-            GL20.glUniform1i(loc, unit);
-        }
-    }
-
-    private static void setFeatureUniform(final int programId, final String name, final boolean enabled) {
-        final int location = GL20.glGetUniformLocation(programId, name);
-        if (location >= 0) GL20.glUniform1i(location, enabled ? 1 : 0);
     }
 
     private void prepareFrameData(final PoseStack levelPoseStack, final double camX, final double camY,

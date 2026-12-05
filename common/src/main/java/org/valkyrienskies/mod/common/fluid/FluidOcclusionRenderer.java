@@ -69,6 +69,32 @@ public final class FluidOcclusionRenderer {
         return handles(programId).enabledLocation >= 0;
     }
 
+    public static boolean hasActiveCandidates(final ClientLevel level) {
+        if (level == null || !VSGameConfig.CLIENT.getRenderFluidOcclusion()) {
+            return false;
+        }
+        final VsiClientShipWorld shipWorld = VSGameUtilsKt.getShipObjectWorld(level);
+        for (final ClientShip ship : shipWorld.getLoadedShips()) {
+            final var pair = shipWorld.getFluidGameplaySnapshot(ship.getId());
+            if (FluidTopologyClientCache.get(shipWorld, ship.getId(), pair) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static void disableAndCleanup(final int programId, final ClientLevel level) {
+        if (!VSGameConfig.CLIENT.getRenderFluidOcclusion() || lastLevel != level) {
+            if (!SHIP_MASKS.isEmpty() || lastLevel != null) {
+                clearMasks();
+            }
+            lastLevel = level;
+        } else if (!SHIP_MASKS.isEmpty() && level != null) {
+            prune(VSGameUtilsKt.getShipObjectWorld(level));
+        }
+        disableForProgram(programId);
+    }
+
     public static void setupForProgram(
         final int programId,
         final ClientLevel level,
@@ -123,9 +149,11 @@ public final class FluidOcclusionRenderer {
 
         // Stable packing avoids rewriting the atlas when distance order changes within the overflow set.
         overflow.sort(Comparator.comparingLong(entry -> entry.ship().getId()));
-        OVERFLOW.update(overflow, cameraX, cameraY, cameraZ, handles.maskUnit, handles.descriptorUnit);
+        OVERFLOW.update(overflow, cameraX, cameraY, cameraZ, handles.maskUnit, handles.descriptorUnit,
+            GL13.GL_TEXTURE0, false);
         OVERFLOW.bind(handles.overflowMaskLocation, handles.overflowDescriptorLocation,
-            handles.overflowCountLocation, overflow.size(), handles.maskUnit, handles.descriptorUnit);
+            handles.overflowCountLocation, overflow.size(), handles.maskUnit, handles.descriptorUnit,
+            GL13.GL_TEXTURE0);
         uploadFluidSpriteBounds(handles);
         GL20.glUniform1f(handles.enabledLocation, slot > 0 || !overflow.isEmpty() ? 1.0F : 0.0F);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
