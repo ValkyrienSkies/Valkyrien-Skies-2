@@ -124,11 +124,16 @@ public abstract class MixinBlockItem {
         if (player == null || player.isRemoved() || !player.blocksBuilding || voxelShape.isEmpty()) {
             return false;
         }
-        final var bounds = VectorConversionsMCKt.toJOML(player.getBoundingBox().deflate(1.0E-7));
+        final var bounds = VectorConversionsMCKt.toJOML(player.getBoundingBox().deflate(0.1));
         if (!pieces.isEmpty()) {
             return ClippedShipBox.Companion.intersectsPlacement(pieces, voxelShape, blockPos, bounds);
         }
-        return vs_testObAab(VectorConversionsMCKt.toJOML(voxelShape.bounds().move(blockPos)), ship.getShipToWorld(), bounds);
+        for (final AABB box : voxelShape.toAabbs()) {
+            if (vs_testObAab(VectorConversionsMCKt.toJOML(box.move(blockPos)), ship.getShipToWorld(), bounds)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Unique
@@ -255,11 +260,18 @@ public abstract class MixinBlockItem {
     @Unique
     private static boolean vs_anyBlockBox(final Level level, final AABBd region, final Predicate<AABBd> test) {
         final MutableBlockPos mutablePos = new MutableBlockPos();
-        for (int x = Mth.floor(region.minX()); x <= Mth.floor(region.maxX()); x++) {
-            for (int y = Mth.floor(region.minY()); y <= Mth.floor(region.maxY()); y++) {
-                for (int z = Mth.floor(region.minZ()); z <= Mth.floor(region.maxZ()); z++) {
+        final int minX = Mth.floor(region.minX()), minY = Mth.floor(region.minY()), minZ = Mth.floor(region.minZ());
+        final int maxX = Mth.floor(region.maxX()), maxY = Mth.floor(region.maxY()), maxZ = Mth.floor(region.maxZ());
+        for (int x = minX - 1; x <= maxX + 1; x++) {
+            for (int y = minY - 1; y <= maxY + 1; y++) {
+                for (int z = minZ - 1; z <= maxZ + 1; z++) {
                     mutablePos.set(x, y, z);
-                    final VoxelShape blockShape = level.getBlockState(mutablePos).getCollisionShape(level, mutablePos);
+                    final BlockState blockState = level.getBlockState(mutablePos);
+                    final boolean around = x < minX || x > maxX || y < minY || y > maxY || z < minZ || z > maxZ;
+                    if (around && !blockState.hasLargeCollisionShape()) {
+                        continue;
+                    }
+                    final VoxelShape blockShape = blockState.getCollisionShape(level, mutablePos);
                     for (final AABB blockBox : blockShape.toAabbs()) {
                         if (test.test(VectorConversionsMCKt.toJOML(blockBox.move(x, y, z)))) {
                             return true;
