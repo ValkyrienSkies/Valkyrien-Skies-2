@@ -18,6 +18,7 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.util.thread.BlockableEventLoop
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.LivingEntity
+import net.minecraft.world.entity.Pose
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.level.BlockAndTintGetter
 import net.minecraft.world.level.ChunkPos
@@ -939,11 +940,15 @@ fun getShipMountedToData(passenger: Entity, partialTicks: Float? = null): ShipMo
         if (sleepingPos != null) {
             val ship = passenger.level().getLoadedShipManagingPos(sleepingPos)
             if (ship != null) {
-                val mountedPosInShip: Vector3dc = Vector3d(
+                val mountedPosInShip = Vector3d(
                     sleepingPos.x + 0.5,
                     sleepingPos.y + 0.6875,
                     sleepingPos.z + 0.5
                 )
+                if (passenger is Player && passenger.isLocalPlayer) {
+                    val box = passenger.getDimensions(Pose.SLEEPING).makeBoundingBox(mountedPosInShip.toMinecraft())
+                    mountedPosInShip.y += Entity.collideBoundingBox(passenger, Vec3(0.0, -1.0, 0.0), box, passenger.level(), emptyList()).y
+                }
                 return ShipMountedToData(ship, mountedPosInShip)
             }
         }
