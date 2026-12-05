@@ -194,6 +194,17 @@ object VSGameConfig {
             var splashVolumeThreshold = 0.25
         }
 
+        @ConfigCategory(title = "Ship collision damage")
+        val ShipCollisionDamage = SHIP_COLLISION_DAMAGE()
+
+        class SHIP_COLLISION_DAMAGE {
+            @ConfigEntry(description = "If true, a ship's hull that strikes a living entity hurts it as equivalent fall damage would.")
+            var enabled = false
+
+            @ConfigEntry(description = "Multiplier on ship collision damage. 1 hurts as much as falling at the same speed.", min = 0.0)
+            var damageScale = 1.0
+        }
+
         @ConfigCategory(title = "Ship interactions")
         val ShipInteractions = SHIP_INTERACTIONS()
 

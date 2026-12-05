@@ -52,6 +52,7 @@ import org.valkyrienskies.mod.common.util.FractureEventHandler
 import org.valkyrienskies.mod.common.util.ImpactCrackOverlay
 import org.valkyrienskies.core.api.events.BlockCrackEvents
 import org.valkyrienskies.mod.common.util.ImpactFractureHandler
+import org.valkyrienskies.mod.common.util.ShipCollisionDamage
 import org.valkyrienskies.mod.common.util.ShipGravityAttachment
 import org.valkyrienskies.mod.common.util.ShipSettings
 import org.valkyrienskies.mod.common.util.SplitHandler
@@ -168,6 +169,7 @@ object ValkyrienSkiesMod {
         mapper.registerModule(aabbModule)
         // end region
 
+        ShipCollisionDamage.init(core)
         splitHandler = SplitHandler(this.vsCore.hooks.enableBlockEdgeConnectivity, this.vsCore.hooks.enableBlockCornerConnectivity)
 
         core.registerAttachment(ShipSettings::class.java)
