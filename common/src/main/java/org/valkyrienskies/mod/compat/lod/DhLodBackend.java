@@ -58,6 +58,8 @@ final class DhLodBackend implements LodRenderBackend {
         return "Distant Horizons";
     }
 
+    private boolean distanceListenersAdded;
+
     @Override
     public int renderDistanceBlocks() {
         final IDhApiConfig configs = DhApi.Delayed.configs;
@@ -65,6 +67,12 @@ final class DhLodBackend implements LodRenderBackend {
             return 0;
         }
         final IDhApiGraphicsConfig graphics = configs.graphics();
+        if (!distanceListenersAdded) {
+            distanceListenersAdded = true;
+            graphics.chunkRenderDistance().addChangeListener(value -> LodCompat.onRenderDistanceChanged());
+            graphics.renderingEnabled().addChangeListener(value -> LodCompat.onRenderDistanceChanged());
+            LodCompat.onRenderDistanceChanged();
+        }
         if (!Boolean.TRUE.equals(graphics.renderingEnabled().getValue())) {
             return 0;
         }

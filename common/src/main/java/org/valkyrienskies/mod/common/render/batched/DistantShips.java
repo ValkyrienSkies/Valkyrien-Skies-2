@@ -26,16 +26,19 @@ import org.joml.primitives.AABBdc;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
-import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.config.ConfigType;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.distant.DistantShipSnapshots;
 import org.valkyrienskies.mod.common.networking.DistantShipTransforms;
 import org.valkyrienskies.mod.common.networking.PacketDistantShip;
+import org.valkyrienskies.mod.common.networking.PacketDistantShipSections;
 import org.valkyrienskies.mod.common.networking.PacketDistantShipTransforms;
 import org.valkyrienskies.mod.common.networking.PacketRemoveDistantShips;
 import org.valkyrienskies.mod.common.networking.PacketShipRenderDistance;
+import org.valkyrienskies.mod.common.networking.VsMessages;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.compat.lod.LodOcclusionTest;
@@ -61,7 +64,6 @@ public final class DistantShips {
     static final int OFFSCREEN_MAX_SECTIONS_PER_FRAME = 4;
     static final long OFFSCREEN_BUILD_NANOS_PER_FRAME = 1_000_000L;
     private static final long NANOS_PER_TICK = 50_000_000L;
-    private static final int VIEW_DISTANCE_CHECK_INTERVAL_TICKS = 20;
 
     private static final class LevelState {
         final Long2ObjectOpenHashMap<DistantShipRenderObject> ships = new Long2ObjectOpenHashMap<>();
@@ -123,9 +125,22 @@ public final class DistantShips {
     private static boolean frameBuiltAnySection;
 
     private static int sentDistance = -1;
+    private static boolean sentEnabled;
     private static String sentDimension;
     private static ClientLevel sentLevel;
-    private static int ticksUntilViewDistanceCheck;
+    private static volatile boolean viewDistanceDirty = true;
+
+    static {
+        VSGameEvents.INSTANCE.getConfigUpdated().on(entries -> {
+            for (final VSGameEvents.ConfigUpdateEntry entry : entries) {
+                if (entry.getConfigType() == ConfigType.CLIENT
+                    && (entry.getName().equals("shipRenderDistance") || entry.getName().equals("renderDistantShips"))) {
+                    markViewDistanceDirty();
+                    return;
+                }
+            }
+        });
+    }
 
     private DistantShips() {
     }
@@ -167,6 +182,8 @@ public final class DistantShips {
             ship.blendTo(transform, 0, packet.getTransformIntervalTicks() * NANOS_PER_TICK);
         }
         ship.removeRequestedNanos = -1;
+        ship.decodingRevision = packet.getRevision();
+        ship.queuedSections.clear();
 
         final DistantShipRenderObject targetShip = ship;
         final Executor mainThread = clientExecutor != null
@@ -192,7 +209,9 @@ public final class DistantShips {
             if (error != null) {
                 LOGGER.warn("Could not decode distant ship {}", shipId, error);
             }
+            targetShip.decodingRevision = -1;
             if (decoded == null || error != null) {
+                targetShip.queuedSections.clear();
                 if (!targetShip.hasSnapshot()) {
                     state.ships.remove(shipId, targetShip);
                     targetShip.close();
@@ -201,7 +220,56 @@ public final class DistantShips {
             }
             targetShip.setSnapshot(packet.getRevision(), packet.getShipAABB(), decoded);
             targetShip.updatePose(0);
+            for (final PacketDistantShipSections queued : targetShip.queuedSections) {
+                applySections(targetShip, biomes, queued);
+            }
+            targetShip.queuedSections.clear();
         }));
+    }
+
+    public static void onSections(final PacketDistantShipSections packet) {
+        final ClientLevel current = Minecraft.getInstance().level;
+        if (current == null) {
+            return;
+        }
+        onSections(current, current.registryAccess().registryOrThrow(Registries.BIOME), packet);
+    }
+
+    static void onSections(final ClientLevel current, final Registry<Biome> biomes,
+        final PacketDistantShipSections packet) {
+        if (!packet.getDimension().equals(VSGameUtilsKt.getDimensionId(current))) {
+            return;
+        }
+        final LevelState state = stateFor(current, false);
+        final DistantShipRenderObject ship = state == null ? null : state.ships.get(packet.getShipId());
+        if (ship == null) {
+            return;
+        }
+        if (ship.decodingRevision >= 0) {
+            ship.queuedSections.add(packet);
+            return;
+        }
+        applySections(ship, biomes, packet);
+    }
+
+    private static void applySections(final DistantShipRenderObject ship, final Registry<Biome> biomes,
+        final PacketDistantShipSections packet) {
+        if (!ship.hasSnapshot() || ship.revision() != packet.getBaseRevision()) {
+            LOGGER.debug("Ignoring sections of distant ship {} for revision {}, it has {}",
+                ship.id, packet.getBaseRevision(), ship.revision());
+            return;
+        }
+        final DistantShipSnapshots.Decoded decoded = new DistantShipSnapshots.Decoded(
+            new Long2ObjectOpenHashMap<>(), new Long2ObjectOpenHashMap<>(), new Long2ObjectOpenHashMap<>());
+        try {
+            if (!DistantShipSnapshots.decode(packet.getSections(), biomes, decoded)) {
+                return;
+            }
+        } catch (final RuntimeException e) {
+            LOGGER.warn("Could not read the changed sections of distant ship {}", ship.id, e);
+            return;
+        }
+        ship.applySections(packet.getRevision(), packet.getShipAABB(), decoded, packet.getRemovedSections());
     }
 
     static void putForTest(final ClientLevel level, final DistantShipRenderObject ship) {
@@ -237,6 +305,8 @@ public final class DistantShips {
                 state.latestShipSeq.put(id, ++state.packetSeq);
                 final DistantShipRenderObject ship = state.ships.get(id);
                 if (ship != null) {
+                    ship.decodingRevision = -1;
+                    ship.queuedSections.clear();
                     if (!ship.hasSnapshot()) {
                         state.ships.remove(id, ship);
                         ship.close();
@@ -250,40 +320,43 @@ public final class DistantShips {
 
     // endregion
 
-    /** Tell the server how far this player can see, when that changes. Call every client tick. */
+    /** Report the view distance to the server again on the next client tick. Safe to call from any thread. */
+    public static void markViewDistanceDirty() {
+        viewDistanceDirty = true;
+    }
+
     public static void tick(final Minecraft minecraft) {
         final ClientLevel current = minecraft.level;
         if (current == null || minecraft.getConnection() == null) {
             return;
         }
+        final boolean levelChanged = current != sentLevel;
+        if (!levelChanged && !viewDistanceDirty) {
+            return;
+        }
+        viewDistanceDirty = false;
         if (!VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips() && !LEVELS.isEmpty()) {
             clear();
         }
-        final boolean levelChanged = current != sentLevel;
         if (levelChanged && sentLevel != null) {
             releaseLevel(sentLevel);
         }
-        if (!levelChanged && --ticksUntilViewDistanceCheck > 0) {
-            return;
-        }
-        ticksUntilViewDistanceCheck = VIEW_DISTANCE_CHECK_INTERVAL_TICKS;
         final String dimension = VSGameUtilsKt.getDimensionId(current);
         final int distance = viewDistanceBlocks(minecraft);
-        if (!levelChanged && distance == sentDistance && dimension.equals(sentDimension)) {
+        final boolean enabled = VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips();
+        if (!levelChanged && distance == sentDistance && enabled == sentEnabled && dimension.equals(sentDimension)) {
             return;
         }
         sentDistance = distance;
+        sentEnabled = enabled;
         sentLevel = current;
         sentDimension = dimension;
-        ValkyrienSkiesMod.getVsCore().getSimplePacketNetworking()
-            .sendToServer(new PacketShipRenderDistance(distance, dimension));
+        VsMessages.INSTANCE.getSHIP_RENDER_DISTANCE()
+            .sendToServer(new PacketShipRenderDistance(distance, enabled, dimension));
     }
 
     public static int viewDistanceBlocks(final Minecraft minecraft) {
         final var config = VSGameConfig.CLIENT.getDistantShips();
-        if (!config.getRenderDistantShips()) {
-            return 0;
-        }
         if (config.getShipRenderDistance() > 0) {
             return config.getShipRenderDistance() * 16;
         }
@@ -543,6 +616,6 @@ public final class DistantShips {
         sentDistance = -1;
         sentDimension = null;
         sentLevel = null;
-        ticksUntilViewDistanceCheck = 0;
+        viewDistanceDirty = true;
     }
 }

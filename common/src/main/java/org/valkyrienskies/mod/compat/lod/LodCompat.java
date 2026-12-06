@@ -87,7 +87,12 @@ public final class LodCompat {
             if (other != backend) kept.add(other);
         }
         backends = kept.toArray(new LodRenderBackend[0]);
+        onRenderDistanceChanged();
+    }
+
+    static void onRenderDistanceChanged() {
         distanceFrame = Long.MIN_VALUE;
+        DistantShips.markViewDistanceDirty();
     }
 
     /** Furthest distance, in blocks, at which a LOD mod draws terrain. 0 without an active LOD mod. */
@@ -319,8 +324,8 @@ public final class LodCompat {
                 fog[1] = Math.max(fog[1], blocks * 4.0f + 1.0f);
             }
         }
-        final float shipBlocks =
-            DistantShips.viewDistanceBlocks(Minecraft.getInstance());
+        if (!VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips()) return;
+        final float shipBlocks = DistantShips.viewDistanceBlocks(Minecraft.getInstance());
         if (fog[1] > 0.0f && shipBlocks > fog[1]) {
             final float scale = shipBlocks / fog[1];
             fog[0] *= scale;

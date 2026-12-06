@@ -31,30 +31,17 @@ object VSGamePackets {
 
     fun register() {
         VsMessages.register(vsCore)
-        with(vsCore.simplePacketNetworking) {
-            PacketShipRenderDistance::class.register()
-            PacketDistantShip::class.register()
-            PacketDistantShipTransforms::class.register()
-            PacketRemoveDistantShips::class.register()
-        }
     }
 
     fun registerHandlers() {
-        with(vsCore.simplePacketNetworking) {
-            PacketShipRenderDistance::class.registerServerHandler { packet, iPlayer ->
-                val player = (iPlayer as MinecraftPlayer).player as ServerPlayer
-                player.server.execute { DistantShipServer.setRenderDistance(player, packet.blocks, packet.dimension) }
-            }
-            PacketDistantShip::class.registerClientHandler { packet ->
-                Minecraft.getInstance().execute { DistantShips.onShip(packet) }
-            }
-            PacketDistantShipTransforms::class.registerClientHandler { packet ->
-                Minecraft.getInstance().execute { DistantShips.onTransforms(packet) }
-            }
-            PacketRemoveDistantShips::class.registerClientHandler { packet ->
-                Minecraft.getInstance().execute { DistantShips.onRemove(packet) }
-            }
+        VsMessages.SHIP_RENDER_DISTANCE.onReceiveFromClient { packet, iPlayer ->
+            val player = (iPlayer as MinecraftPlayer).player as ServerPlayer
+            DistantShipServer.setRenderDistance(player, packet.viewDistance, packet.renderDistantShips, packet.dimension)
         }
+        VsMessages.DISTANT_SHIP.onReceiveFromServer(DistantShips::onShip)
+        VsMessages.DISTANT_SHIP_SECTIONS.onReceiveFromServer(DistantShips::onSections)
+        VsMessages.DISTANT_SHIP_TRANSFORMS.onReceiveFromServer(DistantShips::onTransforms)
+        VsMessages.REMOVE_DISTANT_SHIPS.onReceiveFromServer(DistantShips::onRemove)
         VsMessages.FLUID_PARCEL.onReceiveFromServer { packet ->
             Minecraft.getInstance().connection?.let { FluidParcelRenderer.enqueue(packet, it) }
         }

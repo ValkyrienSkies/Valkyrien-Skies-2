@@ -2,6 +2,8 @@ package org.valkyrienskies.mod.common.distant
 
 import io.netty.buffer.Unpooled
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet
+import it.unimi.dsi.fastutil.longs.LongSet
 import net.minecraft.core.Registry
 import net.minecraft.core.SectionPos
 import net.minecraft.nbt.CompoundTag
@@ -42,26 +44,38 @@ object DistantShipSnapshots {
         @JvmField val blocks: Long2ObjectMap<LevelChunkSection>,
         @JvmField val blockLight: Long2ObjectMap<DataLayer>,
         @JvmField val skyLight: Long2ObjectMap<DataLayer>,
-    )
+    ) {
+        @JvmField val sections: LongSet = LongOpenHashSet()
+    }
 
-    fun encode(sections: List<Section>): ByteArray {
+    fun encode(sections: List<Section>): ByteArray = assemble(sections.map(::encodeSection))
+
+    fun encodeSection(entry: Section): ByteArray {
         val buf = FriendlyByteBuf(Unpooled.buffer())
         try {
+            buf.writeInt(entry.x)
+            buf.writeInt(entry.y)
+            buf.writeInt(entry.z)
+            var flags = 0
+            if (entry.blocks != null) flags = flags or HAS_BLOCKS
+            if (entry.blockLight != null) flags = flags or HAS_BLOCK_LIGHT
+            if (entry.skyLight != null) flags = flags or HAS_SKY_LIGHT
+            buf.writeByte(flags)
+            entry.blocks?.write(buf)
+            entry.blockLight?.let { buf.writeBytes(it) }
+            entry.skyLight?.let { buf.writeBytes(it) }
+            return ByteArray(buf.readableBytes()).also { buf.readBytes(it) }
+        } finally {
+            buf.release()
+        }
+    }
+
+    fun assemble(entries: Collection<ByteArray>): ByteArray {
+        val buf = FriendlyByteBuf(Unpooled.buffer(entries.sumOf { it.size } + 10))
+        try {
             buf.writeVarInt(FORMAT)
-            buf.writeVarInt(sections.size)
-            for (entry in sections) {
-                buf.writeInt(entry.x)
-                buf.writeInt(entry.y)
-                buf.writeInt(entry.z)
-                var flags = 0
-                if (entry.blocks != null) flags = flags or HAS_BLOCKS
-                if (entry.blockLight != null) flags = flags or HAS_BLOCK_LIGHT
-                if (entry.skyLight != null) flags = flags or HAS_SKY_LIGHT
-                buf.writeByte(flags)
-                entry.blocks?.write(buf)
-                entry.blockLight?.let { buf.writeBytes(it) }
-                entry.skyLight?.let { buf.writeBytes(it) }
-            }
+            buf.writeVarInt(entries.size)
+            for (entry in entries) buf.writeBytes(entry)
             return ByteArray(buf.readableBytes()).also { buf.readBytes(it) }
         } finally {
             buf.release()
@@ -75,6 +89,7 @@ object DistantShipSnapshots {
         val count = buf.readVarInt()
         repeat(count) {
             val key = SectionPos.asLong(buf.readInt(), buf.readInt(), buf.readInt())
+            out.sections.add(key)
             val flags = buf.readByte().toInt()
             if (flags and HAS_BLOCKS != 0) {
                 val section = LevelChunkSection(biomes)

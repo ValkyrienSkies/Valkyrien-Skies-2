@@ -9,10 +9,10 @@ import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.Util
 import net.minecraft.core.BlockPos
-import net.minecraft.core.Registry
 import net.minecraft.core.SectionPos
 import net.minecraft.core.registries.Registries
 import net.minecraft.nbt.CompoundTag
+import net.minecraft.network.chat.Component
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ChunkMap
 import net.minecraft.server.level.ServerLevel
@@ -20,29 +20,27 @@ import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.LightLayer
-import net.minecraft.world.level.biome.Biome
-import net.minecraft.world.level.biome.Biomes
-import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunk
-import net.minecraft.world.level.chunk.LevelChunkSection
-import net.minecraft.world.level.chunk.PalettedContainer
 import org.apache.logging.log4j.LogManager
+import org.joml.Vector3d
 import org.joml.primitives.AABBd
-import org.joml.primitives.AABBdc
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipTransform
 import org.valkyrienskies.core.impl.config.VSCoreConfig
-import org.valkyrienskies.core.impl.networking.simple.SimplePacket
+import org.valkyrienskies.core.util.signedDistanceTo
 import org.valkyrienskies.mod.common.VS2ChunkAllocator
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.networking.DistantShipTransforms
 import org.valkyrienskies.mod.common.networking.PacketDistantShip
+import org.valkyrienskies.mod.common.networking.PacketDistantShipSections
 import org.valkyrienskies.mod.common.networking.PacketDistantShipTransforms
 import org.valkyrienskies.mod.common.networking.PacketRemoveDistantShips
+import org.valkyrienskies.mod.common.networking.VsMessages
 import org.valkyrienskies.mod.common.playerWrapper
 import org.valkyrienskies.mod.common.shipObjectWorld
-import org.valkyrienskies.mod.common.vsCore
+import org.valkyrienskies.mod.compat.LoadedMods
+import org.valkyrienskies.mod.compat.lod.DhServerConfig
 import org.valkyrienskies.mod.mixin.accessors.server.level.ChunkMapAccessor
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
 import java.util.Optional
@@ -56,36 +54,68 @@ import kotlin.math.sqrt
 object DistantShipServer {
     private val logger = LogManager.getLogger("Valkyrien Skies Distant Ships")
 
-    internal const val MAX_ALLOWED_SNAPSHOT_KILOBYTES = 8192
-    private const val DEFAULT_SINGLEPLAYER_MAX_RENDER_DISTANCE = 8192
-    private const val REEVALUATE_INTERVAL_TICKS = 10
-    private const val DISTANCE_HYSTERESIS = 64.0
+    private const val MIN_DEFAULT_MAX_RENDER_DISTANCE = 32 * 16
     private const val PRELOAD_HYSTERESIS = 16.0
     private const val SNAPSHOT_IDLE_TICKS = 20L * 60
     private const val MAX_CONCURRENT_READS = 8
-    private const val MAX_CONCURRENT_ENCODES = 8
     private const val MAX_PENDING_INSPECTIONS_PER_TICK = 16
     private const val INITIAL_RETRY_DELAY_TICKS = 20L
     private const val MAX_RETRY_DELAY_TICKS = 20L * 30
     private const val TRANSFORM_EPSILON = 1.0e-4
 
-    private class Snapshot(val revision: Int, val shipAABB: IntArray, val blocks: ByteArray?, var lastUsedTick: Long)
+    private class SectionEntry(val bytes: ByteArray, val hasBlocks: Boolean, val revision: Int)
 
-    private class SentShip(val revision: Int) {
+        val transform = DoubleArray(DistantShipTransforms.SIZE)
+    private class Snapshot(var revision: Int, var shipAABB: IntArray, var lastUsedTick: Long) {
+        val baseRevision = revision
+        val sections = Long2ObjectOpenHashMap<SectionEntry>()
+        val removedAt = Long2IntOpenHashMap()
+        var bytes = 0L
+            private set
+        private var blockSections = 0
+
+        val hasBlocks get() = blockSections > 0
+
+        fun put(key: Long, entry: SectionEntry) {
+            sections.put(key, entry)?.let(::forget)
+            bytes += entry.bytes.size
+            if (entry.hasBlocks) blockSections++
+            removedAt.remove(key)
+        }
+
+        fun remove(key: Long, revision: Int) {
+            forget(sections.remove(key) ?: return)
+            removedAt.put(key, revision)
+        }
+
+        private fun forget(entry: SectionEntry) {
+            bytes -= entry.bytes.size
+            if (entry.hasBlocks) blockSections--
+        }
+
+        fun full(): ByteArray = DistantShipSnapshots.assemble(sections.values.map { it.bytes })
+
+        fun changedSince(revision: Int): ByteArray =
+            DistantShipSnapshots.assemble(sections.values.filter { it.revision > revision }.map { it.bytes })
+
+        fun removedSince(revision: Int): LongArray {
+            val removed = LongArrayList()
+            for (entry in removedAt.long2IntEntrySet()) {
+                if (entry.intValue > revision) removed.add(entry.longKey)
+            }
+            return removed.toLongArray()
+        }
+    }
+
+    private class SentShip(var revision: Int) {
         val transform = DoubleArray(DistantShipTransforms.SIZE)
     }
 
-    private class CapturedLoadedSection(
-        val x: Int, val y: Int, val z: Int,
-        val states: PalettedContainer<BlockState>?,
-        val blockLight: ByteArray?,
-        val skyLight: ByteArray?,
-    )
-
     private class SavedChunkData(val chunkX: Int, val chunkZ: Int, val tag: CompoundTag)
 
-    private class PlayerState {
-        var requestedBlocks = 0
+    private class RemoteClientState {
+        var clientViewDistance = 0
+        var renderDistantShips = false
         var clientDimension: String? = null
         var sentDimension: String? = null
         var byteCredits = Long.MIN_VALUE
@@ -94,30 +124,28 @@ object DistantShipServer {
         val unavailable = Long2IntOpenHashMap().apply { defaultReturnValue(Int.MIN_VALUE) }
     }
 
-    private val players = HashMap<UUID, PlayerState>()
+    private val players = HashMap<UUID, RemoteClientState>()
     private val snapshots = Long2ObjectOpenHashMap<Snapshot>()
     private val revisions = Long2IntOpenHashMap()
     private val changedShips = Long2LongOpenHashMap()
-    private val reading = LongOpenHashSet()
-    private val encoding = LongOpenHashSet()
+    private val dirtySections = Long2ObjectOpenHashMap<LongOpenHashSet>()
+    private val reading = Long2ObjectOpenHashMap<CompletableFuture<*>>()
     private val readFailures = Long2IntOpenHashMap()
     private val retryAfterTick = Long2LongOpenHashMap()
-    private var tick = 0L
-    private var cacheEpoch = 0L
+    /** The server's tick count; 0 before the first tick. */
+    private val tick: Long get() = server?.tickCount?.toLong() ?: 0L
     private var lastMaxSnapshotKilobytes = -1
     private var server: MinecraftServer? = null
-    internal var packetSender: (ServerPlayer, SimplePacket) -> Unit = { player, packet ->
-        vsCore.simplePacketNetworking.sendToClient(packet, player.playerWrapper)
-    }
+    internal var packetSender: (ServerPlayer, Any) -> Unit = ::sendMessage
     internal var backgroundExecutor: Executor = Util.backgroundExecutor()
 
     private fun clearCachedState() {
-        cacheEpoch++
         snapshots.clear()
         revisions.clear()
         changedShips.clear()
+        dirtySections.clear()
+        reading.values.forEach { it.cancel(false) }
         reading.clear()
-        encoding.clear()
         readFailures.clear()
         retryAfterTick.clear()
     }
@@ -125,22 +153,24 @@ object DistantShipServer {
     private fun resetState() {
         players.clear()
         clearCachedState()
-        tick = 0L
         lastMaxSnapshotKilobytes = -1
     }
 
     internal fun resetForTest() {
         resetState()
         server = null
-        packetSender = { player, packet ->
-            vsCore.simplePacketNetworking.sendToClient(packet, player.playerWrapper)
-        }
+        packetSender = ::sendMessage
         backgroundExecutor = Util.backgroundExecutor()
     }
 
-    fun setRenderDistance(player: ServerPlayer, blocks: Int, dimension: String) {
-        val state = players.getOrPut(player.uuid) { PlayerState() }
-        state.requestedBlocks = blocks.coerceIn(0, 65536)
+    fun setRenderDistance(player: ServerPlayer, viewDistance: Int, renderDistantShips: Boolean, dimension: String) {
+        if (viewDistance <= 0) {
+            player.connection.disconnect(Component.literal("Invalid ship render distance: $viewDistance"))
+            return
+        }
+        val state = players.getOrPut(player.uuid) { RemoteClientState() }
+        state.clientViewDistance = viewDistance
+        state.renderDistantShips = renderDistantShips
         state.clientDimension = dimension
     }
 
@@ -151,12 +181,17 @@ object DistantShipServer {
         val chunkZ = pos.z shr 4
         if (!VS2ChunkAllocator.isChunkInShipyardCompanion(chunkX, chunkZ)) return
         val ship = level.shipObjectWorld.allShips.getByChunkPos(chunkX, chunkZ, level.dimensionId) ?: return
+        val id = ship.id
         if (players.isEmpty()) {
-            snapshots.remove(ship.id)
-            revisions.addTo(ship.id, 1)
+            snapshots.remove(id)
+            dirtySections.remove(id)
+            revisions.addTo(id, 1)
             return
         }
-        if (!changedShips.containsKey(ship.id)) changedShips.put(ship.id, tick)
+        if (snapshots.containsKey(id) || reading.containsKey(id)) {
+            dirtySections.getOrPut(id) { LongOpenHashSet() }.add(SectionPos.asLong(pos))
+        }
+        if (!changedShips.containsKey(id)) changedShips.put(id, tick)
     }
 
     @JvmStatic
@@ -169,8 +204,8 @@ object DistantShipServer {
         snapshots.remove(shipId)
         revisions.remove(shipId)
         changedShips.remove(shipId)
-        reading.remove(shipId)
-        encoding.remove(shipId)
+        dirtySections.remove(shipId)
+        reading.remove(shipId)?.cancel(false)
         readFailures.remove(shipId)
         retryAfterTick.remove(shipId)
         for ((uuid, state) in players) {
@@ -187,7 +222,6 @@ object DistantShipServer {
         if (this.server != null && this.server !== server) {
             resetState()
         }
-        tick++
         this.server = server
         if (players.isEmpty()) {
             if (snapshots.isNotEmpty() || revisions.isNotEmpty() || changedShips.isNotEmpty()) clearCachedState()
@@ -199,8 +233,7 @@ object DistantShipServer {
             return
         }
 
-        val config = VSGameConfig.SERVER.DistantShips
-        if (!config.enabled) {
+        if (!VSGameConfig.SERVER.DistantShips.enabled) {
             for ((uuid, state) in players) {
                 if (state.sent.isNotEmpty()) {
                     server.playerList.getPlayer(uuid)?.let { send(it, PacketRemoveDistantShips(state.sent.keys.toLongArray())) }
@@ -214,43 +247,31 @@ object DistantShipServer {
             return
         }
 
-        val effectiveMaxSnapshotKb = config.maxSnapshotKilobytes.coerceIn(16, MAX_ALLOWED_SNAPSHOT_KILOBYTES)
+        val effectiveMaxSnapshotKb = VSGameConfig.SERVER.DistantShips.maxSnapshotKilobytes
         if (lastMaxSnapshotKilobytes != effectiveMaxSnapshotKb) {
             if (lastMaxSnapshotKilobytes >= 0) {
-                val maxBytes = effectiveMaxSnapshotBytes(config)
-                val evicted = LongOpenHashSet()
-                val snapshotIterator = snapshots.long2ObjectEntrySet().iterator()
-                while (snapshotIterator.hasNext()) {
-                    val entry = snapshotIterator.next()
-                    val blocks = entry.value.blocks
-                    if (blocks == null || blocks.size > maxBytes) {
-                        evicted.add(entry.longKey)
-                        snapshotIterator.remove()
-                    }
-                }
                 for (state in players.values) {
                     state.unavailable.clear()
-                    val evictedIterator = evicted.iterator()
-                    while (evictedIterator.hasNext()) {
-                        val id = evictedIterator.nextLong()
-                        if (state.sent.containsKey(id)) {
-                            state.pending.addAndMoveToFirst(id)
-                        }
+                    val sentIterator = state.sent.keys.iterator()
+                    while (sentIterator.hasNext()) {
+                        val id = sentIterator.nextLong()
+                        val snapshot = snapshots.get(id)
+                        if (snapshot != null && !isSendable(snapshot)) state.pending.addAndMoveToFirst(id)
                     }
                 }
             }
             lastMaxSnapshotKilobytes = effectiveMaxSnapshotKb
         }
 
-        applyBlockChanges(config.blockUpdateDelayTicks)
+        applyBlockChanges(VSGameConfig.SERVER.DistantShips.blockUpdateDelayTicks)
         for (player in server.playerList.players) {
             val state = players[player.uuid] ?: continue
-            tickPlayer(player, state, config)
+            tickPlayer(player, state)
         }
         if (tick % 200 == 0L) evictSnapshots()
     }
 
-    private fun tickPlayer(player: ServerPlayer, state: PlayerState, config: VSGameConfig.Server.DISTANT_SHIPS) {
+    private fun tickPlayer(player: ServerPlayer, state: RemoteClientState) {
         val level = player.serverLevel()
         val dimension = level.dimensionId
         if (state.sentDimension != dimension) {
@@ -260,8 +281,7 @@ object DistantShipServer {
             state.byteCredits = Long.MIN_VALUE
             state.sentDimension = dimension
         }
-        val distance = min(state.requestedBlocks, effectiveMaxRenderDistance(level.server, config)).toDouble()
-        if (state.clientDimension != dimension || distance <= 0.0) {
+        if (state.clientDimension != dimension || !state.renderDistantShips) {
             if (state.sent.isNotEmpty()) {
                 send(player, PacketRemoveDistantShips(state.sent.keys.toLongArray()))
                 state.sent.clear()
@@ -272,7 +292,7 @@ object DistantShipServer {
             return
         }
 
-        val maxBytesPerTick = effectiveMaxBytesPerTick(config)
+        val maxBytesPerTick = effectiveMaxBytesPerTick()
         state.byteCredits = if (state.byteCredits == Long.MIN_VALUE) {
             maxBytesPerTick
         } else {
@@ -280,48 +300,76 @@ object DistantShipServer {
         }
 
         val phase = player.id.toLong()
-        if ((tick + phase) % REEVALUATE_INTERVAL_TICKS == 0L) reevaluate(player, level, state, distance)
-        sendPending(player, level, state, config)
-        if ((tick + phase) % transformIntervalTicks() == 0L) sendTransforms(player, level, state)
+        if ((tick + phase) % VSGameConfig.SERVER.DistantShips.reevaluateIntervalTicks == 0L) {
+            reevaluate(player, level, state, min(state.clientViewDistance, effectiveMaxRenderDistance(level.server)))
+        }
+        sendPending(player, level, state)
+        if ((tick + phase) % VSGameConfig.SERVER.DistantShips.transformUpdateIntervalTicks == 0L) sendTransforms(player, level, state)
     }
 
-    private fun effectiveMaxSnapshotBytes(config: VSGameConfig.Server.DISTANT_SHIPS): Long =
-        config.maxSnapshotKilobytes.coerceIn(16, MAX_ALLOWED_SNAPSHOT_KILOBYTES).toLong() * 1024L
+    private fun effectiveMaxSnapshotBytes(): Long =
+        VSGameConfig.SERVER.DistantShips.maxSnapshotKilobytes.toLong() * 1024L
 
-    private fun effectiveMaxBytesPerTick(config: VSGameConfig.Server.DISTANT_SHIPS): Long =
-        config.maxKilobytesPerPlayerPerTick.coerceIn(16, MAX_ALLOWED_SNAPSHOT_KILOBYTES).toLong() * 1024L
+    private fun isSendable(snapshot: Snapshot): Boolean =
+        snapshot.hasBlocks && snapshot.bytes <= effectiveMaxSnapshotBytes()
 
-    private fun effectiveMaxRenderDistance(server: MinecraftServer, config: VSGameConfig.Server.DISTANT_SHIPS): Int {
-        if (config.maxRenderDistance > 0) return config.maxRenderDistance
-        return if (server.isDedicatedServer) {
-            max(0, server.playerList.viewDistance * 16)
+    private fun effectiveMaxBytesPerTick(): Long =
+        VSGameConfig.SERVER.DistantShips.maxKilobytesPerPlayerPerTick.toLong() * 1024L
+
+    private fun effectiveMaxRenderDistance(server: MinecraftServer): Int {
+        val configured = VSGameConfig.SERVER.DistantShips.maxRenderDistance
+        if (configured > 0) return configured
+        if (LoadedMods.distantHorizons) {
+            val lodDistance = DhServerConfig.maxLodDistanceBlocks()
+            if (lodDistance > 0) return lodDistance
+        }
+        return max(MIN_DEFAULT_MAX_RENDER_DISTANCE, server.playerList.viewDistance * 16)
+    }
+
+    private fun shipsInShell(
+        level: ServerLevel, dimension: String, x: Double, y: Double, z: Double, innerRadius: Double, outerRadius: Double
+    ): Sequence<ServerShip> {
+        val ships = level.shipObjectWorld.allShips
+        val r = outerRadius
+        val h = min(innerRadius / sqrt(3.0), r)
+        val boxes = if (h <= 0.0) {
+            listOf(AABBd(-r, -r, -r, r, r, r))
         } else {
-            DEFAULT_SINGLEPLAYER_MAX_RENDER_DISTANCE
+            listOf(
+                AABBd(-r, h, -r, r, r, r),   // above the inner cube
+                AABBd(-r, -r, -r, r, -h, r), // below
+                AABBd(h, -h, -r, r, h, r),   // +x side
+                AABBd(-r, -h, -r, -h, h, r), // -x side
+                AABBd(-h, -h, h, h, h, r),   // +z side
+                AABBd(-h, -h, -r, h, h, -h), // -z side
+            )
+        }
+        return boxes.asSequence().flatMap { box ->
+            ships.getIntersecting(box.translate(x, y, z), dimension).asSequence()
         }
     }
 
-    private fun transformIntervalTicks(): Int = max(1, VSGameConfig.SERVER.DistantShips.transformUpdateIntervalTicks)
-
     /** Find the ships this player should have as distant ships. */
-    private fun reevaluate(player: ServerPlayer, level: ServerLevel, state: PlayerState, distance: Double) {
+    private fun reevaluate(player: ServerPlayer, level: ServerLevel, state: RemoteClientState, distance: Int) {
         val dimension = level.dimensionId
         val known = (player as PlayerKnownShipsDuck).vs_getKnownShips()
-        val preload = max(16.0, VSCoreConfig.SERVER.shipLoadDistance * 0.75)
+        val preload = max(16.0, VSCoreConfig.SERVER.shipLoadDistance * VSGameConfig.SERVER.DistantShips.preloadDistanceFraction)
         val x = player.x
         val y = player.y
         val z = player.z
-        val reach = distance + DISTANCE_HYSTERESIS
-        val query = AABBd(x - reach, y - reach, z - reach, x + reach, y + reach, z + reach)
+        val position = Vector3d(x, y, z)
+        val removalDistance = distance + VSGameConfig.SERVER.DistantShips.removalMarginBlocks
 
         val wanted = LongOpenHashSet()
         val retainedUnavailable = LongOpenHashSet()
         val added = ArrayList<Pair<Double, Long>>()
-        for (ship in level.shipObjectWorld.allShips.getIntersecting(query, dimension)) {
-            if (ship.shipAABB == null) continue
+        val visited = LongOpenHashSet()
+        for (ship in shipsInShell(level, dimension, x, y, z, max(0.0, preload - PRELOAD_HYSTERESIS), removalDistance.toDouble())) {
+            if (ship.shipAABB == null || !visited.add(ship.id)) continue
             val id = ship.id
-            val shipDistance = distanceTo(ship.worldAABB, x, y, z)
+            val shipDistance = ship.worldAABB.signedDistanceTo(position)
             val isSent = state.sent.containsKey(id)
-            val inRange = shipDistance <= if (isSent) reach else distance
+            val inRange = shipDistance <= if (isSent) removalDistance else distance
             val needed = !known.contains(id) || shipDistance >= if (isSent) preload - PRELOAD_HYSTERESIS else preload
             if (inRange && needed) {
                 val currentRev = revisions.get(id)
@@ -359,10 +407,10 @@ object DistantShipServer {
     }
 
     private fun sendPending(
-        player: ServerPlayer, level: ServerLevel, state: PlayerState, config: VSGameConfig.Server.DISTANT_SHIPS
+        player: ServerPlayer, level: ServerLevel, state: RemoteClientState
     ) {
         if (state.pending.isEmpty() || state.byteCredits <= 0L) return
-        var budget = config.snapshotsPerPlayerPerTick
+        var budget = VSGameConfig.SERVER.DistantShips.snapshotsPerPlayerPerTick
         var sentCount = 0
         var inspected = 0
         val maxInspections = max(MAX_PENDING_INSPECTIONS_PER_TICK, budget * 4)
@@ -378,35 +426,50 @@ object DistantShipServer {
                 if (state.sent.remove(id) != null) removed.add(id)
                 continue
             }
-            val snapshot = snapshotFor(level, ship, config)
+            val snapshot = snapshotFor(level, ship)
             if (snapshot == null) {
                 iterator.remove()
                 deferred.add(id)
                 continue
             }
-            val blocks = snapshot.blocks
-            if (blocks == null) {
+            if (!isSendable(snapshot)) {
                 iterator.remove()
                 state.unavailable.put(id, snapshot.revision)
                 if (state.sent.remove(id) != null) removed.add(id)
                 continue
             }
-            val packetBytes = blocks.size.toLong()
+            val sentShip = state.sent.get(id)
+            if (sentShip != null && sentShip.revision == snapshot.revision) {
+                iterator.remove()
+                continue
+            }
+            val delta = if (sentShip != null && sentShip.revision >= snapshot.baseRevision) {
+                PacketDistantShipSections(
+                    id, level.dimensionId, sentShip.revision, snapshot.revision, snapshot.shipAABB,
+                    snapshot.changedSince(sentShip.revision), snapshot.removedSince(sentShip.revision)
+                )
+            } else null
+            val packetBytes = delta?.let { it.sections.size + it.removedSections.size * 8L } ?: snapshot.bytes
             if (sentCount > 0 && packetBytes > state.byteCredits) {
                 break
             }
             iterator.remove()
             state.unavailable.remove(id)
-            val sentShip = SentShip(snapshot.revision)
-            writeTransform(ship.transform, sentShip.transform)
-            state.sent.put(id, sentShip)
-            send(
-                player,
-                PacketDistantShip(
-                    id, level.dimensionId, snapshot.revision, snapshot.shipAABB, sentShip.transform.copyOf(),
-                    transformIntervalTicks(), blocks
+            if (delta != null) {
+                sentShip!!.revision = snapshot.revision
+                send(player, delta)
+            } else {
+                val newSent = SentShip(snapshot.revision)
+                writeTransform(ship.transform, newSent.transform)
+                state.sent.put(id, newSent)
+                send(
+                    player,
+                    PacketDistantShip(
+                        id, level.dimensionId, snapshot.revision, snapshot.shipAABB, newSent.transform.copyOf(),
+                        VSGameConfig.SERVER.DistantShips.transformUpdateIntervalTicks, snapshot.full()
+                    )
                 )
-            )
+            }
             state.byteCredits -= packetBytes
             sentCount++
             budget--
@@ -419,7 +482,7 @@ object DistantShipServer {
         }
     }
 
-    private fun sendTransforms(player: ServerPlayer, level: ServerLevel, state: PlayerState) {
+    private fun sendTransforms(player: ServerPlayer, level: ServerLevel, state: RemoteClientState) {
         if (state.sent.isEmpty()) return
         val ids = LongArrayList()
         val values = DoubleArrayList()
@@ -444,7 +507,7 @@ object DistantShipServer {
             send(
                 player,
                 PacketDistantShipTransforms(
-                    level.dimensionId, transformIntervalTicks(), ids.toLongArray(), values.toDoubleArray()
+                    level.dimensionId, VSGameConfig.SERVER.DistantShips.transformUpdateIntervalTicks, ids.toLongArray(), values.toDoubleArray()
                 )
             )
         }
@@ -460,7 +523,6 @@ object DistantShipServer {
             val id = entry.longKey
             iterator.remove()
             revisions.addTo(id, 1)
-            snapshots.remove(id)
             readFailures.remove(id)
             retryAfterTick.remove(id)
             for (state in players.values) {
@@ -474,7 +536,7 @@ object DistantShipServer {
      * The current snapshot of [ship], or null while its saved chunks are read from disk. Loaded chunks are read
      * directly; the rest are read from the region files without loading them.
      */
-    private fun snapshotFor(level: ServerLevel, ship: ServerShip, config: VSGameConfig.Server.DISTANT_SHIPS): Snapshot? {
+    private fun snapshotFor(level: ServerLevel, ship: ServerShip): Snapshot? {
         val id = ship.id
         val revision = revisions.get(id)
         val cached = snapshots.get(id)
@@ -482,42 +544,34 @@ object DistantShipServer {
             cached.lastUsedTick = tick
             return cached
         }
-        if (reading.contains(id) || encoding.contains(id) ||
-            (retryAfterTick.containsKey(id) && tick < retryAfterTick.get(id)) ||
-            (reading.size >= MAX_CONCURRENT_READS && encoding.size >= MAX_CONCURRENT_ENCODES)
-        ) {
+        if (reading.containsKey(id) || (retryAfterTick.containsKey(id) && tick < retryAfterTick.get(id))) {
             return null
+        }
+        val sectionsY = sectionRange(level, ship)
+        if (cached != null) {
+            if (updateSnapshot(level, ship, cached, revision, sectionsY)) return cached
+            snapshots.remove(id) // A dirty section's chunk was unloaded: build the whole ship again.
         }
 
         val chunks = LongArrayList()
         ship.activeChunksSet.forEach { chunkX, chunkZ -> chunks.add(ChunkPos.asLong(chunkX, chunkZ)) }
-        val shipAABB = ship.shipAABB
-        val minY = max(level.minSection, ((shipAABB?.minY() ?: level.minBuildHeight) shr 4) - 1)
-        val maxY = min(level.maxSection - 1, ((shipAABB?.maxY() ?: (level.maxBuildHeight - 1)) shr 4) + 1)
-        val loaded = ArrayList<LevelChunk>()
         val missing = LongArrayList()
         for (i in 0 until chunks.size) {
             val key = chunks.getLong(i)
-            val chunk = level.chunkSource.getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key))
-            if (chunk != null) loaded.add(chunk) else missing.add(key)
+            if (level.chunkSource.getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key)) == null) missing.add(key)
         }
         if (missing.isEmpty) {
-            if (encoding.size >= MAX_CONCURRENT_ENCODES) return null
-            val capturedLoaded = ArrayList<CapturedLoadedSection>()
-            for (chunk in loaded) {
-                captureLoadedSections(level, chunk, minY, maxY, capturedLoaded)
+            dirtySections.remove(id) // This build has every change so far.
+            val snapshot = Snapshot(revision, aabbOf(ship), tick)
+            for (i in 0 until chunks.size) {
+                val key = chunks.getLong(i)
+                val chunk = level.chunkSource.getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key)) ?: continue
+                writeLoadedSections(level, chunk, sectionsY, revision, snapshot)
             }
-            if (capturedLoaded.none { it.states != null }) {
-                return storeEmpty(id, ship, revision)
-            }
-            val biomes = level.registryAccess().registryOrThrow(Registries.BIOME)
-            encodeAndStoreAsync(level, id, revision, cacheEpoch, minY, maxY, biomes, capturedLoaded, emptyList())
-            return snapshots.get(id)?.takeIf { it.revision == revision }
+            return store(id, snapshot)
         }
 
         if (reading.size >= MAX_CONCURRENT_READS) return null
-        val epoch = cacheEpoch
-        reading.add(id)
         val reads = HashMap<Long, CompletableFuture<Optional<CompoundTag>>>()
         try {
             val chunkMap = level.chunkSource.chunkMap
@@ -526,31 +580,25 @@ object DistantShipServer {
                 reads[key] = readSavedChunk(chunkMap, ChunkPos(key))
             }
         } catch (e: Exception) {
-            reading.remove(id)
             logger.warn("Could not start reading the chunks of ship {} for distant rendering", id, e)
             scheduleReadRetry(id)
             return null
         }
-        CompletableFuture.allOf(*reads.values.toTypedArray()).whenComplete { _, error ->
+        val readAll = CompletableFuture.allOf(*reads.values.toTypedArray())
+        reading.put(id, readAll)
+        readAll.whenComplete { _, error ->
             level.server.execute {
+                if (reading.get(id) !== readAll) return@execute // cleared or deleted meanwhile
                 reading.remove(id)
-                if (epoch != cacheEpoch) {
-                    return@execute
-                }
                 if (error != null) {
                     logger.warn("Could not read the chunks of ship {} for distant rendering", id, error)
-                    if (revisions.get(id) == revision) {
-                        scheduleReadRetry(id)
-                    }
+                    scheduleReadRetry(id)
                     return@execute
                 }
-                val latest = level.shipObjectWorld.allShips.getById(id)
-                if (latest == null || revisions.get(id) != revision) {
-                    return@execute
-                }
-                readFailures.remove(id)
-                retryAfterTick.remove(id)
-                val capturedLoaded = ArrayList<CapturedLoadedSection>()
+                val latest = level.shipObjectWorld.allShips.getById(id) ?: return@execute
+                val builtRevision = revisions.get(id)
+                dirtySections.remove(id)
+                val snapshot = Snapshot(builtRevision, aabbOf(latest), tick)
                 val savedChunks = ArrayList<SavedChunkData>()
                 for (i in 0 until chunks.size) {
                     val key = chunks.getLong(i)
@@ -558,64 +606,91 @@ object DistantShipServer {
                     val chunkZ = ChunkPos.getZ(key)
                     val chunk = level.chunkSource.getChunkNow(chunkX, chunkZ)
                     if (chunk != null) {
-                        captureLoadedSections(level, chunk, minY, maxY, capturedLoaded)
+                        writeLoadedSections(level, chunk, sectionsY, builtRevision, snapshot)
                         continue
                     }
                     val tag = reads[key]?.getNow(Optional.empty())?.orElse(null) ?: continue
                     savedChunks.add(SavedChunkData(chunkX, chunkZ, tag))
                 }
-                if (capturedLoaded.none { it.states != null } && savedChunks.isEmpty()) {
-                    storeEmpty(id, latest, revision)
+                if (savedChunks.isEmpty()) {
+                    store(id, snapshot)
                     return@execute
                 }
-                val biomes = level.registryAccess().registryOrThrow(Registries.BIOME)
-                encodeAndStoreAsync(level, id, revision, epoch, minY, maxY, biomes, capturedLoaded, savedChunks)
+                parseSavedChunksAsync(level, id, snapshot, sectionsY, savedChunks)
             }
         }
-        return snapshots.get(id)?.takeIf { it.revision == revision }
+        return null
+    }
+
+    private fun updateSnapshot(
+        level: ServerLevel, ship: ServerShip, snapshot: Snapshot, revision: Int, sectionsY: IntRange
+    ): Boolean {
+        val id = ship.id
+        val dirty = dirtySections.get(id)
+        if (dirty != null) {
+            val affected = lightAffectedSections(level, ship, dirty, sectionsY)
+            val chunks = Long2ObjectOpenHashMap<LevelChunk>()
+            var iterator = affected.iterator()
+            while (iterator.hasNext()) {
+                val key = iterator.nextLong()
+                val chunkKey = ChunkPos.asLong(SectionPos.x(key), SectionPos.z(key))
+                if (chunks.containsKey(chunkKey)) continue
+                chunks.put(chunkKey, level.chunkSource.getChunkNow(SectionPos.x(key), SectionPos.z(key)) ?: return false)
+            }
+            iterator = affected.iterator()
+            while (iterator.hasNext()) {
+                val key = iterator.nextLong()
+                val chunk = chunks.get(ChunkPos.asLong(SectionPos.x(key), SectionPos.z(key)))
+                val section = writeSection(level, chunk, SectionPos.y(key), revision)
+                if (section == null) {
+                    snapshot.remove(key, revision)
+                } else if (snapshot.sections.get(key)?.bytes?.contentEquals(section.bytes) != true) {
+                    snapshot.put(key, section)
+                }
+            }
+            dirtySections.remove(id)
+        }
+        snapshot.revision = revision
+        snapshot.shipAABB = aabbOf(ship)
+        snapshot.lastUsedTick = tick
+        return true
+    }
+
+    private fun lightAffectedSections(
+        level: ServerLevel, ship: ServerShip, dirty: LongOpenHashSet, sectionsY: IntRange
+    ): LongOpenHashSet {
+        val affected = LongOpenHashSet()
+        val iterator = dirty.iterator()
+        while (iterator.hasNext()) {
+            val key = iterator.nextLong()
+            val x = SectionPos.x(key)
+            val y = SectionPos.y(key)
+            val z = SectionPos.z(key)
+            val bottom = max(level.minSection, min(sectionsY.first, y - 1))
+            val top = min(level.maxSection - 1, y + 1)
+            for (dx in -1..1) for (dz in -1..1) {
+                if ((dx != 0 || dz != 0) && !ship.activeChunksSet.contains(x + dx, z + dz)) continue
+                for (sy in bottom..top) affected.add(SectionPos.asLong(x + dx, sy, z + dz))
+            }
+        }
+        return affected
     }
 
     private fun readSavedChunk(chunkMap: ChunkMap, pos: ChunkPos): CompletableFuture<Optional<CompoundTag>> =
         (chunkMap as? ChunkMapAccessor)?.callReadChunk(pos) ?: chunkMap.read(pos)
 
-    private fun encodeAndStoreAsync(
-        level: ServerLevel,
-        id: Long,
-        revision: Int,
-        epoch: Long,
-        minY: Int,
-        maxY: Int,
-        biomes: Registry<Biome>,
-        capturedLoaded: List<CapturedLoadedSection>,
-        savedChunks: List<SavedChunkData>
+    private fun parseSavedChunksAsync(
+        level: ServerLevel, id: Long, snapshot: Snapshot, sectionsY: IntRange, savedChunks: List<SavedChunkData>
     ) {
-        encoding.add(id)
-        val encodeFuture = try {
+        val biomes = level.registryAccess().registryOrThrow(Registries.BIOME)
+        val revision = snapshot.revision
+        val parse = try {
             CompletableFuture.supplyAsync({
-                val sections = ArrayList<DistantShipSnapshots.Section>(capturedLoaded.size + savedChunks.size)
-                if (capturedLoaded.isNotEmpty()) {
-                    val plains = biomes.getHolder(Biomes.PLAINS).orElseGet { biomes.holders().findFirst().orElseThrow() }
-                    val biomeIdMap = biomes.asHolderIdMap()
-                    for (entry in capturedLoaded) {
-                        val blocks = entry.states?.let { states ->
-                            val biomeContainer = PalettedContainer(
-                                biomeIdMap, plains, PalettedContainer.Strategy.SECTION_BIOMES
-                            )
-                            LevelChunkSection(states, biomeContainer).takeIf { !it.hasOnlyAir() }
-                        }
-                        if (blocks != null || entry.blockLight != null || entry.skyLight != null) {
-                            sections.add(
-                                DistantShipSnapshots.Section(
-                                    entry.x, entry.y, entry.z, blocks, entry.blockLight, entry.skyLight
-                                )
-                            )
-                        }
-                    }
-                }
+                val sections = ArrayList<DistantShipSnapshots.Section>()
                 for (saved in savedChunks) {
                     try {
                         DistantShipSnapshots.sectionsFromSavedChunk(
-                            saved.tag, saved.chunkX, saved.chunkZ, minY, maxY, biomes, sections
+                            saved.tag, saved.chunkX, saved.chunkZ, sectionsY.first, sectionsY.last, biomes, sections
                         )
                     } catch (e: Exception) {
                         logger.warn(
@@ -623,47 +698,41 @@ object DistantShipServer {
                         )
                     }
                 }
-                if (sections.any { it.blocks != null }) DistantShipSnapshots.encode(sections) else null
+                sections.map { section ->
+                    SectionPos.asLong(section.x, section.y, section.z) to
+                        SectionEntry(DistantShipSnapshots.encodeSection(section), section.blocks != null, revision)
+                }
             }, backgroundExecutor)
         } catch (e: Exception) {
-            encoding.remove(id)
-            logger.warn("Could not schedule distant ship snapshot encoding for ship {}", id, e)
+            logger.warn("Could not schedule reading the saved chunks of ship {}", id, e)
             scheduleReadRetry(id)
             return
         }
-        encodeFuture.whenComplete { encoded, error ->
+        reading.put(id, parse)
+        parse.whenComplete { sections, error ->
             level.server.execute {
-                encoding.remove(id)
-                if (epoch != cacheEpoch) return@execute
+                if (reading.get(id) !== parse) return@execute // cleared or deleted meanwhile
+                reading.remove(id)
                 if (error != null) {
-                    logger.warn("Could not encode distant ship {} snapshot", id, error)
-                    if (revisions.get(id) == revision) {
-                        scheduleReadRetry(id)
-                    }
+                    logger.warn("Could not read the saved chunks of ship {}", id, error)
+                    scheduleReadRetry(id)
                     return@execute
                 }
-                val latest = level.shipObjectWorld.allShips.getById(id) ?: return@execute
-                if (revisions.get(id) != revision) return@execute
-                readFailures.remove(id)
-                retryAfterTick.remove(id)
-                val maxBytes = effectiveMaxSnapshotBytes(VSGameConfig.SERVER.DistantShips)
-                val blocks = if (encoded != null && encoded.size.toLong() <= maxBytes) {
-                    encoded
-                } else {
-                    if (encoded != null) {
-                        logger.debug("Ship {} is too big to send as a distant ship ({} KB)", id, encoded.size / 1024)
-                    }
-                    null
+                if (level.shipObjectWorld.allShips.getById(id) == null) return@execute
+                for ((key, section) in sections) {
+                    if (!snapshot.sections.containsKey(key)) snapshot.put(key, section)
                 }
-                snapshots.put(id, Snapshot(revision, aabbOf(latest), blocks, tick))
+                store(id, snapshot)
             }
         }
     }
 
-    private fun storeEmpty(id: Long, ship: ServerShip, revision: Int): Snapshot {
+    private fun store(id: Long, snapshot: Snapshot): Snapshot {
         readFailures.remove(id)
         retryAfterTick.remove(id)
-        val snapshot = Snapshot(revision, aabbOf(ship), null, tick)
+        if (snapshot.hasBlocks && !isSendable(snapshot)) {
+            logger.debug("Ship {} is too big to send as a distant ship ({} KB)", id, snapshot.bytes / 1024)
+        }
         snapshots.put(id, snapshot)
         return snapshot
     }
@@ -674,22 +743,31 @@ object DistantShipServer {
         retryAfterTick.put(id, tick + delay)
     }
 
-    /** Copy the blocks and light of sections [minY]..[maxY] of a loaded chunk for off-thread encoding. */
-    private fun captureLoadedSections(
-        level: ServerLevel, chunk: LevelChunk, minY: Int, maxY: Int, out: MutableList<CapturedLoadedSection>
+    /** The section Y range a snapshot of [ship] covers: its blocks, and one section around them for light. */
+    private fun sectionRange(level: ServerLevel, ship: ServerShip): IntRange {
+        val shipAABB = ship.shipAABB
+        val minY = max(level.minSection, ((shipAABB?.minY() ?: level.minBuildHeight) shr 4) - 1)
+        val maxY = min(level.maxSection - 1, ((shipAABB?.maxY() ?: (level.maxBuildHeight - 1)) shr 4) + 1)
+        return minY..maxY
+    }
+
+    private fun writeLoadedSections(
+        level: ServerLevel, chunk: LevelChunk, sectionsY: IntRange, revision: Int, out: Snapshot
     ) {
-        val blockLight = level.lightEngine.getLayerListener(LightLayer.BLOCK)
-        val skyLight = level.lightEngine.getLayerListener(LightLayer.SKY)
-        for (y in minY..maxY) {
-            val section = chunk.getSection(level.getSectionIndexFromSectionY(y))
-            val states = if (!section.hasOnlyAir()) section.states.copy() else null
-            val pos = SectionPos.of(chunk.pos.x, y, chunk.pos.z)
-            val block = blockLight.getDataLayerData(pos)?.copy()?.data
-            val sky = skyLight.getDataLayerData(pos)?.copy()?.data
-            if (states != null || block != null || sky != null) {
-                out.add(CapturedLoadedSection(chunk.pos.x, y, chunk.pos.z, states, block, sky))
-            }
+        for (y in sectionsY) {
+            val section = writeSection(level, chunk, y, revision) ?: continue
+            out.put(SectionPos.asLong(chunk.pos.x, y, chunk.pos.z), section)
         }
+    }
+
+    private fun writeSection(level: ServerLevel, chunk: LevelChunk, y: Int, revision: Int): SectionEntry? {
+        val section = chunk.getSection(level.getSectionIndexFromSectionY(y)).takeIf { !it.hasOnlyAir() }
+        val pos = SectionPos.of(chunk.pos.x, y, chunk.pos.z)
+        val block = level.lightEngine.getLayerListener(LightLayer.BLOCK).getDataLayerData(pos)?.copy()?.data
+        val sky = level.lightEngine.getLayerListener(LightLayer.SKY).getDataLayerData(pos)?.copy()?.data
+        if (section == null && block == null && sky == null) return null
+        val entry = DistantShipSnapshots.Section(chunk.pos.x, y, chunk.pos.z, section, block, sky)
+        return SectionEntry(DistantShipSnapshots.encodeSection(entry), section != null, revision)
     }
 
     private fun evictSnapshots() {
@@ -727,14 +805,18 @@ object DistantShipServer {
         out[DistantShipTransforms.POSITION_IN_MODEL + 2] = positionInModel.z()
     }
 
-    private fun distanceTo(aabb: AABBdc, x: Double, y: Double, z: Double): Double {
-        val dx = max(max(aabb.minX() - x, 0.0), x - aabb.maxX())
-        val dy = max(max(aabb.minY() - y, 0.0), y - aabb.maxY())
-        val dz = max(max(aabb.minZ() - z, 0.0), z - aabb.maxZ())
-        return sqrt(dx * dx + dy * dy + dz * dz)
+    private fun send(player: ServerPlayer, packet: Any) {
+        packetSender(player, packet)
     }
 
-    private fun send(player: ServerPlayer, packet: SimplePacket) {
-        packetSender(player, packet)
+    private fun sendMessage(player: ServerPlayer, packet: Any) {
+        val target = player.playerWrapper
+        when (packet) {
+            is PacketDistantShip -> VsMessages.DISTANT_SHIP.sendToClient(target, packet)
+            is PacketDistantShipSections -> VsMessages.DISTANT_SHIP_SECTIONS.sendToClient(target, packet)
+            is PacketDistantShipTransforms -> VsMessages.DISTANT_SHIP_TRANSFORMS.sendToClient(target, packet)
+            is PacketRemoveDistantShips -> VsMessages.REMOVE_DISTANT_SHIPS.sendToClient(target, packet)
+            else -> error("Not a distant ship message: ${packet::class.java.name}")
+        }
     }
 }

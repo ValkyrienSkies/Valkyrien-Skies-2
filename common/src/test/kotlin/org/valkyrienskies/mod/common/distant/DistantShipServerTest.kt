@@ -5,6 +5,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
 import io.mockk.verify
+import io.netty.buffer.Unpooled
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.SharedConstants
 import net.minecraft.core.BlockPos
@@ -36,6 +37,7 @@ import net.minecraft.world.level.lighting.LevelLightEngine
 import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.joml.primitives.AABBd
+import org.joml.primitives.AABBdc
 import org.joml.primitives.AABBi
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -47,12 +49,12 @@ import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipTransform
 import org.valkyrienskies.core.api.util.functions.IntBinaryConsumer
-import org.valkyrienskies.core.impl.networking.simple.SimplePacket
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider
 import org.valkyrienskies.mod.common.VS2ChunkAllocator
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.networking.PacketDistantShip
+import org.valkyrienskies.mod.common.networking.PacketDistantShipSections
 import org.valkyrienskies.mod.common.networking.PacketDistantShipTransforms
 import org.valkyrienskies.mod.common.networking.PacketRemoveDistantShips
 import org.valkyrienskies.mod.common.util.DimensionIdProvider
@@ -75,7 +77,7 @@ class DistantShipServerTest {
         }
     }
 
-    private val sentPackets = mutableListOf<SimplePacket>()
+    private val sentPackets = mutableListOf<Any>()
     private var prevEnabled = true
     private var prevMaxRenderDistance = 0
     private var prevMaxSnapshotKb = 4096
@@ -180,6 +182,7 @@ class DistantShipServerTest {
         }
         var sectionHasOnlyAir = false
         var sectionPayloadBytes = 256
+        val knownShips = LongOpenHashSet()
 
         val shipWorld = mockk<VsiServerShipWorld>(relaxed = true)
         val server = mockk<MinecraftServer>(relaxed = true, moreInterfaces = arrayOf(IShipObjectWorldServerProvider::class))
@@ -233,6 +236,7 @@ class DistantShipServerTest {
             every { (server as IShipObjectWorldServerProvider).shipObjectWorld } returns shipWorld
             every { server.execute(any()) } answers { firstArg<Runnable>().run() }
             every { server.isSameThread } returns true
+            every { server.tickCount } answers { serverTickCount }
             every { server.isDedicatedServer } answers { isDedicatedServer }
             val playerList = mockk<PlayerList>(relaxed = true)
             activePlayers = mutableListOf(player)
@@ -250,7 +254,7 @@ class DistantShipServerTest {
             every { player.y } returns 64.0
             every { player.z } returns 0.0
             every { player.serverLevel() } returns level
-            every { (player as PlayerKnownShipsDuck).vs_getKnownShips() } returns LongOpenHashSet()
+            every { (player as PlayerKnownShipsDuck).vs_getKnownShips() } returns knownShips
 
             every { ship.id } returns shipId
             every { ship.shipAABB } answers { if (hasShipAABB) AABBi(0, 64, 0, 15, 79, 15) else null }
@@ -272,7 +276,8 @@ class DistantShipServerTest {
             shipsByChunk[ChunkPos.asLong(chunkX, chunkZ)] = ship
 
             every { shipWorld.allShips.getIntersecting(any(), dimension) } answers {
-                allShips.filter { it.shipAABB != null }
+                val box = AABBd(firstArg<AABBdc>())
+                allShips.filter { it.shipAABB != null && box.intersectsAABB(AABBd(it.worldAABB)) }
             }
             every { shipWorld.allShips.getById(any()) } answers { shipsById[firstArg<Long>()] }
             every { shipWorld.allShips.getByChunkPos(any(), any(), dimension) } answers {
@@ -326,12 +331,15 @@ class DistantShipServerTest {
             return s
         }
 
-        fun registerPlayer(target: ServerPlayer = player, blocks: Int = 512) {
-            DistantShipServer.setRenderDistance(target, blocks, dimension)
+        fun registerPlayer(target: ServerPlayer = player, viewDistance: Int = 512) {
+            DistantShipServer.setRenderDistance(target, viewDistance, true, dimension)
         }
+
+        var serverTickCount = 0
 
         fun tickN(count: Int) {
             repeat(count) {
+                serverTickCount++
                 DistantShipServer.tick(server)
             }
         }
@@ -455,10 +463,10 @@ class DistantShipServerTest {
     }
 
     @Test
-    fun `max snapshot limit is clamped safely below networking reassembly cap`() {
+    fun `snapshots over the configured limit are not sent`() {
         val h = Harness()
-        VSGameConfig.SERVER.DistantShips.maxSnapshotKilobytes = 65536
-        h.sectionPayloadBytes = (DistantShipServer.MAX_ALLOWED_SNAPSHOT_KILOBYTES + 128) * 1024
+        VSGameConfig.SERVER.DistantShips.maxSnapshotKilobytes = 8192
+        h.sectionPayloadBytes = (8192 + 128) * 1024
         h.registerPlayer()
         h.tickN(10)
 
@@ -511,7 +519,7 @@ class DistantShipServerTest {
     @Test
     fun `emptying player list clears cached snapshots so returning players do not get stale revision 0`() {
         val h = Harness()
-        h.registerPlayer(blocks = 512)
+        h.registerPlayer(viewDistance = 512)
         h.tickN(10)
         val first = sentPackets.filterIsInstance<PacketDistantShip>()
         assertEquals(1, first.size)
@@ -534,7 +542,7 @@ class DistantShipServerTest {
         every { playerB.serverLevel() } returns h.level
         every { (playerB as PlayerKnownShipsDuck).vs_getKnownShips() } returns LongOpenHashSet()
         h.activePlayers.add(playerB)
-        h.registerPlayer(playerB, blocks = 512)
+        h.registerPlayer(playerB, viewDistance = 512)
         h.tickN(10)
 
         val second = sentPackets.filterIsInstance<PacketDistantShip>()
@@ -544,26 +552,55 @@ class DistantShipServerTest {
     }
 
     @Test
-    fun `maxRenderDistance 0 follows view-distance on dedicated servers and allows 8192 in singleplayer`() {
+    fun `ships well inside the load distance are not queried`() {
         val h = Harness()
-        VSGameConfig.SERVER.DistantShips.maxRenderDistance = 0
-        h.isDedicatedServer = true
-        h.viewDistance = 10 // 160 blocks; ship is at 200 blocks
-        h.registerPlayer(blocks = 512)
+        h.addExtraShip(401L, 50, 0, 10.0) // inside the excluded inner cube: core loads this ship
+        h.addExtraShip(402L, 51, 0, 40.0) // straddles the inner cube's edge, so only part of it is in the shell
+        h.registerPlayer()
         h.tickN(10)
-        assertEquals(0, sentPackets.count { it is PacketDistantShip })
 
-        h.isDedicatedServer = false
-        h.tickN(10)
-        assertEquals(1, sentPackets.count { it is PacketDistantShip })
+        assertEquals(
+            listOf(101L, 402L),
+            sentPackets.filterIsInstance<PacketDistantShip>().map { it.shipId }.sorted()
+        )
     }
 
     @Test
-    fun `off-thread encoding and bounded pending inspection rotate deferred ships`() {
+    fun `loaded ships only get a distant copy beyond the preload distance`() {
         val h = Harness()
-        val queued = ArrayDeque<Runnable>()
-        DistantShipServer.backgroundExecutor = Executor { queued.addLast(it) }
+        // Load distance 128 and fraction 0.75: copies of loaded ships start at 96 blocks.
+        h.addExtraShip(501L, 52, 0, 60.0) // loaded, in the queried shell, inside the preload distance
+        h.addExtraShip(502L, 53, 0, 110.0) // loaded, beyond the preload distance
+        h.knownShips.add(501L)
+        h.knownShips.add(502L)
+        h.registerPlayer()
+        h.tickN(10)
 
+        assertEquals(
+            listOf(101L, 502L),
+            sentPackets.filterIsInstance<PacketDistantShip>().map { it.shipId }.sorted()
+        )
+    }
+
+    @Test
+    fun `maxRenderDistance 0 follows view-distance with a 32 chunk minimum`() {
+        val h = Harness()
+        VSGameConfig.SERVER.DistantShips.maxRenderDistance = 0
+        h.addExtraShip(301L, 40, 0, 600.0) // beyond 32 chunks
+        h.viewDistance = 10 // 160 blocks, raised to the 512-block minimum; ship 101 is at 200 blocks
+        h.registerPlayer(viewDistance = 1024)
+        h.tickN(10)
+        assertEquals(listOf(101L), sentPackets.filterIsInstance<PacketDistantShip>().map { it.shipId })
+
+        sentPackets.clear()
+        h.viewDistance = 40 // 640 blocks
+        h.tickN(10)
+        assertEquals(listOf(301L), sentPackets.filterIsInstance<PacketDistantShip>().map { it.shipId })
+    }
+
+    @Test
+    fun `ships waiting on disk reads do not hold back loaded ships`() {
+        val h = Harness()
         h.loadedChunk = null
         h.readFutureFactory = { CompletableFuture() }
         for (i in 1..18) {
@@ -571,20 +608,54 @@ class DistantShipServerTest {
         }
         h.addExtraShip(999L, 30, 0, 450.0, loaded = true)
 
-        h.registerPlayer(blocks = 512)
-        h.tickN(10)
-        assertEquals(0, sentPackets.count { it is PacketDistantShip })
+        h.registerPlayer(viewDistance = 512)
+        h.tickN(12)
+        // The 18 unloaded ships are nearer, so they come first, but their reads never finish.
         verify(atMost = 8) { (h.chunkMap as ChunkMapAccessor).callReadChunk(any()) }
-
-        h.tickN(1)
-        assertEquals(0, sentPackets.count { it is PacketDistantShip })
-        assertTrue(queued.isNotEmpty())
-
-        while (queued.isNotEmpty()) {
-            queued.removeFirst().run()
-        }
-        h.tickN(1)
         val sent = sentPackets.filterIsInstance<PacketDistantShip>()
         assertEquals(listOf(999L), sent.map { it.shipId })
+    }
+
+    private fun sectionCount(payload: ByteArray): Int {
+        val buf = FriendlyByteBuf(Unpooled.wrappedBuffer(payload))
+        buf.readVarInt() // format
+        return buf.readVarInt()
+    }
+
+    @Test
+    fun `a block change sends only the changed sections`() {
+        val h = Harness()
+        h.registerPlayer()
+        h.tickN(10)
+        assertEquals(1, sentPackets.count { it is PacketDistantShip })
+
+        sentPackets.clear()
+        h.sectionPayloadBytes = 300
+        DistantShipServer.onBlockChanged(h.level, BlockPos(4, 68, 4))
+        h.tickN(2)
+
+        assertEquals(0, sentPackets.count { it is PacketDistantShip })
+        val updates = sentPackets.filterIsInstance<PacketDistantShipSections>()
+        assertEquals(1, updates.size)
+        assertEquals(0, updates[0].baseRevision)
+        assertEquals(1, updates[0].revision)
+        assertEquals(1, sectionCount(updates[0].sections))
+        assertEquals(0, updates[0].removedSections.size)
+    }
+
+    @Test
+    fun `a block change that leaves the sections the same sends no section data`() {
+        val h = Harness()
+        h.registerPlayer()
+        h.tickN(10)
+
+        sentPackets.clear()
+        DistantShipServer.onBlockChanged(h.level, BlockPos(4, 68, 4))
+        h.tickN(2)
+
+        assertEquals(0, sentPackets.count { it is PacketDistantShip })
+        val updates = sentPackets.filterIsInstance<PacketDistantShipSections>()
+        assertEquals(1, updates.size)
+        assertEquals(0, sectionCount(updates[0].sections))
     }
 }

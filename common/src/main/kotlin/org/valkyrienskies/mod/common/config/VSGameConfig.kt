@@ -250,10 +250,11 @@ object VSGameConfig {
             var enabled = true
 
             @ConfigEntry(
-                description = "Largest ship render distance a player can ask for, in blocks. 0 matches the " +
-                    "server's view-distance on dedicated servers and allows up to 8192 blocks in singleplayer " +
-                    "so LOD mods such as Distant Horizons work out of the box. Any positive value sets an " +
-                    "explicit limit in blocks.",
+                description = "Largest ship render distance a player can ask for, in blocks. Any positive value " +
+                    "sets that limit. 0 picks one: with Distant Horizons, the LOD distance its server config " +
+                    "allows (the larger of maxSyncOnLoadRequestDistance and maxGenerationRequestDistance); " +
+                    "without it, the server's view distance, at least 32 chunks. Players still get no more than " +
+                    "their own ship render distance.",
                 min = 0.0,
                 max = 65536.0
             )
@@ -265,6 +266,33 @@ object VSGameConfig {
                 max = 100.0
             )
             var transformUpdateIntervalTicks = 4
+
+            @ConfigEntry(
+                description = "Ticks between checks of which ships each player should have as distant ships. Lower " +
+                    "values pick up ships entering or leaving a player's ship render distance sooner, at more " +
+                    "server cost per player.",
+                min = 1.0,
+                max = 200.0
+            )
+            var reevaluateIntervalTicks = 10
+
+            @ConfigEntry(
+                description = "Extra distance, in blocks, past a player's ship render distance before a distant ship " +
+                    "they already have is removed. Keeps ships at the edge of the render distance from appearing " +
+                    "and disappearing as they move back and forth across it.",
+                min = 0.0,
+                max = 1024.0
+            )
+            var removalMarginBlocks = 64
+
+            @ConfigEntry(
+                description = "Fraction of the ship load distance beyond which a ship the player has loaded is also " +
+                    "sent as a hidden distant copy, so it stays visible the moment it unloads. Lower values send " +
+                    "copies earlier, using more bandwidth for ships that may never unload.",
+                min = 0.0,
+                max = 1.0
+            )
+            var preloadDistanceFraction = 0.75
 
             @ConfigEntry(
                 description = "Ticks to wait after a block change on a ship before its distant copies are sent again.",

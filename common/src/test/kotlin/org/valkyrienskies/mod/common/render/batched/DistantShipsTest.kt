@@ -479,4 +479,31 @@ class DistantShipsTest {
             assertEquals(expectedWorld.z, worldAtT.z, 1e-9)
         }
     }
+
+    @Test
+    fun `section updates rebuild only the changed sections and their neighbours in place`() {
+        val level = fakeLevel()
+        val ship = makeShip(20L, 10)
+        DistantShips.putForTest(level, ship)
+        val compiler = fakeStepCompiler()
+        DistantShips.collect(level, Long2ObjectOpenHashMap(), ArrayList())
+        DistantShips.buildPendingMeshes(level, Predicate { true }, FakeClock(), compiler, 0.0, 64.0, 0.0, 1)
+        val mesh = ship.getMesh()
+        assertNotNull(mesh)
+
+        val changed = Long2ObjectOpenHashMap<LevelChunkSection>()
+        changed.put(SectionPos.asLong(5, 4, 0), mockk(relaxed = true))
+        val decoded = DistantShipSnapshots.Decoded(changed, Long2ObjectOpenHashMap(), Long2ObjectOpenHashMap())
+        decoded.sections.add(SectionPos.asLong(5, 4, 0))
+        ship.applySections(2, intArrayOf(0, 64, 0, 15, 79, 15), decoded, longArrayOf(SectionPos.asLong(9, 4, 0)))
+        assertEquals(2, ship.revision())
+        assertTrue(ship.needsMesh())
+
+        val rebuilt = mutableListOf<Int>()
+        val recording = fakeStepCompiler { _, secPos -> rebuilt.add(SectionPos.x(secPos)) }
+        DistantShips.buildPendingMeshes(level, Predicate { true }, FakeClock(), recording, 0.0, 64.0, 0.0, 2)
+        assertEquals(listOf(4, 5, 6, 8, 9), rebuilt.sorted())
+        assertSame(mesh, ship.getMesh())
+        assertFalse(ship.needsMesh())
+    }
 }

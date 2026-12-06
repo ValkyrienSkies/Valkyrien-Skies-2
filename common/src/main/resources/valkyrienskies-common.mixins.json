@@ -433,6 +433,8 @@
     "accessors.client.world.ClientChunkCacheStorageAccessor",
     "client.MixinCamera",
     "client.MixinMinecraft",
+    "client.MixinOptionInstance",
+    "client.MixinOptions",
     "client.multiplayer.MixinClientPacketListener",
     "client.player.MixinLocalPlayer",
     "client.renderer.MixinEntityRenderer",

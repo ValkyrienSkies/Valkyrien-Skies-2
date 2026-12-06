@@ -1,8 +1,12 @@
 package org.valkyrienskies.mod.common.render.batched;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongList;
+import java.util.ArrayList;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.core.BlockPos;
@@ -19,6 +23,7 @@ import org.joml.primitives.AABBd;
 import org.joml.primitives.AABBdc;
 import org.valkyrienskies.mod.common.distant.DistantShipSnapshots;
 import org.valkyrienskies.mod.common.networking.DistantShipTransforms;
+import org.valkyrienskies.mod.common.networking.PacketDistantShipSections;
 
 /**
  * A render-only copy of a ship beyond the ship load distance, built from a block snapshot the server sent.
@@ -64,6 +69,11 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     private final LongArrayList pendingSections = new LongArrayList();
     private int pendingSectionIndex = 0;
     private Holder<Biome> pendingBiome;
+    private final LongLinkedOpenHashSet partialSections = new LongLinkedOpenHashSet();
+    private final LongArrayList partialBatch = new LongArrayList();
+
+    int decodingRevision = -1;
+    final ArrayList<PacketDistantShipSections> queuedSections = new ArrayList<>();
 
     @FunctionalInterface
     interface SectionStepCompiler {
@@ -104,8 +114,54 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
         snapshot.skyLight.clear();
         snapshot.skyLight.putAll(decoded.skyLight);
         cancelPendingBuild();
+        partialSections.clear();
         this.hasSnapshot = true;
         this.meshDirty = true;
+    }
+
+    void applySections(final int revision, final int[] shipAABB, final DistantShipSnapshots.Decoded changed,
+        final long[] removed) {
+        this.revision = revision;
+        setShipAABB(shipAABB);
+        final LongLinkedOpenHashSet touched = new LongLinkedOpenHashSet(changed.sections);
+        for (final long key : removed) {
+            touched.add(key);
+        }
+        for (final LongIterator it = touched.iterator(); it.hasNext(); ) {
+            final long key = it.nextLong();
+            replace(snapshot.blocks, changed.blocks, key);
+            replace(snapshot.blockLight, changed.blockLight, key);
+            replace(snapshot.skyLight, changed.skyLight, key);
+        }
+        if (mesh == null || meshDirty) {
+            cancelPendingBuild();
+            partialSections.clear();
+            meshDirty = true;
+            return;
+        }
+        for (final LongIterator it = touched.iterator(); it.hasNext(); ) {
+            final long key = it.nextLong();
+            partialSections.add(key);
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        final long neighbour = SectionPos.offset(key, dx, dy, dz);
+                        if (snapshot.blocks.containsKey(neighbour) || mesh.hasSection(neighbour)) {
+                            partialSections.add(neighbour);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static <T> void replace(final Long2ObjectMap<T> target, final Long2ObjectMap<T> source, final long key) {
+        final T value = source.get(key);
+        if (value != null) {
+            target.put(key, value);
+        } else {
+            target.remove(key);
+        }
     }
 
     /** Jump to a transform without blending. */
@@ -199,9 +255,9 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
         return from[index] + (to[index] - from[index]) * t;
     }
 
-    /** Build the mesh if the blocks changed. */
+    /** Build the mesh, or rebuild some of its sections, because the blocks changed. */
     boolean needsMesh() {
-        return meshDirty;
+        return meshDirty || !partialSections.isEmpty();
     }
 
     boolean isBuildInProgress() {
@@ -240,7 +296,8 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     int buildMeshStep(final ClientLevel level, final int maxSections, final long deadlineNanos,
         final boolean allowFirstOverBudget, final SectionStepCompiler stepCompiler) {
         if (!meshDirty) {
-            return 0;
+            return partialSections.isEmpty() ? 0
+                : rebuildSectionsStep(level, maxSections, deadlineNanos, allowFirstOverBudget, stepCompiler);
         }
         if (pendingMesh == null) {
             pendingSections.clear();
@@ -270,9 +327,29 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
             pendingMesh = null;
             pendingSections.clear();
             pendingSectionIndex = 0;
-            pendingBiome = null;
             swapMesh(completed);
             meshDirty = false;
+        }
+        return compiled;
+    }
+
+    private int rebuildSectionsStep(final ClientLevel level, final int maxSections, final long deadlineNanos,
+        final boolean allowFirstOverBudget, final SectionStepCompiler stepCompiler) {
+        partialBatch.clear();
+        for (final LongIterator it = partialSections.iterator(); it.hasNext() && partialBatch.size() < maxSections; ) {
+            partialBatch.add(it.nextLong());
+        }
+        final int compiled = stepCompiler.compile(level, this, partialBatch, 0, mesh, maxSections, deadlineNanos,
+            allowFirstOverBudget);
+        for (int i = 0; i < compiled; i++) {
+            partialSections.remove(partialBatch.getLong(i));
+        }
+        partialBatch.clear();
+        if (mesh.isEmpty()) {
+            mesh.close();
+            mesh = null;
+            meshEmpty = true;
+            partialSections.clear();
         }
         return compiled;
     }
@@ -305,6 +382,7 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     /** Free the GPU mesh but keep the blocks, so it can be built again. */
     void freeMesh() {
         cancelPendingBuild();
+        partialSections.clear();
         if (mesh != null) {
             mesh.close();
             mesh = null;
