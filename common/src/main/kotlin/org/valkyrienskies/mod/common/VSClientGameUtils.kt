@@ -9,7 +9,10 @@ import net.minecraft.world.phys.Vec3
 import net.minecraft.world.level.block.RenderShape
 import org.joml.Matrix4d
 import org.joml.Matrix4f
+import org.joml.Quaterniondc
 import org.joml.Vector3d
+import org.joml.Vector3dc
+import net.minecraft.world.entity.player.Player
 import org.joml.primitives.AABBd
 import org.joml.primitives.AABBdc
 import org.valkyrienskies.core.api.ships.ClientShip
@@ -81,6 +84,33 @@ object VSClientGameUtils {
         }
         return null
     }
+
+
+    @JvmStatic
+    fun mountedViewBlockingBlock(level: ClientLevel, player: Player, ship: ClientShip): BlockPos? {
+        val samples = mountedEyeSamples(
+            player.position().toJOML(), ship.renderTransform.rotation, player.eyeHeight.toDouble(),
+            player.bbWidth.toDouble()
+        )
+        for (point in samples) {
+            viewBlockingShipBlock(level, point.x, point.y, point.z)?.let { return it }
+            val pos = BlockPos.containing(point.x, point.y, point.z)
+            val state = level.getBlockState(pos)
+            if (state.renderShape != RenderShape.INVISIBLE && state.isViewBlocking(level, pos)) return pos
+        }
+        return null
+    }
+
+    @JvmStatic
+    fun mountedEyeSamples(feet: Vector3dc, shipRotation: Quaterniondc, eyeHeight: Double, width: Double): List<Vector3d> =
+        (0 until 8).map { i ->
+            val offset = Vector3d(
+                ((i and 1) - 0.5) * width * 0.8,
+                eyeHeight + (((i shr 1) and 1) - 0.5) * 0.1,
+                (((i shr 2) and 1) - 0.5) * width * 0.8
+            )
+            shipRotation.transform(offset).add(feet)
+        }
 
     @JvmStatic
     fun farthestCornerDistanceSq(aabb: AABBdc, x: Double, y: Double, z: Double): Double {
