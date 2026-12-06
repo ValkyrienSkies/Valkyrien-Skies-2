@@ -41,6 +41,7 @@ import org.valkyrienskies.mod.common.networking.ServerShipMovement;
 import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
+import org.valkyrienskies.mod.common.util.ShipCollisionDamage;
 import org.valkyrienskies.mod.mixinducks.server.ShipMovementListener;
 
 @Mixin(ServerGamePacketListenerImpl.class)
@@ -196,6 +197,13 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
         }
     }
 
+    // A teleported player is not struck until its client likely has the new place
+    @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("HEAD"))
+    private void vs$settleStrikes(final double x, final double y, final double z, final float yaw, final float pitch,
+        final Set<RelativeMovement> relativeSet, final CallbackInfo ci) {
+        ShipCollisionDamage.settle(player, true);
+    }
+
     @Inject(
         method = "onDisconnect",
         at = @At("HEAD")
@@ -268,7 +276,7 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
         if (into != null) {
             info.setSweptBy(vs$sweptBy);
             ServerShipMovement.INSTANCE.correct(player, player, into, before);
-        }
+        } else info.getStrikes().accept(player.position(), player.level().getGameTime(), null);
     }
 
     @Inject(method = "handleMoveVehicle", at = @At(value = "INVOKE",
@@ -299,7 +307,7 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
         if (into != null) {
             info.setSweptBy(vs$sweptBy);
             ServerShipMovement.INSTANCE.correct(player, vehicle, into, before);
-        }
+        } else info.getStrikes().accept(vehicle.position(), vehicle.level().getGameTime(), null);
     }
 
 }
