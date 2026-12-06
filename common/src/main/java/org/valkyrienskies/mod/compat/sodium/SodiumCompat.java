@@ -346,9 +346,9 @@ public class SodiumCompat {
     }
 
     public static void setupShipShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices, Matrix4fc transformMatrix) {
-        ShipShadowRenderer.bind(
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
         ShipThing shipInterface = (ShipThing) program.getInterface();
+        org.valkyrienskies.mod.common.render.light.ShipShadowRenderer.bind(
+            shipInterface.shadowUniforms(program.handle()));
         shipInterface.setupState();
         if (currentPiece != null) previousPlaneTexture = NativeShipPieces.bind(program.handle(), currentPiece, pieceCamera.x, pieceCamera.y, pieceCamera.z);
         if (maskMode != 0) GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "vs_MaskMode"), maskMode);
@@ -504,6 +504,7 @@ public class SodiumCompat {
         var pieces = NativeShipPieces.pieces(Minecraft.getInstance().level, ship.getId());
         for (int i = 0; i < Math.max(1, pieces.size()); i++) {
             var piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
+            if (piece != null && !ShipRenderViews.isWithinShipRenderDistance(piece.getWorldBounds(), x, y, z)) continue;
             drawShipImage(renderSectionManager, matrices, pass, x, y, z, commandList, ship, renderList, materials,
                 storage, biomeStorageLocal, piece);
         }
@@ -684,54 +685,64 @@ public class SodiumCompat {
         });
     }
 
+    private static final PoseStack BATCHED_POSE_STACK = new PoseStack();
+    private static final Matrix4f BATCHED_PROJECTION = new Matrix4f();
+
     public static void renderBatchedShips(RenderType renderLayer, ChunkRenderMatrices matrices,
             double x, double y, double z) {
         if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) {
             return;
         }
-        final PoseStack poseStack = new PoseStack();
-        poseStack.last().pose().set(matrices.modelView());
-        final Matrix4f projection = new Matrix4f(matrices.projection());
-        final Frustum frustum = ShipRenderFrustum.create(poseStack.last().pose(), projection, x, y, z);
-
         if (renderLayer == RenderType.solid()) {
+            syncBatchedAnimatedSpriteIndex();
             final var view = ShipRenderViews.getCurrent();
             ShipBatchRenderer.INSTANCE.beginFrame(view == null ? Minecraft.getInstance().level : view.getLevel());
-            if (ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
-                markBatchedShipAnimatedSpritesActive();
+            if (!ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
+                return;
             }
-            for (final RenderType layer : ShipSectionMesh.CHUNK_LAYERS) {
-                if (layer == RenderType.translucent()) {
-                    continue;
-                }
-                ShipBatchRenderer.INSTANCE.drawLayer(layer, poseStack, x, y, z, projection, frustum);
-            }
+            BATCHED_POSE_STACK.last().pose().set(matrices.modelView());
+            BATCHED_PROJECTION.set(matrices.projection());
+            final Frustum frustum = ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
+            drawBatchedLayers(false, BATCHED_POSE_STACK, x, y, z, BATCHED_PROJECTION, frustum);
+            ShipBatchRenderer.INSTANCE.markVisibleAnimatedSprites(SpriteUtil::markSpriteActive);
         } else if (renderLayer == RenderType.translucent()) {
-            ShipBatchRenderer.INSTANCE.drawLayer(RenderType.translucent(), poseStack, x, y, z, projection, frustum);
+            if (!ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
+                return;
+            }
+            BATCHED_POSE_STACK.last().pose().set(matrices.modelView());
+            BATCHED_PROJECTION.set(matrices.projection());
+            final Frustum frustum = ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
+            // Sorted layers (translucent, tripwire) draw after the terrain they blend over.
+            drawBatchedLayers(true, BATCHED_POSE_STACK, x, y, z, BATCHED_PROJECTION, frustum);
+        }
+    }
+
+    private static void drawBatchedLayers(final boolean sorted, final PoseStack poseStack, final double x,
+        final double y, final double z, final Matrix4f projection, final Frustum frustum) {
+        for (int i = 0; i < ShipSectionMesh.CHUNK_LAYERS.length; i++) {
+            if (ShipSectionMesh.isSorted(i) == sorted) {
+                ShipBatchRenderer.INSTANCE.drawLayer(ShipSectionMesh.CHUNK_LAYERS[i], poseStack, x, y, z,
+                    projection, frustum);
+            }
         }
     }
 
     private static TextureAtlas cachedBlockAtlas = null;
-    private static List<TextureAtlasSprite> cachedAnimatedBlockSprites = null;
 
-    public static void markBatchedShipAnimatedSpritesActive() {
+    private static void syncBatchedAnimatedSpriteIndex() {
         final TextureAtlas atlas = Minecraft.getInstance().getModelManager()
             .getAtlas(TextureAtlas.LOCATION_BLOCKS);
-        if (atlas == null) {
+        if (atlas == null || atlas == cachedBlockAtlas) {
             return;
         }
-        if (atlas != cachedBlockAtlas || cachedAnimatedBlockSprites == null) {
-            cachedBlockAtlas = atlas;
-            cachedAnimatedBlockSprites = new ArrayList<>();
-            for (final TextureAtlasSprite sprite : ((TextureAtlasAccessor) atlas).vs$getTexturesByName().values()) {
-                if (SpriteUtil.hasAnimation(sprite)) {
-                    cachedAnimatedBlockSprites.add(sprite);
-                }
+        cachedBlockAtlas = atlas;
+        final List<TextureAtlasSprite> animated = new ArrayList<>();
+        for (final TextureAtlasSprite sprite : ((TextureAtlasAccessor) atlas).vs$getTexturesByName().values()) {
+            if (SpriteUtil.hasAnimation(sprite)) {
+                animated.add(sprite);
             }
         }
-        for (int i = 0; i < cachedAnimatedBlockSprites.size(); i++) {
-            SpriteUtil.markSpriteActive(cachedAnimatedBlockSprites.get(i));
-        }
+        ShipBatchRenderer.INSTANCE.setAnimatedSpriteIndex(atlas, animated);
     }
 
     private static void renderShipsForPass(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
@@ -755,9 +766,8 @@ public class SodiumCompat {
     }
 
     public static void setupWorldShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices) {
-        ShipShadowRenderer.bind(
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
         WorldThing wt = (WorldThing) program.getInterface();
+        org.valkyrienskies.mod.common.render.light.ShipShadowRenderer.bind(wt.shadowUniforms(program.handle()));
         wt.setupState();
         wt.setProjectionMatrix(matrices.projection());
         wt.setModelViewMatrix(matrices.modelView());

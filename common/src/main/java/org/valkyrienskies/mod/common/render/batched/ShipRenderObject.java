@@ -1,46 +1,53 @@
 package org.valkyrienskies.mod.common.render.batched;
 
-import com.mojang.blaze3d.vertex.VertexBuffer;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import org.joml.Matrix4dc;
+import org.joml.Quaterniondc;
+import org.joml.Vector3dc;
+import org.joml.primitives.AABBdc;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
-import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.mixinducks.client.render.BlockEntityRenderDispatcherDuck;
 
-public final class ShipRenderObject implements AutoCloseable {
+public final class ShipRenderObject extends BatchedShipDrawable {
 
     private static final double[] NO_EMITTERS = new double[0];
+    private static final int MAX_SECTIONS_PER_FRAME = 32;
 
     public final ClientShip ship;
 
     private ShipMesh mesh = null;
     private boolean meshEmpty = true;
 
-    // Compiled sections, kept so a change only re-tessellates the sections it touched.
-    private final Long2ObjectOpenHashMap<ShipSectionCompiler.CompiledSection> sections =
-        new Long2ObjectOpenHashMap<>();
+    // Locked on initial build until the ship loses all active chunks or is closed.
     private int refX, refY, refZ;
-    private final boolean[] changedLayers = new boolean[ShipSectionCompiler.LAYER_COUNT];
-    private boolean fullRemeshRequested = false;
+    private boolean refInitialized = false;
 
+    private final LongOpenHashSet knownActiveChunks = new LongOpenHashSet();
     private final LongOpenHashSet dirtySections = new LongOpenHashSet();
+    private final LongOpenHashSet pendingRelightSections = new LongOpenHashSet();
+    private final LongOpenHashSet biomeDirtyScratch = new LongOpenHashSet();
+    private final LongOpenHashSet currentChunksScratch = new LongOpenHashSet();
 
+    private boolean hasBlockDirty = false;
     private long lastActiveChunkSignature = Long.MIN_VALUE;
     private int lastActiveChunkCount = -1;
     private long lastChunkPollGameTime = Long.MIN_VALUE;
@@ -61,16 +68,60 @@ public final class ShipRenderObject implements AutoCloseable {
     private final List<BlockEntity> blockEntities = new ArrayList<>();
     private boolean blockEntitiesDirty = true;
 
+    private BlockEntityRenderer<?>[] blockEntityRenderers = new BlockEntityRenderer<?>[0];
+    private Object blockEntityRenderersSource;
+    private boolean blockEntityRenderersDirty = true;
+    private int[] blockEntityLight = new int[0];
+    private volatile boolean blockEntityLightDirty = true;
+    private long blockEntityLightGameTime = Long.MIN_VALUE;
+
     public ShipRenderObject(final ClientShip ship) {
         this.ship = ship;
     }
 
+    @Override
     public ShipMesh getMesh() {
         return mesh;
     }
 
+    @Override
     public boolean isEmpty() {
         return meshEmpty;
+    }
+
+    @Override
+    long shipId() {
+        return ship.getId();
+    }
+
+    @Override
+    Vector3dc renderPosition() {
+        return ship.getRenderTransform().getPosition();
+    }
+
+    @Override
+    Quaterniondc renderRotation() {
+        return ship.getRenderTransform().getRotation();
+    }
+
+    @Override
+    Vector3dc renderScaling() {
+        return ship.getRenderTransform().getScaling();
+    }
+
+    @Override
+    Vector3dc renderPositionInModel() {
+        return ship.getRenderTransform().getPositionInModel();
+    }
+
+    @Override
+    Matrix4dc renderShipToWorld() {
+        return ship.getRenderTransform().getShipToWorld();
+    }
+
+    @Override
+    AABBdc renderWorldAABB() {
+        return ship.getRenderAABB();
     }
 
     public double[] getShipyardEmitters(final ClientLevel level) {
@@ -92,8 +143,6 @@ public final class ShipRenderObject implements AutoCloseable {
                 final LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
                 if (chunk == null) return;
                 for (final BlockEntity blockEntity : chunk.getBlockEntities().values()) {
-                    // Like the chunk builders: register with Flywheel, and leave out of the
-                    // vanilla renderer whatever Flywheel draws.
                     if (flywheel && FlywheelCompat.INSTANCE.tryAddBlockEntity(blockEntity)) {
                         continue;
                     }
@@ -101,16 +150,56 @@ public final class ShipRenderObject implements AutoCloseable {
                 }
             });
             blockEntitiesDirty = false;
+            blockEntityRenderersDirty = true;
+            blockEntityLightDirty = true;
         }
         return blockEntities;
+    }
+
+    @SuppressWarnings("unchecked")
+    BlockEntityRenderer<BlockEntity>[] blockEntityRenderers(final BlockEntityRenderDispatcher dispatcher) {
+        final Object source = ((BlockEntityRenderDispatcherDuck) dispatcher).vs$renderers();
+        if (blockEntityRenderersDirty || source != blockEntityRenderersSource
+            || blockEntityRenderers.length != blockEntities.size()) {
+            blockEntityRenderersDirty = false;
+            blockEntityRenderersSource = source;
+            if (blockEntityRenderers.length != blockEntities.size()) {
+                blockEntityRenderers = new BlockEntityRenderer<?>[blockEntities.size()];
+            }
+            for (int i = 0; i < blockEntityRenderers.length; i++) {
+                blockEntityRenderers[i] = dispatcher.getRenderer(blockEntities.get(i));
+            }
+        }
+        return (BlockEntityRenderer<BlockEntity>[]) blockEntityRenderers;
+    }
+
+    int blockEntityLight(final ClientLevel level, final int index, final BlockEntity blockEntity) {
+        final long gameTime = level.getGameTime();
+        if (blockEntityLightDirty || gameTime != blockEntityLightGameTime
+            || blockEntityLight.length != blockEntities.size()) {
+            blockEntityLightDirty = false;
+            blockEntityLightGameTime = gameTime;
+            if (blockEntityLight.length != blockEntities.size()) {
+                blockEntityLight = new int[blockEntities.size()];
+            }
+            Arrays.fill(blockEntityLight, -1);
+        }
+        int light = blockEntityLight[index];
+        if (light == -1) {
+            light = LevelRenderer.getLightColor(level, blockEntity.getBlockPos());
+            blockEntityLight[index] = light;
+        }
+        return light;
     }
 
     public void markSectionDirty(final int sx, final int sy, final int sz) {
         synchronized (dirtySections) {
             dirtySections.add(SectionPos.asLong(sx, sy, sz));
         }
+        hasBlockDirty = true;
         blockEntitiesDirty = true;
         emittersDirty = true;
+        blockEntityLightDirty = true;
     }
 
     /** Like {@link #markSectionDirty} for a light-only change: emitters and block entities stay valid. */
@@ -118,20 +207,24 @@ public final class ShipRenderObject implements AutoCloseable {
         synchronized (dirtySections) {
             dirtySections.add(SectionPos.asLong(sx, sy, sz));
         }
+        blockEntityLightDirty = true;
     }
 
     public boolean ensureCompiled(final ClientLevel level, final BlockRenderDispatcher dispatcher,
-        final ShipSectionCompiler compiler, final boolean incrementalBudgetAvailable) {
+        final ShipSectionCompiler compiler, final AnimatedSpriteIndex spriteIndex,
+        final boolean incrementalBudgetAvailable) {
 
         final long gameTime = level.getGameTime();
         if (built && VSGameConfig.CLIENT.getDynamicShipBiomeTinting() && lastBiomeTick != gameTime) {
             lastBiomeTick = gameTime;
-            if (biomeTints.hasChanged(level, ship)) {
-                fullRemeshRequested = true;
-                blockEntitiesDirty = true;
-                emittersDirty = true;
+            biomeDirtyScratch.clear();
+            if (biomeTints.collectChangedSections(level, ship, biomeDirtyScratch)) {
+                synchronized (dirtySections) {
+                    dirtySections.addAll(biomeDirtyScratch);
+                }
             }
         }
+
         boolean structuralChange = false;
         if (!built || gameTime != lastChunkPollGameTime) {
             lastChunkPollGameTime = gameTime;
@@ -152,17 +245,22 @@ public final class ShipRenderObject implements AutoCloseable {
         }
 
         if (structuralChange) {
-            fullRemesh(level, dispatcher, compiler);
-            synchronized (dirtySections) {
-                dirtySections.clear();
+            if (!built) {
+                initialBuild(level, dispatcher, compiler, spriteIndex);
+                synchronized (dirtySections) {
+                    dirtySections.clear();
+                }
+                hasBlockDirty = false;
+                built = true;
+                blockEntitiesDirty = true;
+                emittersDirty = true;
+                relightRemeshArmed = !pendingRelightSections.isEmpty();
+                relightQuietTicks = 0;
+                relightDeadlineTick = gameTime + RELIGHT_SETTLE_MAX_DELAY_TICKS;
+                return false;
+            } else {
+                applyActiveChunkDiff(level, gameTime);
             }
-            built = true;
-            blockEntitiesDirty = true;
-            emittersDirty = true;
-            relightRemeshArmed = true;
-            relightQuietTicks = 0;
-            relightDeadlineTick = gameTime + RELIGHT_SETTLE_MAX_DELAY_TICKS;
-            return false;
         }
 
         if (relightRemeshArmed) {
@@ -175,17 +273,11 @@ public final class ShipRenderObject implements AutoCloseable {
                 }
             }
             if (relightQuietTicks >= RELIGHT_SETTLE_QUIET_TICKS || gameTime >= relightDeadlineTick) {
-                if (!incrementalBudgetAvailable) {
-                    return false; // defer to a frame with re-mesh budget
-                }
-                fullRemesh(level, dispatcher, compiler);
                 synchronized (dirtySections) {
-                    dirtySections.clear();
+                    dirtySections.addAll(pendingRelightSections);
                 }
+                pendingRelightSections.clear();
                 relightRemeshArmed = false;
-                blockEntitiesDirty = true;
-                emittersDirty = true;
-                return true;
             }
         }
 
@@ -193,45 +285,52 @@ public final class ShipRenderObject implements AutoCloseable {
         synchronized (dirtySections) {
             hasDirty = !dirtySections.isEmpty();
         }
-        if (!hasDirty && !fullRemeshRequested) {
+        if (!hasDirty) {
             return false;
         }
         if (!incrementalBudgetAvailable) {
-            return false; // defer; re-mesh on a later frame when budget allows
+            return false;
         }
-        if (fullRemeshRequested) {
-            fullRemesh(level, dispatcher, compiler);
-            synchronized (dirtySections) {
-                dirtySections.clear();
+
+        final LongList batch = new LongArrayList(MAX_SECTIONS_PER_FRAME);
+        synchronized (dirtySections) {
+            final var it = dirtySections.iterator();
+            while (it.hasNext() && batch.size() < MAX_SECTIONS_PER_FRAME) {
+                batch.add(it.nextLong());
+                it.remove();
             }
-        } else {
-            final LongOpenHashSet dirty;
-            synchronized (dirtySections) {
-                dirty = new LongOpenHashSet(dirtySections);
-                dirtySections.clear();
-            }
-            partialRemesh(level, dispatcher, compiler, dirty);
         }
-        blockEntitiesDirty = true;
+        partialRemesh(level, dispatcher, compiler, spriteIndex, batch);
+        if (hasBlockDirty) {
+            hasBlockDirty = false;
+            blockEntitiesDirty = true;
+        }
         return true;
     }
 
-    /** Re-tessellate every section of the ship. Needed when its chunks or reference point change. */
-    private void fullRemesh(final ClientLevel level, final BlockRenderDispatcher dispatcher,
-        final ShipSectionCompiler compiler) {
-        fullRemeshRequested = false;
-        closeSections();
+    private void initialBuild(final ClientLevel level, final BlockRenderDispatcher dispatcher,
+        final ShipSectionCompiler compiler, final AnimatedSpriteIndex spriteIndex) {
+        if (mesh != null) {
+            mesh.close();
+            mesh = null;
+        }
+        biomeTints.clear();
+        knownActiveChunks.clear();
+        pendingRelightSections.clear();
 
         final LongList sectionPositions = new LongArrayList();
         final int[] minChunk = {Integer.MAX_VALUE, Integer.MAX_VALUE};
         ship.getActiveChunksSet().forEach((x, z) -> {
+            knownActiveChunks.add(ChunkPos.asLong(x, z));
             minChunk[0] = Math.min(minChunk[0], x);
             minChunk[1] = Math.min(minChunk[1], z);
             final LevelChunk chunk = level.getChunk(x, z);
             for (int y = level.getMinSection(); y < level.getMaxSection(); y++) {
                 final LevelChunkSection sec = chunk.getSection(level.getSectionIndexFromSectionY(y));
                 if (!sec.hasOnlyAir()) {
-                    sectionPositions.add(SectionPos.asLong(x, y, z));
+                    final long secPos = SectionPos.asLong(x, y, z);
+                    sectionPositions.add(secPos);
+                    pendingRelightSections.add(secPos);
                 }
             }
         });
@@ -239,26 +338,147 @@ public final class ShipRenderObject implements AutoCloseable {
             refX = minChunk[0] << 4;
             refY = level.getMinBuildHeight();
             refZ = minChunk[1] << 4;
+            refInitialized = true;
+            mesh = new ShipMesh(refX, refY, refZ);
+            if (!sectionPositions.isEmpty()) {
+                compiler.compileSectionsIntoMesh(level, dispatcher, ship, biomeTints, sectionPositions,
+                    mesh, spriteIndex);
+            }
+        } else {
+            refInitialized = false;
         }
-
-        biomeTints.clear();
-        Arrays.fill(changedLayers, true);
-        if (!sectionPositions.isEmpty()) {
-            compiler.compileSections(level, dispatcher, ship, biomeTints, sectionPositions,
-                refX, refY, refZ, sections, changedLayers);
-        }
-        rebuildMesh(compiler);
+        meshEmpty = mesh == null || mesh.isEmpty();
     }
 
-    /** Re-tessellate only the dirty sections, then rebuild the opaque layers they touched. */
+    private void applyActiveChunkDiff(final ClientLevel level, final long gameTime) {
+        currentChunksScratch.clear();
+        final int[] minChunk = {Integer.MAX_VALUE, Integer.MAX_VALUE};
+        ship.getActiveChunksSet().forEach((x, z) -> {
+            currentChunksScratch.add(ChunkPos.asLong(x, z));
+            minChunk[0] = Math.min(minChunk[0], x);
+            minChunk[1] = Math.min(minChunk[1], z);
+        });
+
+        if (currentChunksScratch.isEmpty()) {
+            if (mesh != null) {
+                mesh.close();
+                mesh = null;
+            }
+            biomeTints.clear();
+            knownActiveChunks.clear();
+            pendingRelightSections.clear();
+            synchronized (dirtySections) {
+                dirtySections.clear();
+            }
+            refInitialized = false;
+            built = false;
+            meshEmpty = true;
+            relightRemeshArmed = false;
+            blockEntitiesDirty = true;
+            emittersDirty = true;
+            return;
+        }
+
+        if (!refInitialized || mesh == null) {
+            refX = minChunk[0] << 4;
+            refY = level.getMinBuildHeight();
+            refZ = minChunk[1] << 4;
+            refInitialized = true;
+            mesh = new ShipMesh(refX, refY, refZ);
+        }
+
+        final int minSecY = level.getMinSection();
+        final int maxSecY = level.getMaxSection();
+
+        final var knownIt = knownActiveChunks.iterator();
+        while (knownIt.hasNext()) {
+            final long chunkKey = knownIt.nextLong();
+            if (currentChunksScratch.contains(chunkKey)) {
+                continue;
+            }
+            final int cx = ChunkPos.getX(chunkKey);
+            final int cz = ChunkPos.getZ(chunkKey);
+            for (int sy = minSecY; sy < maxSecY; sy++) {
+                final long secPos = SectionPos.asLong(cx, sy, cz);
+                mesh.removeSection(secPos);
+                biomeTints.clearSection(secPos);
+                pendingRelightSections.remove(secPos);
+                markNeighborIfPresent(cx - 1, sy, cz);
+                markNeighborIfPresent(cx + 1, sy, cz);
+                markNeighborIfPresent(cx, sy, cz - 1);
+                markNeighborIfPresent(cx, sy, cz + 1);
+            }
+        }
+
+        boolean anyAdded = false;
+        final var curIt = currentChunksScratch.iterator();
+        while (curIt.hasNext()) {
+            final long chunkKey = curIt.nextLong();
+            if (knownActiveChunks.contains(chunkKey)) {
+                continue;
+            }
+            anyAdded = true;
+            final int cx = ChunkPos.getX(chunkKey);
+            final int cz = ChunkPos.getZ(chunkKey);
+            final LevelChunk chunk = level.getChunk(cx, cz);
+            for (int sy = minSecY; sy < maxSecY; sy++) {
+                final LevelChunkSection sec = chunk.getSection(level.getSectionIndexFromSectionY(sy));
+                if (!sec.hasOnlyAir()) {
+                    final long secPos = SectionPos.asLong(cx, sy, cz);
+                    synchronized (dirtySections) {
+                        dirtySections.add(secPos);
+                    }
+                    pendingRelightSections.add(secPos);
+                    markNeighborIfInSet(currentChunksScratch, cx - 1, sy, cz);
+                    markNeighborIfInSet(currentChunksScratch, cx + 1, sy, cz);
+                    markNeighborIfInSet(currentChunksScratch, cx, sy, cz - 1);
+                    markNeighborIfInSet(currentChunksScratch, cx, sy, cz + 1);
+                    if (sy > minSecY) markNeighborIfInSet(currentChunksScratch, cx, sy - 1, cz);
+                    if (sy + 1 < maxSecY) markNeighborIfInSet(currentChunksScratch, cx, sy + 1, cz);
+                }
+            }
+        }
+
+        knownActiveChunks.clear();
+        knownActiveChunks.addAll(currentChunksScratch);
+        meshEmpty = mesh.isEmpty();
+        hasBlockDirty = true;
+        blockEntitiesDirty = true;
+        emittersDirty = true;
+
+        if (anyAdded) {
+            relightRemeshArmed = true;
+            relightQuietTicks = 0;
+            relightDeadlineTick = gameTime + RELIGHT_SETTLE_MAX_DELAY_TICKS;
+        }
+    }
+
+    private void markNeighborIfPresent(final int cx, final int sy, final int cz) {
+        final long nPos = SectionPos.asLong(cx, sy, cz);
+        if (mesh != null && mesh.hasSection(nPos)) {
+            synchronized (dirtySections) {
+                dirtySections.add(nPos);
+            }
+        }
+    }
+
+    private void markNeighborIfInSet(final LongOpenHashSet chunks, final int cx, final int sy, final int cz) {
+        if (chunks.contains(ChunkPos.asLong(cx, cz))) {
+            synchronized (dirtySections) {
+                dirtySections.add(SectionPos.asLong(cx, sy, cz));
+            }
+        }
+    }
+
     private void partialRemesh(final ClientLevel level, final BlockRenderDispatcher dispatcher,
-        final ShipSectionCompiler compiler, final LongOpenHashSet dirty) {
-        final LongList sectionPositions = new LongArrayList(dirty.size());
-        final var it = dirty.iterator();
-        while (it.hasNext()) {
-            final long secPos = it.nextLong();
+        final ShipSectionCompiler compiler, final AnimatedSpriteIndex spriteIndex, final LongList batch) {
+        if (mesh == null) {
+            return;
+        }
+        final LongList sectionPositions = new LongArrayList(batch.size());
+        for (int i = 0; i < batch.size(); i++) {
+            final long secPos = batch.getLong(i);
             final int y = SectionPos.y(secPos);
-            // Neighbor marks can fall outside the ship's chunks or the world's height.
             if (y < level.getMinSection() || y >= level.getMaxSection()
                 || !ship.getActiveChunksSet().contains(SectionPos.x(secPos), SectionPos.z(secPos))) {
                 continue;
@@ -268,68 +488,22 @@ public final class ShipRenderObject implements AutoCloseable {
         if (sectionPositions.isEmpty()) {
             return;
         }
-        Arrays.fill(changedLayers, false);
-        compiler.compileSections(level, dispatcher, ship, biomeTints, sectionPositions,
-            refX, refY, refZ, sections, changedLayers);
-        rebuildMesh(compiler);
-    }
-
-    /** Merge the changed opaque layers and collect the translucent sections into a new mesh. */
-    private void rebuildMesh(final ShipSectionCompiler compiler) {
-        final ShipMesh old = this.mesh;
-        if (sections.isEmpty()) {
-            this.mesh = null;
-            this.meshEmpty = true;
-            if (old != null) {
-                old.close();
-            }
-            return;
-        }
-
-        final VertexBuffer[] opaque = new VertexBuffer[ShipSectionCompiler.LAYER_COUNT];
-        final int translucentIndex = ShipSectionMesh.layerIndex(RenderType.translucent());
-        for (int i = 0; i < opaque.length; i++) {
-            if (i == translucentIndex) {
-                continue;
-            }
-            if (old == null || changedLayers[i]) {
-                opaque[i] = compiler.mergeOpaqueLayer(i, sections.values());
-            } else {
-                // Unchanged layer: move the buffer to the new mesh so closing the old one keeps it.
-                opaque[i] = old.opaque[i];
-                old.opaque[i] = null;
-            }
-        }
-
-        final Long2ObjectMap<ShipSectionMesh> translucent = new Long2ObjectOpenHashMap<>();
-        for (final var entry : sections.long2ObjectEntrySet()) {
-            if (entry.getValue().translucent != null) {
-                translucent.put(entry.getLongKey(), entry.getValue().translucent);
-            }
-        }
-
-        this.mesh = new ShipMesh(opaque, translucent, refX, refY, refZ);
-        this.meshEmpty = this.mesh.isEmpty();
-        if (old != null) {
-            old.close();
-        }
-    }
-
-    private void closeSections() {
-        for (final ShipSectionCompiler.CompiledSection section : sections.values()) {
-            section.close();
-        }
-        sections.clear();
+        compiler.compileSectionsIntoMesh(level, dispatcher, ship, biomeTints, sectionPositions,
+            mesh, spriteIndex);
+        meshEmpty = mesh.isEmpty();
     }
 
     @Override
     public void close() {
         biomeTints.clear();
+        knownActiveChunks.clear();
+        pendingRelightSections.clear();
         if (mesh != null) {
             mesh.close();
             mesh = null;
         }
-        closeSections();
         meshEmpty = true;
+        refInitialized = false;
+        built = false;
     }
 }

@@ -2,6 +2,9 @@
 #moj_import <fog.glsl>
 #moj_import <vs_ship_glow_grid.glsl>
 #moj_import <vs_ship_shadows.glsl>
+#ifdef VS_SHIP_LOD_OCCLUSION
+#moj_import <vs_lod_occlusion.glsl>
+#endif
 
 uniform sampler2D Sampler0;
 uniform sampler2D Sampler2;
@@ -19,6 +22,9 @@ in vec4 normal;
 in vec3 valkyrienair_CamRelPos;
 in vec2 v_VsLightCoordRaw;
 in vec3 v_VsWorldNormal;
+#ifdef VS_SHIP_LOD_OCCLUSION
+in vec3 v_VsViewPos;
+#endif
 
 uniform int u_VsShipGlowEnabled;
 uniform vec3 u_VsShipLightCameraPos;
@@ -38,6 +44,11 @@ uniform int vs_MaskUsesAlpha;
 #endif
 
 void main() {
+#ifdef VS_SHIP_LOD_OCCLUSION
+    if (vs_behindLodTerrain(v_VsViewPos)) {
+        discard;
+    }
+#endif
 #ifdef VS_NATIVE_PIECE
     vs_clipNativePiece();
 #endif
