@@ -9,7 +9,8 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
@@ -228,6 +229,16 @@ public abstract class MixinLevelRenderer {
 
      */
 
+    @WrapOperation(
+        method = "renderLevel",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;blockPosition()Lnet/minecraft/core/BlockPos;")
+    )
+    private BlockPos vs$captureRenderedEntityForChunkCheck(final Entity entity, final Operation<BlockPos> original,
+        @Share("vs$renderedEntity") final LocalRef<Entity> renderedEntity) {
+        renderedEntity.set(entity);
+        return original.call(entity);
+    }
+
     /**
      * If an entity, for example an arrow stuck on a ship, is attached outside the border of the ship's chunk claim,
      * it won't be rendered because the chunk isn't compiled.
@@ -238,14 +249,15 @@ public abstract class MixinLevelRenderer {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;isChunkCompiled(Lnet/minecraft/core/BlockPos;)Z")
     )
     private boolean isInShipyardBorder(LevelRenderer instance, BlockPos blockPos, Operation<Boolean> original,
-        @Local final Entity entity){
-        if(original.call(instance, blockPos)) return true;
-        if (VSGameUtilsKt.getShipMountedTo(entity) != null
+        @Share("vs$renderedEntity") final LocalRef<Entity> renderedEntity) {
+        if (original.call(instance, blockPos)) return true;
+        final Entity entity = renderedEntity.get();
+        if (entity != null && (VSGameUtilsKt.getShipMountedTo(entity) != null
             || (entity instanceof final IEntityDraggingInformationProvider provider
-                && provider.getDraggingInformation().isEntityBeingDraggedByAShip())) {
+                && provider.getDraggingInformation().isEntityBeingDraggedByAShip()))) {
             return true;
         }
-        if(VSGameUtilsKt.isBlockInShipyard(level, blockPos)) {
+        if (VSGameUtilsKt.isBlockInShipyard(level, blockPos)) {
             if (VSGameUtilsKt.getLoadedShipManagingPos(level, blockPos) != null) {
                 return true;
             }

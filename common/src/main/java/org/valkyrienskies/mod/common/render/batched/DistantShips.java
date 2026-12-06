@@ -7,13 +7,18 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -61,6 +66,9 @@ public final class DistantShips {
     private static final class LevelState {
         final Long2ObjectOpenHashMap<DistantShipRenderObject> ships = new Long2ObjectOpenHashMap<>();
         final Long2LongOpenHashMap loadedSince = new Long2LongOpenHashMap();
+        final Long2LongOpenHashMap latestShipSeq = new Long2LongOpenHashMap();
+        long packetSeq = 0L;
+        boolean closed = false;
 
         void freeMeshes() {
             for (final DistantShipRenderObject ship : ships.values()) {
@@ -69,11 +77,13 @@ public final class DistantShips {
         }
 
         void close() {
+            closed = true;
             for (final DistantShipRenderObject ship : ships.values()) {
                 ship.close();
             }
             ships.clear();
             loadedSince.clear();
+            latestShipSeq.clear();
         }
     }
 
@@ -101,6 +111,8 @@ public final class DistantShips {
     private static final DistantShipBlockView VIEW = new DistantShipBlockView();
     private static final ArrayList<BuildCandidate> BUILD_CANDIDATES = new ArrayList<>();
     private static final ArrayList<BuildCandidate> CANDIDATE_POOL = new ArrayList<>();
+    static Executor decodeExecutor = Util.backgroundExecutor();
+    static Executor clientExecutor = null;
 
     private static long frame = 1;
     private static int lastBudgetFrameToken = Integer.MIN_VALUE;
@@ -122,21 +134,17 @@ public final class DistantShips {
 
     public static void onShip(final PacketDistantShip packet) {
         final ClientLevel current = Minecraft.getInstance().level;
+        if (current == null) {
+            return;
+        }
+        onShip(current, current.registryAccess().registryOrThrow(Registries.BIOME), packet);
+    }
+
+    static void onShip(final ClientLevel current, final Registry<Biome> biomes, final PacketDistantShip packet) {
         if (current == null || !packet.getDimension().equals(VSGameUtilsKt.getDimensionId(current))) {
             return;
         }
         if (!VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips()) {
-            return;
-        }
-        final DistantShipSnapshots.Decoded snapshot = new DistantShipSnapshots.Decoded(
-            new Long2ObjectOpenHashMap<>(), new Long2ObjectOpenHashMap<>(), new Long2ObjectOpenHashMap<>());
-        try {
-            if (!DistantShipSnapshots.decode(packet.getSnapshot(),
-                current.registryAccess().registryOrThrow(Registries.BIOME), snapshot)) {
-                return;
-            }
-        } catch (final RuntimeException e) {
-            LOGGER.warn("Could not read distant ship {}", packet.getShipId(), e);
             return;
         }
         final double[] transform = packet.getTransform();
@@ -144,17 +152,56 @@ public final class DistantShips {
             return;
         }
         final LevelState state = stateFor(current, true);
-        DistantShipRenderObject ship = state.ships.get(packet.getShipId());
+        final long shipId = packet.getShipId();
+        final long seq = ++state.packetSeq;
+        state.latestShipSeq.put(shipId, seq);
+
+        DistantShipRenderObject ship = state.ships.get(shipId);
         if (ship == null) {
-            ship = new DistantShipRenderObject(packet.getShipId(), packet.getDimension());
-            state.ships.put(packet.getShipId(), ship);
+            ship = new DistantShipRenderObject(shipId, packet.getDimension());
+            state.ships.put(shipId, ship);
             ship.setTransform(transform, 0);
+            ship.setShipAABB(packet.getShipAABB());
+            ship.updatePose(0);
         } else {
             ship.blendTo(transform, 0, packet.getTransformIntervalTicks() * NANOS_PER_TICK);
         }
         ship.removeRequestedNanos = -1;
-        ship.setSnapshot(packet.getRevision(), packet.getShipAABB(), snapshot);
-        ship.updatePose(0);
+
+        final DistantShipRenderObject targetShip = ship;
+        final Executor mainThread = clientExecutor != null
+            ? clientExecutor
+            : task -> Minecraft.getInstance().execute(task);
+        CompletableFuture.supplyAsync(() -> {
+            final DistantShipSnapshots.Decoded decoded = new DistantShipSnapshots.Decoded(
+                new Long2ObjectOpenHashMap<>(), new Long2ObjectOpenHashMap<>(), new Long2ObjectOpenHashMap<>());
+            try {
+                if (!DistantShipSnapshots.decode(packet.getSnapshot(), biomes, decoded)) {
+                    return null;
+                }
+                return decoded;
+            } catch (final RuntimeException e) {
+                LOGGER.warn("Could not read distant ship {}", shipId, e);
+                return null;
+            }
+        }, decodeExecutor).whenComplete((decoded, error) -> mainThread.execute(() -> {
+            if (state.closed || LEVELS.get(current) != state
+                || state.latestShipSeq.get(shipId) != seq || state.ships.get(shipId) != targetShip) {
+                return;
+            }
+            if (error != null) {
+                LOGGER.warn("Could not decode distant ship {}", shipId, error);
+            }
+            if (decoded == null || error != null) {
+                if (!targetShip.hasSnapshot()) {
+                    state.ships.remove(shipId, targetShip);
+                    targetShip.close();
+                }
+                return;
+            }
+            targetShip.setSnapshot(packet.getRevision(), packet.getShipAABB(), decoded);
+            targetShip.updatePose(0);
+        }));
     }
 
     static void putForTest(final ClientLevel level, final DistantShipRenderObject ship) {
@@ -187,9 +234,15 @@ public final class DistantShips {
         final long now = System.nanoTime();
         for (final LevelState state : LEVELS.values()) {
             for (final long id : packet.getShipIds()) {
+                state.latestShipSeq.put(id, ++state.packetSeq);
                 final DistantShipRenderObject ship = state.ships.get(id);
-                if (ship != null && ship.removeRequestedNanos < 0) {
-                    ship.removeRequestedNanos = now;
+                if (ship != null) {
+                    if (!ship.hasSnapshot()) {
+                        state.ships.remove(id, ship);
+                        ship.close();
+                    } else if (ship.removeRequestedNanos < 0) {
+                        ship.removeRequestedNanos = now;
+                    }
                 }
             }
         }
@@ -248,6 +301,9 @@ public final class DistantShips {
         final double maxDistSq = Double.isFinite(maxDist) ? maxDist * maxDist : Double.POSITIVE_INFINITY;
         double farthest = 0.0;
         for (final DistantShipRenderObject ship : state.ships.values()) {
+            if (!ship.hasSnapshot()) {
+                continue;
+            }
             final AABBdc aabb = ship.renderWorldAABB();
             if (Double.isFinite(maxDistSq)
                 && VSClientGameUtils.distanceToAabbSq(aabb, camera.x, camera.y, camera.z) > maxDistSq) {

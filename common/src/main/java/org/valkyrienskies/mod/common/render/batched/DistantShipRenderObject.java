@@ -40,6 +40,9 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     // Pose blending. Values use the DistantShipTransforms layout.
     private final double[] from = new double[DistantShipTransforms.SIZE];
     private final double[] to = new double[DistantShipTransforms.SIZE];
+    private final Vector3d blendScratchVec = new Vector3d();
+    private final Quaterniond blendScratchQuat = new Quaterniond();
+    private final Quaterniond blendScratchQuatTo = new Quaterniond();
     private long blendStartNanos;
     private long blendNanos;
     private long poseFrame = Long.MIN_VALUE;
@@ -54,8 +57,9 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
 
     // Mesh, built incrementally on the render thread and swapped in once complete.
     private ShipMesh mesh;
+    private boolean hasSnapshot = false;
     private boolean meshEmpty = true;
-    private boolean meshDirty = true;
+    private boolean meshDirty = false;
     private ShipMesh pendingMesh;
     private final LongArrayList pendingSections = new LongArrayList();
     private int pendingSectionIndex = 0;
@@ -81,10 +85,18 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
         return revision;
     }
 
+    boolean hasSnapshot() {
+        return hasSnapshot;
+    }
+
+    void setShipAABB(final int[] shipAABB) {
+        System.arraycopy(shipAABB, 0, this.shipAABB, 0, Math.min(6, shipAABB.length));
+    }
+
     /** Replace the blocks and light. Keeps the previous mesh visible until the replacement finishes building. */
     void setSnapshot(final int revision, final int[] shipAABB, final DistantShipSnapshots.Decoded decoded) {
         this.revision = revision;
-        System.arraycopy(shipAABB, 0, this.shipAABB, 0, Math.min(6, shipAABB.length));
+        setShipAABB(shipAABB);
         snapshot.blocks.clear();
         snapshot.blocks.putAll(decoded.blocks);
         snapshot.blockLight.clear();
@@ -92,6 +104,7 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
         snapshot.skyLight.clear();
         snapshot.skyLight.putAll(decoded.skyLight);
         cancelPendingBuild();
+        this.hasSnapshot = true;
         this.meshDirty = true;
     }
 
@@ -105,11 +118,31 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
 
     /** Blend from the current pose to a new transform over {@code durationNanos}: the time until the next update. */
     void blendTo(final double[] transform, final int offset, final long durationNanos) {
-        final long now = System.nanoTime();
-        writePose(now, from);
+        blendTo(transform, offset, durationNanos, System.nanoTime());
+    }
+
+    void blendTo(final double[] transform, final int offset, final long durationNanos, final long nowNanos) {
+        writePose(nowNanos, from);
         System.arraycopy(transform, offset, to, 0, DistantShipTransforms.SIZE);
+        final int p = DistantShipTransforms.POSITION;
+        final int r = DistantShipTransforms.ROTATION;
+        final int s = DistantShipTransforms.SCALING;
+        final int m = DistantShipTransforms.POSITION_IN_MODEL;
+        final double dmx = to[m] - from[m];
+        final double dmy = to[m + 1] - from[m + 1];
+        final double dmz = to[m + 2] - from[m + 2];
+        if (dmx != 0.0 || dmy != 0.0 || dmz != 0.0) {
+            blendScratchVec.set(dmx * from[s], dmy * from[s + 1], dmz * from[s + 2]);
+            blendScratchQuat.set(from[r], from[r + 1], from[r + 2], from[r + 3]).normalize().transform(blendScratchVec);
+            from[p] += blendScratchVec.x;
+            from[p + 1] += blendScratchVec.y;
+            from[p + 2] += blendScratchVec.z;
+            from[m] = to[m];
+            from[m + 1] = to[m + 1];
+            from[m + 2] = to[m + 2];
+        }
         blendNanos = durationNanos;
-        blendStartNanos = now;
+        blendStartNanos = nowNanos;
         poseFrame = Long.MIN_VALUE;
     }
 
@@ -120,13 +153,13 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
             out[i] = from[i] + (to[i] - from[i]) * t;
         }
         final int r = DistantShipTransforms.ROTATION;
-        rotation.set(from[r], from[r + 1], from[r + 2], from[r + 3]);
-        rotationTo.set(to[r], to[r + 1], to[r + 2], to[r + 3]);
-        rotation.slerp(rotationTo, t).normalize();
-        out[r] = rotation.x;
-        out[r + 1] = rotation.y;
-        out[r + 2] = rotation.z;
-        out[r + 3] = rotation.w;
+        blendScratchQuat.set(from[r], from[r + 1], from[r + 2], from[r + 3]);
+        blendScratchQuatTo.set(to[r], to[r + 1], to[r + 2], to[r + 3]);
+        blendScratchQuat.slerp(blendScratchQuatTo, t).normalize();
+        out[r] = blendScratchQuat.x;
+        out[r + 1] = blendScratchQuat.y;
+        out[r + 2] = blendScratchQuat.z;
+        out[r + 3] = blendScratchQuat.w;
     }
 
     private double blendFactor(final long nanos) {
@@ -136,9 +169,13 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
 
     /** Compute the pose for this frame, once per frame. */
     void updatePose(final long frame) {
+        updatePose(frame, System.nanoTime());
+    }
+
+    void updatePose(final long frame, final long nowNanos) {
         if (poseFrame == frame) return;
         poseFrame = frame;
-        final double t = blendFactor(System.nanoTime());
+        final double t = blendFactor(nowNanos);
         final int p = DistantShipTransforms.POSITION;
         final int s = DistantShipTransforms.SCALING;
         final int m = DistantShipTransforms.POSITION_IN_MODEL;

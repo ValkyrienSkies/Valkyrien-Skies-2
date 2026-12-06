@@ -95,7 +95,7 @@ object DistantShipSnapshots {
         out: MutableList<Section>
     ) {
         val list = tag.getList("sections", Tag.TAG_COMPOUND.toInt())
-        val plains = biomes.getHolderOrThrow(Biomes.PLAINS)
+        val plains = biomes.getHolder(Biomes.PLAINS).orElseGet { biomes.holders().findFirst().orElseThrow() }
         for (i in 0 until list.size) {
             val sectionTag = list.getCompound(i)
             val y = sectionTag.getByte("Y").toInt()

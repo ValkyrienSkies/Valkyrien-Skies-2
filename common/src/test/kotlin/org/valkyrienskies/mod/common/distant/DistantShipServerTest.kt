@@ -8,6 +8,10 @@ import io.mockk.verify
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.SharedConstants
 import net.minecraft.core.BlockPos
+import net.minecraft.core.Holder
+import net.minecraft.core.IdMap
+import net.minecraft.core.Registry
+import net.minecraft.core.registries.Registries
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.server.Bootstrap
@@ -20,8 +24,13 @@ import net.minecraft.server.players.PlayerList
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.LightLayer
+import net.minecraft.world.level.biome.Biome
+import net.minecraft.world.level.biome.Biomes
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunk
 import net.minecraft.world.level.chunk.LevelChunkSection
+import net.minecraft.world.level.chunk.PalettedContainer
 import net.minecraft.world.level.lighting.LayerLightEventListener
 import net.minecraft.world.level.lighting.LevelLightEngine
 import org.joml.Quaterniond
@@ -30,6 +39,7 @@ import org.joml.primitives.AABBd
 import org.joml.primitives.AABBi
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
@@ -46,10 +56,13 @@ import org.valkyrienskies.mod.common.networking.PacketDistantShip
 import org.valkyrienskies.mod.common.networking.PacketDistantShipTransforms
 import org.valkyrienskies.mod.common.networking.PacketRemoveDistantShips
 import org.valkyrienskies.mod.common.util.DimensionIdProvider
+import org.valkyrienskies.mod.mixin.accessors.server.level.ChunkMapAccessor
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
 import java.util.Optional
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.stream.Stream
 
 class DistantShipServerTest {
 
@@ -64,7 +77,9 @@ class DistantShipServerTest {
 
     private val sentPackets = mutableListOf<SimplePacket>()
     private var prevEnabled = true
+    private var prevMaxRenderDistance = 0
     private var prevMaxSnapshotKb = 4096
+    private var prevMaxKbPerTick = 512
     private var prevBlockUpdateDelay = 40
     private var prevTransformInterval = 4
     private var prevSnapshotsPerTick = 2
@@ -74,19 +89,24 @@ class DistantShipServerTest {
         sentPackets.clear()
         val cfg = VSGameConfig.SERVER.DistantShips
         prevEnabled = cfg.enabled
+        prevMaxRenderDistance = cfg.maxRenderDistance
         prevMaxSnapshotKb = cfg.maxSnapshotKilobytes
+        prevMaxKbPerTick = cfg.maxKilobytesPerPlayerPerTick
         prevBlockUpdateDelay = cfg.blockUpdateDelayTicks
         prevTransformInterval = cfg.transformUpdateIntervalTicks
         prevSnapshotsPerTick = cfg.snapshotsPerPlayerPerTick
 
         cfg.enabled = true
+        cfg.maxRenderDistance = 0
         cfg.maxSnapshotKilobytes = 16
+        cfg.maxKilobytesPerPlayerPerTick = 512
         cfg.blockUpdateDelayTicks = 1
         cfg.transformUpdateIntervalTicks = 1
         cfg.snapshotsPerPlayerPerTick = 4
 
         DistantShipServer.resetForTest()
         DistantShipServer.packetSender = { _, packet -> sentPackets.add(packet) }
+        DistantShipServer.backgroundExecutor = Executor { it.run() }
         mockkObject(VS2ChunkAllocator)
         every { VS2ChunkAllocator.isChunkInShipyardCompanion(any(), any()) } returns true
     }
@@ -96,14 +116,53 @@ class DistantShipServerTest {
         DistantShipServer.resetForTest()
         val cfg = VSGameConfig.SERVER.DistantShips
         cfg.enabled = prevEnabled
+        cfg.maxRenderDistance = prevMaxRenderDistance
         cfg.maxSnapshotKilobytes = prevMaxSnapshotKb
+        cfg.maxKilobytesPerPlayerPerTick = prevMaxKbPerTick
         cfg.blockUpdateDelayTicks = prevBlockUpdateDelay
         cfg.transformUpdateIntervalTicks = prevTransformInterval
         cfg.snapshotsPerPlayerPerTick = prevSnapshotsPerTick
         unmockkAll()
     }
 
-    private class Harness {
+    private fun fakeBiomeRegistry(): Registry<Biome> {
+        val biome = mockk<Biome>(relaxed = true)
+        val plainsHolder = mockk<Holder.Reference<Biome>>(relaxed = true)
+        every { plainsHolder.value() } returns biome
+        val idMap = object : IdMap<Holder<Biome>> {
+            override fun getId(value: Holder<Biome>): Int = if (value === plainsHolder) 0 else -1
+            override fun byId(index: Int): Holder<Biome>? = if (index == 0) plainsHolder else null
+            override fun size(): Int = 1
+            override fun iterator(): MutableIterator<Holder<Biome>> = mutableListOf<Holder<Biome>>(plainsHolder).iterator()
+        }
+        val biomes = mockk<Registry<Biome>>(relaxed = true)
+        every { biomes.getHolder(Biomes.PLAINS) } returns Optional.of(plainsHolder)
+        every { biomes.asHolderIdMap() } returns idMap
+        every { biomes.holders() } answers { Stream.of(plainsHolder) }
+        return biomes
+    }
+
+    private fun mockSection(isAir: () -> Boolean, payloadBytes: () -> Int): LevelChunkSection {
+        val states = mockk<PalettedContainer<BlockState>>(relaxed = true)
+        every { states.copy() } returns states
+        every { states.count(any()) } answers {
+            if (!isAir()) {
+                firstArg<PalettedContainer.CountConsumer<BlockState>>().accept(Blocks.STONE.defaultBlockState(), 1)
+            }
+        }
+        every { states.write(any()) } answers {
+            firstArg<FriendlyByteBuf>().writeBytes(ByteArray(payloadBytes()))
+        }
+        val section = mockk<LevelChunkSection>(relaxed = true)
+        every { section.hasOnlyAir() } answers { isAir() }
+        every { section.states } returns states
+        every { section.write(any()) } answers {
+            firstArg<FriendlyByteBuf>().writeBytes(ByteArray(payloadBytes()))
+        }
+        return section
+    }
+
+    private inner class Harness {
         val dimension = "minecraft:dimension:minecraft:overworld"
         val shipId = 101L
         val chunkX = 0
@@ -112,6 +171,9 @@ class DistantShipServerTest {
 
         var posX = 200.0
         var hasShipAABB = true
+        var isDedicatedServer = false
+        var viewDistance = 10
+        var activePlayers: MutableList<ServerPlayer>
         var loadedChunk: LevelChunk?
         var readFutureFactory: () -> CompletableFuture<Optional<CompoundTag>> = {
             CompletableFuture.completedFuture(Optional.empty())
@@ -123,26 +185,27 @@ class DistantShipServerTest {
         val server = mockk<MinecraftServer>(relaxed = true, moreInterfaces = arrayOf(IShipObjectWorldServerProvider::class))
         val level = mockk<ServerLevel>(relaxed = true, moreInterfaces = arrayOf(DimensionIdProvider::class))
         val chunkSource = mockk<ServerChunkCache>(relaxed = true)
-        val chunkMap = mockk<ChunkMap>(relaxed = true)
+        val chunkMap = mockk<ChunkMap>(relaxed = true, moreInterfaces = arrayOf(ChunkMapAccessor::class))
         val player = mockk<ServerPlayer>(relaxed = true, moreInterfaces = arrayOf(PlayerKnownShipsDuck::class))
         val ship = mockk<ServerShip>(relaxed = true)
         val lightEngine = mockk<LevelLightEngine>(relaxed = true)
         val emptyLightListener = mockk<LayerLightEventListener>(relaxed = true)
+        val biomes = fakeBiomeRegistry()
+
+        val allShips = mutableListOf<ServerShip>()
+        val shipsById = HashMap<Long, ServerShip>()
+        val shipsByChunk = HashMap<Long, ServerShip>()
+        val loadedChunksByPos = HashMap<Long, LevelChunk?>()
 
         init {
-            val section = mockk<LevelChunkSection>()
-            every { section.hasOnlyAir() } answers { sectionHasOnlyAir }
-            every { section.write(any()) } answers {
-                firstArg<FriendlyByteBuf>().writeBytes(ByteArray(sectionPayloadBytes))
-            }
-
+            val section = mockSection({ sectionHasOnlyAir }, { sectionPayloadBytes })
             val chunk = mockk<LevelChunk>(relaxed = true)
             every { chunk.pos } returns ChunkPos(chunkX, chunkZ)
             every { chunk.getSection(any()) } answers {
-                val idx = firstArg<Int>()
-                if (idx == 4) section else airSection()
+                if (firstArg<Int>() == 4) section else airSection()
             }
             loadedChunk = chunk
+            loadedChunksByPos[ChunkPos.asLong(chunkX, chunkZ)] = chunk
 
             every { (level as DimensionIdProvider).dimensionId } returns dimension
             every { level.server } returns server
@@ -151,6 +214,7 @@ class DistantShipServerTest {
             every { level.minBuildHeight } returns 0
             every { level.maxBuildHeight } returns 256
             every { level.getSectionIndexFromSectionY(any()) } answers { firstArg<Int>() }
+            every { level.registryAccess().registryOrThrow(Registries.BIOME) } returns biomes
             every { (level as Level).chunkSource } returns chunkSource
             ServerLevel::class.java.getDeclaredField("chunkSource").apply { isAccessible = true }.set(level, chunkSource)
             every { level.lightEngine } returns lightEngine
@@ -158,15 +222,27 @@ class DistantShipServerTest {
             every { emptyLightListener.getDataLayerData(any()) } returns null
 
             ServerChunkCache::class.java.getDeclaredField("chunkMap").apply { isAccessible = true }.set(chunkSource, chunkMap)
-            every { chunkSource.getChunkNow(chunkX, chunkZ) } answers { loadedChunk }
+            every { chunkSource.getChunkNow(any(), any()) } answers {
+                val cx = firstArg<Int>()
+                val cz = secondArg<Int>()
+                if (cx == chunkX && cz == chunkZ) loadedChunk else loadedChunksByPos[ChunkPos.asLong(cx, cz)]
+            }
+            every { (chunkMap as ChunkMapAccessor).callReadChunk(any()) } answers { readFutureFactory() }
             every { chunkMap.read(any()) } answers { readFutureFactory() }
 
             every { (server as IShipObjectWorldServerProvider).shipObjectWorld } returns shipWorld
             every { server.execute(any()) } answers { firstArg<Runnable>().run() }
+            every { server.isSameThread } returns true
+            every { server.isDedicatedServer } answers { isDedicatedServer }
             val playerList = mockk<PlayerList>(relaxed = true)
+            activePlayers = mutableListOf(player)
             every { server.playerList } returns playerList
-            every { playerList.players } returns listOf(player)
-            every { playerList.getPlayer(uuid) } returns player
+            every { playerList.players } answers { activePlayers.toList() }
+            every { playerList.getPlayer(any<UUID>()) } answers {
+                val targetId = firstArg<UUID>()
+                activePlayers.firstOrNull { it.uuid == targetId }
+            }
+            every { playerList.viewDistance } answers { viewDistance }
 
             every { player.uuid } returns uuid
             every { player.id } returns 0
@@ -191,11 +267,57 @@ class DistantShipServerTest {
                 firstArg<IntBinaryConsumer>().accept(chunkX, chunkZ)
             }
 
+            allShips.add(ship)
+            shipsById[shipId] = ship
+            shipsByChunk[ChunkPos.asLong(chunkX, chunkZ)] = ship
+
             every { shipWorld.allShips.getIntersecting(any(), dimension) } answers {
-                if (hasShipAABB) listOf(ship) else emptyList()
+                allShips.filter { it.shipAABB != null }
             }
-            every { shipWorld.allShips.getById(shipId) } returns ship
-            every { shipWorld.allShips.getByChunkPos(chunkX, chunkZ, dimension) } returns ship
+            every { shipWorld.allShips.getById(any()) } answers { shipsById[firstArg<Long>()] }
+            every { shipWorld.allShips.getByChunkPos(any(), any(), dimension) } answers {
+                shipsByChunk[ChunkPos.asLong(firstArg(), secondArg())]
+            }
+        }
+
+        fun addExtraShip(
+            id: Long,
+            cx: Int,
+            cz: Int,
+            x: Double,
+            loaded: Boolean = true,
+            payloadBytes: () -> Int = { sectionPayloadBytes }
+        ): ServerShip {
+            val extra = mockk<ServerShip>(relaxed = true)
+            every { extra.id } returns id
+            every { extra.shipAABB } returns AABBi(0, 64, 0, 15, 79, 15)
+            every { extra.worldAABB } returns AABBd(x, 64.0, 0.0, x + 16.0, 80.0, 16.0)
+            every { extra.transform } answers {
+                val t = mockk<ShipTransform>(relaxed = true)
+                every { t.position } returns Vector3d(x, 64.0, 0.0)
+                every { t.rotation } returns Quaterniond()
+                every { t.scaling } returns Vector3d(1.0, 1.0, 1.0)
+                every { t.positionInModel } returns Vector3d(0.0, 0.0, 0.0)
+                t
+            }
+            every { extra.activeChunksSet.forEach(any()) } answers {
+                firstArg<IntBinaryConsumer>().accept(cx, cz)
+            }
+            if (loaded) {
+                val extraSection = mockSection({ false }, payloadBytes)
+                val extraChunk = mockk<LevelChunk>(relaxed = true)
+                every { extraChunk.pos } returns ChunkPos(cx, cz)
+                every { extraChunk.getSection(any()) } answers {
+                    if (firstArg<Int>() == 4) extraSection else airSection()
+                }
+                loadedChunksByPos[ChunkPos.asLong(cx, cz)] = extraChunk
+            } else {
+                loadedChunksByPos[ChunkPos.asLong(cx, cz)] = null
+            }
+            allShips.add(extra)
+            shipsById[id] = extra
+            shipsByChunk[ChunkPos.asLong(cx, cz)] = extra
+            return extra
         }
 
         private fun airSection(): LevelChunkSection {
@@ -204,8 +326,8 @@ class DistantShipServerTest {
             return s
         }
 
-        fun registerPlayer(blocks: Int = 512) {
-            DistantShipServer.setRenderDistance(player, blocks, dimension)
+        fun registerPlayer(target: ServerPlayer = player, blocks: Int = 512) {
+            DistantShipServer.setRenderDistance(target, blocks, dimension)
         }
 
         fun tickN(count: Int) {
@@ -220,11 +342,13 @@ class DistantShipServerTest {
         val h = Harness()
         h.registerPlayer()
 
+        // Tick 10 triggers reevaluate (phase = 0) and sends initial snapshot.
         h.tickN(10)
         assertEquals(1, sentPackets.count { it is PacketDistantShip })
         assertEquals(0, sentPackets.count { it is PacketRemoveDistantShips })
 
         sentPackets.clear()
+        // Ship grows beyond 16 KB limit after a block change.
         h.sectionPayloadBytes = 32 * 1024
         DistantShipServer.onBlockChanged(h.level, BlockPos(4, 68, 4))
         h.tickN(2)
@@ -234,6 +358,7 @@ class DistantShipServerTest {
         assertTrue(removals[0].shipIds.contentEquals(longArrayOf(h.shipId)))
         assertEquals(0, sentPackets.count { it is PacketDistantShip })
 
+        // Move ship and run multiple reevaluate cycles: must not send transforms or re-remove.
         sentPackets.clear()
         h.posX = 250.0
         h.tickN(25)
@@ -281,6 +406,7 @@ class DistantShipServerTest {
         h.tickN(10)
         assertEquals(1, sentPackets.count { it is PacketDistantShip })
 
+        // Trigger revision 1 when chunk is unloaded and disk read fails.
         sentPackets.clear()
         h.loadedChunk = null
         h.readFutureFactory = { CompletableFuture.failedFuture(RuntimeException("transient I/O failure")) }
@@ -289,17 +415,13 @@ class DistantShipServerTest {
 
         assertEquals(0, sentPackets.count { it is PacketRemoveDistantShips })
         assertEquals(0, sentPackets.count { it is PacketDistantShip })
-        verify(exactly = 1) { h.chunkMap.read(any()) }
+        verify(exactly = 1) { (h.chunkMap as ChunkMapAccessor).callReadChunk(any()) }
 
         h.tickN(15)
-        verify(exactly = 1) { h.chunkMap.read(any()) }
+        verify(exactly = 1) { (h.chunkMap as ChunkMapAccessor).callReadChunk(any()) }
 
         val recoveredChunk = mockk<LevelChunk>(relaxed = true)
-        val recoveredSection = mockk<LevelChunkSection>()
-        every { recoveredSection.hasOnlyAir() } returns false
-        every { recoveredSection.write(any()) } answers {
-            firstArg<FriendlyByteBuf>().writeBytes(ByteArray(128))
-        }
+        val recoveredSection = mockSection({ false }, { 128 })
         val air = mockk<LevelChunkSection>()
         every { air.hasOnlyAir() } returns true
         every { recoveredChunk.pos } returns ChunkPos(h.chunkX, h.chunkZ)
@@ -330,5 +452,139 @@ class DistantShipServerTest {
         val packets = sentPackets.filterIsInstance<PacketDistantShip>()
         assertEquals(1, packets.size)
         assertEquals(1, packets[0].revision)
+    }
+
+    @Test
+    fun `max snapshot limit is clamped safely below networking reassembly cap`() {
+        val h = Harness()
+        VSGameConfig.SERVER.DistantShips.maxSnapshotKilobytes = 65536
+        h.sectionPayloadBytes = (DistantShipServer.MAX_ALLOWED_SNAPSHOT_KILOBYTES + 128) * 1024
+        h.registerPlayer()
+        h.tickN(10)
+
+        assertEquals(0, sentPackets.count { it is PacketDistantShip })
+    }
+
+    @Test
+    fun `per-player byte budget throttles multi-ship bursts across ticks`() {
+        val h = Harness()
+        VSGameConfig.SERVER.DistantShips.maxSnapshotKilobytes = 128
+        VSGameConfig.SERVER.DistantShips.maxKilobytesPerPlayerPerTick = 16
+        VSGameConfig.SERVER.DistantShips.snapshotsPerPlayerPerTick = 8
+        h.sectionPayloadBytes = 12 * 1024
+
+        h.addExtraShip(102L, 1, 0, 220.0)
+        h.addExtraShip(103L, 2, 0, 240.0)
+        h.registerPlayer()
+
+        h.tickN(10)
+        assertEquals(listOf(101L), sentPackets.filterIsInstance<PacketDistantShip>().map { it.shipId })
+
+        sentPackets.clear()
+        h.tickN(1)
+        assertEquals(listOf(102L), sentPackets.filterIsInstance<PacketDistantShip>().map { it.shipId })
+
+        sentPackets.clear()
+        h.tickN(1)
+        assertEquals(listOf(103L), sentPackets.filterIsInstance<PacketDistantShip>().map { it.shipId })
+
+        val h2 = Harness()
+        DistantShipServer.resetForTest()
+        DistantShipServer.packetSender = { _, packet -> sentPackets.add(packet) }
+        DistantShipServer.backgroundExecutor = Executor { it.run() }
+        sentPackets.clear()
+        VSGameConfig.SERVER.DistantShips.maxKilobytesPerPlayerPerTick = 16
+        h2.sectionPayloadBytes = 40 * 1024
+        h2.addExtraShip(104L, 1, 0, 250.0) { 2 * 1024 }
+        h2.registerPlayer()
+
+        h2.tickN(10)
+        assertEquals(listOf(101L), sentPackets.filterIsInstance<PacketDistantShip>().map { it.shipId })
+
+        sentPackets.clear()
+        h2.tickN(1)
+        assertEquals(0, sentPackets.count { it is PacketDistantShip })
+        h2.tickN(2)
+        assertEquals(listOf(104L), sentPackets.filterIsInstance<PacketDistantShip>().map { it.shipId })
+    }
+
+    @Test
+    fun `emptying player list clears cached snapshots so returning players do not get stale revision 0`() {
+        val h = Harness()
+        h.registerPlayer(blocks = 512)
+        h.tickN(10)
+        val first = sentPackets.filterIsInstance<PacketDistantShip>()
+        assertEquals(1, first.size)
+        val firstPayload = first[0].snapshot
+
+        h.activePlayers.clear()
+        h.tickN(1)
+
+        h.sectionPayloadBytes = 512
+        DistantShipServer.onBlockChanged(h.level, BlockPos(4, 68, 4))
+
+        sentPackets.clear()
+        val playerB = mockk<ServerPlayer>(relaxed = true, moreInterfaces = arrayOf(PlayerKnownShipsDuck::class))
+        val uuidB = UUID.randomUUID()
+        every { playerB.uuid } returns uuidB
+        every { playerB.id } returns 0
+        every { playerB.x } returns 0.0
+        every { playerB.y } returns 64.0
+        every { playerB.z } returns 0.0
+        every { playerB.serverLevel() } returns h.level
+        every { (playerB as PlayerKnownShipsDuck).vs_getKnownShips() } returns LongOpenHashSet()
+        h.activePlayers.add(playerB)
+        h.registerPlayer(playerB, blocks = 512)
+        h.tickN(10)
+
+        val second = sentPackets.filterIsInstance<PacketDistantShip>()
+        assertEquals(1, second.size)
+        assertEquals(0, second[0].revision)
+        assertFalse(firstPayload.contentEquals(second[0].snapshot))
+    }
+
+    @Test
+    fun `maxRenderDistance 0 follows view-distance on dedicated servers and allows 8192 in singleplayer`() {
+        val h = Harness()
+        VSGameConfig.SERVER.DistantShips.maxRenderDistance = 0
+        h.isDedicatedServer = true
+        h.viewDistance = 10 // 160 blocks; ship is at 200 blocks
+        h.registerPlayer(blocks = 512)
+        h.tickN(10)
+        assertEquals(0, sentPackets.count { it is PacketDistantShip })
+
+        h.isDedicatedServer = false
+        h.tickN(10)
+        assertEquals(1, sentPackets.count { it is PacketDistantShip })
+    }
+
+    @Test
+    fun `off-thread encoding and bounded pending inspection rotate deferred ships`() {
+        val h = Harness()
+        val queued = ArrayDeque<Runnable>()
+        DistantShipServer.backgroundExecutor = Executor { queued.addLast(it) }
+
+        h.loadedChunk = null
+        h.readFutureFactory = { CompletableFuture() }
+        for (i in 1..18) {
+            h.addExtraShip(200L + i, i, 0, 210.0 + i * 5.0, loaded = false)
+        }
+        h.addExtraShip(999L, 30, 0, 450.0, loaded = true)
+
+        h.registerPlayer(blocks = 512)
+        h.tickN(10)
+        assertEquals(0, sentPackets.count { it is PacketDistantShip })
+        verify(atMost = 8) { (h.chunkMap as ChunkMapAccessor).callReadChunk(any()) }
+
+        h.tickN(1)
+        assertEquals(0, sentPackets.count { it is PacketDistantShip })
+        assertTrue(queued.isNotEmpty())
+
+        while (queued.isNotEmpty()) {
+            queued.removeFirst().run()
+        }
+        h.tickN(1)
+        val sent = sentPackets.filterIsInstance<PacketDistantShip>()
+        assertEquals(listOf(999L), sent.map { it.shipId })
     }
 }

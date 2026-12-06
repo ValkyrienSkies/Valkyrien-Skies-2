@@ -250,11 +250,14 @@ object VSGameConfig {
             var enabled = true
 
             @ConfigEntry(
-                description = "Largest ship render distance a player can ask for, in blocks.",
+                description = "Largest ship render distance a player can ask for, in blocks. 0 matches the " +
+                    "server's view-distance on dedicated servers and allows up to 8192 blocks in singleplayer " +
+                    "so LOD mods such as Distant Horizons work out of the box. Any positive value sets an " +
+                    "explicit limit in blocks.",
                 min = 0.0,
                 max = 65536.0
             )
-            var maxRenderDistance = 8192
+            var maxRenderDistance = 0
 
             @ConfigEntry(
                 description = "Ticks between position updates for moving distant ships.",
@@ -278,9 +281,20 @@ object VSGameConfig {
             var snapshotsPerPlayerPerTick = 2
 
             @ConfigEntry(
-                description = "Largest distant ship snapshot, in kilobytes. Bigger ships are only shown once loaded.",
+                description = "Maximum distant ship snapshot data sent to each player per tick, in kilobytes. " +
+                    "A single snapshot larger than this budget can still be sent once credits refill, then pauses " +
+                    "further snapshots until the budget catches up.",
                 min = 16.0,
-                max = 65536.0
+                max = 8192.0
+            )
+            var maxKilobytesPerPlayerPerTick = 512
+
+            @ConfigEntry(
+                description = "Largest distant ship snapshot, in kilobytes. VS networking splits payloads over " +
+                    "1 MB and caps client reassembly at 16 MiB, so snapshots are capped at 8192 KB; bigger " +
+                    "ships are only shown once loaded.",
+                min = 16.0,
+                max = 8192.0
             )
             var maxSnapshotKilobytes = 4096
         }
