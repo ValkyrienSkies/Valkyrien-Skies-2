@@ -348,10 +348,29 @@ public final class ShipBatchRenderer {
             return;
         }
         RenderSystem.assertOnRenderThread();
-        deferredDrawnFrameToken = currentFrameToken;
         for (final RenderType layer : ShipSectionMesh.CHUNK_LAYERS) {
-            drawPreparedLayer(layer, ShipSectionMesh.layerIndex(layer), preparedCamX, preparedCamY, preparedCamZ,
-                projectionMatrix, true);
+            drawDeferredLayer(layer, projectionMatrix);
+        }
+        finishDeferredShips();
+    }
+
+    public void drawDeferredLayer(final RenderType layer, final Matrix4f projectionMatrix) {
+        if (!hasDeferredShips || preparedFrameToken != currentFrameToken
+            || deferredDrawnFrameToken == currentFrameToken || drawOrder.isEmpty()) {
+            return;
+        }
+        final int layerIndex = ShipSectionMesh.layerIndex(layer);
+        if (layerIndex < 0) {
+            return;
+        }
+        RenderSystem.assertOnRenderThread();
+        drawPreparedLayer(layer, layerIndex, preparedCamX, preparedCamY, preparedCamZ,
+            projectionMatrix, true);
+    }
+
+    public void finishDeferredShips() {
+        if (preparedFrameToken == currentFrameToken) {
+            deferredDrawnFrameToken = currentFrameToken;
         }
     }
 

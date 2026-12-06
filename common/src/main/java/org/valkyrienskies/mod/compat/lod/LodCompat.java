@@ -215,6 +215,10 @@ public final class LodCompat {
         public static ShipShaderUniforms lookup(final int programId) {
             return new ShipShaderUniforms(programId);
         }
+
+        public boolean isSupported() {
+            return occlusion >= 0;
+        }
     }
 
     /**
@@ -222,10 +226,13 @@ public final class LodCompat {
      * bound. Ships are only tested against LOD depth when a LOD mod drew terrain this frame.
      */
     public static void bindShipShader(final ShipShaderUniforms uniforms) {
+        if (uniforms.occlusion < 0) {
+            return;
+        }
         final boolean enabled = VSGameConfig.CLIENT.getDistantShips().getHideShipsBehindLodTerrain();
         final boolean occlude = enabled && isDepthAvailableThisFrame();
         logOcclusionState(enabled, occlude);
-        if (uniforms.occlusion >= 0) GL20.glUniform1i(uniforms.occlusion, occlude ? 1 : 0);
+        GL20.glUniform1i(uniforms.occlusion, occlude ? 1 : 0);
         if (uniforms.depth >= 0) GL20.glUniform1i(uniforms.depth, DEPTH_TEXTURE_UNIT);
         if (!occlude) {
             return;
@@ -238,6 +245,12 @@ public final class LodCompat {
             GL20.glUniform4f(uniforms.depthParams, DEPTH.projectionA, DEPTH.projectionB, DEPTH.ndcScale, DEPTH.ndcBias);
         }
         if (uniforms.emptyDepth >= 0) GL20.glUniform1f(uniforms.emptyDepth, DEPTH.emptyDepth);
+    }
+
+    /** Disable LOD depth occlusion on the currently bound shader program. */
+    public static void disableShipShader(final ShipShaderUniforms uniforms) {
+        if (uniforms.occlusion >= 0) GL20.glUniform1i(uniforms.occlusion, 0);
+        if (uniforms.depth >= 0) GL20.glUniform1i(uniforms.depth, DEPTH_TEXTURE_UNIT);
     }
 
     private static String loggedOcclusionState = "";

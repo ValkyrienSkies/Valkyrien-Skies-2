@@ -24,6 +24,7 @@ import org.valkyrienskies.mod.common.networking.PacketDistantShipTransforms;
 import org.valkyrienskies.mod.common.networking.PacketRemoveDistantShips;
 import org.valkyrienskies.mod.common.networking.PacketShipRenderDistance;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
+import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck;
 
 /**
  * Client side of distant ships: render-only copies of ships beyond the ship load distance, out to the player's view
@@ -241,6 +242,10 @@ public final class DistantShips {
         }
         if (loadedShip == null || ShipRendererKt.getUsesBatchedRenderer(loadedShip)) {
             return false;
+        }
+        if (ShipRendererKt.getUsesTerrainChunkRenderer(loadedShip)
+            && Minecraft.getInstance().levelRenderer instanceof final LevelRendererVanillaDuck vanilla) {
+            return vanilla.vs$hasCompiledShipGeometry(loadedShip);
         }
         if (!LOADED_SINCE.containsKey(id)) {
             LOADED_SINCE.put(id, now);

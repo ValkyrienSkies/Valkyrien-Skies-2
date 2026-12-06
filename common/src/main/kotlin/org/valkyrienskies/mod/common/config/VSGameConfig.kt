@@ -150,13 +150,13 @@ object VSGameConfig {
             var shipRenderDistance = 0
 
             @ConfigEntry(
-                description = "Hide batched ships behind Distant Horizons LOD terrain by testing them against its " +
+                description = "Hide batched and vanilla ships behind Distant Horizons LOD terrain by testing them against its " +
                     "depth buffer. Without this, ships beyond the vanilla render distance show through LOD hills."
             )
             var hideShipsBehindLodTerrain = true
 
             @ConfigEntry(
-                description = "While Distant Horizons is active, fade batched ships with the LOD fog instead of the " +
+                description = "While Distant Horizons is active, fade batched and vanilla ships with the LOD fog instead of the " +
                     "vanilla fog, which would hide every ship beyond the vanilla render distance."
             )
             var useLodFogForShips = true

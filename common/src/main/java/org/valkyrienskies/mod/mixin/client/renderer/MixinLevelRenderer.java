@@ -13,6 +13,7 @@ import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
@@ -39,6 +40,7 @@ import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
 import org.valkyrienskies.mod.common.render.batched.ShipRenderFrustum;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
+import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck;
 import org.valkyrienskies.mod.mixinducks.client.render.NestedShipView;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
 
@@ -108,7 +110,16 @@ public abstract class MixinLevelRenderer {
         final GameRenderer gameRenderer,
         final LightTexture lightTexture, final Matrix4f projectionMatrix,
         final CallbackInfo ci) {
-        ShipBatchRenderer.INSTANCE.drawDeferredShips(projectionMatrix);
+        if ((Object) this instanceof final LevelRendererVanillaDuck vanilla && vanilla.vs$hasDeferredVanillaShips()) {
+            for (final RenderType layer : RenderType.chunkBufferLayers()) {
+                ShipBatchRenderer.INSTANCE.drawDeferredLayer(layer, projectionMatrix);
+                vanilla.vs$drawDeferredVanillaShipLayer(layer, projectionMatrix);
+            }
+            ShipBatchRenderer.INSTANCE.finishDeferredShips();
+            vanilla.vs$finishDeferredVanillaShips();
+        } else {
+            ShipBatchRenderer.INSTANCE.drawDeferredShips(projectionMatrix);
+        }
     }
 
     @Shadow
