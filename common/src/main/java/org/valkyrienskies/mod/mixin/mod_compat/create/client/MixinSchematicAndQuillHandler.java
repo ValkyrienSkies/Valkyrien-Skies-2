@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.simibubi.create.content.schematics.client.SchematicAndQuillHandler;
+import com.simibubi.create.foundation.utility.RaycastHelper.PredicateTraceResult;
 import java.util.function.Predicate;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -13,8 +14,6 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.ModifyArgs;
-import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
@@ -52,28 +51,25 @@ public class MixinSchematicAndQuillHandler {
      * so that if the AABB is in a shipyard, the position checking against it is transformed
      * to that shipyard.
      */
-    @ModifyArgs(
+    @WrapOperation(
         method = "tick",
         at = @At(
             value = "INVOKE",
             target = "Lcom/simibubi/create/foundation/utility/RaycastHelper;rayTraceUntil(Lnet/minecraft/world/entity/player/Player;DLjava/util/function/Predicate;)Lcom/simibubi/create/foundation/utility/RaycastHelper$PredicateTraceResult;"
-        )
+        ),
+        remap = false
     )
-    private void modifyPredicate(
-        Args args,
-        @Local(name = "inside") boolean inside,
-        @Local(name = "bb") AABB bb
+    private PredicateTraceResult modifyPredicate(
+        Player player, double range, Predicate<BlockPos> predicate, Operation<PredicateTraceResult> original,
+        @Local(name = "inside") boolean inside, @Local(name = "bb") AABB bb
     ) {
-        Player player = args.get(0);
-
         Ship ship = VSGameUtilsKt.getShipManagingPos(player.level(), bb.getCenter());
         if (ship != null) {
-            Predicate<BlockPos> newPredicate = (pos) -> {
+            predicate = (pos) -> {
                 Vector3d newPos = ship.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(pos.getCenter()));
                 return inside ^ bb.contains(newPos.x, newPos.y, newPos.z);
             };
-
-            args.set(2, newPredicate);
         }
+        return original.call(player, range, predicate);
     }
 }
