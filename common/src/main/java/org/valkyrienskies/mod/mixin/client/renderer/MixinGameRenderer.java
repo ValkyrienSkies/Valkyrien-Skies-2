@@ -120,13 +120,17 @@ public abstract class MixinGameRenderer {
     }
 
     @Inject(method = "render", at = @At("HEAD"))
-    private void preRender(final float tickDelta, final long startTime, final boolean tick, final CallbackInfo ci) {
+    private void vs$onFrameStart(final float tickDelta, final long startTime, final boolean renderLevel,
+        final CallbackInfo ci) {
         LodCompat.onFrameStart();
-        final ClientLevel clientWorld = minecraft.level;
-        if (clientWorld != null) {
-            // Update ship render transforms
-            final VsiClientShipWorld shipWorld =
-                IShipObjectWorldClientProvider.class.cast(this.minecraft).getShipObjectWorld();
+        org.valkyrienskies.mod.common.fluid.CameraFluidState.clearFrameCache();
+    }
+
+    @Unique
+    private void vs$sampleShips(RiderPresentation frame) {
+        if (frame != null) {
+            float tickDelta = frame.time;
+            final VsiClientShipWorld shipWorld = frame.world;
             if (shipWorld == null) {
                 return;
             }

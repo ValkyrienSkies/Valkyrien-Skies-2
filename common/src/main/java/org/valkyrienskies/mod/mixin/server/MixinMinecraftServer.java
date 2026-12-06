@@ -300,6 +300,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         fluidBlockInteractions.tick(shipWorld, dimensionToLevelMap);
         ShipFluidInteraction.prune(shipWorld);
         org.valkyrienskies.mod.common.debug.ShipDebugService.tick((MinecraftServer) (Object) this);
+        EntityShipCollisionUtils.cleanupExpiredGracePeriods(((MinecraftServer) (Object) this).getTickCount());
         DistantShipServer.tick((MinecraftServer) (Object) this);
         fluidOutflowManager.tick(dimensionToLevelMap);
         fractionalFluidSources.tickSplashes(dimensionToLevelMap);

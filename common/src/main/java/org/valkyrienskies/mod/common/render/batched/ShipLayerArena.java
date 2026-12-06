@@ -60,9 +60,10 @@ final class ShipLayerArena implements AutoCloseable {
     }
 
     private static int ensureSharedIndexBuffer() {
-        if (sharedIndexBuffer != 0) {
+        if (sharedIndexBuffer != 0 && GL15.glIsBuffer(sharedIndexBuffer)) {
             return sharedIndexBuffer;
         }
+        sharedIndexBuffer = 0;
         final int indexCount = MAX_SHORT_QUADS * INDICES_PER_QUAD;
         final long byteSize = (long) indexCount * Short.BYTES;
         final long ptr = MemoryUtil.nmemAlloc(byteSize);

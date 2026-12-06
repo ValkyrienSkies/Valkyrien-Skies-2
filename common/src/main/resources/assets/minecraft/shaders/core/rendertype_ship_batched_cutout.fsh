@@ -26,6 +26,12 @@
 #moj_import <vs_lod_occlusion.glsl>
 #endif
 
+#ifndef VS_BATCHED_SPECIALIZED
+#moj_import <vs_ship_materials.glsl>
+uniform samplerBuffer ShipTransforms;
+uniform ivec2 vs_ClipRange;
+#endif
+
 uniform sampler2D Sampler0;   // block atlas
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_GLOW) || defined(VS_SHIP_SHADOWS)
 uniform sampler2D Sampler2;   // lightmap
@@ -63,6 +69,15 @@ in vec3 v_InWorldNormal;
 
 out vec4 fragColor;
 
+#ifndef VS_BATCHED_SPECIALIZED
+void vs_clipShipPiece() {
+    for (int i = 0; i < vs_ClipRange.y; ++i) {
+        vec4 plane = texelFetch(ShipTransforms, vs_ClipRange.x + i);
+        if (dot(plane.xyz, v_CameraRelWorldPos) + plane.w < 0.0) discard;
+    }
+}
+#endif
+
 void main() {
 #ifdef VS_LOD_OCCLUSION
     if (vs_behindLodTerrain(v_VsViewPos)) {
@@ -70,7 +85,12 @@ void main() {
     }
 #endif
 
+#ifndef VS_BATCHED_SPECIALIZED
+    vs_clipShipPiece();
+    vec4 tex = vs_shipAtlasColor(Sampler0, texCoord0);
+#else
     vec4 tex = texture(Sampler0, texCoord0);
+#endif
     vec4 color = tex * vertexColor * ColorModulator;
     if (color.a < 0.1) {
         discard;
@@ -151,5 +171,8 @@ void main() {
     }
 #endif
 
+#ifndef VS_BATCHED_SPECIALIZED
+    vs_applyShipMaterial(color);
+#endif
     fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
 }

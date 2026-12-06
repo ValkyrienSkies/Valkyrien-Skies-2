@@ -178,6 +178,7 @@ public abstract class MixinMinecraft
             FloodedFluidClientCache.prune(shipObjectWorld);
             FluidTopologyClientCache.prune(shipObjectWorld);
             FluidOcclusionRenderer.prune(shipObjectWorld);
+            org.valkyrienskies.mod.common.fluid.CameraFluidState.clearFrameCache();
             ClientShipMovement.INSTANCE.tick();
             EntityDragger.INSTANCE.dragEntitiesWithShips(level.entitiesForRendering(), false);
             EntityDragger.INSTANCE.sweepEntitiesFromShips(level);

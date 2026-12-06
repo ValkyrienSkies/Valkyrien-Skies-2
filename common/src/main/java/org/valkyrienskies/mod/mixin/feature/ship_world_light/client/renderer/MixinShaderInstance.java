@@ -47,7 +47,7 @@ public abstract class MixinShaderInstance {
                 VsShipWorldLightRenderContext.getCamY(),
                 VsShipWorldLightRenderContext.getCamZ());
         } else if (this.vs$swlIsShipShader) {
-            final var camera = net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+            final var camera = ShipRenderViews.getCameraPosition();
             VsShipWorldLightTerrainUniforms.setupForProgram(locations, camera.x, camera.y, camera.z);
         } else {
             VsShipWorldLightTerrainUniforms.disableForProgram(locations);

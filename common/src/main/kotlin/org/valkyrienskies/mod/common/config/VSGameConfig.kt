@@ -31,6 +31,9 @@ object VSGameConfig {
         @ConfigCategory(title = "Performance")
         val Performance = PERFORMANCE()
 
+        @ConfigEntry(description = "Draw ships directly from the server's physics snapshots for smoother motion. Turn this off to use the older tick interpolation.")
+        var directFromPhysicsRendering = true
+
         @ConfigCategory(title = "Distant ships")
         val DistantShips = DISTANT_SHIPS()
 

@@ -4,9 +4,13 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -21,6 +25,7 @@ import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
+import org.valkyrienskies.mod.mixinducks.client.render.BlockEntityRenderDispatcherDuck;
 
 public final class ShipRenderObject extends BatchedShipDrawable {
 
@@ -62,6 +67,13 @@ public final class ShipRenderObject extends BatchedShipDrawable {
 
     private final List<BlockEntity> blockEntities = new ArrayList<>();
     private boolean blockEntitiesDirty = true;
+
+    private BlockEntityRenderer<?>[] blockEntityRenderers = new BlockEntityRenderer<?>[0];
+    private Object blockEntityRenderersSource;
+    private boolean blockEntityRenderersDirty = true;
+    private int[] blockEntityLight = new int[0];
+    private volatile boolean blockEntityLightDirty = true;
+    private long blockEntityLightGameTime = Long.MIN_VALUE;
 
     public ShipRenderObject(final ClientShip ship) {
         this.ship = ship;
@@ -138,8 +150,46 @@ public final class ShipRenderObject extends BatchedShipDrawable {
                 }
             });
             blockEntitiesDirty = false;
+            blockEntityRenderersDirty = true;
+            blockEntityLightDirty = true;
         }
         return blockEntities;
+    }
+
+    @SuppressWarnings("unchecked")
+    BlockEntityRenderer<BlockEntity>[] blockEntityRenderers(final BlockEntityRenderDispatcher dispatcher) {
+        final Object source = ((BlockEntityRenderDispatcherDuck) dispatcher).vs$renderers();
+        if (blockEntityRenderersDirty || source != blockEntityRenderersSource
+            || blockEntityRenderers.length != blockEntities.size()) {
+            blockEntityRenderersDirty = false;
+            blockEntityRenderersSource = source;
+            if (blockEntityRenderers.length != blockEntities.size()) {
+                blockEntityRenderers = new BlockEntityRenderer<?>[blockEntities.size()];
+            }
+            for (int i = 0; i < blockEntityRenderers.length; i++) {
+                blockEntityRenderers[i] = dispatcher.getRenderer(blockEntities.get(i));
+            }
+        }
+        return (BlockEntityRenderer<BlockEntity>[]) blockEntityRenderers;
+    }
+
+    int blockEntityLight(final ClientLevel level, final int index, final BlockEntity blockEntity) {
+        final long gameTime = level.getGameTime();
+        if (blockEntityLightDirty || gameTime != blockEntityLightGameTime
+            || blockEntityLight.length != blockEntities.size()) {
+            blockEntityLightDirty = false;
+            blockEntityLightGameTime = gameTime;
+            if (blockEntityLight.length != blockEntities.size()) {
+                blockEntityLight = new int[blockEntities.size()];
+            }
+            Arrays.fill(blockEntityLight, -1);
+        }
+        int light = blockEntityLight[index];
+        if (light == -1) {
+            light = LevelRenderer.getLightColor(level, blockEntity.getBlockPos());
+            blockEntityLight[index] = light;
+        }
+        return light;
     }
 
     public void markSectionDirty(final int sx, final int sy, final int sz) {
@@ -149,6 +199,7 @@ public final class ShipRenderObject extends BatchedShipDrawable {
         hasBlockDirty = true;
         blockEntitiesDirty = true;
         emittersDirty = true;
+        blockEntityLightDirty = true;
     }
 
     /** Like {@link #markSectionDirty} for a light-only change: emitters and block entities stay valid. */
@@ -156,6 +207,7 @@ public final class ShipRenderObject extends BatchedShipDrawable {
         synchronized (dirtySections) {
             dirtySections.add(SectionPos.asLong(sx, sy, sz));
         }
+        blockEntityLightDirty = true;
     }
 
     public boolean ensureCompiled(final ClientLevel level, final BlockRenderDispatcher dispatcher,

@@ -694,7 +694,8 @@ public class SodiumCompat {
         }
         if (renderLayer == RenderType.solid()) {
             syncBatchedAnimatedSpriteIndex();
-            ShipBatchRenderer.INSTANCE.beginFrame(net.minecraft.client.Minecraft.getInstance().level);
+            final var view = ShipRenderViews.getCurrent();
+            ShipBatchRenderer.INSTANCE.beginFrame(view == null ? Minecraft.getInstance().level : view.getLevel());
             if (!ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
                 return;
             }

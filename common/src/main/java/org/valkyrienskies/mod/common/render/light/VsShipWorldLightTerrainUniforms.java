@@ -28,6 +28,11 @@ public final class VsShipWorldLightTerrainUniforms {
         return new Locations(programId);
     }
 
+    public static void setupForProgram(final int programId, final double camX, final double camY,
+        final double camZ) {
+        setupForProgram(lookup(programId), camX, camY, camZ);
+    }
+
     public static void setupForProgram(final Locations locations, final double camX, final double camY,
         final double camZ) {
         ShipShadowRenderer.bind(locations.shadow);

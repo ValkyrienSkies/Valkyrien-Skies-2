@@ -1,7 +1,6 @@
 package org.valkyrienskies.mod.compat.sodium;
 
 import com.mojang.blaze3d.platform.GlStateManager;
-import net.minecraft.client.Minecraft;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
@@ -22,13 +21,13 @@ public final class SodiumFluidOcclusion {
 
     public static void begin(final int program) {
         if (program <= 0 || !FluidOcclusionRenderer.supportsProgram(program)) return;
-        final var minecraft = Minecraft.getInstance();
-        if (SodiumCompat.isRenderingShip() || minecraft.level == null) {
+        final var level = ShipRenderViews.getRenderLevel();
+        if (SodiumCompat.isRenderingShip() || level == null) {
             FluidOcclusionRenderer.disableForProgram(program);
             return;
         }
-        if (!FluidOcclusionRenderer.hasActiveCandidates(minecraft.level)) {
-            FluidOcclusionRenderer.disableAndCleanup(program, minecraft.level);
+        if (!FluidOcclusionRenderer.hasActiveCandidates(level)) {
+            FluidOcclusionRenderer.disableAndCleanup(program, level);
             return;
         }
         final boolean irisActive = LoadedMods.getIris() && IrisCompat.isIrisShaderActive();

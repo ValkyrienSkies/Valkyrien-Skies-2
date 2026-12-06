@@ -27,8 +27,10 @@ uniform vec3 u_VsCameraFrac;
 
 uniform mat4 ProjMat;
 uniform vec3 ChunkOffset;
+#ifndef VS_BATCHED_SPECIALIZED
 uniform vec3 vs_MaterialOrigin;
 out vec3 vs_ShipPos;
+#endif
 uniform int FogShape;
 
 out float vertexDistance;
@@ -74,6 +76,7 @@ void main() {
 #ifdef VS_BATCHED_SPECIALIZED
     mat4 modelView = ModelViewMat;
 #else
+    vs_ShipPos = Position + vs_MaterialOrigin;
     mat4 modelView = vs_shipModelView();
 #endif
     vec3 pos = Position + ChunkOffset;
