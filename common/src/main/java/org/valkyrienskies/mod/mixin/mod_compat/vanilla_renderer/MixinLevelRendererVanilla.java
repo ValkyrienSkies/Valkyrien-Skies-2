@@ -673,6 +673,7 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
                 final var piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
                 if (piece != null && vs$lastFrustum != null && !vs$lastFrustum.isVisible(VectorConversionsMCKt.toMinecraft(piece.getWorldBounds()))) continue;
                 final AABBdc worldAABB = piece == null ? ship.getRenderAABB() : piece.getWorldBounds();
+                if (!ShipRenderViews.isWithinShipRenderDistance(worldAABB, camX, camY, camZ)) continue;
                 if (this.vs$deferredLodOcclusion != null && this.vs$deferredLodOcclusion.isHidden(worldAABB)) continue;
                 final double farthestSq =
                     this.vs$deferredOverpaintSq != Double.POSITIVE_INFINITY || this.vs$deferredLodNearClipSq != Double.POSITIVE_INFINITY

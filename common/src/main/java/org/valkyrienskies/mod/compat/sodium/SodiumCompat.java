@@ -504,6 +504,7 @@ public class SodiumCompat {
         var pieces = NativeShipPieces.pieces(Minecraft.getInstance().level, ship.getId());
         for (int i = 0; i < Math.max(1, pieces.size()); i++) {
             var piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
+            if (piece != null && !ShipRenderViews.isWithinShipRenderDistance(piece.getWorldBounds(), x, y, z)) continue;
             drawShipImage(renderSectionManager, matrices, pass, x, y, z, commandList, ship, renderList, materials,
                 storage, biomeStorageLocal, piece);
         }

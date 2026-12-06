@@ -141,9 +141,10 @@ object VSGameConfig {
 
             @ConfigEntry(
                 description = "Ship render distance, in chunks. 0 matches your view distance: the larger of the " +
-                    "vanilla render distance and the Distant Horizons LOD distance. Any other value is used as is, " +
-                    "even beyond your terrain: 64 shows ships 64 chunks away with a render distance of 16. " +
-                    "The server can set a lower limit (Distant ships.maxRenderDistance in the server config).",
+                    "vanilla render distance and the Distant Horizons LOD distance. Any other value caps both " +
+                    "loaded and distant ships to this distance, even beyond or shorter than your terrain: 64 shows " +
+                    "ships 64 chunks away with a render distance of 16. The server can set a lower limit " +
+                    "(Distant ships.maxRenderDistance in the server config).",
                 min = 0.0,
                 max = 4096.0
             )

@@ -32,6 +32,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.core.internal.world.VsiClientShipWorld;
 import org.valkyrienskies.mod.client.IVSCamera;
+import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientProvider;
 import org.valkyrienskies.mod.common.entity.ShipMountedToData;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
@@ -388,8 +389,12 @@ public abstract class MixinGameRenderer {
         final Vec3 camera = this.mainCamera.getPosition();
         double maxDistanceSq = (double) originalDepth * originalDepth;
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(Minecraft.getInstance()).getLoadedShips()) {
+            final var aabb = ship.getRenderAABB();
+            if (!ShipRenderViews.isWithinShipRenderDistance(aabb, camera.x, camera.y, camera.z)) {
+                continue;
+            }
             maxDistanceSq = Math.max(maxDistanceSq,
-                VSClientGameUtils.farthestCornerDistanceSq(ship.getRenderAABB(), camera.x, camera.y, camera.z));
+                VSClientGameUtils.farthestCornerDistanceSq(aabb, camera.x, camera.y, camera.z));
         }
         // Distant ships can be far beyond the render distance, out to the ship render distance.
         maxDistanceSq = Math.max(maxDistanceSq, DistantShips.farthestCornerDistanceSq(camera));

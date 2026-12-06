@@ -7,6 +7,7 @@ import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import it.unimi.dsi.fastutil.longs.LongIterable;
+import it.unimi.dsi.fastutil.longs.LongList;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -114,6 +115,33 @@ public final class ShipSectionCompiler implements AutoCloseable {
         } finally {
             ModelBlockRenderer.clearCache();
         }
+    }
+
+    int compileSectionsBudgeted(final ClientLevel level, final BlockRenderDispatcher dispatcher,
+        final BlockAndTintGetter renderView, final SectionSource source,
+        final LongList sectionPositions, final int startIndex, final ShipMesh mesh,
+        final AnimatedSpriteIndex spriteIndex, final int maxSections, final long deadlineNanos,
+        final boolean allowFirstOverBudget) {
+
+        if (startIndex >= sectionPositions.size() || maxSections <= 0) {
+            return 0;
+        }
+        int compiled = 0;
+        ModelBlockRenderer.enableCaching();
+        try {
+            while (startIndex + compiled < sectionPositions.size() && compiled < maxSections) {
+                if ((compiled > 0 || !allowFirstOverBudget) && System.nanoTime() >= deadlineNanos) {
+                    break;
+                }
+                final long secPos = sectionPositions.getLong(startIndex + compiled);
+                final LevelChunkSection section = source.get(secPos);
+                compileAndUploadSection(level, dispatcher, renderView, section, secPos, mesh, spriteIndex);
+                compiled++;
+            }
+        } finally {
+            ModelBlockRenderer.clearCache();
+        }
+        return compiled;
     }
 
     private static LevelChunkSection loadedSection(final ClientLevel level, final long secPos) {

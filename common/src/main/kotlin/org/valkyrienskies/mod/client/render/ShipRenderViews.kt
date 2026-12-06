@@ -7,6 +7,7 @@ import net.minecraft.client.renderer.MultiBufferSource
 import net.minecraft.core.BlockPos
 import org.joml.Matrix3f
 import org.joml.Matrix4f
+import org.joml.primitives.AABBdc
 import org.valkyrienskies.core.api.event.RegisteredListener
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.util.events.EventEmitterImpl
@@ -15,13 +16,16 @@ import org.valkyrienskies.mod.api.render.ShipRenderPredicate
 import org.valkyrienskies.mod.api.render.ShipMaterialSelection
 import org.valkyrienskies.mod.api.render.ShipMaterialSelector
 import org.valkyrienskies.mod.api.render.ShipRenderView
+import org.valkyrienskies.mod.common.IShipObjectWorldClientProvider
 import org.valkyrienskies.mod.common.VSClientGameUtils
 import org.valkyrienskies.mod.api.render.ShipGeometryMask
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer
 import org.valkyrienskies.mod.common.render.batched.ShipMaskTarget
+import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.util.toMinecraft
 import org.valkyrienskies.mod.common.config.ShipRenderer
+import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.config.shipRenderer
 import org.valkyrienskies.mod.common.render.ShipRenderConfig
 import java.util.ArrayDeque
@@ -101,16 +105,55 @@ object ShipRenderViews {
     }
 
     @JvmStatic
+    fun shipRenderDistanceOverrideBlocks(): Double {
+        val chunks = VSGameConfig.CLIENT.DistantShips.shipRenderDistance
+        return if (chunks > 0) chunks * 16.0 else Double.POSITIVE_INFINITY
+    }
+
+    @JvmStatic
+    fun isWithinShipRenderDistance(aabb: AABBdc, camX: Double, camY: Double, camZ: Double): Boolean {
+        val maxDistance = shipRenderDistanceOverrideBlocks()
+        if (!maxDistance.isFinite()) return true
+        return VSClientGameUtils.distanceToAabbSq(aabb, camX, camY, camZ) <= maxDistance * maxDistance
+    }
+
+    private fun isBeyondShipRenderDistance(
+        ship: ClientShip, camX: Double, camY: Double, camZ: Double, maxDistanceSq: Double
+    ): Boolean {
+        if (VSClientGameUtils.distanceToAabbSq(ship.renderAABB, camX, camY, camZ) <= maxDistanceSq) {
+            return false
+        }
+        val provider = Minecraft.getInstance() as? IShipObjectWorldClientProvider
+        val allShips = provider?.shipObjectWorld?.allShips
+        if (allShips != null && !allShips.getSplitShipIds().isEmpty()) {
+            for (piece in allShips.getSplitPieces(ship.id)) {
+                if (VSClientGameUtils.distanceToAabbSq(
+                        ShipPieceRenderFrames.rendered(piece).worldBounds, camX, camY, camZ
+                    ) <= maxDistanceSq
+                ) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    @JvmStatic
     fun render(view: ShipRenderView, ships: Supplier<Iterable<ClientShip>>, draw: Runnable) {
         val outer = active.get()
         val frame = Frame(view, ships)
         active.set(frame)
         try {
             val materialSelectors = if (selectors.isEmpty()) null else selectors.toTypedArray()
-            if (predicates.isNotEmpty()) {
-                val filters = predicates.toTypedArray()
+            val maxDistance = shipRenderDistanceOverrideBlocks()
+            val hasDistanceLimit = maxDistance.isFinite()
+            if (predicates.isNotEmpty() || hasDistanceLimit) {
+                val filters = if (predicates.isEmpty()) null else predicates.toTypedArray()
+                val cam = if (hasDistanceLimit) view.camera.position else null
+                val maxDistanceSq = if (hasDistanceLimit) maxDistance * maxDistance else Double.POSITIVE_INFINITY
                 frame.hidden = ships.get().filterTo(HashSet()) { ship ->
-                    filters.any { !it.shouldRenderShip(ship, view) }
+                    (cam != null && isBeyondShipRenderDistance(ship, cam.x, cam.y, cam.z, maxDistanceSq)) ||
+                        (filters != null && filters.any { !it.shouldRenderShip(ship, view) })
                 }
             }
             if (materialSelectors != null) {

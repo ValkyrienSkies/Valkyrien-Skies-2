@@ -2,10 +2,13 @@ package org.valkyrienskies.mod.common.render.batched;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.biome.Biome;
 import org.joml.Matrix4d;
 import org.joml.Matrix4dc;
 import org.joml.Quaterniond;
@@ -49,10 +52,20 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     private final Matrix4d shipToWorld = new Matrix4d();
     private final AABBd worldAABB = new AABBd();
 
-    // Mesh, built on the render thread when needed.
+    // Mesh, built incrementally on the render thread and swapped in once complete.
     private ShipMesh mesh;
     private boolean meshEmpty = true;
     private boolean meshDirty = true;
+    private ShipMesh pendingMesh;
+    private final LongArrayList pendingSections = new LongArrayList();
+    private int pendingSectionIndex = 0;
+    private Holder<Biome> pendingBiome;
+
+    @FunctionalInterface
+    interface SectionStepCompiler {
+        int compile(ClientLevel level, DistantShipRenderObject ship, LongList sections, int startIndex,
+            ShipMesh targetMesh, int maxSections, long deadlineNanos, boolean allowFirstOverBudget);
+    }
 
     /** The ship's loaded counterpart is drawing, so this copy is not. */
     boolean suppressed;
@@ -68,7 +81,7 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
         return revision;
     }
 
-    /** Replace the blocks and light. The mesh is rebuilt on the next frame that draws this ship. */
+    /** Replace the blocks and light. Keeps the previous mesh visible until the replacement finishes building. */
     void setSnapshot(final int revision, final int[] shipAABB, final DistantShipSnapshots.Decoded decoded) {
         this.revision = revision;
         System.arraycopy(shipAABB, 0, this.shipAABB, 0, Math.min(6, shipAABB.length));
@@ -78,6 +91,7 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
         snapshot.blockLight.putAll(decoded.blockLight);
         snapshot.skyLight.clear();
         snapshot.skyLight.putAll(decoded.skyLight);
+        cancelPendingBuild();
         this.meshDirty = true;
     }
 
@@ -153,42 +167,107 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
         return meshDirty;
     }
 
-    void buildMesh(final ClientLevel level, final BlockRenderDispatcher dispatcher,
+    boolean isBuildInProgress() {
+        return pendingMesh != null;
+    }
+
+    static SectionStepCompiler compilerFor(final BlockRenderDispatcher dispatcher,
         final ShipSectionCompiler compiler, final DistantShipBlockView view,
         final AnimatedSpriteIndex spriteIndex) {
-        meshDirty = false;
+        return (lvl, ship, sections, startIndex, targetMesh, maxSec, deadline, allowFirst) -> {
+            if (ship.pendingBiome == null) {
+                // Tint with the biome below the ship. Unloaded chunks report the default biome.
+                ship.pendingBiome = lvl.getBiome(BlockPos.containing(
+                    (ship.worldAABB.minX() + ship.worldAABB.maxX()) * 0.5,
+                    (ship.worldAABB.minY() + ship.worldAABB.maxY()) * 0.5,
+                    (ship.worldAABB.minZ() + ship.worldAABB.maxZ()) * 0.5));
+            }
+            view.set(lvl, ship.snapshot, ship.pendingBiome);
+            try {
+                return compiler.compileSectionsBudgeted(lvl, dispatcher, view, ship.snapshot.blocks::get,
+                    sections, startIndex, targetMesh, spriteIndex, maxSec, deadline, allowFirst);
+            } finally {
+                view.clear();
+            }
+        };
+    }
+
+    int buildMeshStep(final ClientLevel level, final BlockRenderDispatcher dispatcher,
+        final ShipSectionCompiler compiler, final DistantShipBlockView view,
+        final AnimatedSpriteIndex spriteIndex, final int maxSections, final long deadlineNanos,
+        final boolean allowFirstOverBudget) {
+        return buildMeshStep(level, maxSections, deadlineNanos, allowFirstOverBudget,
+            compilerFor(dispatcher, compiler, view, spriteIndex));
+    }
+
+    int buildMeshStep(final ClientLevel level, final int maxSections, final long deadlineNanos,
+        final boolean allowFirstOverBudget, final SectionStepCompiler stepCompiler) {
+        if (!meshDirty) {
+            return 0;
+        }
+        if (pendingMesh == null) {
+            pendingSections.clear();
+            pendingSections.addAll(snapshot.blocks.keySet());
+            pendingSectionIndex = 0;
+            pendingBiome = null;
+            int minX = Integer.MAX_VALUE;
+            int minZ = Integer.MAX_VALUE;
+            for (int i = 0; i < pendingSections.size(); i++) {
+                final long pos = pendingSections.getLong(i);
+                minX = Math.min(minX, SectionPos.x(pos));
+                minZ = Math.min(minZ, SectionPos.z(pos));
+            }
+            if (minX == Integer.MAX_VALUE || pendingSections.isEmpty()) {
+                pendingSections.clear();
+                swapMesh(null);
+                meshDirty = false;
+                return 0;
+            }
+            pendingMesh = new ShipMesh(minX << 4, level.getMinBuildHeight(), minZ << 4);
+        }
+        final int compiled = stepCompiler.compile(level, this, pendingSections, pendingSectionIndex,
+            pendingMesh, maxSections, deadlineNanos, allowFirstOverBudget);
+        pendingSectionIndex += compiled;
+        if (pendingSectionIndex >= pendingSections.size()) {
+            final ShipMesh completed = pendingMesh;
+            pendingMesh = null;
+            pendingSections.clear();
+            pendingSectionIndex = 0;
+            pendingBiome = null;
+            swapMesh(completed);
+            meshDirty = false;
+        }
+        return compiled;
+    }
+
+    private void cancelPendingBuild() {
+        if (pendingMesh != null) {
+            pendingMesh.close();
+            pendingMesh = null;
+        }
+        pendingSections.clear();
+        pendingSectionIndex = 0;
+        pendingBiome = null;
+    }
+
+    private void swapMesh(final ShipMesh next) {
         if (mesh != null) {
             mesh.close();
             mesh = null;
         }
-        final LongArrayList positions = new LongArrayList(snapshot.blocks.keySet());
-        int minX = Integer.MAX_VALUE;
-        int minZ = Integer.MAX_VALUE;
-        for (int i = 0; i < positions.size(); i++) {
-            final long pos = positions.getLong(i);
-            minX = Math.min(minX, SectionPos.x(pos));
-            minZ = Math.min(minZ, SectionPos.z(pos));
+        if (next != null && next.isEmpty()) {
+            next.close();
+            mesh = null;
+            meshEmpty = true;
+        } else {
+            mesh = next;
+            meshEmpty = mesh == null;
         }
-        if (minX != Integer.MAX_VALUE && !positions.isEmpty()) {
-            mesh = new ShipMesh(minX << 4, level.getMinBuildHeight(), minZ << 4);
-            // Tint with the biome below the ship. Unloaded chunks report the default biome.
-            final var biome = level.getBiome(BlockPos.containing(
-                (worldAABB.minX() + worldAABB.maxX()) * 0.5,
-                (worldAABB.minY() + worldAABB.maxY()) * 0.5,
-                (worldAABB.minZ() + worldAABB.maxZ()) * 0.5));
-            view.set(level, snapshot, biome);
-            try {
-                compiler.compileSectionsIntoMesh(level, dispatcher, view, null, snapshot.blocks::get,
-                    positions, mesh, spriteIndex);
-            } finally {
-                view.clear();
-            }
-        }
-        meshEmpty = mesh == null || mesh.isEmpty();
     }
 
     /** Free the GPU mesh but keep the blocks, so it can be built again. */
     void freeMesh() {
+        cancelPendingBuild();
         if (mesh != null) {
             mesh.close();
             mesh = null;

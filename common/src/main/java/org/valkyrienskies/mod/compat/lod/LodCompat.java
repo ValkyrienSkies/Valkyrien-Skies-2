@@ -24,7 +24,7 @@ import org.valkyrienskies.mod.compat.LoadedMods;
  * Connects ship rendering to mods that draw distant terrain (LODs).
  *
  * <ul>
- *     <li>The batched ship shaders drop fragments that are behind LOD terrain, using the LOD mod's depth.</li>
+ *     <li>The ship shaders drop fragments that are behind LOD terrain, using the LOD mod's depth.</li>
  *     <li>Ships in LOD range use the LOD fog instead of the vanilla fog, which would hide them.</li>
  *     <li>{@link #renderDistanceBlocks()} is part of the player's view distance, which sets how far away the server
  *     sends distant ships.</li>
@@ -114,7 +114,8 @@ public final class LodCompat {
 
     /**
      * Distance in blocks beyond which a LOD mod paints over Minecraft's image this frame (DH's vanilla fade). Ships
-     * reaching past it are drawn in {@code ShipBatchRenderer.drawDeferredShips}, after that pass.
+     * reaching past it are drawn in the deferred pass ({@code ShipBatchRenderer.drawDeferredShips} /
+     * {@code LevelRendererVanillaDuck.vs$drawDeferredVanillaShipLayer}), after that pass.
      * {@link Float#POSITIVE_INFINITY} when no LOD mod paints over anything.
      */
     public static float overpaintDistanceBlocks() {
@@ -222,7 +223,7 @@ public final class LodCompat {
     }
 
     /**
-     * Set the LOD uniforms of a batched ship shader. Call after {@code ShaderInstance.apply()}, with the program
+     * Set the LOD uniforms of a ship shader. Call after {@code ShaderInstance.apply()}, with the program
      * bound. Ships are only tested against LOD depth when a LOD mod drew terrain this frame.
      */
     public static void bindShipShader(final ShipShaderUniforms uniforms) {

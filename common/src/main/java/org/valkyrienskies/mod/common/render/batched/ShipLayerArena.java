@@ -80,10 +80,9 @@ final class ShipLayerArena implements AutoCloseable {
                 cursor += 12;
             }
             sharedIndexBuffer = GL15.glGenBuffers();
-            bindVaoRaw(0);
-            GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, sharedIndexBuffer);
-            GL15.nglBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, byteSize, ptr, GL15.GL_STATIC_DRAW);
-            GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
+            GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, sharedIndexBuffer);
+            GL15.nglBufferData(GL31.GL_COPY_WRITE_BUFFER, byteSize, ptr, GL15.GL_STATIC_DRAW);
+            GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, 0);
         } finally {
             MemoryUtil.nmemFree(ptr);
         }
@@ -288,15 +287,6 @@ final class ShipLayerArena implements AutoCloseable {
     }
 
     private static void bindVao(final int vaoId) {
-        if (bypassGlStateManager) {
-            GL30.glBindVertexArray(vaoId);
-        } else {
-            BufferUploader.invalidate();
-            GlStateManager._glBindVertexArray(vaoId);
-        }
-    }
-
-    private static void bindVaoRaw(final int vaoId) {
         if (bypassGlStateManager) {
             GL30.glBindVertexArray(vaoId);
         } else {

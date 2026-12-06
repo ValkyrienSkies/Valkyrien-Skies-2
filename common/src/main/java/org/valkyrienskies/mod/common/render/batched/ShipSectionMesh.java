@@ -20,7 +20,10 @@ public final class ShipSectionMesh implements AutoCloseable {
         if (sortedLayers == null) {
             final boolean[] sorted = new boolean[CHUNK_LAYERS.length];
             for (int i = 0; i < sorted.length; i++) {
-                sorted[i] = ((RenderTypeAccessor) CHUNK_LAYERS[i]).vs$sortOnUpload();
+                final RenderType layer = CHUNK_LAYERS[i];
+                sorted[i] = layer instanceof RenderTypeAccessor accessor
+                    ? accessor.vs$sortOnUpload()
+                    : (layer == RenderType.translucent() || layer == RenderType.tripwire());
             }
             sortedLayers = sorted;
         }

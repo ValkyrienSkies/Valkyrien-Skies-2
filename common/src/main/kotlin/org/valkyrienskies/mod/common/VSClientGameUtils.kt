@@ -121,6 +121,14 @@ object VSClientGameUtils {
     }
 
     @JvmStatic
+    fun distanceToAabbSq(aabb: AABBdc, x: Double, y: Double, z: Double): Double {
+        val dx = max(max(aabb.minX() - x, 0.0), x - aabb.maxX())
+        val dy = max(max(aabb.minY() - y, 0.0), y - aabb.maxY())
+        val dz = max(max(aabb.minZ() - z, 0.0), z - aabb.maxZ())
+        return dx * dx + dy * dy + dz * dz
+    }
+
+    @JvmStatic
     fun multiplyWithShipToWorld(poseStack: PoseStack, ship: ClientShip) {
         poseStack.multiply(ship.renderTransform.shipToWorld, ship.renderTransform.shipToWorldRotation)
     }

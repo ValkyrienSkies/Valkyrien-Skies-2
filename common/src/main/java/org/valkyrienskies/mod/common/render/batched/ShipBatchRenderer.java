@@ -323,7 +323,7 @@ public final class ShipBatchRenderer {
                 drawOrder.add(ship);
             }
         }
-        DistantShips.collect(level, dispatcher, compiler, animatedSpriteIndex, ships, drawOrder);
+        DistantShips.collect(level, ships, drawOrder);
     }
 
     public void drawLayer(final RenderType renderType, final PoseStack poseStack,
@@ -1107,6 +1107,8 @@ public final class ShipBatchRenderer {
         final float overpaint = LodCompat.overpaintDistanceBlocks();
         final double overpaintSq = Float.isFinite(overpaint) ? (double) overpaint * overpaint : Double.POSITIVE_INFINITY;
         final LodOcclusionTest lodOcclusion = LodCompat.occlusionTest();
+        DistantShips.buildPendingMeshes(currentLevel, Minecraft.getInstance().getBlockRenderer(),
+            compiler, animatedSpriteIndex, viewFrustum, lodOcclusion, camX, camY, camZ, currentFrameToken);
         final Vector3d camScratch = cameraInShip;
 
         final var allShips = currentLevel != null ? VSGameUtilsKt.getAllShips(currentLevel) : null;
@@ -1142,7 +1144,8 @@ public final class ShipBatchRenderer {
                 }
 
                 final AABBdc worldAABB = piece == null ? renderObject.renderWorldAABB() : piece.getWorldBounds();
-                if ((viewFrustum != null && !viewFrustum.isVisible(VectorConversionsMCKt.toMinecraft(worldAABB)))
+                if (!ShipRenderViews.isWithinShipRenderDistance(worldAABB, camX, camY, camZ)
+                    || (viewFrustum != null && !viewFrustum.isVisible(VectorConversionsMCKt.toMinecraft(worldAABB)))
                     || (lodOcclusion != null && lodOcclusion.isHidden(worldAABB))) {
                     data.visible = false;
                     continue;
@@ -1177,8 +1180,8 @@ public final class ShipBatchRenderer {
 
                 final ShipMesh mesh = data.mesh;
                 if (renderObject.isEmpty() || mesh == null) {
-                    // Keep empty-mesh ships visible so block-entity-only ships still render their block entities.
-                    data.visible = true;
+                    // Keep empty-mesh loaded ships visible so block-entity-only ships still render their block entities.
+                    data.visible = loaded != null;
                     continue;
                 }
 
@@ -1417,6 +1420,7 @@ public final class ShipBatchRenderer {
 
     public void releaseLevel(final ClientLevel level) {
         ShipMaskTarget.clearPool();
+        DistantShips.releaseLevel(level);
         synchronized (inactiveLevels) {
             final Long2ObjectMap<ShipRenderObject> meshes;
             if (currentLevel == level) {
