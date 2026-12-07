@@ -2,7 +2,6 @@
 package org.valkyrienskies.mod.api
 
 import com.mojang.blaze3d.vertex.PoseStack
-import net.mehvahdjukaar.ml_classes.Vec2i
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.core.BlockPos
@@ -38,7 +37,6 @@ import org.joml.Matrix4fc
 import org.joml.Quaterniondc
 import org.joml.Quaternionf
 import org.joml.Quaternionfc
-import org.joml.Vector2d
 import org.joml.Vector2f
 import org.joml.Vector2fc
 import org.joml.Vector2i
@@ -143,15 +141,27 @@ fun isConnectivityEnabled(isClient: Boolean): Boolean {
 }
 
 // region non-extension util stuff
+/**
+ * Make a new [AABBd] with its center at [x], [y], [z] and a radius of [r].
+ */
 fun aabbWithRadius(x: Double, y: Double, z: Double, r: Double): AABBd =
     AABBd(x - r, y - r, z - y, x + r, y + r, z + r)
 
+/**
+ * Make a new [AABBd] with its center at [center] and a radius of [r].
+ */
 fun aabbWithRadius(center: Position, r: Double): AABBd =
     aabbWithRadius(center.x(), center.y(), center.z(), r)
 
+/**
+ * Make a new [AABBd] with its center at [center] and a radius of [r].
+ */
 fun aabbWithRadius(center: Vector3dc, r: Double): AABBd =
     aabbWithRadius(center.x(), center.y(), center.z(), r)
 
+/**
+ * Make a new [AABBd] with its center at [center] and a radius of [r].
+ */
 fun aabbWithRadius(center: Vec3i, r: Double): AABBd =
     aabbWithRadius(center.x.toDouble(), center.y.toDouble(), center.z.toDouble(), r)
 
@@ -255,14 +265,10 @@ fun BlockAndTintGetter.shipAwareCombinedBrightness(pos: BlockPos, skyDarken: Int
 // region Entity extensions
 /**
  * Convenience function for
- * `entity.level().getShipManagingBlock(entity.position())`.
+ * `entity.level().getShipManagingPos(entity.position())`.
  *
- * @see getShipManagingBlock
+ * @see getShipManagingPos
  */
-@GameTickOnly
-fun Entity?.getShipManagingEntity(): Ship? =
-    this?.level()?.getShipManagingPos(position())
-
 @GameTickOnly
 fun Entity?.getShipManaging(): Ship? = this?.let { this.level().getShipManagingPos(this.position()) }
 
@@ -280,7 +286,7 @@ fun Entity?.getEnclosingShip(): Ship? {
  */
 @GameTickOnly
 fun Entity.shipAwareDistanceToSqr(x: Double, y: Double, z: Double): Double {
-    val pos = if (getShipMountedTo() != null) getShipMountedToData()!!.mountPosInShip.toMinecraft() else this.serversidePosition()
+    val pos = getShipMountedToData()?.mountPosInShip?.toMinecraft() ?: this.serversidePosition()
     return level().distanceSquared(x, y, z, pos.x, pos.y, pos.z)
 }
 
@@ -501,7 +507,8 @@ val Level?.shipWorld: VsiShipWorld
 val Level.yRange get() = LevelYRange(minBuildHeight, maxBuildHeight - 1)
 
 /**
- * The [GameToPhysicsAdapter] for this level.
+ * The [GameToPhysicsAdapter] for this level. Equivalent to
+ * `ValkyrienSkiesMod.getOrCreateGTPA(this.dimensionId)`
  */
 val Level.gameToPhysicsAdapter get() = ValkyrienSkiesMod.getOrCreateGTPA(dimensionId)
 // endregion
@@ -528,29 +535,28 @@ fun Level?.forAllBodies(cb: Consumer<VsBody>) =
     allBodies?.forEach(cb)
 
 @GameTickOnly
-@Deprecated("Y value does not matter here", ReplaceWith("isBlockInShipyard(blockX, blockZ)"))
-fun Level?.isBlockInShipyard(blockX: Int, blockY: Int, blockZ: Int): Boolean =
-    isBlockInShipyard(blockX, blockZ)
+fun Level?.isChunkPosInShipyard(chunkX: Int, chunkZ: Int) =
+    this != null && this.shipWorldNullable?.isChunkInShipyard(chunkX, chunkZ, dimensionId) ?: false
 
 @GameTickOnly
-fun Level?.isBlockInShipyard(blockX: Int, blockZ: Int): Boolean =
-    isChunkInShipyard(blockX shr 4, blockZ shr 4)
+fun Level?.isPosInShipyard(x: Int, z: Int): Boolean =
+    isChunkInShipyard(x shr 4, z shr 4)
 
 @GameTickOnly
-fun Level?.isBlockInShipyard(x: Double, z: Double): Boolean =
-    isChunkInShipyard(x.toInt() shr 4, z.toInt() shr 4)
+fun Level?.isPosInShipyard(x: Double, z: Double): Boolean =
+    isPosInShipyard(x.toInt(), z.toInt())
 
 @GameTickOnly
-fun Level?.isBlockInShipyard(pos: Vec3i): Boolean =
-    isBlockInShipyard(pos.x, pos.z)
+fun Level?.isPosInShipyard(pos: Vector3dc): Boolean =
+    isPosInShipyard(pos.x(), pos.z())
 
 @GameTickOnly
-fun Level?.isBlockInShipyard(pos: Position): Boolean =
-    isBlockInShipyard(pos.x().toInt(), pos.y().toInt())
+fun Level?.isPosInShipyard(pos: Position): Boolean =
+    isPosInShipyard(pos.x(), pos.y())
 
 @GameTickOnly
-fun Level?.isChunkInShipyard(chunkX: Int, chunkZ: Int): Boolean =
-    this != null && this.shipWorld.isChunkInShipyard(chunkX, chunkZ, dimensionId)
+fun Level?.isPosInShipyard(pos: Vec3i): Boolean =
+    isPosInShipyard(pos.x, pos.z)
 
 @GameTickOnly
 fun Level?.getShipByIdGlobal(id: ShipId): Ship? =
@@ -715,7 +721,7 @@ private fun LevelChunkSection.toDenseVoxelUpdateWithoutSourceAmounts(chunkPos: V
 
 // endregion
 
-// region Level getShip/LoadedShipMangingPos, ships and bodies intersecting
+// region Level getShip/LoadedShipMangingPos, ships and bodies intersecting/inside/containing
 
 @GameTickOnly
 fun Level?.getShipManagingPos(chunkX: Int, chunkZ: Int) =
@@ -1997,7 +2003,7 @@ fun Level?.transformToNearbyShips(pos: Vec3i, radius: Double, dest: MutableColle
     }
 // endregion
 
-// region Level transform world pos to other ships intersecting world aabb
+// region Level transform world pos to ships intersecting world aabb
 /**
  * For each ship intersecting [aabb] in world space, transform [x], [y], [z]
  * from world space into their ship space and add it to [dest]. If there are no
@@ -2171,18 +2177,199 @@ fun Level?.transformWorldToNearbyShips(pos: Vec3i, radius: Double, dest: Mutable
 
 
 // region Level rotate ship dir to world
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToWorld(shipAtX: Double, shipAtZ: Double, x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
+    getShipManagingPos(shipAtX, shipAtZ).rotateToWorld(x, y, z, dest)
 
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Position, x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(x, y, z, dest)
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vector3dc, x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(x, y, z, dest)
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vec3i, x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(x, y, z, dest)
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: ChunkPos, x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(x, y, z, dest)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAtX: Double, shipAtZ: Double, dir: Position): Vec3 =
+    getShipManagingPos(shipAtX, shipAtZ).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Position, dir: Position): Vec3 =
+    getShipManagingPos(shipAt).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vector3dc, dir: Position): Vec3 =
+    getShipManagingPos(shipAt).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vec3i, dir: Position): Vec3 =
+    getShipManagingPos(shipAt).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: ChunkPos, dir: Position): Vec3 =
+    getShipManagingPos(shipAt).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAtX: Double, shipAtZ: Double, dir: Vector3d): Vector3d =
+    getShipManagingPos(shipAtX, shipAtZ).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Position, dir: Vector3d): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vector3dc, dir: Vector3d): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vec3i, dir: Vector3d): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: ChunkPos, dir: Vector3d): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(dir)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAtX: Double, shipAtZ: Double, dir: Vector3dc, dest: Vector3d): Vector3d =
+    getShipManagingPos(shipAtX, shipAtZ).rotateToWorld(dir, dest)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Position, dir: Vector3dc, dest: Vector3d): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(dir, dest)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vector3dc, dir: Vector3dc, dest: Vector3d): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(dir, dest)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vec3i, dir: Vector3dc, dest: Vector3d): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(dir, dest)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: ChunkPos, dir: Vector3dc, dest: Vector3d): Vector3d =
+    getShipManagingPos(shipAt).rotateToWorld(dir, dest)
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAtX: Double, shipAtZ: Double, dir: Vec3i): Vector3d =
+    rotateToWorld(shipAtX, shipAtZ, dir.toJOMLd())
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Position, dir: Vec3i): Vector3d =
+    rotateToWorld(shipAt, dir.toJOMLd())
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vector3dc, dir: Vec3i): Vector3d =
+    rotateToWorld(shipAt, dir.toJOMLd())
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: Vec3i, dir: Vec3i): Vector3d =
+    rotateToWorld(shipAt, dir.toJOMLd())
+
+@GameTickOnly
+fun Level?.rotateToWorld(shipAt: ChunkPos, dir: Vec3i): Vector3d =
+    rotateToWorld(shipAt, dir.toJOMLd())
 // endregion
 
 // region Level rotate world dir to ships
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAtX: Double, shipAtY: Double, shipAtZ: Double, x: Double, y: Double, z: Double, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAtX, shipAtY, shipAtZ).map { it.rotateToShip(x, y, z) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Position, x: Double, y: Double, z: Double, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.rotateToShip(x, y, z) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Vector3dc, x: Double, y: Double, z: Double, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.rotateToShip(x, y, z) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Vec3i, x: Double, y: Double, z: Double, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.rotateToShip(x, y, z) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAtX: Double, shipAtY: Double, shipAtZ: Double, dir: Position, dest: MutableCollection<Vec3> = mutableListOf()): MutableCollection<Vec3> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAtX, shipAtY, shipAtZ).map { it.rotateToShip(dir) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Position, dir: Position, dest: MutableCollection<Vec3> = mutableListOf()): MutableCollection<Vec3> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.rotateToShip(dir) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Vector3dc, dir: Position, dest: MutableCollection<Vec3> = mutableListOf()): MutableCollection<Vec3> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.rotateToShip(dir) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Vec3i, dir: Position, dest: MutableCollection<Vec3> = mutableListOf()): MutableCollection<Vec3> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.rotateToShip(dir) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAtX: Double, shipAtY: Double, shipAtZ: Double, dir: Vector3dc, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAtX, shipAtY, shipAtZ).map { it.rotateToShip(dir, Vector3d()) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Position, dir: Vector3dc, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.rotateToShip(dir, Vector3d()) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Vector3dc, dir: Vector3dc, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.rotateToShip(dir, Vector3d()) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Vec3i, dir: Vector3dc, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.rotateToShip(dir, Vector3d()) }) }
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAtX: Double, shipAtY: Double, shipAtZ: Double, dir: Vec3i, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    rotateToShips(shipAtX, shipAtY, shipAtZ, dir.toJOMLd(), dest)
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Position, dir: Vec3i, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    rotateToShips(shipAt, dir.toJOMLd(), dest)
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Vector3dc, dir: Vec3i, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    rotateToShips(shipAt, dir.toJOMLd(), dest)
+
+@JvmOverloads
+@GameTickOnly
+fun Level?.rotateToShips(shipAt: Vec3i, dir: Vec3i, dest: MutableCollection<Vector3d> = mutableListOf()): MutableCollection<Vector3d> =
+    rotateToShips(shipAt, dir.toJOMLd(), dest)
+// endregion
+
+// region Level rotate world dir to ships intersecting world aabb
 
 // endregion
 
-// region Level rotate world dir to other ships inside world box
-
-// endregion
-
-// region Level rotate world dir to ships intersecting world box
+// region Level rotate world dir to ships intersecting world aabb
 
 // endregion
 
@@ -3268,6 +3455,7 @@ fun Level?.distance(v1: Position, v2: Position): Double =
  * Transforms the points into world space, then calculates the squared distance
  * between them.
  */
+@GameTickOnly
 fun Level?.distanceSquared(x1: Double, y1: Double, z1: Double, x2: Double, y2: Double, z2: Double): Double {
     var inWorldX1 = x1
     var inWorldY1 = y1
@@ -3276,8 +3464,8 @@ fun Level?.distanceSquared(x1: Double, y1: Double, z1: Double, x2: Double, y2: D
     var inWorldY2 = y2
     var inWorldZ2 = z2
 
-    val ship1 = this.getShipManagingBlock(x1, y1, z1)
-    val ship2 = this.getShipManagingBlock(x2, y2, z2)
+    val ship1 = getShipManagingPos(x1, z1)
+    val ship2 = getShipManagingPos(x2, z2)
 
     // Do this transform manually to avoid allocation
     if (ship1 != ship2) {
@@ -3303,12 +3491,14 @@ fun Level?.distanceSquared(x1: Double, y1: Double, z1: Double, x2: Double, y2: D
 /**
  * Variant of [Vec3.distanceToSqr] including ships.
  */
+@GameTickOnly
 fun Level?.distanceSquared(v1: Position, v2: Position): Double =
     distanceSquared(v1.x(), v1.y(), v1.z(), v2.x(), v2.y(), v2.z())
 
 /**
  * Variant of [Vec3i.distSqr] including ships.
  */
+@GameTickOnly
 fun Level?.distanceSquared(v1: Vec3i, v2: Vec3i): Double =
     distanceSquared(v1.x.toDouble(), v1.y.toDouble(), v1.z.toDouble(),
         v2.x.toDouble(), v2.y.toDouble(), v2.z.toDouble())
@@ -3316,36 +3506,42 @@ fun Level?.distanceSquared(v1: Vec3i, v2: Vec3i): Double =
 /**
  * Variant of [Vec3i.distToCenterSqr] including ships.
  */
+@GameTickOnly
 fun Level?.distanceToCenterSquared(v1: Vec3i, x2: Double, y2: Double, z2: Double): Double =
     distanceSquared(v1.x.toDouble() + 0.5, v1.y.toDouble() + 0.5, v1.z.toDouble() + 0.5, x2, y2, z2)
 
 /**
  * Variant of [Vec3i.distToCenterSqr] including ships.
  */
+@GameTickOnly
 fun Level?.distanceToCenterSquared(v1: Vec3i, v2: Position): Double =
     distanceToCenterSquared(v1, v2.x(), v2.y(), v2.z())
 
 /**
  * Variant of [Vec3.closerThan] including ships.
  */
+@GameTickOnly
 fun Level?.closerThan(v1: Position, v2: Position, distance: Double): Boolean =
     distanceSquared(v1, v2) < distance.squared()
 
 /**
  * Variant of [Vec3i.closerThan] including ships
  */
+@GameTickOnly
 fun Level?.closerThan(v1: Vec3i, v2: Vec3i, distance: Double): Boolean =
     distanceSquared(v1, v2) < distance.squared()
 
 /**
  * Variant of [Vec3i.closerToCenterThan] including ships
  */
+@GameTickOnly
 fun Level?.closerToCenterThan(v1: Vec3i, x2: Double, y2: Double, z2: Double, distance: Double): Boolean =
     distanceToCenterSquared(v1, x2, y2, z2) < distance.squared()
 
 /**
  * Variant of [Vec3i.closerToCenterThan] including ships
  */
+@GameTickOnly
 fun Level?.closerToCenterThan(v1: Vec3i, v2: Position, distance: Double): Boolean =
     distanceToCenterSquared(v1, v2) < distance.squared()
 
@@ -3363,8 +3559,6 @@ fun Vector3ic.toMinecraft() = Vec3i(x(), y(), z())
  * @return a new [Vec3] with x, y, and z components matching this.
  */
 fun Vector3dc.toMinecraft() = Vec3(x(), y(), z())
-
-fun Vector2ic.toMinecraft() = Vec2i(x(), y())
 
 fun Vector2fc.toMinecraft() = Vec2(x(), y())
 
@@ -3447,12 +3641,6 @@ fun Vector3f.set(v: Vec3i) = also {
 fun Vector3d.set(v: Position) = also { x = v.x(); y = v.y(); z = v.z() }
 
 fun Vector3d.set(v: Vec3) = also { x = v.x; y = v.y; z = v.z }
-
-fun Vector2i.set(v: Vec2i) = also { x = v.x; y = v.y }
-
-fun Vector2f.set(v: Vec2i) = also { x = v.x.toFloat(); y = v.y.toFloat() }
-
-fun Vector2d.set(v: Vec2i) = also { x = v.x.toDouble(); y = v.y.toDouble() }
 
 fun Vector2f.set(v: Vec2) = also { x = v.x; y = v.y }
 
@@ -3712,6 +3900,48 @@ private fun Double.squared() = this * this
 // endregion
 
 // region legacy/deprecated
+/**
+ * Convenience function for
+ * `entity.level().getShipManagingBlock(entity.position())`.
+ *
+ * @see getShipManagingBlock
+ */
+@GameTickOnly
+@Deprecated("Redundant", ReplaceWith("getShipManaging()", "org.valkyrienskies.mod.api.getShipManaging"))
+fun Entity?.getShipManagingEntity(): Ship? =
+    this?.level()?.getShipManagingPos(position())
+
+
+@GameTickOnly
+@Deprecated("Redundant", ReplaceWith("isPosInShipyard(blockX, blockZ)", "org.valkyrienskies.mod.api.isPosInShipyard"))
+fun Level?.isBlockInShipyard(blockX: Int, blockY: Int, blockZ: Int): Boolean =
+    isBlockInShipyard(blockX, blockZ)
+
+@GameTickOnly
+@Deprecated("Redundant", ReplaceWith("isPosInShipyard(blockX, blockZ)", "org.valkyrienskies.mod.api.isPosInShipyard"))
+fun Level?.isBlockInShipyard(blockX: Int, blockZ: Int): Boolean =
+    isChunkInShipyard(blockX shr 4, blockZ shr 4)
+
+@GameTickOnly
+@Deprecated("Redundant", ReplaceWith("isPosInShipyard(x, z)", "org.valkyrienskies.mod.api.isPosInShipyard"))
+fun Level?.isBlockInShipyard(x: Double, z: Double): Boolean =
+    isChunkInShipyard(x.toInt() shr 4, z.toInt() shr 4)
+
+@GameTickOnly
+@Deprecated("Redundant", ReplaceWith("isPosInShipyard(pos)", "org.valkyrienskies.mod.api.isPosInShipyard"))
+fun Level?.isBlockInShipyard(pos: Vec3i): Boolean =
+    isBlockInShipyard(pos.x, pos.z)
+
+@GameTickOnly
+@Deprecated("Redundant", ReplaceWith("isPosInShipyard(pos)", "org.valkyrienskies.mod.api.isPosInShipyard"))
+fun Level?.isBlockInShipyard(pos: Position): Boolean =
+    isBlockInShipyard(pos.x().toInt(), pos.y().toInt())
+
+@GameTickOnly
+@Deprecated("Redundant", ReplaceWith("isChunkPosInShipyard(chunkX, chunkZ)", "org.valkyrienskies.mod.api.isChunkPosInShipyard"))
+fun Level?.isChunkInShipyard(chunkX: Int, chunkZ: Int): Boolean =
+    this != null && this.shipWorld.isChunkInShipyard(chunkX, chunkZ, dimensionId)
+
 @Deprecated("Redundant", ReplaceWith("getShipManagingPos(x, z)", "org.valkyrienskies.mod.api.getShipManagingPos"))
 fun Level?.getShipManagingChunk(chunkX: Int, chunkZ: Int): Ship? =
     vsApi.getShipManagingChunk(this, chunkX, chunkZ)
@@ -3848,18 +4078,12 @@ fun Level?.positionToNearbyShips(x: Double, y: Double, z: Double, aabb: AABBdc?)
 }
 
 @Deprecated("Redundant", ReplaceWith("transformToNearbyShips(x, y, z, aabbRadiues)", "org.valkyrienskies.mod.api.transformToNearbyShips"))
-
 fun Level?.positionToNearbyShips(x: Double, y: Double, z: Double, aabbRadius: Double): Iterable<Vector3d> =
-    positionToNearbyShips(x, y, z, newAABBWithRadius(x, y, z, aabbRadius))
+    positionToNearbyShips(x, y, z, aabbWithRadius(x, y, z, aabbRadius))
 
 @Deprecated("Redundant", ReplaceWith("transformToShips(x, y, z).forEach { v -> cb.accept(v.x, v.y, v.z) }", "org.valkyrienskies.mod.api.transformToShips"))
 fun Level?.positionToNearbyShips(x: Double, y: Double, z: Double, cb: DoubleTernaryConsumer): Unit =
     positionToNearbyShips(x, y, z, null, cb::accept)
-
-fun Level.a() {
-    val con: DoubleTernaryConsumer = { x: Double, y: Double, z: Double -> } as DoubleTernaryConsumer
-    transformToNearbyShips(1.1, 1.1, 1.1, 1.1).forEach { v -> con.accept(v.x, v.y, v.z) }
-}
 
 @Deprecated("Redundant", ReplaceWith("transformToNearbyShips(x, y, z, aabb).forEach { v -> cb.accept(v.x, v.y, v.z) }", "org.valkyrienskies.mod.api.transformToNearbyShips"))
 fun Level?.positionToNearbyShips(x: Double, y: Double, z: Double, aabb: AABBdc?, cb: DoubleTernaryConsumer): Unit =
@@ -3867,29 +4091,31 @@ fun Level?.positionToNearbyShips(x: Double, y: Double, z: Double, aabb: AABBdc?,
 
 @Deprecated("Redundant", ReplaceWith("transformToNearbyShips(x, y, z, aabbRadius).forEach { v -> cb.accept(v.x, v.y, v.z) }", "org.valkyrienskies.mod.api.transformToNearbyShips"))
 fun Level?.positionToNearbyShips(x: Double, y: Double, z: Double, aabbRadius: Double, cb: DoubleTernaryConsumer): Unit =
-    positionToNearbyShips(x, y, z, newAABBWithRadius(x, y, z, aabbRadius), cb)
+    positionToNearbyShips(x, y, z, aabbWithRadius(x, y, z, aabbRadius), cb)
 
-@Deprecated("Redundant", ReplaceWith("transformToNearbyShips(x, y, z, aabbRadius).forEach { v -> cb.accept(v.x, v.y, v.z) }", "org.valkyrienskies.mod.api.transformToNearbyShips"))
+@Deprecated("Redundant", ReplaceWith("listOf(Vector3d(x, y, z)) + transformToShips(x, y, z)", "org.valkyrienskies.mod.api.transformToShips"))
 fun Level?.positionToNearbyShipsAndWorld(x: Double, y: Double, z: Double): Iterable<Vector3d> =
     listOf(Vector3d(x, y, z)) + positionToNearbyShips(x, y, z)
 
+@Deprecated("Redundant", ReplaceWith("listOf(Vector3d(x, y, z)) + transformToNearbyShips(x, y, z, aabb)", "org.valkyrienskies.mod.api.transformToNearbyShips"))
 fun Level?.positionToNearbyShipsAndWorld(x: Double, y: Double, z: Double, aabb: AABBdc?): Iterable<Vector3d> =
     listOf(Vector3d(x, y, z)) + positionToNearbyShips(x, y, z, aabb)
 
+@Deprecated("Redundant", ReplaceWith("listOf(Vector3d(x, y, z)) + transformToNearbyShips(x, y, z, aabbRadius)", "org.valkyrienskies.mod.api.transformToNearbyShips"))
 fun Level?.positionToNearbyShipsAndWorld(x: Double, y: Double, z: Double, aabbRadius: Double): Iterable<Vector3d> =
-    positionToNearbyShipsAndWorld(x, y, z, newAABBWithRadius(x, y, z, aabbRadius))
+    positionToNearbyShipsAndWorld(x, y, z, aabbWithRadius(x, y, z, aabbRadius))
 
+@Deprecated("Redundant", ReplaceWith("transformToShips(x, y, z).forEach { v -> cb.accept(v.x, v.y, v.z) }; cb.accept(x, y, z)", "org.valkyrienskies.mod.api.transformToShips"))
 fun Level?.positionToNearbyShipsAndWorld(x: Double, y: Double, z: Double, cb: DoubleTernaryConsumer): Unit =
     positionToNearbyShipsAndWorld(x, y, z, null, cb::accept)
 
+@Deprecated("Redundant", ReplaceWith("transformToNearbyShips(x, y, z, aabb).forEach { v -> cb.accept(v.x, v.y, v.z) }; cb.accept(x, y, z)", "org.valkyrienskies.mod.api.transformToNearbyShips"))
 fun Level?.positionToNearbyShipsAndWorld(x: Double, y: Double, z: Double, aabb: AABBdc?, cb: DoubleTernaryConsumer): Unit =
     positionToNearbyShipsAndWorld(x, y, z, aabb, cb::accept)
 
+@Deprecated("Redundant", ReplaceWith("transformToNearbyShips(x, y, z, aabbRadius).forEach { v -> cb.accept(v.x, v.y, v.z) }; cb.accept(x, y, z)", "org.valkyrienskies.mod.api.transformToNearbyShips"))
 fun Level?.positionToNearbyShipsAndWorld(x: Double, y: Double, z: Double, aabbRadius: Double, cb: DoubleTernaryConsumer): Unit =
-    positionToNearbyShipsAndWorld(x, y, z, newAABBWithRadius(x, y, z, aabbRadius), cb)
-
-private fun newAABBWithRadius(x: Double, y: Double, z: Double, r: Double) =
-    AABBd(x - r, y - r, z - r, x + r, y + r, z + r)
+    positionToNearbyShipsAndWorld(x, y, z, aabbWithRadius(x, y, z, aabbRadius), cb)
 
 private inline fun Level?.positionToNearbyShipsAndWorld(
     x: Double,
