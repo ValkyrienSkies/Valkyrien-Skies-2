@@ -27,14 +27,48 @@ float vs_shadowCompare(vec2 uv, int layer, vec2 receiverXZ, float depth, vec2 sl
     return mix(mix(visible.x, visible.y, weight.x), mix(visible.z, visible.w, weight.x), weight.y);
 }
 
+void vs_checkBlocker(vec2 uv, int layer, bool hasBottomLayer, float invMapSpan,
+    float depth, vec2 slope, float bias, float softness, float blurGrowth,
+    vec2 tapOffset, float tapDist,
+    inout float rNear, inout float rFar, inout bool foundNear, inout bool foundFar) {
+    vec2 sampleUV = uv + tapOffset * invMapSpan;
+    float refDepth = depth + dot(slope, tapOffset) - bias;
+    if (refDepth <= 0.0) return;
+    float dTop = texture(u_VsShipShadowMap, vec3(sampleUV, float(layer))).r;
+    if (dTop < refDepth) {
+        float sepTop = max(0.0, (refDepth - dTop) * u_VsShipShadowHeight.y);
+        float radTop = min(8.0, softness + blurGrowth * sepTop);
+        if (tapDist <= radTop) {
+            rFar = max(rFar, radTop);
+            foundFar = true;
+            float radLow = radTop;
+            if (hasBottomLayer) {
+                float dBot = texture(u_VsShipShadowMap, vec3(sampleUV, float(layer + 3))).r;
+                if (dBot > 0.0 && dBot < refDepth) {
+                    float sepBot = max(0.0, (refDepth - dBot) * u_VsShipShadowHeight.y);
+                    radLow = min(8.0, softness + blurGrowth * sepBot);
+                }
+            }
+            if (tapDist <= radLow) {
+                rNear = min(rNear, radLow);
+                foundNear = true;
+            }
+        }
+    }
+}
+
 float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
     vec4 map = u_VsShipShadowCascades[layer];
-    vec2 uv = (pos.xz - map.xy) / (2.0 * map.z) + 0.5;
+    float invMapSpan = 1.0 / (2.0 * map.z);
+    float texelSize = 2.0 * map.z / float(textureSize(u_VsShipShadowMap, 0).x);
+    vec2 receiverXZ = pos.xz + normal.xz * (2.0 * texelSize);
+    vec2 uv = (receiverXZ - map.xy) * invMapSpan + 0.5;
     float depth = (u_VsShipShadowHeight.x - pos.y) / u_VsShipShadowHeight.y;
     if (depth <= 0.0) return 1.0;
     // Compare on the receiving plane to keep a tilted deck from shadowing itself.
     float normalY = normal.y < 0.0 ? min(normal.y, -0.0001) : max(normal.y, 0.0001);
     vec2 slope = clamp(normal.xz / normalY, -64.0, 64.0);
+    slope *= smoothstep(0.05, 0.2, abs(normal.y));
     slope /= u_VsShipShadowHeight.y;
     float bias = 0.025 / u_VsShipShadowHeight.y;
     float softness = max(u_VsShipShadowSoftness, 0.0);
@@ -42,14 +76,11 @@ float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
     bool horizontal = all(equal(slope, vec2(0.0))) && depth - bias <= 1.0;
     if (softness <= 0.0) {
         if (horizontal) return texture(u_VsShipShadowCompare, vec4(uv, float(layer), depth - bias));
-        return vs_shadowCompare(uv, layer, pos.xz, depth, slope, bias);
+        return vs_shadowCompare(uv, layer, receiverXZ, depth, slope, bias);
     }
-    float separation = 0.0;
-    if (u_VsShipShadowBlurGrowth > 0.0) {
-        float blocker = texture(u_VsShipShadowMap, vec3(uv, float(layer))).r;
-        if (blocker < 1.0) separation = max(0.0, (depth - blocker) * u_VsShipShadowHeight.y);
-    }
-    float radius = min(8.0, softness + clamp(u_VsShipShadowBlurGrowth, 0.0, 0.5) * separation);
+    vec2 outward = vec2(0.0);
+    float outwardLen = length(normal.xz);
+    if (abs(normal.y) < 0.5 && outwardLen > 0.0) outward = normal.xz / outwardLen;
     // Fixed disk samples avoid aligned filter rows at a moving silhouette.
     const vec2 offsets[16] = vec2[16](
         vec2(0.17677670, 0.00000000),
@@ -68,16 +99,92 @@ float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
         vec2(0.89713398, -0.19723239),
         vec2(-0.54750690, 0.77877223),
         vec2(-0.12648677, -0.97608970));
+
+    float blurGrowth = clamp(u_VsShipShadowBlurGrowth, 0.0, 0.5);
+    if (blurGrowth <= 0.0) {
+        float radius = min(8.0, softness);
+        float sum = 0.0;
+        for (int i = 0; i < 16; i++) {
+            vec2 offset = offsets[i];
+            float behind = dot(offset, outward);
+            if (behind < 0.0) offset -= 2.0 * behind * outward;
+            vec2 sampleUV = uv + offset * radius * invMapSpan;
+            if (horizontal) {
+                sum += texture(u_VsShipShadowCompare, vec4(sampleUV, float(layer), depth - bias));
+            } else {
+                sum += vs_shadowCompare(sampleUV, layer, receiverXZ, depth, slope, bias);
+            }
+        }
+        return sum / 16.0;
+    }
+
+    bool hasBottomLayer = textureSize(u_VsShipShadowMap, 0).z >= 6;
+    float maxSearch = min(8.0, softness + blurGrowth * depth * u_VsShipShadowHeight.y);
+    float rNear = 8.0;
+    float rFar = softness;
+    bool foundNear = false;
+    bool foundFar = false;
+
+    // Center tap
+    vs_checkBlocker(uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth,
+        vec2(0.0), 0.0, rNear, rFar, foundNear, foundFar);
+
+    // Dense inner ring (4 cardinal + 4 diagonal) guarantees catching any edge/corner within softness
+    float innerRadius = min(maxSearch, clamp(softness, 0.35, 1.0));
+    const vec2 innerDirs[8] = vec2[8](
+        vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
+        vec2(0.70710678, 0.70710678), vec2(-0.70710678, 0.70710678),
+        vec2(0.70710678, -0.70710678), vec2(-0.70710678, -0.70710678));
+    for (int i = 0; i < 8; i++) {
+        vec2 dir = innerDirs[i];
+        float behind = dot(dir, outward);
+        if (behind < 0.0) dir -= 2.0 * behind * outward;
+        vs_checkBlocker(uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth,
+            dir * innerRadius, innerRadius, rNear, rFar, foundNear, foundFar);
+    }
+
+    // Outer disk search up to maxSearch
+    for (int i = 0; i < 16; i++) {
+        vec2 offset = offsets[i];
+        float behind = dot(offset, outward);
+        if (behind < 0.0) offset -= 2.0 * behind * outward;
+        vec2 tapOffset = offset * maxSearch;
+        vs_checkBlocker(uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth,
+            tapOffset, length(tapOffset), rNear, rFar, foundNear, foundFar);
+    }
+
+    if (!foundFar) return 1.0;
+
+    bool useNear = foundNear;
+    bool useFar = !foundNear || rFar > rNear + 0.25;
     float sum = 0.0;
-    if (horizontal) {
-        for (int i = 0; i < 16; i++) {
-            vec2 sampleUV = uv + offsets[i] * radius / (2.0 * map.z);
-            sum += texture(u_VsShipShadowCompare, vec4(sampleUV, float(layer), depth - bias));
+    for (int i = 0; i < 16; i++) {
+        vec2 offset = offsets[i];
+        float behind = dot(offset, outward);
+        if (behind < 0.0) offset -= 2.0 * behind * outward;
+        float rayVis = 1.0;
+        if (useNear) {
+            vec2 nearUV = uv + offset * rNear * invMapSpan;
+            rayVis = horizontal
+                ? texture(u_VsShipShadowCompare, vec4(nearUV, float(layer), depth - bias))
+                : vs_shadowCompare(nearUV, layer, receiverXZ, depth, slope, bias);
         }
-    } else {
-        for (int i = 0; i < 16; i++) {
-            sum += vs_shadowCompare(uv + offsets[i] * radius / (2.0 * map.z), layer, pos.xz, depth, slope, bias);
+        if (useFar && rayVis > 0.0) {
+            vec2 farOffset = offset * rFar;
+            float farDist = length(farOffset);
+            float minFarHeight = max(0.0, (farDist - softness) / blurGrowth - 0.25);
+            float farDepthShift = minFarHeight / u_VsShipShadowHeight.y;
+            vec2 farUV = uv + farOffset * invMapSpan;
+            if (horizontal) {
+                float farRef = depth - bias - farDepthShift;
+                float farVis = farRef <= 0.0 ? 1.0 : texture(u_VsShipShadowCompare, vec4(farUV, float(layer), farRef));
+                rayVis = min(rayVis, farVis);
+            } else {
+                float farVis = vs_shadowCompare(farUV, layer, receiverXZ, depth, slope, bias + farDepthShift);
+                rayVis = min(rayVis, farVis);
+            }
         }
+        sum += rayVis;
     }
     return sum / 16.0;
 }

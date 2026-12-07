@@ -2,7 +2,10 @@ package org.valkyrienskies.mod.mixin.accessors.server.level;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
@@ -64,4 +67,7 @@ public interface ChunkMapAccessor {
 
     @Accessor("entityMap")
     Int2ObjectMap<ChunkMap.TrackedEntity> getEntityMap();
+
+    @Invoker("readChunk")
+    CompletableFuture<Optional<CompoundTag>> callReadChunk(ChunkPos chunkPos);
 }

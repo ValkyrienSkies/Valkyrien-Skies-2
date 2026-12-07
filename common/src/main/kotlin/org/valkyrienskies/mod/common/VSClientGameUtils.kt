@@ -9,8 +9,12 @@ import net.minecraft.world.phys.Vec3
 import net.minecraft.world.level.block.RenderShape
 import org.joml.Matrix4d
 import org.joml.Matrix4f
+import org.joml.Quaterniondc
 import org.joml.Vector3d
+import org.joml.Vector3dc
+import net.minecraft.world.entity.player.Player
 import org.joml.primitives.AABBd
+import org.joml.primitives.AABBdc
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.properties.ShipTransform
 import org.valkyrienskies.mod.common.util.toJOML
@@ -20,6 +24,8 @@ import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext
 import org.valkyrienskies.mod.common.world.forEachRayImage
 import org.valkyrienskies.mod.common.util.multiply
 import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames
+import kotlin.math.abs
+import kotlin.math.max
 
 object VSClientGameUtils {
 
@@ -77,6 +83,49 @@ object VSClientGameUtils {
             }
         }
         return null
+    }
+
+
+    @JvmStatic
+    fun mountedViewBlockingBlock(level: ClientLevel, player: Player, ship: ClientShip): BlockPos? {
+        val samples = mountedEyeSamples(
+            player.position().toJOML(), ship.renderTransform.rotation, player.eyeHeight.toDouble(),
+            player.bbWidth.toDouble()
+        )
+        for (point in samples) {
+            viewBlockingShipBlock(level, point.x, point.y, point.z)?.let { return it }
+            val pos = BlockPos.containing(point.x, point.y, point.z)
+            val state = level.getBlockState(pos)
+            if (state.renderShape != RenderShape.INVISIBLE && state.isViewBlocking(level, pos)) return pos
+        }
+        return null
+    }
+
+    @JvmStatic
+    fun mountedEyeSamples(feet: Vector3dc, shipRotation: Quaterniondc, eyeHeight: Double, width: Double): List<Vector3d> =
+        (0 until 8).map { i ->
+            val offset = Vector3d(
+                ((i and 1) - 0.5) * width * 0.8,
+                eyeHeight + (((i shr 1) and 1) - 0.5) * 0.1,
+                (((i shr 2) and 1) - 0.5) * width * 0.8
+            )
+            shipRotation.transform(offset).add(feet)
+        }
+
+    @JvmStatic
+    fun farthestCornerDistanceSq(aabb: AABBdc, x: Double, y: Double, z: Double): Double {
+        val dx = max(abs(aabb.minX() - x), abs(aabb.maxX() - x))
+        val dy = max(abs(aabb.minY() - y), abs(aabb.maxY() - y))
+        val dz = max(abs(aabb.minZ() - z), abs(aabb.maxZ() - z))
+        return dx * dx + dy * dy + dz * dz
+    }
+
+    @JvmStatic
+    fun distanceToAabbSq(aabb: AABBdc, x: Double, y: Double, z: Double): Double {
+        val dx = max(max(aabb.minX() - x, 0.0), x - aabb.maxX())
+        val dy = max(max(aabb.minY() - y, 0.0), y - aabb.maxY())
+        val dz = max(max(aabb.minZ() - z, 0.0), z - aabb.maxZ())
+        return dx * dx + dy * dy + dz * dz
     }
 
     @JvmStatic

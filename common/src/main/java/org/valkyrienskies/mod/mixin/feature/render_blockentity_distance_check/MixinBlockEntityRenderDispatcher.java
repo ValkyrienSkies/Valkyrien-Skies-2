@@ -3,14 +3,17 @@ package org.valkyrienskies.mod.mixin.feature.render_blockentity_distance_check;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import java.util.Map;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.MultiBufferSource;
 import org.valkyrienskies.mod.common.render.batched.ShipPieceBuffers;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4dc;
 import org.spongepowered.asm.mixin.Mixin;
@@ -20,18 +23,28 @@ import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
+import org.valkyrienskies.mod.mixinducks.client.render.BlockEntityRenderDispatcherDuck;
 
 /**
  * This mixin fixes {@link BlockEntity}s belonging to ships not rendering.
  */
 @Mixin(BlockEntityRenderDispatcher.class)
-public class MixinBlockEntityRenderDispatcher {
+public class MixinBlockEntityRenderDispatcher implements BlockEntityRenderDispatcherDuck {
 
     @Shadow
     public Level level;
 
     @Shadow
     public Camera camera;
+
+    @Shadow
+    private Map<BlockEntityType<?>, BlockEntityRenderer<?>> renderers;
+
+    @Override
+    public Object vs$renderers() {
+        return renderers;
+    }
 
     /**
      * This mixin fixes the culling of {@link BlockEntity}s that belong to a ship.
@@ -48,6 +61,10 @@ public class MixinBlockEntityRenderDispatcher {
         @Local(argsOnly = true) final MultiBufferSource source) {
         if (source instanceof ShipPieceBuffers piece) {
             return operation.call(instance, blockEntity, piece.cameraInShip(cameraPos));
+        }
+
+        if (ShipBatchRenderer.isRenderingInRange(blockEntity)) {
+            return true;
         }
 
         final boolean inRange = operation.call(instance, blockEntity, cameraPos);
@@ -70,5 +87,19 @@ public class MixinBlockEntityRenderDispatcher {
         }
 
         return inRange;
+    }
+
+    /** Hands a batched ship's block entity the light the batched renderer already knows for it. */
+    @WrapOperation(
+        method = "setupAndRender",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/LevelRenderer;getLightColor(Lnet/minecraft/world/level/BlockAndTintGetter;Lnet/minecraft/core/BlockPos;)I"
+        )
+    )
+    private static int vs$batchedShipBlockEntityLight(final BlockAndTintGetter level, final BlockPos pos,
+        final Operation<Integer> operation) {
+        final int light = ShipBatchRenderer.takeRenderingLight(pos);
+        return light != -1 ? light : operation.call(level, pos);
     }
 }
