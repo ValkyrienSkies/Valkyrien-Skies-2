@@ -34,6 +34,9 @@ object VSGameConfig {
         @ConfigEntry(description = "Draw ships directly from the server's physics snapshots for smoother motion. Turn this off to use the older tick interpolation.")
         var directFromPhysicsRendering = true
 
+        @ConfigCategory(title = "Distant ships")
+        val DistantShips = DISTANT_SHIPS()
+
         @ConfigEntry(description = "Renders the VS2 debug HUD with TPS")
         var renderDebugText = false
 
@@ -127,6 +130,25 @@ object VSGameConfig {
             var maxParticleShipCollisionDistance = 48
         }
 
+        class DISTANT_SHIPS {
+            @ConfigEntry(
+                description = "Show ships beyond the ship load distance, out to your view distance (the larger of " +
+                    "the vanilla render distance and the Distant Horizons LOD distance), or shipRenderDistance when " +
+                    "set. The server sends these ships as block snapshots and the batched renderer draws them. They " +
+                    "are not loaded, so you cannot interact with them until they are within the ship load distance."
+            )
+            var renderDistantShips = true
+
+            @ConfigEntry(
+                description = "Max ship render distance, in chunks. Can exceed terrain render distance. " +
+                    "0 uses your render distance (or Distant Horizons distance) for distant ships; " +
+                    "loaded ships follow the server load distance.",
+                min = 0.0,
+                max = 4096.0
+            )
+            var shipRenderDistance = 0
+        }
+
         @ConfigEntry(
             description = "The default ship renderer. Changes rebuild client render state. FLYWHEEL draws hulls with the terrain renderer if its 1.x backend is unavailable or shader packs are off and an addon registers a material selector or requests a geometry mask."
         )
@@ -200,6 +222,87 @@ object VSGameConfig {
         class SHIP_INTERACTIONS {
             @ConfigEntry(description = "Let ships block sky light in mob spawn and mob light checks.")
             var shipShadows = true
+        }
+
+        @ConfigCategory(title = "Distant ships")
+        val DistantShips = DISTANT_SHIPS()
+
+        class DISTANT_SHIPS {
+            @ConfigEntry(
+                description = "Send block snapshots of ships beyond the ship load distance to players whose view " +
+                    "distance reaches them, so they can see those ships without loading them. Each player's " +
+                    "view distance includes LOD mods such as Distant Horizons."
+            )
+            var enabled = true
+
+            @ConfigEntry(
+                description = "Largest ship render distance a player can ask for, in blocks. Any positive value " +
+                    "sets that limit. 0 picks one: with Distant Horizons, the LOD distance its server config " +
+                    "allows (the larger of maxSyncOnLoadRequestDistance and maxGenerationRequestDistance); " +
+                    "without it, the server's view distance, at least 32 chunks. Players still get no more than " +
+                    "their own ship render distance.",
+                min = 0.0,
+                max = 65536.0
+            )
+            var maxRenderDistanceBlocks = 0
+
+            @ConfigEntry(
+                description = "Ticks between position updates for moving distant ships.",
+                min = 1.0,
+                max = 100.0
+            )
+            var transformUpdateIntervalTicks = 4
+
+            @ConfigEntry(
+                description = "Ticks between checks of which ships each player should have as distant ships. Lower " +
+                    "values pick up ships entering or leaving a player's ship render distance sooner, at more " +
+                    "server cost per player.",
+                min = 1.0,
+                max = 200.0
+            )
+            var reevaluateIntervalTicks = 10
+
+            @ConfigEntry(
+                description = "Extra distance, in blocks, past a player's ship render distance before a distant ship " +
+                    "they already have is removed. Keeps ships at the edge of the render distance from appearing " +
+                    "and disappearing as they move back and forth across it.",
+                min = 0.0,
+                max = 1024.0
+            )
+            var removalMarginBlocks = 64
+
+            @ConfigEntry(
+                description = "Fraction of the ship load distance beyond which a ship the player has loaded is also " +
+                    "sent as a hidden distant copy, so it stays visible the moment it unloads. Lower values send " +
+                    "copies earlier, using more bandwidth for ships that may never unload.",
+                min = 0.0,
+                max = 1.0
+            )
+            var preloadDistanceFraction = 0.75
+
+            @ConfigEntry(
+                description = "Ticks to wait after a block change on a ship before its distant copies are sent again.",
+                min = 1.0,
+                max = 1200.0
+            )
+            var blockUpdateDelayTicks = 40
+
+            @ConfigEntry(
+                description = "Distant ships each player is sent blocks for per tick. Big ships are sent in " +
+                    "parts over several ticks, paced by maxKilobytesPerPlayerPerTick.",
+                min = 1.0,
+                max = 64.0
+            )
+            var snapshotsPerPlayerPerTick = 2
+
+            @ConfigEntry(
+                description = "Maximum distant ship snapshot data sent to each player per tick, in kilobytes. " +
+                    "A single message larger than this budget can still be sent once credits refill, then pauses " +
+                    "further messages until the budget catches up.",
+                min = 16.0,
+                max = 8192.0
+            )
+            var maxKilobytesPerPlayerPerTick = 512
         }
 
         @ConfigCategory(title = "Create")

@@ -14,6 +14,7 @@ import org.joml.Vector3d
 import org.joml.Vector3dc
 import net.minecraft.world.entity.player.Player
 import org.joml.primitives.AABBd
+import org.joml.primitives.AABBdc
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.properties.ShipTransform
 import org.valkyrienskies.mod.common.util.toJOML
@@ -23,6 +24,8 @@ import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext
 import org.valkyrienskies.mod.common.world.forEachRayImage
 import org.valkyrienskies.mod.common.util.multiply
 import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames
+import kotlin.math.abs
+import kotlin.math.max
 
 object VSClientGameUtils {
 
@@ -108,6 +111,22 @@ object VSClientGameUtils {
             )
             shipRotation.transform(offset).add(feet)
         }
+
+    @JvmStatic
+    fun farthestCornerDistanceSq(aabb: AABBdc, x: Double, y: Double, z: Double): Double {
+        val dx = max(abs(aabb.minX() - x), abs(aabb.maxX() - x))
+        val dy = max(abs(aabb.minY() - y), abs(aabb.maxY() - y))
+        val dz = max(abs(aabb.minZ() - z), abs(aabb.maxZ() - z))
+        return dx * dx + dy * dy + dz * dz
+    }
+
+    @JvmStatic
+    fun distanceToAabbSq(aabb: AABBdc, x: Double, y: Double, z: Double): Double {
+        val dx = max(max(aabb.minX() - x, 0.0), x - aabb.maxX())
+        val dy = max(max(aabb.minY() - y, 0.0), y - aabb.maxY())
+        val dz = max(max(aabb.minZ() - z, 0.0), z - aabb.maxZ())
+        return dx * dx + dy * dy + dz * dz
+    }
 
     @JvmStatic
     fun multiplyWithShipToWorld(poseStack: PoseStack, ship: ClientShip) {

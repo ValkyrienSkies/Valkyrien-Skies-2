@@ -70,6 +70,7 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver;
 import org.valkyrienskies.mod.common.config.MassDatapackResolver;
+import org.valkyrienskies.mod.common.distant.DistantShipServer;
 import org.valkyrienskies.mod.common.fluid.VanillaFluidFlowWindProvider;
 import org.valkyrienskies.mod.common.fluid.FluidSourceWithdrawalHandler;
 import org.valkyrienskies.mod.common.fluid.FractionalFluidSources;
@@ -137,6 +138,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         org.valkyrienskies.mod.common.util.ShipShadows.clear();
         EntityShipCollisionUtils.clearSpawnGracePeriods();
         ShipPortalRegistry.clear();
+        DistantShipServer.clear();
         if (LoadedMods.getImmersivePortals()) ImmersiveShipPortals.clear();
         ValkyrienSkiesMod.setCurrentServer(null);
     }
@@ -300,6 +302,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         ShipFluidInteraction.prune(shipWorld);
         org.valkyrienskies.mod.common.debug.ShipDebugService.tick((MinecraftServer) (Object) this);
         EntityShipCollisionUtils.cleanupExpiredGracePeriods(((MinecraftServer) (Object) this).getTickCount());
+        DistantShipServer.tick((MinecraftServer) (Object) this);
         fluidOutflowManager.tick(dimensionToLevelMap);
         fractionalFluidSources.tickSplashes(dimensionToLevelMap);
         // Only drag entities after we have updated the ship positions
@@ -507,6 +510,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         }
 
         ChunkManagement.clearPendingState();
+        DistantShipServer.clear();
     }
 
     // Only clear these after stopping the server so we can use them when saving
@@ -583,6 +587,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     public void beforeShipDeletion(@NotNull final org.valkyrienskies.core.api.ships.ServerShip ship) {
         FractionalFluidLifecycle.releaseShip(
             fractionalFluidSources, dimensionToLevelMap, fluidOutflowManager, ship);
+        DistantShipServer.onShipDeleted(ship.getId());
     }
 
     @NotNull
@@ -604,6 +609,21 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     ) {
         final ServerLevel srcLevel = getLevelFromDimensionId(srcDimension);
         final ServerLevel destLevel = getLevelFromDimensionId(destDimension);
+        if (shipWorld != null) {
+            final long[] movingShipId = {0L};
+            final boolean[] foundShip = {false};
+            shipChunks.forEach((final int x, final int z) -> {
+                if (foundShip[0]) return;
+                final var ship = shipWorld.getAllShips().getByChunkPos(x, z, srcDimension);
+                if (ship != null) {
+                    movingShipId[0] = ship.getId();
+                    foundShip[0] = true;
+                }
+            });
+            if (foundShip[0]) {
+                DistantShipServer.onShipDimensionChanged(movingShipId[0]);
+            }
+        }
 
         try (final FractionalFluidTransferScope transfer =
                  FractionalFluidLifecycle.beginDimensionMove(srcLevel, destLevel, shipChunks)) {

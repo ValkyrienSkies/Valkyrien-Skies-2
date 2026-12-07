@@ -7,6 +7,8 @@ import org.lwjgl.opengl.GL20;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.fluid.FluidOcclusionTextureState;
+import org.valkyrienskies.mod.compat.LoadedMods;
+import org.valkyrienskies.mod.compat.iris.IrisCompat;
 
 public final class SodiumFluidOcclusion {
     private static FluidOcclusionTextureState textures;
@@ -14,14 +16,22 @@ public final class SodiumFluidOcclusion {
     private SodiumFluidOcclusion() { }
 
     public static void begin() {
-        final int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        if (!FluidOcclusionRenderer.supportsProgram(program)) return;
+        begin(GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+    }
+
+    public static void begin(final int program) {
+        if (program <= 0 || !FluidOcclusionRenderer.supportsProgram(program)) return;
         final var level = ShipRenderViews.getRenderLevel();
         if (SodiumCompat.isRenderingShip() || level == null) {
             FluidOcclusionRenderer.disableForProgram(program);
             return;
         }
-        final int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        if (!FluidOcclusionRenderer.hasActiveCandidates(level)) {
+            FluidOcclusionRenderer.disableAndCleanup(program, level);
+            return;
+        }
+        final boolean irisActive = LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
+        final int active = irisActive ? GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE) : GlStateManager._getActiveTexture();
         textures = new FluidOcclusionTextureState();
         final var camera = ShipRenderViews.getCameraPosition();
         try {
