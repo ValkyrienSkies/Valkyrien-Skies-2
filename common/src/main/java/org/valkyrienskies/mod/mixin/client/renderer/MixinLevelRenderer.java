@@ -38,6 +38,7 @@ import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.render.batched.SplitShipRenderer;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.render.ShipRenderConfig;
+import org.valkyrienskies.mod.common.render.batched.DistantShips;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
 import org.valkyrienskies.mod.common.render.batched.ShipRenderFrustum;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
@@ -52,7 +53,9 @@ public abstract class MixinLevelRenderer {
 
     @Inject(method = "setLevel", at = @At("HEAD"))
     private void vs$releaseShipMeshes(final ClientLevel next, final CallbackInfo ci) {
-        if (level != null && level != next) ShipBatchRenderer.INSTANCE.releaseLevel(level);
+        if (level == next) return;
+        if (level != null) ShipBatchRenderer.INSTANCE.releaseLevel(level);
+        if (next != null) DistantShips.markViewDistanceDirty();
     }
 
     @WrapMethod(method = "renderLevel")

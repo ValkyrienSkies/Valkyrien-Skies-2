@@ -22,6 +22,10 @@ import net.minecraft.world.level.chunk.PalettedContainer
 object DistantShipSnapshots {
     private const val FORMAT = 2
 
+    const val PART_BYTES = 256 * 1024
+
+    const val MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
+
     private const val HAS_BLOCKS = 1
     private const val HAS_BLOCK_LIGHT = 2
     private const val HAS_SKY_LIGHT = 4

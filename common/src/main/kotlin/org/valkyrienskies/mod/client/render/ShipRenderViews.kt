@@ -105,16 +105,15 @@ object ShipRenderViews {
     }
 
     @JvmStatic
-    fun shipRenderDistanceOverrideBlocks(): Double {
+    fun shipRenderDistanceLimitBlocks(): Int? {
         val chunks = VSGameConfig.CLIENT.DistantShips.shipRenderDistance
-        return if (chunks > 0) chunks * 16.0 else Double.POSITIVE_INFINITY
+        return if (chunks > 0) chunks * 16 else null
     }
 
     @JvmStatic
     fun isWithinShipRenderDistance(aabb: AABBdc, camX: Double, camY: Double, camZ: Double): Boolean {
-        val maxDistance = shipRenderDistanceOverrideBlocks()
-        if (!maxDistance.isFinite()) return true
-        return VSClientGameUtils.distanceToAabbSq(aabb, camX, camY, camZ) <= maxDistance * maxDistance
+        val limit = shipRenderDistanceLimitBlocks() ?: return true
+        return VSClientGameUtils.distanceToAabbSq(aabb, camX, camY, camZ) <= limit.toDouble() * limit
     }
 
     private fun isBeyondShipRenderDistance(
@@ -145,12 +144,11 @@ object ShipRenderViews {
         active.set(frame)
         try {
             val materialSelectors = if (selectors.isEmpty()) null else selectors.toTypedArray()
-            val maxDistance = shipRenderDistanceOverrideBlocks()
-            val hasDistanceLimit = maxDistance.isFinite()
-            if (predicates.isNotEmpty() || hasDistanceLimit) {
+            val limit = shipRenderDistanceLimitBlocks()
+            if (predicates.isNotEmpty() || limit != null) {
                 val filters = if (predicates.isEmpty()) null else predicates.toTypedArray()
-                val cam = if (hasDistanceLimit) view.camera.position else null
-                val maxDistanceSq = if (hasDistanceLimit) maxDistance * maxDistance else Double.POSITIVE_INFINITY
+                val cam = if (limit != null) view.camera.position else null
+                val maxDistanceSq = if (limit != null) limit.toDouble() * limit else 0.0
                 frame.hidden = ships.get().filterTo(HashSet()) { ship ->
                     (cam != null && isBeyondShipRenderDistance(ship, cam.x, cam.y, cam.z, maxDistanceSq)) ||
                         (filters != null && filters.any { !it.shouldRenderShip(ship, view) })

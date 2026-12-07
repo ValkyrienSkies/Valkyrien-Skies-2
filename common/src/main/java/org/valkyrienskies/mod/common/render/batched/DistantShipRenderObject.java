@@ -6,7 +6,6 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongList;
-import java.util.ArrayList;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.core.BlockPos;
@@ -23,7 +22,6 @@ import org.joml.primitives.AABBd;
 import org.joml.primitives.AABBdc;
 import org.valkyrienskies.mod.common.distant.DistantShipSnapshots;
 import org.valkyrienskies.mod.common.networking.DistantShipTransforms;
-import org.valkyrienskies.mod.common.networking.PacketDistantShipSections;
 
 /**
  * A render-only copy of a ship beyond the ship load distance, built from a block snapshot the server sent.
@@ -31,7 +29,7 @@ import org.valkyrienskies.mod.common.networking.PacketDistantShipSections;
  * <p>The server sends a new transform every few ticks while the ship moves. The pose is blended from the pose at the
  * moment an update arrives to the new transform, over the time between updates, so moving ships stay smooth.
  */
-final class DistantShipRenderObject extends BatchedShipDrawable {
+final class DistantShipRenderObject implements BatchedShipDrawable {
 
     final long id;
     final String dimension;
@@ -71,9 +69,7 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     private Holder<Biome> pendingBiome;
     private final LongLinkedOpenHashSet partialSections = new LongLinkedOpenHashSet();
     private final LongArrayList partialBatch = new LongArrayList();
-
-    int decodingRevision = -1;
-    final ArrayList<PacketDistantShipSections> queuedSections = new ArrayList<>();
+    private int partsRemaining;
 
     @FunctionalInterface
     interface SectionStepCompiler {
@@ -103,8 +99,12 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
         System.arraycopy(shipAABB, 0, this.shipAABB, 0, Math.min(6, shipAABB.length));
     }
 
-    /** Replace the blocks and light. Keeps the previous mesh visible until the replacement finishes building. */
     void setSnapshot(final int revision, final int[] shipAABB, final DistantShipSnapshots.Decoded decoded) {
+        setSnapshot(revision, shipAABB, decoded, 0);
+    }
+
+    void setSnapshot(final int revision, final int[] shipAABB, final DistantShipSnapshots.Decoded decoded,
+        final int remainingParts) {
         this.revision = revision;
         setShipAABB(shipAABB);
         snapshot.blocks.clear();
@@ -115,6 +115,29 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
         snapshot.skyLight.putAll(decoded.skyLight);
         cancelPendingBuild();
         partialSections.clear();
+        this.partsRemaining = remainingParts;
+        if (remainingParts == 0) {
+            snapshotComplete();
+        }
+    }
+
+    boolean isReceivingSnapshot() {
+        return partsRemaining > 0;
+    }
+
+    void addSnapshotPart(final DistantShipSnapshots.Decoded part) {
+        for (final LongIterator it = part.sections.iterator(); it.hasNext(); ) {
+            final long key = it.nextLong();
+            replace(snapshot.blocks, part.blocks, key);
+            replace(snapshot.blockLight, part.blockLight, key);
+            replace(snapshot.skyLight, part.skyLight, key);
+        }
+        if (--partsRemaining == 0) {
+            snapshotComplete();
+        }
+    }
+
+    private void snapshotComplete() {
         this.hasSnapshot = true;
         this.meshDirty = true;
     }
@@ -257,7 +280,7 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
 
     /** Build the mesh, or rebuild some of its sections, because the blocks changed. */
     boolean needsMesh() {
-        return meshDirty || !partialSections.isEmpty();
+        return partsRemaining == 0 && (meshDirty || !partialSections.isEmpty());
     }
 
     boolean isBuildInProgress() {
@@ -295,6 +318,9 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
 
     int buildMeshStep(final ClientLevel level, final int maxSections, final long deadlineNanos,
         final boolean allowFirstOverBudget, final SectionStepCompiler stepCompiler) {
+        if (partsRemaining > 0) {
+            return 0;
+        }
         if (!meshDirty) {
             return partialSections.isEmpty() ? 0
                 : rebuildSectionsStep(level, maxSections, deadlineNanos, allowFirstOverBudget, stepCompiler);
@@ -392,47 +418,42 @@ final class DistantShipRenderObject extends BatchedShipDrawable {
     }
 
     @Override
-    long shipId() {
-        return id;
-    }
-
-    @Override
-    ShipMesh getMesh() {
+    public ShipMesh getMesh() {
         return mesh;
     }
 
     @Override
-    boolean isEmpty() {
+    public boolean isEmpty() {
         return meshEmpty;
     }
 
     @Override
-    Vector3dc renderPosition() {
+    public Vector3dc renderPosition() {
         return position;
     }
 
     @Override
-    Quaterniondc renderRotation() {
+    public Quaterniondc renderRotation() {
         return rotation;
     }
 
     @Override
-    Vector3dc renderScaling() {
+    public Vector3dc renderScaling() {
         return scaling;
     }
 
     @Override
-    Vector3dc renderPositionInModel() {
+    public Vector3dc renderPositionInModel() {
         return positionInModel;
     }
 
     @Override
-    Matrix4dc renderShipToWorld() {
+    public Matrix4dc renderShipToWorld() {
         return shipToWorld;
     }
 
     @Override
-    AABBdc renderWorldAABB() {
+    public AABBdc renderWorldAABB() {
         return worldAABB;
     }
 

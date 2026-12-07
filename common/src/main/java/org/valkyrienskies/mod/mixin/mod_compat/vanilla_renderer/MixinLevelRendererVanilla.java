@@ -605,8 +605,7 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         this.vs$deferredCamY = camY;
         this.vs$deferredCamZ = camZ;
 
-        final boolean lodDepthAvailable = VSGameConfig.CLIENT.getDistantShips().getHideShipsBehindLodTerrain()
-            && LodCompat.isDepthAvailableThisFrame();
+        final boolean lodDepthAvailable = LodCompat.isDepthAvailableThisFrame();
         final float lodNearClip = lodDepthAvailable
             ? Math.max(0.0f, LodCompat.nearClipDistanceBlocks() - 2.0f)
             : Float.POSITIVE_INFINITY;

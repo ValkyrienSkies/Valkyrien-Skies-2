@@ -4,6 +4,7 @@ import org.valkyrienskies.core.api.VsCoreApi
 import org.valkyrienskies.core.api.codec.VsCodec
 import org.valkyrienskies.core.api.codec.VsReader
 import org.valkyrienskies.core.api.codec.VsWriter
+import org.valkyrienskies.mod.common.distant.DistantShipSnapshots
 
 data class PacketShipRenderDistance(
     val viewDistance: Int,
@@ -19,13 +20,15 @@ data class PacketDistantShip(
     val transform: DoubleArray,
     val transformIntervalTicks: Int,
     val snapshot: ByteArray,
+    val remainingParts: Int,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is PacketDistantShip) return false
         return shipId == other.shipId && dimension == other.dimension && revision == other.revision &&
             shipAABB.contentEquals(other.shipAABB) && transform.contentEquals(other.transform) &&
-            transformIntervalTicks == other.transformIntervalTicks && snapshot.contentEquals(other.snapshot)
+            transformIntervalTicks == other.transformIntervalTicks && snapshot.contentEquals(other.snapshot) &&
+            remainingParts == other.remainingParts
     }
 
     override fun hashCode(): Int {
@@ -36,6 +39,7 @@ data class PacketDistantShip(
         result = 31 * result + transform.contentHashCode()
         result = 31 * result + transformIntervalTicks
         result = 31 * result + snapshot.contentHashCode()
+        result = 31 * result + remainingParts
         return result
     }
 }
@@ -114,7 +118,7 @@ object DistantShipTransforms {
 internal class DistantShipCodecs(vsApi: VsCoreApi) {
     private val dimensionCodec = vsApi.newStringCodec(256)
 
-    private val snapshotCodec = vsApi.newByteArrayCodec(8192 * 1024)
+    private val snapshotCodec = vsApi.newByteArrayCodec(DistantShipSnapshots.MAX_PAYLOAD_BYTES)
 
     private val shipIds = vsApi.newVarLongArrayCodec(MAX_SHIPS)
 
@@ -148,6 +152,7 @@ internal class DistantShipCodecs(vsApi: VsCoreApi) {
             for (v in transform) writer.writeDouble(v)
             writer.writeVarInt(transformIntervalTicks)
             snapshotCodec.encode(writer, value.snapshot)
+            writer.writeVarInt(remainingParts)
         }
 
         override fun decode(reader: VsReader) = PacketDistantShip(
@@ -158,6 +163,7 @@ internal class DistantShipCodecs(vsApi: VsCoreApi) {
             transform = DoubleArray(DistantShipTransforms.SIZE) { reader.readDouble() },
             transformIntervalTicks = reader.readVarInt(),
             snapshot = snapshotCodec.decode(reader),
+            remainingParts = reader.readVarInt(),
         )
     }
 

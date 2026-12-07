@@ -9,26 +9,24 @@ import org.joml.primitives.AABBdc;
  * A ship the batched renderer draws: a loaded ship ({@link ShipRenderObject}) or a render-only copy of a ship beyond
  * the load distance ({@link DistantShipRenderObject}). The pose getters describe the ship for the current frame.
  */
-abstract class BatchedShipDrawable implements AutoCloseable {
+interface BatchedShipDrawable extends AutoCloseable {
 
-    abstract long shipId();
+    ShipMesh getMesh();
 
-    abstract ShipMesh getMesh();
+    boolean isEmpty();
 
-    abstract boolean isEmpty();
+    Vector3dc renderPosition();
 
-    abstract Vector3dc renderPosition();
+    Quaterniondc renderRotation();
 
-    abstract Quaterniondc renderRotation();
+    Vector3dc renderScaling();
 
-    abstract Vector3dc renderScaling();
+    Vector3dc renderPositionInModel();
 
-    abstract Vector3dc renderPositionInModel();
+    Matrix4dc renderShipToWorld();
 
-    abstract Matrix4dc renderShipToWorld();
-
-    abstract AABBdc renderWorldAABB();
+    AABBdc renderWorldAABB();
 
     @Override
-    public abstract void close();
+    void close();
 }

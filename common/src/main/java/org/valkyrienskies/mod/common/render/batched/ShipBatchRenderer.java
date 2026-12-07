@@ -1096,8 +1096,7 @@ public final class ShipBatchRenderer {
         if (shipShadows) baseFeatures |= ShipBatchedShaderCache.FEAT_SHIP_SHADOWS;
         if (betterShading) baseFeatures |= ShipBatchedShaderCache.FEAT_BETTER_SHADING;
 
-        final boolean lodDepthAvailable = VSGameConfig.CLIENT.getDistantShips().getHideShipsBehindLodTerrain()
-            && LodCompat.isDepthAvailableThisFrame();
+        final boolean lodDepthAvailable = LodCompat.isDepthAvailableThisFrame();
         final float lodNearClip = lodDepthAvailable ? Math.max(0.0f, LodCompat.nearClipDistanceBlocks() - 2.0f) : Float.POSITIVE_INFINITY;
         final double lodNearClipSq = Float.isFinite(lodNearClip) ? (double) lodNearClip * lodNearClip : Double.POSITIVE_INFINITY;
 

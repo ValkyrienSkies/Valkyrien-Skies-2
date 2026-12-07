@@ -39,9 +39,8 @@ public final class CameraFluidState {
                 return MEMO_SAMPLE[i];
             }
         }
-        final VsiClientShipWorld world = VSGameUtilsKt.getShipObjectWorld(level);
-        final Sample result =
-            sample(level, world, shipsNear(level, world, position), position, vanilla, renderRetainedFog);
+        final Sample result = sample(level, VSGameUtilsKt.getShipObjectWorld(level), shipsNear(level, position),
+            position, vanilla, renderRetainedFog);
         final int slot = memoCount < MEMO_SIZE ? memoCount++ : memoNext++ % MEMO_SIZE;
         MEMO_LEVEL[slot] = level;
         MEMO_X[slot] = position.x;
@@ -71,8 +70,7 @@ public final class CameraFluidState {
     private static ClientLevel nearLevel;
     private static double nearX, nearY, nearZ;
 
-    private static List<ClientShip> shipsNear(final ClientLevel level, final VsiClientShipWorld world,
-        final Vec3 position) {
+    private static List<ClientShip> shipsNear(final ClientLevel level, final Vec3 position) {
         if (nearLevel == level && Math.abs(position.x - nearX) <= NEAR_REUSE
             && Math.abs(position.y - nearY) <= NEAR_REUSE && Math.abs(position.z - nearZ) <= NEAR_REUSE) {
             return NEAR_SHIPS;
@@ -82,6 +80,7 @@ public final class CameraFluidState {
         nearY = position.y;
         nearZ = position.z;
         NEAR_SHIPS.clear();
+        final VsiClientShipWorld world = VSGameUtilsKt.getShipObjectWorld(level);
         final double minX = nearX - NEAR_BUILD, minY = nearY - NEAR_BUILD, minZ = nearZ - NEAR_BUILD;
         final double maxX = nearX + NEAR_BUILD, maxY = nearY + NEAR_BUILD, maxZ = nearZ + NEAR_BUILD;
         for (final ClientShip ship : world.getLoadedShips()) {

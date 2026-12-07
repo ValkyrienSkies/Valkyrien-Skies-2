@@ -140,27 +140,13 @@ object VSGameConfig {
             var renderDistantShips = true
 
             @ConfigEntry(
-                description = "Ship render distance, in chunks. 0 matches your view distance: the larger of the " +
-                    "vanilla render distance and the Distant Horizons LOD distance. Any other value caps both " +
-                    "loaded and distant ships to this distance, even beyond or shorter than your terrain: 64 shows " +
-                    "ships 64 chunks away with a render distance of 16. The server can set a lower limit " +
-                    "(Distant ships.maxRenderDistance in the server config).",
+                description = "Max ship render distance, in chunks. Can exceed terrain render distance. " +
+                    "0 uses your render distance (or Distant Horizons distance) for distant ships; " +
+                    "loaded ships follow the server load distance.",
                 min = 0.0,
                 max = 4096.0
             )
             var shipRenderDistance = 0
-
-            @ConfigEntry(
-                description = "Hide batched and vanilla ships behind Distant Horizons LOD terrain by testing them against its " +
-                    "depth buffer. Without this, ships beyond the vanilla render distance show through LOD hills."
-            )
-            var hideShipsBehindLodTerrain = true
-
-            @ConfigEntry(
-                description = "While Distant Horizons is active, fade batched and vanilla ships with the LOD fog instead of the " +
-                    "vanilla fog, which would hide every ship beyond the vanilla render distance."
-            )
-            var useLodFogForShips = true
         }
 
         @ConfigEntry(
@@ -302,7 +288,8 @@ object VSGameConfig {
             var blockUpdateDelayTicks = 40
 
             @ConfigEntry(
-                description = "Distant ship snapshots sent to each player per tick.",
+                description = "Distant ships each player is sent blocks for per tick. Big ships are sent in " +
+                    "parts over several ticks, paced by maxKilobytesPerPlayerPerTick.",
                 min = 1.0,
                 max = 64.0
             )
@@ -316,15 +303,6 @@ object VSGameConfig {
                 max = 8192.0
             )
             var maxKilobytesPerPlayerPerTick = 512
-
-            @ConfigEntry(
-                description = "Largest distant ship snapshot, in kilobytes. VS networking splits payloads over " +
-                    "1 MB and caps client reassembly at 16 MiB, so snapshots are capped at 8192 KB; bigger " +
-                    "ships are only shown once loaded.",
-                min = 16.0,
-                max = 8192.0
-            )
-            var maxSnapshotKilobytes = 4096
         }
 
         @ConfigCategory(title = "Create")

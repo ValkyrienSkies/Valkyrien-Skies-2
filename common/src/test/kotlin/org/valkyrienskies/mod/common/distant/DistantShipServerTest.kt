@@ -80,7 +80,6 @@ class DistantShipServerTest {
     private val sentPackets = mutableListOf<Any>()
     private var prevEnabled = true
     private var prevMaxRenderDistance = 0
-    private var prevMaxSnapshotKb = 4096
     private var prevMaxKbPerTick = 512
     private var prevBlockUpdateDelay = 40
     private var prevTransformInterval = 4
@@ -92,7 +91,6 @@ class DistantShipServerTest {
         val cfg = VSGameConfig.SERVER.DistantShips
         prevEnabled = cfg.enabled
         prevMaxRenderDistance = cfg.maxRenderDistance
-        prevMaxSnapshotKb = cfg.maxSnapshotKilobytes
         prevMaxKbPerTick = cfg.maxKilobytesPerPlayerPerTick
         prevBlockUpdateDelay = cfg.blockUpdateDelayTicks
         prevTransformInterval = cfg.transformUpdateIntervalTicks
@@ -100,7 +98,6 @@ class DistantShipServerTest {
 
         cfg.enabled = true
         cfg.maxRenderDistance = 0
-        cfg.maxSnapshotKilobytes = 16
         cfg.maxKilobytesPerPlayerPerTick = 512
         cfg.blockUpdateDelayTicks = 1
         cfg.transformUpdateIntervalTicks = 1
@@ -119,7 +116,6 @@ class DistantShipServerTest {
         val cfg = VSGameConfig.SERVER.DistantShips
         cfg.enabled = prevEnabled
         cfg.maxRenderDistance = prevMaxRenderDistance
-        cfg.maxSnapshotKilobytes = prevMaxSnapshotKb
         cfg.maxKilobytesPerPlayerPerTick = prevMaxKbPerTick
         cfg.blockUpdateDelayTicks = prevBlockUpdateDelay
         cfg.transformUpdateIntervalTicks = prevTransformInterval
@@ -291,6 +287,7 @@ class DistantShipServerTest {
             cz: Int,
             x: Double,
             loaded: Boolean = true,
+            sectionIndices: IntRange = 4..4,
             payloadBytes: () -> Int = { sectionPayloadBytes }
         ): ServerShip {
             val extra = mockk<ServerShip>(relaxed = true)
@@ -313,7 +310,7 @@ class DistantShipServerTest {
                 val extraChunk = mockk<LevelChunk>(relaxed = true)
                 every { extraChunk.pos } returns ChunkPos(cx, cz)
                 every { extraChunk.getSection(any()) } answers {
-                    if (firstArg<Int>() == 4) extraSection else airSection()
+                    if (firstArg<Int>() in sectionIndices) extraSection else airSection()
                 }
                 loadedChunksByPos[ChunkPos.asLong(cx, cz)] = extraChunk
             } else {
@@ -346,36 +343,6 @@ class DistantShipServerTest {
     }
 
     @Test
-    fun `oversized replacement removes existing distant ship and stops transforms`() {
-        val h = Harness()
-        h.registerPlayer()
-
-        // Tick 10 triggers reevaluate (phase = 0) and sends initial snapshot.
-        h.tickN(10)
-        assertEquals(1, sentPackets.count { it is PacketDistantShip })
-        assertEquals(0, sentPackets.count { it is PacketRemoveDistantShips })
-
-        sentPackets.clear()
-        // Ship grows beyond 16 KB limit after a block change.
-        h.sectionPayloadBytes = 32 * 1024
-        DistantShipServer.onBlockChanged(h.level, BlockPos(4, 68, 4))
-        h.tickN(2)
-
-        val removals = sentPackets.filterIsInstance<PacketRemoveDistantShips>()
-        assertEquals(1, removals.size)
-        assertTrue(removals[0].shipIds.contentEquals(longArrayOf(h.shipId)))
-        assertEquals(0, sentPackets.count { it is PacketDistantShip })
-
-        // Move ship and run multiple reevaluate cycles: must not send transforms or re-remove.
-        sentPackets.clear()
-        h.posX = 250.0
-        h.tickN(25)
-        assertEquals(0, sentPackets.count { it is PacketDistantShipTransforms })
-        assertEquals(0, sentPackets.count { it is PacketRemoveDistantShips })
-        assertEquals(0, sentPackets.count { it is PacketDistantShip })
-    }
-
-    @Test
     fun `empty replacement removes existing distant ship and stops transforms`() {
         val h = Harness()
         h.registerPlayer()
@@ -395,16 +362,6 @@ class DistantShipServerTest {
         h.posX = 260.0
         h.tickN(15)
         assertEquals(0, sentPackets.count { it is PacketDistantShipTransforms })
-    }
-
-    @Test
-    fun `never sent oversized ship sends neither snapshot nor removal`() {
-        val h = Harness()
-        h.sectionPayloadBytes = 32 * 1024
-        h.registerPlayer()
-        h.tickN(20)
-
-        assertEquals(0, sentPackets.size)
     }
 
     @Test
@@ -446,37 +403,8 @@ class DistantShipServerTest {
     }
 
     @Test
-    fun `shrinking a previously oversized ship clears unavailable state and sends snapshot`() {
-        val h = Harness()
-        h.sectionPayloadBytes = 32 * 1024
-        h.registerPlayer()
-        h.tickN(10)
-        assertEquals(0, sentPackets.size)
-
-        h.sectionPayloadBytes = 256
-        DistantShipServer.onBlockChanged(h.level, BlockPos(4, 68, 4))
-        h.tickN(12)
-
-        val packets = sentPackets.filterIsInstance<PacketDistantShip>()
-        assertEquals(1, packets.size)
-        assertEquals(1, packets[0].revision)
-    }
-
-    @Test
-    fun `snapshots over the configured limit are not sent`() {
-        val h = Harness()
-        VSGameConfig.SERVER.DistantShips.maxSnapshotKilobytes = 8192
-        h.sectionPayloadBytes = (8192 + 128) * 1024
-        h.registerPlayer()
-        h.tickN(10)
-
-        assertEquals(0, sentPackets.count { it is PacketDistantShip })
-    }
-
-    @Test
     fun `per-player byte budget throttles multi-ship bursts across ticks`() {
         val h = Harness()
-        VSGameConfig.SERVER.DistantShips.maxSnapshotKilobytes = 128
         VSGameConfig.SERVER.DistantShips.maxKilobytesPerPlayerPerTick = 16
         VSGameConfig.SERVER.DistantShips.snapshotsPerPlayerPerTick = 8
         h.sectionPayloadBytes = 12 * 1024
@@ -657,5 +585,33 @@ class DistantShipServerTest {
         val updates = sentPackets.filterIsInstance<PacketDistantShipSections>()
         assertEquals(1, updates.size)
         assertEquals(0, sectionCount(updates[0].sections))
+    }
+
+    @Test
+    fun `big ships are sent in parts paced by the byte budget`() {
+        val h = Harness()
+        h.hasShipAABB = false // only the big ship below
+        VSGameConfig.SERVER.DistantShips.maxKilobytesPerPlayerPerTick = 256
+        h.addExtraShip(301L, 3, 0, 220.0, sectionIndices = 3..5) { 200 * 1024 }
+        h.registerPlayer()
+
+        h.tickN(10)
+        val start = sentPackets.filterIsInstance<PacketDistantShip>()
+        assertEquals(listOf(301L), start.map { it.shipId })
+        assertEquals(2, start[0].remainingParts)
+        assertEquals(1, sectionCount(start[0].snapshot))
+
+        for (expected in 1..2) {
+            sentPackets.clear()
+            h.tickN(1)
+            val parts = sentPackets.filterIsInstance<PacketDistantShipSections>()
+            assertEquals(1, parts.size, "part $expected")
+            assertEquals(parts[0].baseRevision, parts[0].revision)
+            assertEquals(1, sectionCount(parts[0].sections))
+        }
+
+        sentPackets.clear()
+        h.tickN(5)
+        assertEquals(0, sentPackets.count { it is PacketDistantShip || it is PacketDistantShipSections })
     }
 }

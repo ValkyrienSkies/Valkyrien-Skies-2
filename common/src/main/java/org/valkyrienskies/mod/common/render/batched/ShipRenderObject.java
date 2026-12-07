@@ -27,7 +27,7 @@ import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
 import org.valkyrienskies.mod.mixinducks.client.render.BlockEntityRenderDispatcherDuck;
 
-public final class ShipRenderObject extends BatchedShipDrawable {
+public final class ShipRenderObject implements BatchedShipDrawable {
 
     private static final double[] NO_EMITTERS = new double[0];
     private static final int MAX_SECTIONS_PER_FRAME = 32;
@@ -90,37 +90,32 @@ public final class ShipRenderObject extends BatchedShipDrawable {
     }
 
     @Override
-    long shipId() {
-        return ship.getId();
-    }
-
-    @Override
-    Vector3dc renderPosition() {
+    public Vector3dc renderPosition() {
         return ship.getRenderTransform().getPosition();
     }
 
     @Override
-    Quaterniondc renderRotation() {
+    public Quaterniondc renderRotation() {
         return ship.getRenderTransform().getRotation();
     }
 
     @Override
-    Vector3dc renderScaling() {
+    public Vector3dc renderScaling() {
         return ship.getRenderTransform().getScaling();
     }
 
     @Override
-    Vector3dc renderPositionInModel() {
+    public Vector3dc renderPositionInModel() {
         return ship.getRenderTransform().getPositionInModel();
     }
 
     @Override
-    Matrix4dc renderShipToWorld() {
+    public Matrix4dc renderShipToWorld() {
         return ship.getRenderTransform().getShipToWorld();
     }
 
     @Override
-    AABBdc renderWorldAABB() {
+    public AABBdc renderWorldAABB() {
         return ship.getRenderAABB();
     }
 

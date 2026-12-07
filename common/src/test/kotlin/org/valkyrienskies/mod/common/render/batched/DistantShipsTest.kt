@@ -7,7 +7,6 @@ import io.mockk.unmockkAll
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import it.unimi.dsi.fastutil.longs.LongList
 import net.minecraft.SharedConstants
-import net.minecraft.Util
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.RenderType
 import net.minecraft.core.Holder
@@ -45,11 +44,11 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.distant.DistantShipSnapshots
 import org.valkyrienskies.mod.common.networking.DistantShipTransforms
 import org.valkyrienskies.mod.common.networking.PacketDistantShip
+import org.valkyrienskies.mod.common.networking.PacketDistantShipSections
 import org.valkyrienskies.mod.common.networking.PacketRemoveDistantShips
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.DimensionIdProvider
 import java.util.Optional
-import java.util.concurrent.Executor
 import java.util.function.LongSupplier
 import java.util.function.Predicate
 import java.util.stream.Stream
@@ -81,8 +80,6 @@ class DistantShipsTest {
     @AfterEach
     fun tearDown() {
         DistantShips.clear()
-        DistantShips.decodeExecutor = Util.backgroundExecutor()
-        DistantShips.clientExecutor = null
         VSGameConfig.CLIENT.DistantShips.renderDistantShips = prevRenderDistantShips
         VSGameConfig.CLIENT.DistantShips.shipRenderDistance = prevShipRenderDistance
         unmockkAll()
@@ -105,7 +102,7 @@ class DistantShipsTest {
         return biomes
     }
 
-    private fun realEncodedSnapshot(biomes: Registry<Biome>, block: Block): ByteArray {
+    private fun realEncodedSnapshot(biomes: Registry<Biome>, block: Block, sectionX: Int = 0): ByteArray {
         val states = PalettedContainer(
             Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES
         )
@@ -114,7 +111,7 @@ class DistantShipsTest {
             biomes.asHolderIdMap(), biomes.getHolder(Biomes.PLAINS).get(), PalettedContainer.Strategy.SECTION_BIOMES
         )
         val section = LevelChunkSection(states, biomeContainer)
-        return DistantShipSnapshots.encode(listOf(DistantShipSnapshots.Section(0, 4, 0, section, null, null)))
+        return DistantShipSnapshots.encode(listOf(DistantShipSnapshots.Section(sectionX, 4, 0, section, null, null)))
     }
 
     private fun fakeLevel(): ClientLevel {
@@ -357,50 +354,38 @@ class DistantShipsTest {
     }
 
     @Test
-    fun `client decodes distant snapshots off-thread and ignores stale completions`() {
+    fun `client builds a ship sent in parts only once every part arrived`() {
         val level = fakeLevel()
         val biomes = fakeBiomeRegistry()
-        val queuedDecodes = ArrayDeque<Runnable>()
-        DistantShips.decodeExecutor = Executor { queuedDecodes.addLast(it) }
-        DistantShips.clientExecutor = Executor { it.run() }
-
         val transform = DoubleArray(DistantShipTransforms.SIZE).apply {
             this[DistantShipTransforms.ROTATION + 3] = 1.0
             this[DistantShipTransforms.SCALING] = 1.0
             this[DistantShipTransforms.SCALING + 1] = 1.0
             this[DistantShipTransforms.SCALING + 2] = 1.0
         }
-        val aabb = intArrayOf(0, 64, 0, 15, 79, 15)
+        val aabb = intArrayOf(0, 64, 0, 31, 79, 15)
         val dim = "minecraft:dimension:minecraft:overworld"
 
-        val snapRev1 = realEncodedSnapshot(biomes, Blocks.STONE)
-        val snapRev2 = realEncodedSnapshot(biomes, Blocks.GLASS)
-        DistantShips.onShip(level, biomes, PacketDistantShip(77L, dim, 1, aabb, transform, 4, snapRev1))
-        DistantShips.onShip(level, biomes, PacketDistantShip(77L, dim, 2, aabb, transform, 4, snapRev2))
-
-        assertEquals(2, queuedDecodes.size)
-        val preOut = ArrayList<BatchedShipDrawable>()
-        DistantShips.collect(level, Long2ObjectOpenHashMap(), preOut)
-        assertTrue(preOut.isEmpty())
-
-        val decodeRev1 = queuedDecodes.removeFirst()
-        val decodeRev2 = queuedDecodes.removeFirst()
-        decodeRev2.run()
-        decodeRev1.run()
-
+        val firstPart = realEncodedSnapshot(biomes, Blocks.STONE, sectionX = 0)
+        DistantShips.onShip(level, biomes, PacketDistantShip(77L, dim, 1, aabb, transform, 4, firstPart, 1))
         val collected = ArrayList<BatchedShipDrawable>()
+        DistantShips.collect(level, Long2ObjectOpenHashMap(), collected)
+        assertTrue(collected.isEmpty(), "nothing to draw or build before the last part")
+
+        val stray = realEncodedSnapshot(biomes, Blocks.GLASS, sectionX = 5)
+        DistantShips.onSections(level, biomes, PacketDistantShipSections(77L, dim, 0, 2, aabb, stray, LongArray(0)))
+        val secondPart = realEncodedSnapshot(biomes, Blocks.GLASS, sectionX = 1)
+        DistantShips.onSections(level, biomes, PacketDistantShipSections(77L, dim, 1, 1, aabb, secondPart, LongArray(0)))
+
         DistantShips.collect(level, Long2ObjectOpenHashMap(), collected)
         assertEquals(1, collected.size)
         val ship = collected[0] as DistantShipRenderObject
         assertTrue(ship.hasSnapshot())
-        assertEquals(2, ship.revision())
+        assertTrue(ship.needsMesh())
+        assertEquals(1, ship.revision())
 
-        val snapRev3 = realEncodedSnapshot(biomes, Blocks.STONE)
-        DistantShips.onShip(level, biomes, PacketDistantShip(88L, dim, 3, aabb, transform, 4, snapRev3))
-        assertEquals(1, queuedDecodes.size)
+        DistantShips.onShip(level, biomes, PacketDistantShip(88L, dim, 3, aabb, transform, 4, firstPart, 2))
         DistantShips.onRemove(PacketRemoveDistantShips(longArrayOf(88L)))
-        queuedDecodes.removeFirst().run()
-
         collected.clear()
         DistantShips.collect(level, Long2ObjectOpenHashMap(), collected)
         assertEquals(listOf(77L), collected.map { (it as DistantShipRenderObject).id })

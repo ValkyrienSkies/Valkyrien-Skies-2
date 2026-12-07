@@ -171,6 +171,7 @@ class ShipRenderViewsTest {
         val previous = VSGameConfig.CLIENT.DistantShips.shipRenderDistance
         try {
             VSGameConfig.CLIENT.DistantShips.shipRenderDistance = 4 // 64 blocks
+            assertEquals(64, ShipRenderViews.shipRenderDistanceLimitBlocks())
             assertTrue(ShipRenderViews.isWithinShipRenderDistance(within.renderAABB, 0.0, 64.0, 0.0))
             assertFalse(ShipRenderViews.isWithinShipRenderDistance(beyond.renderAABB, 0.0, 64.0, 0.0))
             assertTrue(ShipRenderViews.isWithinShipRenderDistance(largeNearby.renderAABB, 0.0, 64.0, 0.0))
@@ -182,6 +183,7 @@ class ShipRenderViewsTest {
             }
 
             VSGameConfig.CLIENT.DistantShips.shipRenderDistance = 0
+            assertNull(ShipRenderViews.shipRenderDistanceLimitBlocks())
             ShipRenderViews.render(view, { error("should not query ships when limit is off and no predicates exist") }) {
                 assertTrue(ShipRenderViews.shouldRenderShip(beyond))
             }

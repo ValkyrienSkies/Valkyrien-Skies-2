@@ -235,9 +235,8 @@ public final class LodCompat {
         if (uniforms.occlusion < 0) {
             return;
         }
-        final boolean enabled = VSGameConfig.CLIENT.getDistantShips().getHideShipsBehindLodTerrain();
-        final boolean occlude = enabled && isDepthAvailableThisFrame();
-        logOcclusionState(enabled, occlude);
+        final boolean occlude = isDepthAvailableThisFrame();
+        logOcclusionState(occlude);
         GL20.glUniform1i(uniforms.occlusion, occlude ? 1 : 0);
         if (uniforms.depth >= 0) GL20.glUniform1i(uniforms.depth, DEPTH_TEXTURE_UNIT);
         if (!occlude) {
@@ -263,11 +262,9 @@ public final class LodCompat {
     private static int occlusionLogCount;
 
     /** Log when ships start or stop being tested against LOD depth, with the reason, once per change. */
-    private static void logOcclusionState(final boolean enabled, final boolean occlude) {
+    private static void logOcclusionState(final boolean occlude) {
         final String state;
-        if (!enabled) {
-            state = "off: hideShipsBehindLodTerrain is false in the VS client config";
-        } else if (occlude) {
+        if (occlude) {
             state = String.format("on: depth texture %d, A=%.5f B=%.5f, ndc=depth*%.0f%+.0f, empty depth %.1f",
                 DEPTH.textureId, DEPTH.projectionA, DEPTH.projectionB, DEPTH.ndcScale, DEPTH.ndcBias,
                 DEPTH.emptyDepth);
@@ -308,7 +305,7 @@ public final class LodCompat {
         if (!isTerrainFog()) return;
         final int blocks = renderDistanceBlocks();
         final LodRenderBackend backend = distanceBackend;
-        if (VSGameConfig.CLIENT.getDistantShips().getUseLodFogForShips() && blocks > 0 && backend != null) {
+        if (blocks > 0 && backend != null) {
             boolean lodFog;
             try {
                 lodFog = backend.fogFractions(FOG);
