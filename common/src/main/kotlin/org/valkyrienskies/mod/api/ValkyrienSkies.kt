@@ -1801,7 +1801,7 @@ fun Level?.transformToShipsAt(shipAt: Vec3i, pos: Vec3i, dest: MutableCollection
 
 // endregion
 
-// region Level transform ship position to ships intersecting ship aabb
+// region Level transform ship pos to ships intersecting ship aabb
 /**
  * Get the ship at [x], [y], [z], and use it to transform [aabb] and [x], [y], [z] from
  * ship space into world space. Then for each ship intersecting [aabb] in world
@@ -2365,7 +2365,7 @@ fun Level?.rotateToShips(shipAt: Vec3i, dir: Vec3i, dest: MutableCollection<Vect
     rotateToShips(shipAt, dir.toJOMLd(), dest)
 // endregion
 
-// region Level rotate world dir to ships intersecting world aabb
+// region Level rotate ship dir to ships intersecting ship aabb
 
 // endregion
 
@@ -3559,6 +3559,9 @@ fun Vector3ic.toMinecraft() = Vec3i(x(), y(), z())
  * @return a new [Vec3] with x, y, and z components matching this.
  */
 fun Vector3dc.toMinecraft() = Vec3(x(), y(), z())
+fun Vector3dc.toBlockPos() = BlockPos(x().toInt(), y().toInt(), z().toInt())
+fun Vector3dc.toPosContaining() = BlockPos.containing(x(), y(), z())
+
 
 fun Vector2fc.toMinecraft() = Vec2(x(), y())
 
@@ -3570,27 +3573,19 @@ fun Vector2fc.toMinecraft() = Vec2(x(), y())
  */
 fun AABBdc.toMinecraft() = AABB(minX(), minY(), minZ(), maxX(), maxY(), maxZ())
 
-/**
- * Converts a [Vector3ic] to a [BlockPos].
- *
- * @return a new [BlockPos] with x, y, and z components matching this.
- */
-fun Vector3ic.toBlockPos() = BlockPos(x(), y(), z())
-fun Vector3dc.toBlockPos() = BlockPos(x().toInt(), y().toInt(), z().toInt())
-fun Vector3dc.toPosContaining() = BlockPos.containing(x(), y(), z())
 fun Vector2ic.toChunkPos() = ChunkPos(x(), y())
 // endregion
 
 // region mc to joml conversions
-fun Vec3i.toJOML() = Vector3i().set(this)
-fun Vec3i.toJOMLd() = Vector3d().set(this)
-fun Vec3i.toJOMLf() = Vector3f().set(this)
-fun Vec3.toJOML() = Vector3d().set(this)
+fun Vec3i.toJOML() = Vector3i(x, y, z)
+fun Vec3i.toJOMLd() = Vector3d(x.toDouble(), y.toDouble(), z.toDouble())
+fun Vec3i.toJOMLf() = Vector3f(x.toFloat(), y.toFloat(), z.toFloat())
+fun Vec3.toJOML() = Vector3d(x, y, z)
 
-fun Vec2.toJOML() = Vector2f().set(this)
+fun Vec2.toJOML() = Vector2f(x, y)
 
-fun ChunkPos.toJOML() = Vector2i().set(this)
-fun BlockPos.toJOML() = Vector3i().set(this)
+fun ChunkPos.toJOML() = Vector2i(x, z)
+fun BlockPos.toJOML() = Vector3i(x, y, z)
 
 /**
  * Converts an [AABB] to an [AABBd].
@@ -3598,9 +3593,9 @@ fun BlockPos.toJOML() = Vector3i().set(this)
  * @return a new [AABBd] with minX, minY, minZ, maxX, maxY, and maxZ components
  * matching this.
  */
-fun AABB.toJOML() = AABBd().set(this)
+fun AABB.toJOML() = AABBd(minX, minY, minZ, maxX, maxY, maxZ)
 
-fun Position.toJOML() = Vector3d().set(this)
+fun Position.toJOML() = Vector3d(x(), y(), z())
 // endregion
 
 // region joml extensions
@@ -3627,20 +3622,20 @@ fun Vector3d.set(v: Vec3i) = also {
  *
  * @return this
  */
-fun Vector3f.set(v: Vec3i) = also {
-    x = v.x.toFloat()
-    y = v.y.toFloat()
-    z = v.z.toFloat()
-}
+fun Vector3d.set(v: Position) = also { x = v.x(); y = v.y(); z = v.z() }
+
+fun Vector3dc.toInt() = Vector3i(this.x().toInt(), this.y().toInt(), this.z().toInt())
 
 /**
  * Sets the x, y, and z components to match the supplied vector [v].
  *
  * @return this
  */
-fun Vector3d.set(v: Position) = also { x = v.x(); y = v.y(); z = v.z() }
-
-fun Vector3d.set(v: Vec3) = also { x = v.x; y = v.y; z = v.z }
+fun Vector3f.set(v: Vec3i) = also {
+    x = v.x.toFloat()
+    y = v.y.toFloat()
+    z = v.z.toFloat()
+}
 
 fun Vector2f.set(v: Vec2) = also { x = v.x; y = v.y }
 
@@ -3662,6 +3657,8 @@ fun AABBd.set(v: AABB) = also {
     maxZ = v.maxZ
 }
 
+val AABBdc.center: Vector3d get() = center(Vector3d())
+
 /**
  * Calls the consumer [f] for every (integer) position in the AABBic.
  *
@@ -3677,14 +3674,9 @@ fun AABBic.forEach(f: IntTernaryConsumer) {
     }
 }
 
-val AABBdc.center: Vector3d get() = center(Vector3d())
+fun Matrix4dc.toFloat(): Matrix4fc = Matrix4f().set(this)
 
-@JvmOverloads
-fun Matrix4dc.transformDirection(v: Vec3i, dest: Vector3d = Vector3d()): Vector3d =
-    transformDirection(dest.set(v.x.toDouble(), v.y.toDouble(), v.z.toDouble()))
-
-@JvmOverloads
-fun Matrix4dc.transformDirection(dir: Direction, dest: Vector3d = Vector3d()) = transformDirection(dir.normal, dest)
+fun Matrix4d.mul(m: Matrix4fc): Matrix4d = mul(m, this)
 
 fun Matrix4dc.transform(v: Vector4f) = v.also {
     it.set(
@@ -3694,6 +3686,13 @@ fun Matrix4dc.transform(v: Vector4f) = v.also {
         (m30() * v.x() + m31() * v.y() + m32() * v.z() + m33() * v.w()).toFloat()
     )
 }
+
+@JvmOverloads
+fun Matrix4dc.transformDirection(v: Vec3i, dest: Vector3d = Vector3d()): Vector3d =
+    transformDirection(dest.set(v.x.toDouble(), v.y.toDouble(), v.z.toDouble()))
+
+@JvmOverloads
+fun Matrix4dc.transformDirection(dir: Direction, dest: Vector3d = Vector3d()) = transformDirection(dir.normal, dest)
 
 /**
  * Transforms the position [v] by this.
@@ -3708,6 +3707,8 @@ fun Matrix4dc.transformPosition(v: Position): Vec3 {
     }
 }
 
+fun Quaterniondc.toFloat(): Quaternionfc = Quaternionf(x(), y(), z(), w())
+
 fun Quaterniondc.transform(v: Position): Vec3 {
     transformInline(v.x(), v.y(), v.z()) { x, y, z ->
         return Vec3(x, y, z)
@@ -3719,14 +3720,6 @@ fun Quaterniondc.transformInverse(v: Position): Vec3 {
         return Vec3(x, y, z)
     }
 }
-
-fun Matrix4d.mul(m: Matrix4fc): Matrix4d = mul(m, this)
-
-fun Quaterniondc.toFloat(): Quaternionfc = Quaternionf(x(), y(), z(), w())
-
-fun Matrix4dc.toFloat(): Matrix4fc = Matrix4f().set(this)
-
-fun Vector3dc.floorToInt() = Vector3i(this.x().toInt(), this.y().toInt(), this.z().toInt())
 // endregion
 
 // region mc extensions
@@ -4151,4 +4144,7 @@ private inline fun Level?.positionToNearbyShips(
         ship.worldToShip.transformPositionInline(x, y, z, cb)
     }
 }
+
+@Deprecated("Redundant", ReplaceWith("toMinecraft()", "org.valkyrienskies.mod.api.toMinecraft"))
+fun Vector3ic.toBlockPos() = BlockPos(x(), y(), z())
 // endregion
