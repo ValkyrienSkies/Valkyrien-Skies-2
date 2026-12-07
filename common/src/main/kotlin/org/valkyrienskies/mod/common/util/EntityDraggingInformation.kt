@@ -66,6 +66,7 @@ class EntityDraggingInformation {
     var mountedToEntity: Boolean = false
     internal var unloadedShipHolds: HashMap<ShipId, LongArray>? = null
     internal var shipSyncHoldStart: Long? = null
+    var reconnectShip: ShipId? = null
     var ticksThroughBlocks = false
 
     var lerpPositionOnShip: Vector3dc? = null
