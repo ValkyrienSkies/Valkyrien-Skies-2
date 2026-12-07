@@ -11,6 +11,8 @@ import org.valkyrienskies.mod.api.SeatedControllingPlayer
 import org.valkyrienskies.mod.api.shipWorld
 import org.valkyrienskies.mod.client.ClientBlockStateInfo
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager
+import org.valkyrienskies.mod.common.distant.DistantShipServer
+import org.valkyrienskies.mod.common.render.batched.DistantShips
 import org.valkyrienskies.mod.common.entity.ShipMountingEntity
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.fluid.ClientFluidTypes
@@ -28,9 +30,19 @@ import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
  */
 object VSGamePackets {
 
-    fun register() = VsMessages.register(vsCore)
+    fun register() {
+        VsMessages.register(vsCore)
+    }
 
     fun registerHandlers() {
+        VsMessages.SHIP_RENDER_DISTANCE.onReceiveFromClient { packet, iPlayer ->
+            val player = (iPlayer as MinecraftPlayer).player as ServerPlayer
+            DistantShipServer.setRenderDistance(player, packet.viewDistance, packet.renderDistantShips, packet.dimension)
+        }
+        VsMessages.DISTANT_SHIP.onReceiveFromServer(DistantShips::onShip)
+        VsMessages.DISTANT_SHIP_SECTIONS.onReceiveFromServer(DistantShips::onSections)
+        VsMessages.DISTANT_SHIP_TRANSFORMS.onReceiveFromServer(DistantShips::onTransforms)
+        VsMessages.REMOVE_DISTANT_SHIPS.onReceiveFromServer(DistantShips::onRemove)
         VsMessages.FLUID_PARCEL.onReceiveFromServer { packet ->
             Minecraft.getInstance().connection?.let { FluidParcelRenderer.enqueue(packet, it) }
         }

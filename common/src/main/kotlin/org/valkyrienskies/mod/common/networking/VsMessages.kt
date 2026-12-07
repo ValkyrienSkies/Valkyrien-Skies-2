@@ -30,7 +30,7 @@ import java.util.UUID
  * Bump [CHANNEL_VERSION] whenever any codec here changes.
  */
 object VsMessages {
-    const val CHANNEL_VERSION = 2
+    const val CHANNEL_VERSION = 4
 
     lateinit var PLAYER_DRIVING: VsNetworkMessageType<PacketPlayerDriving>; private set
     lateinit var STOP_CHUNK_UPDATES: VsNetworkMessageType<PacketStopChunkUpdates>; private set
@@ -47,6 +47,11 @@ object VsMessages {
     lateinit var FLUID_PARCEL_BATCH: VsNetworkMessageType<PacketFluidParcelBatch>; private set
     lateinit var GRAVITRON_FREEZE: VsNetworkMessageType<PacketGravitronFreeze>; private set
     lateinit var COLLISION_SOUND: VsNetworkMessageType<PacketCollisionSound>; private set
+    lateinit var SHIP_RENDER_DISTANCE: VsNetworkMessageType<PacketShipRenderDistance>; private set
+    lateinit var DISTANT_SHIP: VsNetworkMessageType<PacketDistantShip>; private set
+    lateinit var DISTANT_SHIP_SECTIONS: VsNetworkMessageType<PacketDistantShipSections>; private set
+    lateinit var DISTANT_SHIP_TRANSFORMS: VsNetworkMessageType<PacketDistantShipTransforms>; private set
+    lateinit var REMOVE_DISTANT_SHIPS: VsNetworkMessageType<PacketRemoveDistantShips>; private set
 
     fun register(vsApi: VsiCore) {
         val fields = VsMessageCodecs(vsApi)
@@ -144,6 +149,17 @@ object VsMessages {
             ),
             VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread,
             boundClass = PacketCollisionSound::class.java)
+        val distant = DistantShipCodecs(vsApi)
+        SHIP_RENDER_DISTANCE = ch.message("ship_render_distance", distant.SHIP_RENDER_DISTANCE,
+            VsNetworkDirection.TO_SERVER, boundClass = PacketShipRenderDistance::class.java)
+        DISTANT_SHIP = ch.message("distant_ship", distant.DISTANT_SHIP,
+            VsNetworkDirection.TO_CLIENT, boundClass = PacketDistantShip::class.java)
+        DISTANT_SHIP_SECTIONS = ch.message("distant_ship_sections", distant.DISTANT_SHIP_SECTIONS,
+            VsNetworkDirection.TO_CLIENT, boundClass = PacketDistantShipSections::class.java)
+        DISTANT_SHIP_TRANSFORMS = ch.message("distant_ship_transforms", distant.DISTANT_SHIP_TRANSFORMS,
+            VsNetworkDirection.TO_CLIENT, boundClass = PacketDistantShipTransforms::class.java)
+        REMOVE_DISTANT_SHIPS = ch.message("remove_distant_ships", distant.REMOVE_DISTANT_SHIPS,
+            VsNetworkDirection.TO_CLIENT, boundClass = PacketRemoveDistantShips::class.java)
     }
 }
 

@@ -8,6 +8,7 @@ import me.jellysquid.mods.sodium.client.gl.shader.uniform.GlUniformMatrix4f;
 import me.jellysquid.mods.sodium.client.render.chunk.shader.ChunkShaderInterface;
 import me.jellysquid.mods.sodium.client.render.chunk.shader.ChunkShaderOptions;
 import me.jellysquid.mods.sodium.client.render.chunk.shader.ShaderBindingContext;
+import org.valkyrienskies.mod.common.render.light.ShipShadowUniforms;
 import org.valkyrienskies.mod.compat.sodium.light.GlUniformInt3v;
 
 /**
@@ -44,6 +45,7 @@ public class ShipThing extends ChunkShaderInterface {
     // another ship's surface (and the same ship's own concave geometry).
     private final GlUniformInt uniformShipOccluders;
     private final GlUniformInt uniformShipOccluderCount;
+    private ShipShadowUniforms shadowUniforms;
 
     ShipMaterialUniforms materials;
 
@@ -78,6 +80,11 @@ public class ShipThing extends ChunkShaderInterface {
                 ? context.bindUniform("u_VsShipOccluders", GlUniformInt::new) : null;
         this.uniformShipOccluderCount = shipOnShip
                 ? context.bindUniform("u_VsShipOccluderCount", GlUniformInt::new) : null;
+    }
+
+    public ShipShadowUniforms shadowUniforms(int programId) {
+        if (this.shadowUniforms == null) this.shadowUniforms = ShipShadowUniforms.lookup(programId);
+        return this.shadowUniforms;
     }
 
     public void setTransformMatrix(Matrix4fc matrix) {

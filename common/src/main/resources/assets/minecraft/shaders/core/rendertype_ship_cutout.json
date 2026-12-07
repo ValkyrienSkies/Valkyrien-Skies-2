@@ -5,7 +5,7 @@
     "dstrgb": "1-srcalpha"
   },
   "vertex": "rendertype_ship_cutout",
-  "fragment": "rendertype_cutout",
+  "fragment": "rendertype_ship_cutout",
   "attributes": [
     "Position",
     "Color",

@@ -2,16 +2,21 @@ package org.valkyrienskies.mod.mixin.client.renderer;
 
 import static org.valkyrienskies.mod.common.VSClientGameUtils.transformRenderWithShip;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import org.lwjgl.opengl.GL11;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import net.minecraft.client.renderer.LevelRenderer;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
@@ -35,10 +40,13 @@ import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.render.batched.SplitShipRenderer;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.render.ShipRenderConfig;
+import org.valkyrienskies.mod.common.render.batched.DistantShips;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
 import org.valkyrienskies.mod.common.render.batched.ShipRenderFrustum;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
+import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck;
 import org.valkyrienskies.mod.mixinducks.client.render.NestedShipView;
+import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
 
 @Mixin(LevelRenderer.class)
 public abstract class MixinLevelRenderer {
@@ -47,7 +55,9 @@ public abstract class MixinLevelRenderer {
 
     @Inject(method = "setLevel", at = @At("HEAD"))
     private void vs$releaseShipMeshes(final ClientLevel next, final CallbackInfo ci) {
-        if (level != null && level != next) ShipBatchRenderer.INSTANCE.releaseLevel(level);
+        if (level == next) return;
+        if (level != null) ShipBatchRenderer.INSTANCE.releaseLevel(level);
+        if (next != null) DistantShips.markViewDistanceDirty();
     }
 
     @WrapMethod(method = "renderLevel")
@@ -93,6 +103,43 @@ public abstract class MixinLevelRenderer {
     @Inject(method = "renderLevel", at = @At("HEAD"))
     private void vs$prepareShipShadows(final CallbackInfo ci) {
         VsDynamicLight.prepareFrame(this.level);
+    }
+
+    /**
+     * Draw ships that Distant Horizons' vanilla fade would paint over. Its last pass over the image runs at the start
+     * of the tripwire layer (Forge) or around particles (Fabric); both come before the weather.
+     */
+    @Inject(method = "renderLevel", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/LevelRenderer;renderSnowAndRain(Lnet/minecraft/client/renderer/LightTexture;FDDD)V"))
+    private void vs$drawShipsAfterLodFade(final PoseStack poseStack, final float partialTick, final long finishNanoTime,
+        final boolean renderBlockOutline, final Camera camera,
+        final GameRenderer gameRenderer,
+        final LightTexture lightTexture, final Matrix4f projectionMatrix,
+        final CallbackInfo ci) {
+        final LevelRendererVanillaDuck vanilla = (Object) this instanceof final LevelRendererVanillaDuck duck ? duck : null;
+        final boolean hasVanilla = vanilla != null && vanilla.vs$hasDeferredVanillaShips();
+        final boolean hasBatched = ShipBatchRenderer.INSTANCE.hasDeferredShips();
+        if (!hasVanilla && !hasBatched) {
+            return;
+        }
+        final boolean prevDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        RenderSystem.depthMask(true);
+        try {
+            if (hasVanilla) {
+                for (final RenderType layer : RenderType.chunkBufferLayers()) {
+                    ShipBatchRenderer.INSTANCE.drawDeferredLayer(layer, projectionMatrix);
+                    vanilla.vs$drawDeferredVanillaShipLayer(layer, projectionMatrix);
+                }
+            } else {
+                ShipBatchRenderer.INSTANCE.drawDeferredShips(projectionMatrix);
+            }
+        } finally {
+            ShipBatchRenderer.INSTANCE.finishDeferredShips();
+            if (hasVanilla) {
+                vanilla.vs$finishDeferredVanillaShips();
+            }
+            RenderSystem.depthMask(prevDepthMask);
+        }
     }
 
     @Shadow
@@ -201,6 +248,16 @@ public abstract class MixinLevelRenderer {
 
      */
 
+    @WrapOperation(
+        method = "renderLevel",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;blockPosition()Lnet/minecraft/core/BlockPos;")
+    )
+    private BlockPos vs$captureRenderedEntityForChunkCheck(final Entity entity, final Operation<BlockPos> original,
+        @Share("vs$renderedEntity") final LocalRef<Entity> renderedEntity) {
+        renderedEntity.set(entity);
+        return original.call(entity);
+    }
+
     /**
      * If an entity, for example an arrow stuck on a ship, is attached outside the border of the ship's chunk claim,
      * it won't be rendered because the chunk isn't compiled.
@@ -210,9 +267,16 @@ public abstract class MixinLevelRenderer {
         method = "renderLevel",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;isChunkCompiled(Lnet/minecraft/core/BlockPos;)Z")
     )
-    private boolean isInShipyardBorder(LevelRenderer instance, BlockPos blockPos, Operation<Boolean> original){
-        if(original.call(instance, blockPos)) return true;
-        if(VSGameUtilsKt.isBlockInShipyard(level, blockPos)) {
+    private boolean isInShipyardBorder(LevelRenderer instance, BlockPos blockPos, Operation<Boolean> original,
+        @Share("vs$renderedEntity") final LocalRef<Entity> renderedEntity) {
+        if (original.call(instance, blockPos)) return true;
+        final Entity entity = renderedEntity.get();
+        if (entity != null && (VSGameUtilsKt.getShipMountedTo(entity) != null
+            || (entity instanceof final IEntityDraggingInformationProvider provider
+                && provider.getDraggingInformation().isEntityBeingDraggedByAShip()))) {
+            return true;
+        }
+        if (VSGameUtilsKt.isBlockInShipyard(level, blockPos)) {
             if (VSGameUtilsKt.getLoadedShipManagingPos(level, blockPos) != null) {
                 return true;
             }

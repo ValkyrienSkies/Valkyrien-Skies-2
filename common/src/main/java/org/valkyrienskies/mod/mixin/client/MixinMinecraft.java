@@ -12,6 +12,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
+import org.valkyrienskies.mod.common.fluid.CameraFluidState;
 import org.valkyrienskies.mod.mixinducks.client.player.LocalPlayerDuck;
 import net.minecraft.client.multiplayer.ClientLevel;
 import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames;
@@ -44,6 +45,7 @@ import org.valkyrienskies.mod.common.fluid.FloodedFluidClientCache;
 import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.fluid.FluidTopologyClientCache;
 import org.valkyrienskies.mod.common.fluid.ShipFluidInteraction;
+import org.valkyrienskies.mod.common.render.batched.DistantShips;
 import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.networking.ClientShipMovement;
 import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
@@ -177,10 +179,12 @@ public abstract class MixinMinecraft
             FloodedFluidClientCache.prune(shipObjectWorld);
             FluidTopologyClientCache.prune(shipObjectWorld);
             FluidOcclusionRenderer.prune(shipObjectWorld);
+            CameraFluidState.clearFrameCache();
             ClientShipMovement.INSTANCE.tick();
             EntityDragger.INSTANCE.dragEntitiesWithShips(level.entitiesForRendering(), false);
             EntityDragger.INSTANCE.sweepEntitiesFromShips(level);
             if(player != null && level.isClientSide) ((PlayerKnownShipsDuck)player).vs_flushKnownShips();
+            DistantShips.tick((Minecraft) (Object) this);
         }
         org.valkyrienskies.mod.client.network.VsNetworkClient.flush();
     }
@@ -235,6 +239,7 @@ public abstract class MixinMinecraft
         FluidParcelRenderer.clear();
         ClientFluidTypes.clear();
         org.valkyrienskies.mod.client.debug.ShipDebugRenderer.clear();
+        DistantShips.onDisconnect();
         if (shipObjectWorld != null) {
             deleteShipObjectWorldClient();
         } else {
