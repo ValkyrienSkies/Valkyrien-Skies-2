@@ -86,6 +86,9 @@ public abstract class MixinLevelRenderer {
             }
             transformRenderWithShip(shipObject.getRenderTransform(), matrix, blockEntityPos,
                 cam.x(), cam.y(), cam.z());
+            if (!ShipRenderViews.shouldRenderShip(shipObject)) {
+                return;
+            }
         }
         original.call(blockEntityRenderDispatcher, blockEntity, tickDelta, matrix, vertexConsumerProvider);
     }

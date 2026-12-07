@@ -78,6 +78,7 @@ import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
+import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipBiomeColorStorage;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipOccluderList;
@@ -520,10 +521,15 @@ public class SodiumCompat {
         final float distanceScaling = 1 / (float) shipTransform.getShipToWorldScaling().x();
         final float initialFogStart = RenderSystem.getShaderFogStart();
         final float initialFogEnd = RenderSystem.getShaderFogEnd();
+        final float[] shipFog = {initialFogStart, initialFogEnd};
+        LodCompat.adjustShipFog(shipFog);
+        final float targetFogStart = shipFog[0] * distanceScaling;
+        final float targetFogEnd = shipFog[1] * distanceScaling;
+        final boolean fogAdjusted = targetFogStart != initialFogStart || targetFogEnd != initialFogEnd;
 
-        if (distanceScaling != 1f) {
-            RenderSystem.setShaderFogStart(initialFogStart * distanceScaling);
-            RenderSystem.setShaderFogEnd(initialFogEnd * distanceScaling);
+        if (fogAdjusted) {
+            RenderSystem.setShaderFogStart(targetFogStart);
+            RenderSystem.setShaderFogEnd(targetFogEnd);
         }
 
         final Vector3dc cameraShipSpace = (piece == null ? shipTransform.getWorldToShip() : piece.getWorldToShip()).transformPosition(new Vector3d(x, y, z));
@@ -595,7 +601,7 @@ public class SodiumCompat {
             currentMaterials = null;
             IS_RENDERING_SHIP.set(false);
             if (blended) RenderSystem.depthMask(depthWrite);
-            if (distanceScaling != 1f) {
+            if (fogAdjusted) {
                 RenderSystem.setShaderFogStart(initialFogStart);
                 RenderSystem.setShaderFogEnd(initialFogEnd);
             }
@@ -697,12 +703,13 @@ public class SodiumCompat {
             syncBatchedAnimatedSpriteIndex();
             final var view = ShipRenderViews.getCurrent();
             ShipBatchRenderer.INSTANCE.beginFrame(view == null ? Minecraft.getInstance().level : view.getLevel());
-            if (!ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
-                return;
-            }
             BATCHED_POSE_STACK.last().pose().set(matrices.modelView());
             BATCHED_PROJECTION.set(matrices.projection());
             final Frustum frustum = ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
+            if (!ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
+                ShipBatchRenderer.INSTANCE.buildPendingDistantMeshes(x, y, z, frustum);
+                return;
+            }
             drawBatchedLayers(false, BATCHED_POSE_STACK, x, y, z, BATCHED_PROJECTION, frustum);
             ShipBatchRenderer.INSTANCE.markVisibleAnimatedSprites(SpriteUtil::markSpriteActive);
         } else if (renderLayer == RenderType.translucent()) {

@@ -324,14 +324,32 @@ public final class ShipBatchRenderer {
         DistantShips.collect(level, ships, drawOrder);
     }
 
+    public void buildPendingDistantMeshes(final double camX, final double camY, final double camZ,
+        final Frustum frustum) {
+        if (currentLevel == null || !DistantShips.hasPendingMeshes(currentLevel)) {
+            return;
+        }
+        RenderSystem.assertOnRenderThread();
+        final ShipRenderView view = ShipRenderViews.getCurrent();
+        final Frustum viewFrustum = view == null ? frustum : view.getFrustum();
+        DistantShips.buildPendingMeshes(currentLevel, Minecraft.getInstance().getBlockRenderer(),
+            compiler, animatedSpriteIndex, viewFrustum, camX, camY, camZ, currentFrameToken);
+    }
+
     public void drawLayer(final RenderType renderType, final PoseStack poseStack,
         final double camX, final double camY, final double camZ, final Matrix4f projectionMatrix,
         final Frustum frustum) {
 
         final int layerIndex = ShipSectionMesh.layerIndex(renderType);
+        if (layerIndex < 0) {
+            return;
+        }
         final ShipRenderView view = ShipRenderViews.getCurrent();
         if (view != null && view.getLevel() != currentLevel) beginFrame(view.getLevel());
-        if (layerIndex < 0 || drawOrder.isEmpty()) {
+        if (drawOrder.isEmpty()) {
+            if (renderType == RenderType.solid()) {
+                buildPendingDistantMeshes(camX, camY, camZ, frustum);
+            }
             return;
         }
         RenderSystem.assertOnRenderThread();

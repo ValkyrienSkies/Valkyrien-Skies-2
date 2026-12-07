@@ -694,4 +694,22 @@ class DistantShipServerTest {
         h.tickN(1)
         assertEquals(0, sentPackets.count { it is PacketDistantShipTransforms })
     }
+
+    @Test
+    fun `idle snapshot eviction clears dirtySections without FastUtil out of bounds error`() {
+        val h = Harness()
+        VSGameConfig.SERVER.DistantShips.blockUpdateDelayTicks = 2000
+        h.registerPlayer()
+        h.tickN(10)
+        assertEquals(1, sentPackets.count { it is PacketDistantShip })
+
+        h.posX = 2000.0
+        DistantShipServer.onBlockChanged(h.level, BlockPos(4, 68, 4))
+        h.tickN(1400)
+
+        sentPackets.clear()
+        h.posX = 200.0
+        h.tickN(10)
+        assertEquals(1, sentPackets.count { it is PacketDistantShip })
+    }
 }

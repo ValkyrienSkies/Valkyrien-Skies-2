@@ -145,6 +145,10 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     @Unique
     private boolean vs$renderableLayerCachesDirty = true;
     @Unique
+    private long vs$lastCompiledChunkSignature = Long.MIN_VALUE;
+    @Unique
+    private int vs$lastCompiledChunkCount = -1;
+    @Unique
     private int vs$shipSectionCacheGeneration = 1;
     // Most recent culling frustum, captured in postApplyFrustum, used for whole-ship culling of
     // BATCHED ships in the batched draw pass (redirectRenderChunkLayer has no frustum param).
@@ -387,6 +391,8 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         vs$visibileShipChunks = new BlockPos2ByteOpenHashMap();
         vs$shipChunkVisibilityDirty = true;
         vs$renderableLayerCachesDirty = true;
+        vs$lastCompiledChunkSignature = Long.MIN_VALUE;
+        vs$lastCompiledChunkCount = -1;
         vs$lastShipFrustumTailCount = 0;
         vs$lastShipVisibilitySignature = Long.MIN_VALUE;
         vs$lastSetupShipVisibilitySignature = Long.MIN_VALUE;
@@ -634,6 +640,7 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     private void vs$drawVanillaShipLayer(final LevelRenderer receiver, final RenderType renderType,
         final PoseStack poseStack, final double camX, final double camY, final double camZ, final Matrix4f matrix4f,
         final boolean deferredPass) {
+        vs$syncRenderableChunkCachesIfCompiledChanged();
         if (this.vs$renderableLayerCachesDirty) {
             vs$rebuildRenderableChunkCaches();
         }
@@ -718,16 +725,42 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     }
 
     @Unique
+    private void vs$syncRenderableChunkCachesIfCompiledChanged() {
+        if (this.vs$renderableLayerCachesDirty) {
+            return;
+        }
+        long sig = 0L;
+        int count = 0;
+        for (final ObjectList<RenderChunkInfo> chunks : shipRenderChunks.values()) {
+            for (int i = 0; i < chunks.size(); i++) {
+                final ChunkRenderDispatcher.RenderChunk renderChunk =
+                    ((RenderChunkInfoAccessor) chunks.get(i)).getChunk();
+                sig = 31L * sig + System.identityHashCode(renderChunk.getCompiledChunk());
+                count++;
+            }
+        }
+        if (count != this.vs$lastCompiledChunkCount || sig != this.vs$lastCompiledChunkSignature) {
+            this.vs$renderableLayerCachesDirty = true;
+        }
+    }
+
+    @Unique
     private void vs$rebuildRenderableChunkCaches() {
         vs$clearRenderableChunkCaches();
+        final long[] sig = {0L};
+        final int[] count = {0};
         shipRenderChunks.forEach((ship, chunks) -> {
             for (int i = 0; i < chunks.size(); i++) {
                 final RenderChunkInfo chunkInfo = chunks.get(i);
                 final ChunkRenderDispatcher.RenderChunk renderChunk =
                     ((RenderChunkInfoAccessor) chunkInfo).getChunk();
+                sig[0] = 31L * sig[0] + System.identityHashCode(renderChunk.getCompiledChunk());
+                count[0]++;
                 vs$appendToLayerCaches(ship, chunkInfo, renderChunk);
             }
         });
+        this.vs$lastCompiledChunkSignature = sig[0];
+        this.vs$lastCompiledChunkCount = count[0];
         this.vs$renderableLayerCachesDirty = false;
     }
 
@@ -911,28 +944,68 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         }
     }
 
-    @Override
-    public boolean vs$hasCompiledShipGeometry(final ClientShip ship) {
-        final ObjectList<RenderChunkInfo> chunks = shipRenderChunks.get(ship);
-        if (chunks == null || chunks.isEmpty()) {
+    @Unique
+    private boolean vs$hasAllActiveChunksLoaded(final ClientShip ship) {
+        if (level == null) {
             return false;
         }
-        for (int i = 0; i < chunks.size(); i++) {
-            final ChunkRenderDispatcher.RenderChunk renderChunk =
-                ((RenderChunkInfoAccessor) chunks.get(i)).getChunk();
-            if (!renderChunk.getCompiledChunk().hasNoRenderableLayers()) {
-                if (!this.vs$renderableLayerCachesDirty
-                    && !vs$shipSolidRenderChunks.containsKey(ship)
-                    && !vs$shipCutoutMippedRenderChunks.containsKey(ship)
-                    && !vs$shipCutoutRenderChunks.containsKey(ship)
-                    && !vs$shipTranslucentRenderChunks.containsKey(ship)
-                    && !vs$shipTripwireRenderChunks.containsKey(ship)) {
-                    this.vs$renderableLayerCachesDirty = true;
+        final boolean[] anyActive = {false};
+        final boolean[] allLoaded = {true};
+        ship.getActiveChunksSet().forEach((x, z) -> {
+            anyActive[0] = true;
+            if (level.getChunkSource().getChunkNow(x, z) == null) {
+                allLoaded[0] = false;
+            }
+        });
+        return anyActive[0] && allLoaded[0];
+    }
+
+    @Override
+    public boolean vs$hasCompiledShipGeometry(final ClientShip ship) {
+        if (level == null || viewArea == null || this.vs$shipChunkVisibilityDirty || !vs$hasAllActiveChunksLoaded(ship)) {
+            return false;
+        }
+        final ObjectList<RenderChunkInfo> chunks = shipRenderChunks.get(ship);
+        if (chunks != null && !chunks.isEmpty()) {
+            boolean anyRenderable = false;
+            for (int i = 0; i < chunks.size(); i++) {
+                final ChunkRenderDispatcher.RenderChunk renderChunk =
+                    ((RenderChunkInfoAccessor) chunks.get(i)).getChunk();
+                final ChunkRenderDispatcher.CompiledChunk compiled = renderChunk.getCompiledChunk();
+                if (compiled == ChunkRenderDispatcher.CompiledChunk.UNCOMPILED) {
+                    return false;
                 }
-                return true;
+                if (!compiled.hasNoRenderableLayers()) {
+                    anyRenderable = true;
+                }
+            }
+            if (anyRenderable) {
+                vs$syncRenderableChunkCachesIfCompiledChanged();
+            }
+            return anyRenderable;
+        }
+        final ShipSectionCache cache = vs$getShipSectionCache(ship);
+        if (cache.sections.isEmpty()) {
+            return false;
+        }
+        final IVSViewAreaMethods shipViewArea = (IVSViewAreaMethods) viewArea;
+        boolean anyRenderable = false;
+        for (int i = 0; i < cache.sections.size(); i++) {
+            final ShipSectionCandidate candidate = cache.sections.get(i);
+            final ChunkRenderDispatcher.RenderChunk renderChunk =
+                shipViewArea.vs$getShipRenderChunk(candidate.x, candidate.y, candidate.z);
+            if (renderChunk == null) {
+                return false;
+            }
+            final ChunkRenderDispatcher.CompiledChunk compiled = renderChunk.getCompiledChunk();
+            if (compiled == ChunkRenderDispatcher.CompiledChunk.UNCOMPILED) {
+                return false;
+            }
+            if (!compiled.hasNoRenderableLayers()) {
+                anyRenderable = true;
             }
         }
-        return false;
+        return anyRenderable;
     }
 
     @Override
@@ -1027,6 +1100,8 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         this.shipRenderChunks.putAll(data.shipRenderChunks());
         this.vs$shipSectionCaches.clear();
         this.vs$renderableLayerCachesDirty = true;
+        this.vs$lastCompiledChunkSignature = Long.MIN_VALUE;
+        this.vs$lastCompiledChunkCount = -1;
     }
 
 }

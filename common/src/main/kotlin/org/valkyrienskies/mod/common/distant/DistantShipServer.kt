@@ -832,8 +832,8 @@ object DistantShipServer {
         while (iterator.hasNext()) {
             val entry = iterator.next()
             if (tick - entry.value.lastUsedTick > SNAPSHOT_IDLE_TICKS) {
-                iterator.remove()
                 dirtySections.remove(entry.longKey)
+                iterator.remove()
             }
         }
     }

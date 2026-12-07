@@ -82,6 +82,7 @@ public final class DistantShips {
 
     private static final class BuildCandidate {
         DistantShipRenderObject ship;
+        boolean suppressed;
         boolean visible;
         boolean missingMesh;
         boolean inProgress;
@@ -89,7 +90,9 @@ public final class DistantShips {
     }
 
     private static final Comparator<BuildCandidate> CANDIDATE_ORDER = (a, b) -> {
-        int cmp = Boolean.compare(b.visible, a.visible);
+        int cmp = Boolean.compare(a.suppressed, b.suppressed);
+        if (cmp != 0) return cmp;
+        cmp = Boolean.compare(b.visible, a.visible);
         if (cmp != 0) return cmp;
         cmp = Boolean.compare(b.missingMesh, a.missingMesh);
         if (cmp != 0) return cmp;
@@ -112,6 +115,14 @@ public final class DistantShips {
     private static int frameOffscreenSectionsRemaining;
     private static long frameOffscreenNanosRemaining;
     private static boolean frameBuiltAnySection;
+
+    @FunctionalInterface
+    interface RenderDistanceSender {
+        void send(PacketShipRenderDistance packet);
+    }
+
+    private static RenderDistanceSender renderDistanceSender =
+        packet -> VsMessages.INSTANCE.getSHIP_RENDER_DISTANCE().sendToServer(packet);
 
     private static int sentDistance = -1;
     private static boolean sentEnabled;
@@ -289,13 +300,25 @@ public final class DistantShips {
         viewDistanceDirty = true;
     }
 
+    static void setRenderDistanceSenderForTest(final RenderDistanceSender sender) {
+        renderDistanceSender = sender != null
+            ? sender
+            : packet -> VsMessages.INSTANCE.getSHIP_RENDER_DISTANCE().sendToServer(packet);
+    }
+
+    static void resetForTest() {
+        clear();
+        sentDistance = -1;
+        sentEnabled = false;
+        sentDimension = null;
+        viewDistanceDirty = true;
+        renderDistanceSender = packet -> VsMessages.INSTANCE.getSHIP_RENDER_DISTANCE().sendToServer(packet);
+    }
+
     public static void tick(final Minecraft minecraft) {
-        if (!viewDistanceDirty) {
-            return;
-        }
         final ClientLevel current = minecraft.level;
         if (current == null || minecraft.getConnection() == null) {
-            return; // Stays dirty until there is a level to report.
+            return;
         }
         viewDistanceDirty = false;
         final boolean enabled = VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips();
@@ -303,23 +326,27 @@ public final class DistantShips {
             clear();
         }
         final String dimension = VSGameUtilsKt.getDimensionId(current);
-        final int distance = viewDistanceBlocks(minecraft);
+        final int lodDistance = LodCompat.renderDistanceBlocks();
+        final int distance = viewDistanceBlocks(minecraft, lodDistance);
         if (distance == sentDistance && enabled == sentEnabled && dimension.equals(sentDimension)) {
             return;
         }
         sentDistance = distance;
         sentEnabled = enabled;
         sentDimension = dimension;
-        VsMessages.INSTANCE.getSHIP_RENDER_DISTANCE()
-            .sendToServer(new PacketShipRenderDistance(distance, enabled, dimension));
+        renderDistanceSender.send(new PacketShipRenderDistance(distance, enabled, dimension));
     }
 
     public static int viewDistanceBlocks(final Minecraft minecraft) {
+        return viewDistanceBlocks(minecraft, LodCompat.renderDistanceBlocks());
+    }
+
+    private static int viewDistanceBlocks(final Minecraft minecraft, final int lodDistanceBlocks) {
         final var config = VSGameConfig.CLIENT.getDistantShips();
         if (config.getShipRenderDistance() > 0) {
             return config.getShipRenderDistance() * 16;
         }
-        return Math.max(minecraft.options.getEffectiveRenderDistance() * 16, LodCompat.renderDistanceBlocks());
+        return Math.max(minecraft.options.getEffectiveRenderDistance() * 16, lodDistanceBlocks);
     }
 
     /** Squared distance from the camera to the furthest corner of any distant ship, for the projection's far plane. */
@@ -380,10 +407,10 @@ public final class DistantShips {
                     iterator.remove();
                     continue;
                 }
+                ship.updatePose(frame);
                 if (loadedDraws) {
                     continue;
                 }
-                ship.updatePose(frame);
                 if (ship.getMesh() != null || ship.needsMesh()) {
                     out.add(ship);
                 }
@@ -399,6 +426,19 @@ public final class DistantShips {
         }
     }
 
+    static boolean hasPendingMeshes(final ClientLevel current) {
+        final LevelState state = stateFor(current, false);
+        if (state == null || state.ships.isEmpty()) {
+            return false;
+        }
+        for (final DistantShipRenderObject ship : state.ships.values()) {
+            if (ship.needsMesh() && (!ship.suppressed || ship.removeRequestedNanos < 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static void buildPendingMeshes(final ClientLevel current, final BlockRenderDispatcher dispatcher,
         final ShipSectionCompiler compiler, final AnimatedSpriteIndex spriteIndex,
         final Frustum frustum, final double camX, final double camY, final double camZ, final int frameToken) {
@@ -411,7 +451,8 @@ public final class DistantShips {
         }
         boolean anyPending = false;
         for (final DistantShipRenderObject ship : state.ships.values()) {
-            if (!ship.suppressed && ship.needsMesh()
+            if (ship.needsMesh()
+                && (!ship.suppressed || ship.removeRequestedNanos < 0)
                 && ShipRenderViews.isWithinShipRenderDistance(ship.renderWorldAABB(), camX, camY, camZ)) {
                 anyPending = true;
                 break;
@@ -450,7 +491,7 @@ public final class DistantShips {
 
         try {
             for (final DistantShipRenderObject ship : state.ships.values()) {
-                if (ship.suppressed || !ship.needsMesh()) {
+                if (!ship.needsMesh() || (ship.suppressed && ship.removeRequestedNanos >= 0)) {
                     continue;
                 }
                 final AABBdc worldAABB = ship.renderWorldAABB();
@@ -462,6 +503,7 @@ public final class DistantShips {
                     ? new BuildCandidate()
                     : CANDIDATE_POOL.remove(CANDIDATE_POOL.size() - 1);
                 candidate.ship = ship;
+                candidate.suppressed = ship.suppressed;
                 candidate.visible = visibleTest.test(worldAABB);
                 candidate.missingMesh = ship.getMesh() == null;
                 candidate.inProgress = ship.isBuildInProgress();
@@ -475,13 +517,14 @@ public final class DistantShips {
 
             for (int i = 0; i < BUILD_CANDIDATES.size(); i++) {
                 final BuildCandidate candidate = BUILD_CANDIDATES.get(i);
-                final int maxSections = candidate.visible
+                final boolean foreground = candidate.visible && !candidate.suppressed;
+                final int maxSections = foreground
                     ? frameSectionsRemaining
                     : Math.min(frameSectionsRemaining, frameOffscreenSectionsRemaining);
                 if (maxSections <= 0) {
                     break;
                 }
-                final long budgetNanos = candidate.visible
+                final long budgetNanos = foreground
                     ? frameNanosRemaining
                     : Math.min(frameNanosRemaining, frameOffscreenNanosRemaining);
                 final long passStart = nanoClock.getAsLong();
@@ -495,7 +538,7 @@ public final class DistantShips {
                 final long elapsed = Math.max(0L, nanoClock.getAsLong() - passStart);
                 frameNanosRemaining -= elapsed;
                 frameSectionsRemaining -= built;
-                if (!candidate.visible) {
+                if (!foreground) {
                     frameOffscreenNanosRemaining -= elapsed;
                     frameOffscreenSectionsRemaining -= built;
                 }
