@@ -80,6 +80,12 @@ data class PacketDistantShipTransforms(
     val shipIds: LongArray,
     val transforms: DoubleArray,
 ) {
+    init {
+        require(transforms.size == shipIds.size * DistantShipTransforms.SIZE) {
+            "Expected ${shipIds.size * DistantShipTransforms.SIZE} transform values for ${shipIds.size} ships, got ${transforms.size}"
+        }
+    }
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is PacketDistantShipTransforms) return false
@@ -115,6 +121,7 @@ object DistantShipTransforms {
     const val POSITION_IN_MODEL = 10
 }
 
+/** Codecs of the distant ship messages, registered in [VsMessages]. */
 internal class DistantShipCodecs(vsApi: VsCoreApi) {
     private val dimensionCodec = vsApi.newStringCodec(256)
 
@@ -122,7 +129,13 @@ internal class DistantShipCodecs(vsApi: VsCoreApi) {
 
     private val shipIds = vsApi.newVarLongArrayCodec(MAX_SHIPS)
 
-    private val sectionKeys = vsApi.newVarLongArrayCodec(MAX_SECTIONS)
+    private val sectionKeys: VsCodec<LongArray> = vsApi.newCodec(
+        { w, v ->
+            w.writeVarInt(v.size)
+            for (k in v) w.writeLong(k)
+        },
+        { r -> LongArray(r.readLength(MAX_SECTIONS, 8)) { r.readLong() } },
+    )
 
     private val transforms: VsCodec<DoubleArray> = vsApi.newCodec(
         { w, v ->
@@ -155,16 +168,27 @@ internal class DistantShipCodecs(vsApi: VsCoreApi) {
             writer.writeVarInt(remainingParts)
         }
 
-        override fun decode(reader: VsReader) = PacketDistantShip(
-            shipId = reader.readVarLong(),
-            dimension = dimensionCodec.decode(reader),
-            revision = reader.readVarInt(),
-            shipAABB = IntArray(6) { reader.readZigZagInt() },
-            transform = DoubleArray(DistantShipTransforms.SIZE) { reader.readDouble() },
-            transformIntervalTicks = reader.readVarInt(),
-            snapshot = snapshotCodec.decode(reader),
-            remainingParts = reader.readVarInt(),
-        )
+        override fun decode(reader: VsReader): PacketDistantShip {
+            val shipId = reader.readVarLong()
+            val dimension = dimensionCodec.decode(reader)
+            val revision = reader.readVarInt()
+            val shipAABB = IntArray(6) { reader.readZigZagInt() }
+            val transform = DoubleArray(DistantShipTransforms.SIZE) { reader.readDouble() }
+            val transformIntervalTicks = reader.readVarInt()
+            val snapshot = snapshotCodec.decode(reader)
+            val remainingParts = reader.readVarInt()
+            require(remainingParts >= 0) { "Negative remainingParts: $remainingParts" }
+            return PacketDistantShip(
+                shipId = shipId,
+                dimension = dimension,
+                revision = revision,
+                shipAABB = shipAABB,
+                transform = transform,
+                transformIntervalTicks = transformIntervalTicks,
+                snapshot = snapshot,
+                remainingParts = remainingParts,
+            )
+        }
     }
 
     val DISTANT_SHIP_SECTIONS: VsCodec<PacketDistantShipSections> = object : VsCodec<PacketDistantShipSections> {

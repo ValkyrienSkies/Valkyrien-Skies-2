@@ -8,10 +8,6 @@ public interface LodRenderBackend {
 
     boolean depthForThisFrame(LodDepth out);
 
-    default LodOcclusionTest occlusionTest() {
-        return null;
-    }
-
     float overpaintDistanceBlocks(float partialTick);
 
     default float nearClipDistanceBlocks(final float partialTick) {
@@ -19,4 +15,11 @@ public interface LodRenderBackend {
     }
 
     boolean fogFractions(float[] out);
+
+    default String lastFailureReason() {
+        return "";
+    }
+
+    default void close() {
+    }
 }

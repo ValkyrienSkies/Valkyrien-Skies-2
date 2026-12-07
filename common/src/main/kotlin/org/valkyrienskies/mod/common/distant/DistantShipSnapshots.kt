@@ -91,6 +91,7 @@ object DistantShipSnapshots {
         val buf = FriendlyByteBuf(Unpooled.wrappedBuffer(snapshot))
         if (buf.readVarInt() != FORMAT) return false
         val count = buf.readVarInt()
+        if (count < 0) return false
         repeat(count) {
             val key = SectionPos.asLong(buf.readInt(), buf.readInt(), buf.readInt())
             out.sections.add(key)

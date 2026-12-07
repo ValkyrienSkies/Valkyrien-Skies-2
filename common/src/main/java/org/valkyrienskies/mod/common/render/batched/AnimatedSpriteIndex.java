@@ -2,22 +2,20 @@ package org.valkyrienskies.mod.common.render.batched;
 
 import java.util.List;
 import java.util.Set;
-import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 
 final class AnimatedSpriteIndex {
 
     private static final int GRID_SIZE = 32;
-    private static final TextureAtlasSprite[] EMPTY_CELL = new TextureAtlasSprite[0];
 
     private final TextureAtlasSprite[][] cells = new TextureAtlasSprite[GRID_SIZE * GRID_SIZE][];
-    private TextureAtlas cachedAtlas;
+    private Object cachedTextures;
 
-    void rebuildIfNeeded(final TextureAtlas atlas, final List<TextureAtlasSprite> animatedSprites) {
-        if (atlas == cachedAtlas) {
+    void rebuildIfNeeded(final Object texturesKey, final List<TextureAtlasSprite> animatedSprites) {
+        if (texturesKey == cachedTextures) {
             return;
         }
-        cachedAtlas = atlas;
+        cachedTextures = texturesKey;
         for (int i = 0; i < cells.length; i++) {
             cells[i] = null;
         }
@@ -46,13 +44,13 @@ final class AnimatedSpriteIndex {
     }
 
     void collectIfAnimated(final float u, final float v, final Set<TextureAtlasSprite> out) {
-        if (cachedAtlas == null) {
+        if (cachedTextures == null) {
             return;
         }
         final int gx = Math.max(0, Math.min(GRID_SIZE - 1, (int) (u * GRID_SIZE)));
         final int gy = Math.max(0, Math.min(GRID_SIZE - 1, (int) (v * GRID_SIZE)));
         final TextureAtlasSprite[] candidates = cells[gy * GRID_SIZE + gx];
-        if (candidates == null || candidates == EMPTY_CELL) {
+        if (candidates == null) {
             return;
         }
         for (int i = 0; i < candidates.length; i++) {

@@ -2,8 +2,10 @@ package org.valkyrienskies.mod.mixin.client.renderer;
 
 import static org.valkyrienskies.mod.common.VSClientGameUtils.transformRenderWithShip;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import org.lwjgl.opengl.GL11;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -114,15 +116,29 @@ public abstract class MixinLevelRenderer {
         final GameRenderer gameRenderer,
         final LightTexture lightTexture, final Matrix4f projectionMatrix,
         final CallbackInfo ci) {
-        if ((Object) this instanceof final LevelRendererVanillaDuck vanilla && vanilla.vs$hasDeferredVanillaShips()) {
-            for (final RenderType layer : RenderType.chunkBufferLayers()) {
-                ShipBatchRenderer.INSTANCE.drawDeferredLayer(layer, projectionMatrix);
-                vanilla.vs$drawDeferredVanillaShipLayer(layer, projectionMatrix);
+        final LevelRendererVanillaDuck vanilla = (Object) this instanceof final LevelRendererVanillaDuck duck ? duck : null;
+        final boolean hasVanilla = vanilla != null && vanilla.vs$hasDeferredVanillaShips();
+        final boolean hasBatched = ShipBatchRenderer.INSTANCE.hasDeferredShips();
+        if (!hasVanilla && !hasBatched) {
+            return;
+        }
+        final boolean prevDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        RenderSystem.depthMask(true);
+        try {
+            if (hasVanilla) {
+                for (final RenderType layer : RenderType.chunkBufferLayers()) {
+                    ShipBatchRenderer.INSTANCE.drawDeferredLayer(layer, projectionMatrix);
+                    vanilla.vs$drawDeferredVanillaShipLayer(layer, projectionMatrix);
+                }
+            } else {
+                ShipBatchRenderer.INSTANCE.drawDeferredShips(projectionMatrix);
             }
+        } finally {
             ShipBatchRenderer.INSTANCE.finishDeferredShips();
-            vanilla.vs$finishDeferredVanillaShips();
-        } else {
-            ShipBatchRenderer.INSTANCE.drawDeferredShips(projectionMatrix);
+            if (hasVanilla) {
+                vanilla.vs$finishDeferredVanillaShips();
+            }
+            RenderSystem.depthMask(prevDepthMask);
         }
     }
 

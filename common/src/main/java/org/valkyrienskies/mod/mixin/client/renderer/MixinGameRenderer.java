@@ -34,6 +34,7 @@ import org.valkyrienskies.core.internal.world.VsiClientShipWorld;
 import org.valkyrienskies.mod.client.IVSCamera;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientProvider;
+import org.valkyrienskies.mod.common.fluid.CameraFluidState;
 import org.valkyrienskies.mod.common.entity.ShipMountedToData;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
@@ -124,7 +125,7 @@ public abstract class MixinGameRenderer {
     private void vs$onFrameStart(final float tickDelta, final long startTime, final boolean renderLevel,
         final CallbackInfo ci) {
         LodCompat.onFrameStart();
-        org.valkyrienskies.mod.common.fluid.CameraFluidState.clearFrameCache();
+        CameraFluidState.clearFrameCache();
     }
 
     @Unique
@@ -386,9 +387,17 @@ public abstract class MixinGameRenderer {
 
     @ModifyReturnValue(method = "getDepthFar", at = @At("RETURN"))
     public float includeShipsIn(final float originalDepth) {
-        final Vec3 camera = this.mainCamera.getPosition();
+        final ClientLevel level = ShipRenderViews.getRenderLevel();
+        if (level == null) {
+            return originalDepth;
+        }
+        final Vec3 camera = ShipRenderViews.getCameraPosition();
+        final String dimension = VSGameUtilsKt.getDimensionId(level);
         double maxDistanceSq = (double) originalDepth * originalDepth;
-        for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(Minecraft.getInstance()).getLoadedShips()) {
+        for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
+            if (!dimension.equals(ship.getChunkClaimDimension()) || !ShipRenderViews.shouldRenderShip(ship)) {
+                continue;
+            }
             final var aabb = ship.getRenderAABB();
             if (!ShipRenderViews.isWithinShipRenderDistance(aabb, camera.x, camera.y, camera.z)) {
                 continue;

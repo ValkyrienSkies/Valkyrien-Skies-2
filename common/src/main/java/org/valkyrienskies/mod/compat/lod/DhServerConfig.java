@@ -7,7 +7,7 @@ import org.apache.logging.log4j.Logger;
 public final class DhServerConfig {
 
     private static final Logger LOGGER = LogManager.getLogger("Valkyrien Skies DH compat");
-    private static boolean unavailable;
+    private static volatile boolean unavailable;
 
     private DhServerConfig() {
     }

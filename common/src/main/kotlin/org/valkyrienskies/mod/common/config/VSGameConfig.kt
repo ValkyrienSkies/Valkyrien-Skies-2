@@ -132,10 +132,10 @@ object VSGameConfig {
 
         class DISTANT_SHIPS {
             @ConfigEntry(
-                description = "Show ships beyond the ship load distance, out to your view distance: the larger of " +
-                    "the vanilla render distance and the Distant Horizons LOD distance. The server sends these ships " +
-                    "as block snapshots and the batched renderer draws them. They are not loaded, so you cannot " +
-                    "interact with them until they are within the ship load distance."
+                description = "Show ships beyond the ship load distance, out to your view distance (the larger of " +
+                    "the vanilla render distance and the Distant Horizons LOD distance), or shipRenderDistance when " +
+                    "set. The server sends these ships as block snapshots and the batched renderer draws them. They " +
+                    "are not loaded, so you cannot interact with them until they are within the ship load distance."
             )
             var renderDistantShips = true
 
@@ -244,7 +244,7 @@ object VSGameConfig {
                 min = 0.0,
                 max = 65536.0
             )
-            var maxRenderDistance = 0
+            var maxRenderDistanceBlocks = 0
 
             @ConfigEntry(
                 description = "Ticks between position updates for moving distant ships.",
@@ -297,8 +297,8 @@ object VSGameConfig {
 
             @ConfigEntry(
                 description = "Maximum distant ship snapshot data sent to each player per tick, in kilobytes. " +
-                    "A single snapshot larger than this budget can still be sent once credits refill, then pauses " +
-                    "further snapshots until the budget catches up.",
+                    "A single message larger than this budget can still be sent once credits refill, then pauses " +
+                    "further messages until the budget catches up.",
                 min = 16.0,
                 max = 8192.0
             )

@@ -31,12 +31,11 @@ final class DistantShipBlockView implements BlockAndTintGetter {
     private DistantShipSnapshots.Decoded snapshot;
     private Holder<Biome> biome;
 
-    DistantShipBlockView set(final ClientLevel level, final DistantShipSnapshots.Decoded snapshot,
+    void set(final ClientLevel level, final DistantShipSnapshots.Decoded snapshot,
         final Holder<Biome> biome) {
         this.level = level;
         this.snapshot = snapshot;
         this.biome = biome;
-        return this;
     }
 
     void clear() {

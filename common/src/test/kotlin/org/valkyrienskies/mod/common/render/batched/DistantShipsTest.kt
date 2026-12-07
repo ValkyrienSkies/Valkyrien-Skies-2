@@ -13,16 +13,14 @@ import net.minecraft.core.Holder
 import net.minecraft.core.IdMap
 import net.minecraft.core.Registry
 import net.minecraft.core.SectionPos
-import net.minecraft.core.registries.Registries
 import net.minecraft.server.Bootstrap
 import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.biome.Biomes
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
-import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainer
-import org.joml.Matrix4d
+import net.minecraft.world.phys.Vec3
 import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.joml.primitives.AABBdc
@@ -37,7 +35,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.internal.world.VsiClientShipWorld
+import org.valkyrienskies.mod.api.render.ShipRenderView
+import org.valkyrienskies.mod.client.render.ShipRenderViews
 import org.valkyrienskies.mod.common.IShipObjectWorldClientProvider
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
@@ -52,6 +53,7 @@ import java.util.Optional
 import java.util.function.LongSupplier
 import java.util.function.Predicate
 import java.util.stream.Stream
+import kotlin.math.abs
 
 class DistantShipsTest {
 
@@ -128,7 +130,7 @@ class DistantShipsTest {
     }
 
     private fun makeShip(id: Long, sectionCount: Int, revision: Int = 1, posX: Double = 0.0): DistantShipRenderObject {
-        val ship = DistantShipRenderObject(id, "minecraft:dimension:minecraft:overworld")
+        val ship = DistantShipRenderObject(id)
         val transform = DoubleArray(DistantShipTransforms.SIZE)
         transform[DistantShipTransforms.POSITION] = posX
         transform[DistantShipTransforms.ROTATION + 3] = 1.0
@@ -393,7 +395,7 @@ class DistantShipsTest {
 
     @Test
     fun `pose blending rebases center of mass jumps without wobble`() {
-        val ship = DistantShipRenderObject(42L, "minecraft:dimension:minecraft:overworld")
+        val ship = DistantShipRenderObject(42L)
         val rot0 = Quaterniond().rotateY(Math.PI / 2.0)
         val scale0 = Vector3d(2.0, 1.5, 0.5)
         val com0 = Vector3d(1.0, 2.0, 3.0)
@@ -490,5 +492,112 @@ class DistantShipsTest {
         assertEquals(listOf(4, 5, 6, 8, 9), rebuilt.sorted())
         assertSame(mesh, ship.getMesh())
         assertFalse(ship.needsMesh())
+    }
+
+    @Test
+    fun `mid-blend transform update uses shortest-arc slerp without corruption or NaN`() {
+        val ship = DistantShipRenderObject(43L)
+        val q0 = Quaterniond()
+        val q90 = Quaterniond().rotateY(Math.PI / 2.0)
+        val q90Neg = Quaterniond(-q90.x, -q90.y, -q90.z, -q90.w)
+
+        fun transformArray(q: Quaterniond) = DoubleArray(DistantShipTransforms.SIZE).apply {
+            this[DistantShipTransforms.ROTATION] = q.x
+            this[DistantShipTransforms.ROTATION + 1] = q.y
+            this[DistantShipTransforms.ROTATION + 2] = q.z
+            this[DistantShipTransforms.ROTATION + 3] = q.w
+            this[DistantShipTransforms.SCALING] = 1.0
+            this[DistantShipTransforms.SCALING + 1] = 1.0
+            this[DistantShipTransforms.SCALING + 2] = 1.0
+        }
+
+        ship.setTransform(transformArray(q0), 0)
+        ship.blendTo(transformArray(q90Neg), 0, 1000L, 0L)
+        ship.blendTo(transformArray(q90Neg), 0, 1000L, 500L)
+        ship.updatePose(1L, 500L)
+
+        val rot = ship.renderRotation()
+        assertTrue(rot.x().isFinite() && rot.y().isFinite() && rot.z().isFinite() && rot.w().isFinite())
+        val expected45 = Quaterniond().rotateY(Math.PI / 4.0)
+        assertEquals(1.0, abs(rot.dot(expected45)), 1e-9)
+    }
+
+    @Test
+    fun `partial rebuild keeps mesh alive when existing sections empty before new sections compile`() {
+        val level = fakeLevel()
+        val ship = makeShip(21L, 1)
+        DistantShips.putForTest(level, ship)
+        DistantShips.collect(level, Long2ObjectOpenHashMap(), ArrayList())
+        DistantShips.buildPendingMeshes(level, Predicate { true }, FakeClock(), fakeStepCompiler(), 0.0, 64.0, 0.0, 1)
+        val mesh = ship.getMesh()!!
+        assertFalse(mesh.isEmpty)
+
+        val added = Long2ObjectOpenHashMap<LevelChunkSection>()
+        val newKey = SectionPos.asLong(10, 4, 0)
+        val removedKey = SectionPos.asLong(0, 4, 0)
+        added.put(newKey, mockk(relaxed = true))
+        val decoded = DistantShipSnapshots.Decoded(added, Long2ObjectOpenHashMap(), Long2ObjectOpenHashMap())
+        decoded.sections.add(newKey)
+        ship.applySections(2, intArrayOf(0, 64, 0, 175, 79, 15), decoded, longArrayOf(removedKey))
+
+        val clock = FakeClock()
+        val translucentMask = 1 shl ShipSectionMesh.layerIndex(RenderType.translucent())
+        val stepCompiler = DistantShipRenderObject.SectionStepCompiler { _, _, sections, startIndex, targetMesh, maxSections, deadlineNanos, allowFirst ->
+            var compiled = 0
+            while (startIndex + compiled < sections.size && compiled < maxSections) {
+                if ((compiled > 0 || !allowFirst) && clock.now >= deadlineNanos) break
+                val secPos = sections.getLong(startIndex + compiled)
+                if (secPos == newKey) {
+                    val upload = ShipSectionCompiler.SectionUpload().apply {
+                        layerMask = translucentMask
+                        maxX = 16f; maxY = 80f; maxZ = 16f
+                    }
+                    targetMesh.putSection(secPos, SectionPos.x(secPos) shl 4, SectionPos.y(secPos) shl 4, SectionPos.z(secPos) shl 4, upload)
+                } else {
+                    targetMesh.removeSection(secPos)
+                }
+                clock.advance(DistantShips.MAX_BUILD_NANOS_PER_FRAME)
+                compiled++
+            }
+            compiled
+        }
+
+        DistantShips.buildPendingMeshes(level, Predicate { true }, clock, stepCompiler, 0.0, 64.0, 0.0, 2)
+        assertSame(mesh, ship.getMesh())
+        assertTrue(ship.needsMesh())
+
+        DistantShips.buildPendingMeshes(level, Predicate { true }, clock, stepCompiler, 0.0, 64.0, 0.0, 3)
+        assertFalse(ship.needsMesh())
+        assertFalse(mesh.isEmpty)
+        assertTrue(mesh.hasSection(newKey))
+    }
+
+    @Test
+    fun `farthestCornerDistanceSq ignores suppressed distant ships`() {
+        val level = fakeLevel()
+        val ship = makeShip(30L, 1, posX = 5000.0)
+        DistantShips.putForTest(level, ship)
+        val loaded = Long2ObjectOpenHashMap<ShipRenderObject>()
+        DistantShips.collect(level, loaded, ArrayList())
+
+        val view = mockk<ShipRenderView>(relaxed = true) {
+            every { this@mockk.level } returns level
+        }
+        ShipRenderViews.render(view, { emptyList() }) {
+            assertTrue(DistantShips.farthestCornerDistanceSq(Vec3(0.0, 64.0, 0.0)) > 25_000_000.0)
+        }
+
+        val loadedShip = mockk<ClientShip>(relaxed = true)
+        val loadedObj = mockk<ShipRenderObject> {
+            every { isEmpty() } returns false
+        }
+        every { level.shipObjectWorld.loadedShips.getById(30L) } returns loadedShip
+        loaded.put(30L, loadedObj)
+        DistantShips.collect(level, loaded, ArrayList())
+        assertTrue(ship.suppressed)
+
+        ShipRenderViews.render(view, { emptyList() }) {
+            assertEquals(0.0, DistantShips.farthestCornerDistanceSq(Vec3(0.0, 64.0, 0.0)))
+        }
     }
 }

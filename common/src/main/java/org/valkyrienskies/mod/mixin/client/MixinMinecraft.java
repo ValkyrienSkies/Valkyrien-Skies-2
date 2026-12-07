@@ -12,6 +12,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
+import org.valkyrienskies.mod.common.fluid.CameraFluidState;
 import org.valkyrienskies.mod.mixinducks.client.player.LocalPlayerDuck;
 import net.minecraft.client.multiplayer.ClientLevel;
 import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames;
@@ -178,7 +179,7 @@ public abstract class MixinMinecraft
             FloodedFluidClientCache.prune(shipObjectWorld);
             FluidTopologyClientCache.prune(shipObjectWorld);
             FluidOcclusionRenderer.prune(shipObjectWorld);
-            org.valkyrienskies.mod.common.fluid.CameraFluidState.clearFrameCache();
+            CameraFluidState.clearFrameCache();
             ClientShipMovement.INSTANCE.tick();
             EntityDragger.INSTANCE.dragEntitiesWithShips(level.entitiesForRendering(), false);
             EntityDragger.INSTANCE.sweepEntitiesFromShips(level);

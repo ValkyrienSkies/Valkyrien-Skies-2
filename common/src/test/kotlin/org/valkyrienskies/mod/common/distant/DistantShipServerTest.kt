@@ -79,7 +79,7 @@ class DistantShipServerTest {
 
     private val sentPackets = mutableListOf<Any>()
     private var prevEnabled = true
-    private var prevMaxRenderDistance = 0
+    private var prevMaxRenderDistanceBlocks = 0
     private var prevMaxKbPerTick = 512
     private var prevBlockUpdateDelay = 40
     private var prevTransformInterval = 4
@@ -90,14 +90,14 @@ class DistantShipServerTest {
         sentPackets.clear()
         val cfg = VSGameConfig.SERVER.DistantShips
         prevEnabled = cfg.enabled
-        prevMaxRenderDistance = cfg.maxRenderDistance
+        prevMaxRenderDistanceBlocks = cfg.maxRenderDistanceBlocks
         prevMaxKbPerTick = cfg.maxKilobytesPerPlayerPerTick
         prevBlockUpdateDelay = cfg.blockUpdateDelayTicks
         prevTransformInterval = cfg.transformUpdateIntervalTicks
         prevSnapshotsPerTick = cfg.snapshotsPerPlayerPerTick
 
         cfg.enabled = true
-        cfg.maxRenderDistance = 0
+        cfg.maxRenderDistanceBlocks = 0
         cfg.maxKilobytesPerPlayerPerTick = 512
         cfg.blockUpdateDelayTicks = 1
         cfg.transformUpdateIntervalTicks = 1
@@ -115,7 +115,7 @@ class DistantShipServerTest {
         DistantShipServer.resetForTest()
         val cfg = VSGameConfig.SERVER.DistantShips
         cfg.enabled = prevEnabled
-        cfg.maxRenderDistance = prevMaxRenderDistance
+        cfg.maxRenderDistanceBlocks = prevMaxRenderDistanceBlocks
         cfg.maxKilobytesPerPlayerPerTick = prevMaxKbPerTick
         cfg.blockUpdateDelayTicks = prevBlockUpdateDelay
         cfg.transformUpdateIntervalTicks = prevTransformInterval
@@ -253,6 +253,7 @@ class DistantShipServerTest {
             every { (player as PlayerKnownShipsDuck).vs_getKnownShips() } returns knownShips
 
             every { ship.id } returns shipId
+            every { ship.chunkClaimDimension } returns dimension
             every { ship.shipAABB } answers { if (hasShipAABB) AABBi(0, 64, 0, 15, 79, 15) else null }
             every { ship.worldAABB } answers { AABBd(posX, 64.0, 0.0, posX + 16.0, 80.0, 16.0) }
             every { ship.transform } answers {
@@ -292,6 +293,7 @@ class DistantShipServerTest {
         ): ServerShip {
             val extra = mockk<ServerShip>(relaxed = true)
             every { extra.id } returns id
+            every { extra.chunkClaimDimension } returns dimension
             every { extra.shipAABB } returns AABBi(0, 64, 0, 15, 79, 15)
             every { extra.worldAABB } returns AABBd(x, 64.0, 0.0, x + 16.0, 80.0, 16.0)
             every { extra.transform } answers {
@@ -511,9 +513,9 @@ class DistantShipServerTest {
     }
 
     @Test
-    fun `maxRenderDistance 0 follows view-distance with a 32 chunk minimum`() {
+    fun `maxRenderDistanceBlocks 0 follows view-distance with a 32 chunk minimum`() {
         val h = Harness()
-        VSGameConfig.SERVER.DistantShips.maxRenderDistance = 0
+        VSGameConfig.SERVER.DistantShips.maxRenderDistanceBlocks = 0
         h.addExtraShip(301L, 40, 0, 600.0) // beyond 32 chunks
         h.viewDistance = 10 // 160 blocks, raised to the 512-block minimum; ship 101 is at 200 blocks
         h.registerPlayer(viewDistance = 1024)
@@ -613,5 +615,83 @@ class DistantShipServerTest {
         sentPackets.clear()
         h.tickN(5)
         assertEquals(0, sentPackets.count { it is PacketDistantShip || it is PacketDistantShipSections })
+    }
+
+    @Test
+    fun `clear cancels in-flight disk reads and resets server state`() {
+        val h = Harness()
+        h.loadedChunk = null
+        val pendingRead = CompletableFuture<Optional<CompoundTag>>()
+        h.readFutureFactory = { pendingRead }
+        h.registerPlayer()
+        h.tickN(10)
+        assertFalse(pendingRead.isDone)
+
+        DistantShipServer.clear()
+        pendingRead.complete(Optional.empty())
+        sentPackets.clear()
+        h.tickN(5)
+        assertTrue(sentPackets.isEmpty())
+    }
+
+    @Test
+    fun `toggling renderDistantShips off and on within one tick resends distant ships`() {
+        val h = Harness()
+        h.registerPlayer()
+        h.tickN(10)
+        assertEquals(1, sentPackets.count { it is PacketDistantShip })
+
+        sentPackets.clear()
+        DistantShipServer.setRenderDistance(h.player, 512, false, h.dimension)
+        DistantShipServer.setRenderDistance(h.player, 512, true, h.dimension)
+        h.tickN(10)
+        assertEquals(1, sentPackets.count { it is PacketDistantShip })
+    }
+
+    @Test
+    fun `block edit during in-flight disk read aborts stale snapshot and keeps dirtySections`() {
+        val h = Harness()
+        VSGameConfig.SERVER.DistantShips.blockUpdateDelayTicks = 5
+        val savedChunk = h.loadedChunk
+        h.loadedChunk = null
+        val pendingRead = CompletableFuture<Optional<CompoundTag>>()
+        h.readFutureFactory = { pendingRead }
+        h.registerPlayer()
+        h.tickN(10)
+        assertTrue(sentPackets.isEmpty())
+
+        h.sectionPayloadBytes = 512
+        DistantShipServer.onBlockChanged(h.level, BlockPos(4, 68, 4))
+        pendingRead.complete(Optional.empty())
+        assertEquals(0, sentPackets.count { it is PacketRemoveDistantShips })
+
+        h.loadedChunk = savedChunk
+        h.tickN(10)
+        val sent = sentPackets.filterIsInstance<PacketDistantShip>()
+        assertEquals(1, sent.size)
+        assertEquals(0, sent[0].revision)
+        assertEquals(1, sectionCount(sent[0].snapshot))
+        val updates = sentPackets.filterIsInstance<PacketDistantShipSections>()
+        assertEquals(listOf(1), updates.map { it.revision })
+        assertEquals(0, sectionCount(updates[0].sections))
+    }
+
+    @Test
+    fun `onShipDimensionChanged drops old snapshot and stops old-dimension transforms`() {
+        val h = Harness()
+        h.registerPlayer()
+        h.tickN(10)
+        assertEquals(1, sentPackets.count { it is PacketDistantShip })
+
+        sentPackets.clear()
+        every { h.ship.chunkClaimDimension } returns "minecraft:dimension:minecraft:the_nether"
+        DistantShipServer.onShipDimensionChanged(h.shipId)
+        val removals = sentPackets.filterIsInstance<PacketRemoveDistantShips>()
+        assertEquals(1, removals.size)
+        assertEquals(listOf(h.shipId), removals[0].shipIds.toList())
+        h.posX = 300.0
+        sentPackets.clear()
+        h.tickN(1)
+        assertEquals(0, sentPackets.count { it is PacketDistantShipTransforms })
     }
 }

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -16,6 +17,8 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
+import org.valkyrienskies.mod.api.render.ShipRenderView;
+import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.batched.DistantShips;
 import org.valkyrienskies.mod.compat.LoadedMods;
@@ -41,7 +44,7 @@ public final class LodCompat {
     private static LodRenderBackend[] backends;
     private static long frame;
 
-    private static long distanceFrame = Long.MIN_VALUE;
+    private static volatile long distanceFrame = Long.MIN_VALUE;
     private static int distance;
     private static LodRenderBackend distanceBackend;
 
@@ -82,11 +85,18 @@ public final class LodCompat {
     /** Remove a backend whose mod threw, so one incompatible version does not break every frame. */
     private static void disable(final LodRenderBackend backend, final Throwable error) {
         LOGGER.error("Disabling {} compat after an error", backend.name(), error);
+        try {
+            backend.close();
+        } catch (final Throwable ignored) {
+        }
         final List<LodRenderBackend> kept = new ArrayList<>();
         for (final LodRenderBackend other : backends) {
             if (other != backend) kept.add(other);
         }
         backends = kept.toArray(new LodRenderBackend[0]);
+        depthFrame = Long.MIN_VALUE;
+        depthAvailable = false;
+        distanceBackend = null;
         onRenderDistanceChanged();
     }
 
@@ -126,7 +136,7 @@ public final class LodCompat {
     public static float overpaintDistanceBlocks() {
         final Minecraft minecraft = Minecraft.getInstance();
         // With Fabulous graphics the late hook draws into the weather target, so do not defer. DH turns it off.
-        if (Minecraft.useShaderTransparency()) {
+        if (Minecraft.useShaderTransparency() || ShipRenderViews.isNestedView()) {
             return Float.POSITIVE_INFINITY;
         }
         float distance = Float.POSITIVE_INFINITY;
@@ -141,24 +151,10 @@ public final class LodCompat {
         return distance;
     }
 
-    public static LodOcclusionTest occlusionTest() {
-        LodOcclusionTest combined = null;
-        for (final LodRenderBackend backend : backends()) {
-            final LodOcclusionTest test;
-            try {
-                test = backend.occlusionTest();
-            } catch (final Throwable t) {
-                disable(backend, t);
-                return null;
-            }
-            if (test == null) continue;
-            final LodOcclusionTest previous = combined;
-            combined = previous == null ? test : aabb -> previous.isHidden(aabb) || test.isHidden(aabb);
-        }
-        return combined;
-    }
-
     public static float nearClipDistanceBlocks() {
+        if (ShipRenderViews.isNestedView()) {
+            return Float.POSITIVE_INFINITY;
+        }
         final Minecraft minecraft = Minecraft.getInstance();
         float distance = Float.POSITIVE_INFINITY;
         for (final LodRenderBackend backend : backends()) {
@@ -173,9 +169,13 @@ public final class LodCompat {
     }
 
     public static boolean isDepthAvailableThisFrame() {
+        if (ShipRenderViews.isNestedView()) {
+            return false;
+        }
         if (depthFrame != frame) {
             depthFrame = frame;
             depthAvailable = depthThisFrame(DEPTH);
+            logOcclusionState(depthAvailable);
         }
         return depthAvailable;
     }
@@ -232,11 +232,10 @@ public final class LodCompat {
      * bound. Ships are only tested against LOD depth when a LOD mod drew terrain this frame.
      */
     public static void bindShipShader(final ShipShaderUniforms uniforms) {
-        if (uniforms.occlusion < 0) {
+        if (!uniforms.isSupported()) {
             return;
         }
         final boolean occlude = isDepthAvailableThisFrame();
-        logOcclusionState(occlude);
         GL20.glUniform1i(uniforms.occlusion, occlude ? 1 : 0);
         if (uniforms.depth >= 0) GL20.glUniform1i(uniforms.depth, DEPTH_TEXTURE_UNIT);
         if (!occlude) {
@@ -263,21 +262,30 @@ public final class LodCompat {
 
     /** Log when ships start or stop being tested against LOD depth, with the reason, once per change. */
     private static void logOcclusionState(final boolean occlude) {
+        if (occlusionLogCount >= 20) {
+            return;
+        }
         final String state;
         if (occlude) {
-            state = String.format("on: depth texture %d, A=%.5f B=%.5f, ndc=depth*%.0f%+.0f, empty depth %.1f",
+            state = String.format(Locale.ROOT,
+                "on: depth texture %d, A=%.5f B=%.5f, ndc=depth*%.0f%+.0f, empty depth %.1f",
                 DEPTH.textureId, DEPTH.projectionA, DEPTH.projectionB, DEPTH.ndcScale, DEPTH.ndcBias,
                 DEPTH.emptyDepth);
         } else {
             final StringBuilder reasons = new StringBuilder();
             for (final LodRenderBackend backend : backends()) {
-                if (backend instanceof final DhLodBackend dh) reasons.append(dh.lastFailure);
+                final String reason = backend.lastFailureReason();
+                if (!reason.isEmpty()) {
+                    if (reasons.length() > 0) reasons.append(", ");
+                    reasons.append(reason);
+                }
             }
             state = "off: " + (reasons.length() == 0 ? "no LOD mod" : reasons);
         }
         if (!state.equals(loggedOcclusionState)) {
             loggedOcclusionState = state;
-            if (occlusionLogCount++ < 20) LOGGER.info("Ship LOD occlusion {}", state);
+            occlusionLogCount++;
+            LOGGER.info("Ship LOD occlusion {}", state);
         }
     }
 
@@ -333,9 +341,10 @@ public final class LodCompat {
     /** False under water, in lava or powder snow, with blindness or darkness, and in foggy places like the Nether. */
     private static boolean isTerrainFog() {
         final Minecraft minecraft = Minecraft.getInstance();
-        final ClientLevel level = minecraft.level;
+        final ClientLevel level = ShipRenderViews.getRenderLevel();
         if (level == null) return false;
-        final Camera camera = minecraft.gameRenderer.getMainCamera();
+        final ShipRenderView current = ShipRenderViews.getCurrent();
+        final Camera camera = current != null ? current.getCamera() : minecraft.gameRenderer.getMainCamera();
         if (camera.getFluidInCamera() != FogType.NONE) return false;
         if (camera.getEntity() instanceof final LivingEntity living
             && (living.hasEffect(MobEffects.BLINDNESS) || living.hasEffect(MobEffects.DARKNESS))) {

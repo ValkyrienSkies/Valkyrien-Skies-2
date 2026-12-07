@@ -138,6 +138,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         org.valkyrienskies.mod.common.util.ShipShadows.clear();
         EntityShipCollisionUtils.clearSpawnGracePeriods();
         ShipPortalRegistry.clear();
+        DistantShipServer.clear();
         if (LoadedMods.getImmersivePortals()) ImmersiveShipPortals.clear();
         ValkyrienSkiesMod.setCurrentServer(null);
     }
@@ -509,6 +510,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         }
 
         ChunkManagement.clearPendingState();
+        DistantShipServer.clear();
     }
 
     // Only clear these after stopping the server so we can use them when saving
@@ -607,6 +609,21 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     ) {
         final ServerLevel srcLevel = getLevelFromDimensionId(srcDimension);
         final ServerLevel destLevel = getLevelFromDimensionId(destDimension);
+        if (shipWorld != null) {
+            final long[] movingShipId = {0L};
+            final boolean[] foundShip = {false};
+            shipChunks.forEach((final int x, final int z) -> {
+                if (foundShip[0]) return;
+                final var ship = shipWorld.getAllShips().getByChunkPos(x, z, srcDimension);
+                if (ship != null) {
+                    movingShipId[0] = ship.getId();
+                    foundShip[0] = true;
+                }
+            });
+            if (foundShip[0]) {
+                DistantShipServer.onShipDimensionChanged(movingShipId[0]);
+            }
+        }
 
         try (final FractionalFluidTransferScope transfer =
                  FractionalFluidLifecycle.beginDimensionMove(srcLevel, destLevel, shipChunks)) {

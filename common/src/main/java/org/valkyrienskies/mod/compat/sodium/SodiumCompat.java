@@ -202,6 +202,7 @@ public class SodiumCompat {
         cachedPrograms.clear();
         cachedWorldPrograms.values().forEach(GlProgram::delete);
         cachedWorldPrograms.clear();
+        cachedBlockAtlasTextures = null;
         if (biomeStorage != null) {
             biomeStorage.delete();
             biomeStorage = null;
@@ -347,8 +348,7 @@ public class SodiumCompat {
 
     public static void setupShipShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices, Matrix4fc transformMatrix) {
         ShipThing shipInterface = (ShipThing) program.getInterface();
-        org.valkyrienskies.mod.common.render.light.ShipShadowRenderer.bind(
-            shipInterface.shadowUniforms(program.handle()));
+        ShipShadowRenderer.bind(shipInterface.shadowUniforms(program.handle()));
         shipInterface.setupState();
         if (currentPiece != null) previousPlaneTexture = NativeShipPieces.bind(program.handle(), currentPiece, pieceCamera.x, pieceCamera.y, pieceCamera.z);
         if (maskMode != 0) GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "vs_MaskMode"), maskMode);
@@ -727,22 +727,26 @@ public class SodiumCompat {
         }
     }
 
-    private static TextureAtlas cachedBlockAtlas = null;
+    private static Object cachedBlockAtlasTextures = null;
 
     private static void syncBatchedAnimatedSpriteIndex() {
         final TextureAtlas atlas = Minecraft.getInstance().getModelManager()
             .getAtlas(TextureAtlas.LOCATION_BLOCKS);
-        if (atlas == null || atlas == cachedBlockAtlas) {
+        if (atlas == null) {
             return;
         }
-        cachedBlockAtlas = atlas;
+        final var texturesByName = ((TextureAtlasAccessor) atlas).vs$getTexturesByName();
+        if (texturesByName == cachedBlockAtlasTextures) {
+            return;
+        }
+        cachedBlockAtlasTextures = texturesByName;
         final List<TextureAtlasSprite> animated = new ArrayList<>();
-        for (final TextureAtlasSprite sprite : ((TextureAtlasAccessor) atlas).vs$getTexturesByName().values()) {
+        for (final TextureAtlasSprite sprite : texturesByName.values()) {
             if (SpriteUtil.hasAnimation(sprite)) {
                 animated.add(sprite);
             }
         }
-        ShipBatchRenderer.INSTANCE.setAnimatedSpriteIndex(atlas, animated);
+        ShipBatchRenderer.INSTANCE.setAnimatedSpriteIndex(texturesByName, animated);
     }
 
     private static void renderShipsForPass(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
@@ -767,7 +771,7 @@ public class SodiumCompat {
 
     public static void setupWorldShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices) {
         WorldThing wt = (WorldThing) program.getInterface();
-        org.valkyrienskies.mod.common.render.light.ShipShadowRenderer.bind(wt.shadowUniforms(program.handle()));
+        ShipShadowRenderer.bind(wt.shadowUniforms(program.handle()));
         wt.setupState();
         wt.setProjectionMatrix(matrices.projection());
         wt.setModelViewMatrix(matrices.modelView());

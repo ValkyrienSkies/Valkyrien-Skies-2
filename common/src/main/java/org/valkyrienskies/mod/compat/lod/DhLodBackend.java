@@ -9,13 +9,12 @@ import com.seibel.distanthorizons.api.interfaces.config.client.IDhApiFogConfig;
 import com.seibel.distanthorizons.api.interfaces.config.client.IDhApiGraphicsConfig;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderProxy;
 import com.seibel.distanthorizons.api.methods.events.DhApiEventRegister;
-import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiAfterRenderEvent;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeRenderEvent;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiCancelableEventParam;
-import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiEventParam;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.DhApiResult;
 import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
+import org.valkyrienskies.mod.common.render.batched.DistantShips;
 
 /**
  * Distant Horizons. DH draws its LODs into its own framebuffer before Minecraft draws terrain (Forge: at the start of
@@ -24,32 +23,35 @@ import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
 final class DhLodBackend implements LodRenderBackend {
 
     private final LodDepth projection = new LodDepth();
+    private final DhApiBeforeRenderEvent beforeListener;
     private boolean projectionValid;
     private long renderedFrame = Long.MIN_VALUE;
 
     DhLodBackend() {
-        final DhApiResult<Void> before = DhApiEventRegister.on(DhApiBeforeRenderEvent.class,
-            new DhApiBeforeRenderEvent() {
-                @Override
-                public void beforeRender(final DhApiCancelableEventParam<DhApiRenderParam> event) {
-                    final DhApiRenderParam param = event == null ? null : event.value;
-                    final DhApiMat4f matrix = param == null ? null : param.dhProjectionMatrix;
-                    projectionValid = matrix != null && projection.setProjection(matrix.m22, matrix.m23, matrix.m32);
-                    if (event != null && !event.isEventCanceled()) {
-                        renderedFrame = LodCompat.currentFrame();
-                    }
-                }
-            });
-        final DhApiResult<Void> after = DhApiEventRegister.on(DhApiAfterRenderEvent.class,
-            new DhApiAfterRenderEvent() {
-                @Override
-                public void afterRender(final DhApiEventParam<Void> event) {
+        beforeListener = new DhApiBeforeRenderEvent() {
+            @Override
+            public void beforeRender(final DhApiCancelableEventParam<DhApiRenderParam> event) {
+                final DhApiRenderParam param = event == null ? null : event.value;
+                final DhApiMat4f matrix = param == null ? null : param.dhProjectionMatrix;
+                projectionValid = matrix != null && projection.setProjection(matrix.m22, matrix.m23, matrix.m32);
+                if (event != null && !event.isEventCanceled()) {
                     renderedFrame = LodCompat.currentFrame();
                 }
-            });
-        if (before == null || !before.success || after == null || !after.success) {
-            throw new IllegalStateException("Distant Horizons refused the render event listeners: "
-                + (before == null ? "null" : before.message) + ", " + (after == null ? "null" : after.message));
+            }
+        };
+        final DhApiResult<Void> before = DhApiEventRegister.on(DhApiBeforeRenderEvent.class, beforeListener);
+        if (before == null || !before.success) {
+            throw new IllegalStateException("Distant Horizons refused the render event listener: "
+                + (before == null ? "null" : before.message));
+        }
+    }
+
+    @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void close() {
+        try {
+            DhApiEventRegister.off(DhApiBeforeRenderEvent.class, (Class) beforeListener.getClass());
+        } catch (final Throwable ignored) {
         }
     }
 
@@ -71,7 +73,7 @@ final class DhLodBackend implements LodRenderBackend {
             distanceListenersAdded = true;
             graphics.chunkRenderDistance().addChangeListener(value -> LodCompat.onRenderDistanceChanged());
             graphics.renderingEnabled().addChangeListener(value -> LodCompat.onRenderDistanceChanged());
-            LodCompat.onRenderDistanceChanged();
+            DistantShips.markViewDistanceDirty();
         }
         if (!Boolean.TRUE.equals(graphics.renderingEnabled().getValue())) {
             return 0;
@@ -80,7 +82,12 @@ final class DhLodBackend implements LodRenderBackend {
         return chunks == null ? 0 : Math.max(0, chunks) * 16;
     }
 
-    String lastFailure = "";
+    private String lastFailure = "";
+
+    @Override
+    public String lastFailureReason() {
+        return lastFailure;
+    }
 
     @Override
     public boolean depthForThisFrame(final LodDepth out) {
@@ -102,18 +109,26 @@ final class DhLodBackend implements LodRenderBackend {
             lastFailure = "no DH depth texture: " + (texture == null ? "null" : texture.message);
             return false;
         }
+        final EDhApiDepthRange depthRange;
+        final EDhApiDepthDirection direction;
+        try {
+            depthRange = proxy.getDepthRange();
+            direction = proxy.getDepthDirection();
+        } catch (final IllegalStateException e) {
+            lastFailure = "DH renderer not ready";
+            return false;
+        }
         lastFailure = "";
         out.textureId = texture.payload;
         out.projectionA = projection.projectionA;
         out.projectionB = projection.projectionB;
-        if (proxy.getDepthRange() == EDhApiDepthRange.ZERO_TO_POS_ONE) {
+        if (depthRange == EDhApiDepthRange.ZERO_TO_POS_ONE) {
             out.ndcScale = 1.0f;
             out.ndcBias = 0.0f;
         } else {
             out.ndcScale = 2.0f;
             out.ndcBias = -1.0f;
         }
-        final EDhApiDepthDirection direction = proxy.getDepthDirection();
         out.emptyDepth = direction == null ? 1.0f : direction.farDepth;
         return true;
     }

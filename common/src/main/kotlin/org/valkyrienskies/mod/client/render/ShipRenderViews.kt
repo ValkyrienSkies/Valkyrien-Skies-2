@@ -11,6 +11,7 @@ import org.joml.primitives.AABBdc
 import org.valkyrienskies.core.api.event.RegisteredListener
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.util.events.EventEmitterImpl
+import org.valkyrienskies.core.internal.ships.VsiQueryableShipData
 import org.valkyrienskies.mod.api.events.PostRenderShipEvent
 import org.valkyrienskies.mod.api.render.ShipRenderPredicate
 import org.valkyrienskies.mod.api.render.ShipMaterialSelection
@@ -33,7 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.function.Supplier
 
 object ShipRenderViews {
-    private class Frame(val view: ShipRenderView, val ships: Supplier<Iterable<ClientShip>>) {
+    private class Frame(val view: ShipRenderView, val ships: Supplier<Iterable<ClientShip>>, val outer: Frame?) {
         var hidden: Set<ClientShip> = emptySet()
         var materialTable: ShipMaterialTable? = null
         var materials: Map<ClientShip, ShipMaterialStack> = emptyMap()
@@ -64,6 +65,8 @@ object ShipRenderViews {
     internal val materialTable get() = active.get()?.materialTable
 
     @JvmStatic fun hasHiddenShips(): Boolean = active.get()?.hidden?.isNotEmpty() == true
+
+    @JvmStatic fun isNestedView(): Boolean = active.get()?.outer != null
 
     fun register(predicate: ShipRenderPredicate): RegisteredListener {
         val registration = ShipRenderPredicate(predicate::shouldRenderShip)
@@ -112,21 +115,23 @@ object ShipRenderViews {
 
     @JvmStatic
     fun isWithinShipRenderDistance(aabb: AABBdc, camX: Double, camY: Double, camZ: Double): Boolean {
-        val limit = shipRenderDistanceLimitBlocks() ?: return true
-        return VSClientGameUtils.distanceToAabbSq(aabb, camX, camY, camZ) <= limit.toDouble() * limit
+        val chunks = VSGameConfig.CLIENT.DistantShips.shipRenderDistance
+        if (chunks <= 0) return true
+        val limit = chunks * 16.0
+        return VSClientGameUtils.distanceToAabbSq(aabb, camX, camY, camZ) <= limit * limit
     }
 
     private fun isBeyondShipRenderDistance(
-        ship: ClientShip, camX: Double, camY: Double, camZ: Double, maxDistanceSq: Double
+        ship: ClientShip, camX: Double, camY: Double, camZ: Double, maxDistanceSq: Double,
+        allShips: VsiQueryableShipData<ClientShip>?,
+        splitDimension: String?
     ): Boolean {
         if (VSClientGameUtils.distanceToAabbSq(ship.renderAABB, camX, camY, camZ) <= maxDistanceSq) {
             return false
         }
-        val provider = Minecraft.getInstance() as? IShipObjectWorldClientProvider
-        val allShips = provider?.shipObjectWorld?.allShips
-        if (allShips != null && !allShips.getSplitShipIds().isEmpty()) {
+        if (allShips != null && splitDimension != null) {
             for (piece in allShips.getSplitPieces(ship.id)) {
-                if (VSClientGameUtils.distanceToAabbSq(
+                if (piece.dimensionId == splitDimension && VSClientGameUtils.distanceToAabbSq(
                         ShipPieceRenderFrames.rendered(piece).worldBounds, camX, camY, camZ
                     ) <= maxDistanceSq
                 ) {
@@ -140,7 +145,7 @@ object ShipRenderViews {
     @JvmStatic
     fun render(view: ShipRenderView, ships: Supplier<Iterable<ClientShip>>, draw: Runnable) {
         val outer = active.get()
-        val frame = Frame(view, ships)
+        val frame = Frame(view, ships, outer)
         active.set(frame)
         try {
             val materialSelectors = if (selectors.isEmpty()) null else selectors.toTypedArray()
@@ -149,10 +154,22 @@ object ShipRenderViews {
                 val filters = if (predicates.isEmpty()) null else predicates.toTypedArray()
                 val cam = if (limit != null) view.camera.position else null
                 val maxDistanceSq = if (limit != null) limit.toDouble() * limit else 0.0
-                frame.hidden = ships.get().filterTo(HashSet()) { ship ->
-                    (cam != null && isBeyondShipRenderDistance(ship, cam.x, cam.y, cam.z, maxDistanceSq)) ||
-                        (filters != null && filters.any { !it.shouldRenderShip(ship, view) })
+                val allShips = if (limit != null) {
+                    (Minecraft.getInstance() as? IShipObjectWorldClientProvider)?.shipObjectWorld?.allShips
+                        ?.takeIf { !it.getSplitShipIds().isEmpty() }
+                } else null
+                val splitDimension = if (allShips != null) view.level.dimensionId else null
+                var hidden: HashSet<ClientShip>? = null
+                for (ship in ships.get()) {
+                    val hide = (cam != null && isBeyondShipRenderDistance(
+                        ship, cam.x, cam.y, cam.z, maxDistanceSq, allShips, splitDimension
+                    )) || (filters != null && filters.any { !it.shouldRenderShip(ship, view) })
+                    if (hide) {
+                        if (hidden == null) hidden = HashSet()
+                        hidden.add(ship)
+                    }
                 }
+                if (hidden != null) frame.hidden = hidden
             }
             if (materialSelectors != null) {
                 val table = ShipMaterialTable()

@@ -32,7 +32,6 @@ import org.valkyrienskies.mod.common.networking.DistantShipTransforms;
 final class DistantShipRenderObject implements BatchedShipDrawable {
 
     final long id;
-    final String dimension;
     private int revision;
 
     private final DistantShipSnapshots.Decoded snapshot = new DistantShipSnapshots.Decoded(
@@ -45,7 +44,6 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
     private final double[] to = new double[DistantShipTransforms.SIZE];
     private final Vector3d blendScratchVec = new Vector3d();
     private final Quaterniond blendScratchQuat = new Quaterniond();
-    private final Quaterniond blendScratchQuatTo = new Quaterniond();
     private long blendStartNanos;
     private long blendNanos;
     private long poseFrame = Long.MIN_VALUE;
@@ -82,9 +80,8 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
     /** The server asked to remove this copy. It stays until the loaded ship draws, or a short while. */
     long removeRequestedNanos = -1;
 
-    DistantShipRenderObject(final long id, final String dimension) {
+    DistantShipRenderObject(final long id) {
         this.id = id;
-        this.dimension = dimension;
     }
 
     int revision() {
@@ -95,7 +92,7 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
         return hasSnapshot;
     }
 
-    void setShipAABB(final int[] shipAABB) {
+    private void setShipAABB(final int[] shipAABB) {
         System.arraycopy(shipAABB, 0, this.shipAABB, 0, Math.min(6, shipAABB.length));
     }
 
@@ -115,8 +112,8 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
         snapshot.skyLight.putAll(decoded.skyLight);
         cancelPendingBuild();
         partialSections.clear();
-        this.partsRemaining = remainingParts;
-        if (remainingParts == 0) {
+        this.partsRemaining = Math.max(0, remainingParts);
+        if (this.partsRemaining == 0) {
             snapshotComplete();
         }
     }
@@ -164,7 +161,6 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
         }
         for (final LongIterator it = touched.iterator(); it.hasNext(); ) {
             final long key = it.nextLong();
-            partialSections.add(key);
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dy = -1; dy <= 1; dy++) {
                     for (int dz = -1; dz <= 1; dz++) {
@@ -201,7 +197,7 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
     }
 
     void blendTo(final double[] transform, final int offset, final long durationNanos, final long nowNanos) {
-        writePose(nowNanos, from);
+        advanceFromToPose(nowNanos);
         System.arraycopy(transform, offset, to, 0, DistantShipTransforms.SIZE);
         final int p = DistantShipTransforms.POSITION;
         final int r = DistantShipTransforms.ROTATION;
@@ -225,20 +221,20 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
         poseFrame = Long.MIN_VALUE;
     }
 
-    /** Write the blended pose at {@code nanos} into {@code out}, in the transform layout. */
-    private void writePose(final long nanos, final double[] out) {
+    /** Advance {@link #from} to the blended pose at {@code nanos}, in the transform layout. */
+    private void advanceFromToPose(final long nanos) {
         final double t = blendFactor(nanos);
-        for (int i = 0; i < DistantShipTransforms.SIZE; i++) {
-            out[i] = from[i] + (to[i] - from[i]) * t;
-        }
         final int r = DistantShipTransforms.ROTATION;
         blendScratchQuat.set(from[r], from[r + 1], from[r + 2], from[r + 3]);
-        blendScratchQuatTo.set(to[r], to[r + 1], to[r + 2], to[r + 3]);
-        blendScratchQuat.slerp(blendScratchQuatTo, t).normalize();
-        out[r] = blendScratchQuat.x;
-        out[r + 1] = blendScratchQuat.y;
-        out[r + 2] = blendScratchQuat.z;
-        out[r + 3] = blendScratchQuat.w;
+        rotationTo.set(to[r], to[r + 1], to[r + 2], to[r + 3]);
+        blendScratchQuat.slerp(rotationTo, t).normalize();
+        for (int i = 0; i < DistantShipTransforms.SIZE; i++) {
+            from[i] = from[i] + (to[i] - from[i]) * t;
+        }
+        from[r] = blendScratchQuat.x;
+        from[r + 1] = blendScratchQuat.y;
+        from[r + 2] = blendScratchQuat.z;
+        from[r + 3] = blendScratchQuat.w;
     }
 
     private double blendFactor(final long nanos) {
@@ -280,7 +276,7 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
 
     /** Build the mesh, or rebuild some of its sections, because the blocks changed. */
     boolean needsMesh() {
-        return partsRemaining == 0 && (meshDirty || !partialSections.isEmpty());
+        return partsRemaining <= 0 && (meshDirty || !partialSections.isEmpty());
     }
 
     boolean isBuildInProgress() {
@@ -308,14 +304,6 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
         };
     }
 
-    int buildMeshStep(final ClientLevel level, final BlockRenderDispatcher dispatcher,
-        final ShipSectionCompiler compiler, final DistantShipBlockView view,
-        final AnimatedSpriteIndex spriteIndex, final int maxSections, final long deadlineNanos,
-        final boolean allowFirstOverBudget) {
-        return buildMeshStep(level, maxSections, deadlineNanos, allowFirstOverBudget,
-            compilerFor(dispatcher, compiler, view, spriteIndex));
-    }
-
     int buildMeshStep(final ClientLevel level, final int maxSections, final long deadlineNanos,
         final boolean allowFirstOverBudget, final SectionStepCompiler stepCompiler) {
         if (partsRemaining > 0) {
@@ -330,18 +318,17 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
             pendingSections.addAll(snapshot.blocks.keySet());
             pendingSectionIndex = 0;
             pendingBiome = null;
+            if (pendingSections.isEmpty()) {
+                swapMesh(null);
+                meshDirty = false;
+                return 0;
+            }
             int minX = Integer.MAX_VALUE;
             int minZ = Integer.MAX_VALUE;
             for (int i = 0; i < pendingSections.size(); i++) {
                 final long pos = pendingSections.getLong(i);
                 minX = Math.min(minX, SectionPos.x(pos));
                 minZ = Math.min(minZ, SectionPos.z(pos));
-            }
-            if (minX == Integer.MAX_VALUE || pendingSections.isEmpty()) {
-                pendingSections.clear();
-                swapMesh(null);
-                meshDirty = false;
-                return 0;
             }
             pendingMesh = new ShipMesh(minX << 4, level.getMinBuildHeight(), minZ << 4);
         }
@@ -371,11 +358,10 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
             partialSections.remove(partialBatch.getLong(i));
         }
         partialBatch.clear();
-        if (mesh.isEmpty()) {
+        meshEmpty = mesh.isEmpty();
+        if (partialSections.isEmpty() && meshEmpty) {
             mesh.close();
             mesh = null;
-            meshEmpty = true;
-            partialSections.clear();
         }
         return compiled;
     }
