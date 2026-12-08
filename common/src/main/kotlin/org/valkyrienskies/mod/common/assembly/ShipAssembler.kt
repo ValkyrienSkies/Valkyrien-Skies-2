@@ -403,22 +403,23 @@ object ShipAssembler {
 
         // ========== Resume Chunk Updates
         val timeAtExecution = level.server.tickCount
+        // Clients hold the old blocks until the ship is drawn, so resuming only has to follow a tick's block broadcast
+        level.server.executeIf({ level.server.tickCount > timeAtExecution }) {
+            level.players().forEach { player ->
+                ASSEMBLY_LOGGER.debug("Resuming chunk updates for ${player.name}")
+                with (vsCore.simplePacketNetworking) {
+                    sendRestartChunkUpdates(chunkPosesJOML, player.playerWrapper)
+                }
+            }
+        }
         level.server.executeIf(
-            // This condition will return true if all modified chunks have been both loaded AND
-            // chunk update packets were sent to players
+            // This condition will return true if all modified chunks have been both loaded 
             { chunkPoses.all(level::isChunkLoadedForVS) || level.server.tickCount - timeAtExecution > 20 }
         ) {
             if (level.server.tickCount - timeAtExecution > 20) {
                 ASSEMBLY_LOGGER.warn("Timed out waiting for chunks to start ticking after assembly! Forcibly resuming...")
                 ASSEMBLY_LOGGER.warn("All chunks involved in assembly: $chunkPoses")
                 ASSEMBLY_LOGGER.warn("Chunks that were not loaded: ${chunkPoses.filterNot { level.isChunkLoadedForVS(it) }}")
-            }
-            // Once all the chunk updates are sent to players, we can tell them to restart chunk updates
-            level.players().forEach { player ->
-                ASSEMBLY_LOGGER.debug("Resuming chunk updates for ${player.name}")
-                with (vsCore.simplePacketNetworking) {
-                    sendRestartChunkUpdates(chunkPosesJOML, player.playerWrapper)
-                }
             }
             VSAssemblyEvents.onPasteAfterBlocksAreLoaded.emit(VSAssemblyEvents.OnPasteAfterBlocksAreLoaded(level, fromShip, toShip, Pair(fromCenter, centerOfShip), eventData))
             //force update connectivity because this new assemblyslop doesn't update it :(
@@ -791,7 +792,7 @@ object ShipAssembler {
         val destChunkPoses = allDestChunkPoses
         val timeAtExecution = level.server.tickCount
         level.server.executeIf(
-            { destChunkPoses.all(level::isChunkLoadedForVS) || level.server.tickCount - timeAtExecution > 60 }
+            { level.server.tickCount > timeAtExecution && (destChunkPoses.all(level::isChunkLoadedForVS) || level.server.tickCount - timeAtExecution > 60) }
         ) {
             if (level.server.tickCount - timeAtExecution > 60) {
                 ASSEMBLY_LOGGER.warn("Batch assembly: timed out waiting for ${destChunkPoses.size} chunks")
