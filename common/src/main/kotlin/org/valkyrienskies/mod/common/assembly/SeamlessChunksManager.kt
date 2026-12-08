@@ -18,12 +18,20 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.isChunkInShipyard
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.config.usesBatchedRenderer
+import org.valkyrienskies.mod.common.config.usesTerrainChunkRenderer
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.networking.PacketRestartChunkUpdates
 import org.valkyrienskies.mod.common.networking.PacketStopChunkUpdates
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer
 import org.valkyrienskies.mod.common.util.toMinecraft
 import org.valkyrienskies.mod.common.vsCore
+import org.valkyrienskies.mod.compat.LoadedMods
+import org.valkyrienskies.mod.compat.VSRenderer
+import org.valkyrienskies.mod.compat.iris.IrisCompat
+import org.valkyrienskies.mod.compat.sodium.SodiumCompat
+import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin
+import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck
 import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck
 import org.valkyrienskies.mod.mixinducks.feature.seamless_copy.SeamlessCopyClientPacketListenerDuck
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
@@ -330,21 +338,30 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         if (heldChunks.isEmpty()) return
         val now = System.nanoTime()
         heldChunks.removeIf { held ->
-            val release = level == null || now > held.deadline || held.ship.all { isShipChunkDrawn(level, it) }
+            val release = level == null || now > held.deadline || held.ship.all { canReleaseOldBlocks(level, it) }
             if (release) releaseChunks(held.world, ::dispatch)
             release
         }
     }
 
     // Other ship renderers have no readiness check, so for them the blocks' arrival counts
-    private fun isShipChunkDrawn(level: ClientLevel, pos: ChunkPos): Boolean {
+    private fun canReleaseOldBlocks(level: ClientLevel, pos: ChunkPos): Boolean {
         val ship = level.getShipManagingPos(pos.x, pos.z) as? ClientShip ?: return false
         val chunk = (level.chunkSource as? ClientChunkCacheDuck)?.`vs$getShipChunks`()?.get(pos.toLong()) ?: return false
-        if (!ShipBatchRenderer.usesMesh(level, ship)) return true
+        val sodium = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM
+        val terrain = ship.usesTerrainChunkRenderer ||
+            (sodium && ship.usesBatchedRenderer && LoadedMods.iris && IrisCompat.isIrisShaderActive())
+        if (!terrain && !ShipBatchRenderer.usesMesh(level, ship)) return true
         return chunk.sections.indices.all { i ->
-            chunk.sections[i].hasOnlyAir() || ShipBatchRenderer.INSTANCE.isSectionReady(
-                ship.id, BlockPos(pos.x shl 4, chunk.getSectionYFromSectionIndex(i) shl 4, pos.z shl 4)
-            )
+            val y = chunk.getSectionYFromSectionIndex(i)
+            chunk.sections[i].hasOnlyAir() || when {
+                !terrain -> ShipBatchRenderer.INSTANCE.isSectionReady(ship.id, BlockPos(pos.x shl 4, y shl 4, pos.z shl 4))
+                sodium -> SodiumCompat.isSectionReadyOrOutOfView(pos.x, y, pos.z)
+                else -> Minecraft.getInstance().levelRenderer.let {
+                    it.isChunkCompiled(BlockPos(pos.x shl 4, y shl 4, pos.z shl 4)) ||
+                        (it as? LevelRendererVanillaDuck)?.`vs$isShipChunkVisible`(pos.x, y, pos.z) == false
+                }
+            }
         }
     }
 
