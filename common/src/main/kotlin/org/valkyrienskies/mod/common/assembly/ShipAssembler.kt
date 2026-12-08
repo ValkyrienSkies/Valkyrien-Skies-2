@@ -31,6 +31,7 @@ import org.valkyrienskies.core.api.util.GameTickOnly
 import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.mod.common.assembly.ShipAssembler.assembleToShipFull
+import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.allShips
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.executeIf
@@ -132,6 +133,12 @@ object ShipAssembler {
             if (z and 15 == 15) chunks.add(ChunkPos(x shr 4, (z + 1) shr 4))
         }
         return chunks
+    }
+
+    // The new ship gets one split check after placement instead of a request per placed block
+    private fun placeWithOneSplitRequest(level: ServerLevel, toShip: ServerShip?, place: Runnable) {
+        ValkyrienSkiesMod.splitHandler.withoutQueuingSplits(level, setOfNotNull(toShip?.id), place)
+        if (toShip != null && VSCoreConfig.SERVER.sp.enableSplitting) ValkyrienSkiesMod.splitHandler.queueSplit(level, toShip.id)
     }
 
     // Waiting for the whole chunk pipeline is slow per wait. We skip this by waiting in parallel.
@@ -371,8 +378,10 @@ object ShipAssembler {
         // preload target chunks in batch to skip slow single chunk loads
         for (cp in placementChunks) level.getChunk(cp.x, cp.z)
         VSAssemblyEvents.onPasteBeforeBlocksAreLoaded.emit(VSAssemblyEvents.OnPasteBeforeBlocksAreLoaded(level, fromShip, toShip, Pair(fromCenter, centerOfShip), eventData))
-        if (template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, Block.UPDATE_CLIENTS)) {
-            fluidTransfer?.complete()
+        placeWithOneSplitRequest(level, toShip) {
+            if (template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, Block.UPDATE_CLIENTS)) {
+                fluidTransfer?.complete()
+            }
         }
 
         if (removeOriginal) {
@@ -721,7 +730,9 @@ object ShipAssembler {
                     VSAssemblyEvents.onPasteBeforeBlocksAreLoaded.emit(
                         VSAssemblyEvents.OnPasteBeforeBlocksAreLoaded(level, pending.fromShip, pending.toShip, Pair(fromCenter, centerOfShip), eventData)
                     )
-                    template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, Block.UPDATE_CLIENTS)
+                    placeWithOneSplitRequest(level, pending.toShip) {
+                        template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, Block.UPDATE_CLIENTS)
+                    }
 
                     StructureMetadataRelocator.relocateStructureMetadata(level, filteredBlocks, pending.minB, pending.maxB, cornerOfShip)
 
