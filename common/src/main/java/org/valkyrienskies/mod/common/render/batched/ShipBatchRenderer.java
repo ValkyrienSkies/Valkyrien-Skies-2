@@ -257,12 +257,12 @@ public final class ShipBatchRenderer {
         }
     }
 
-    public boolean isSectionReady(final long shipId, final BlockPos pos) {
+    public boolean isSectionCompiled(final long shipId, final BlockPos pos) {
         final ShipRenderObject renderObject;
         synchronized (inactiveLevels) {
             renderObject = ships.get(shipId);
         }
-        return renderObject != null && renderObject.isSectionReady(SectionPos.asLong(pos));
+        return renderObject != null && renderObject.isSectionCompiled(SectionPos.asLong(pos));
     }
 
     public boolean hasRenderableShips() {

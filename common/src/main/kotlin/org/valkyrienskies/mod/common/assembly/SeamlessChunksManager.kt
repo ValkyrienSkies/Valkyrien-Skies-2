@@ -355,7 +355,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         return chunk.sections.indices.all { i ->
             val y = chunk.getSectionYFromSectionIndex(i)
             chunk.sections[i].hasOnlyAir() || when {
-                !terrain -> ShipBatchRenderer.INSTANCE.isSectionReady(ship.id, BlockPos(pos.x shl 4, y shl 4, pos.z shl 4))
+                !terrain -> ShipBatchRenderer.INSTANCE.isSectionCompiled(ship.id, BlockPos(pos.x shl 4, y shl 4, pos.z shl 4))
                 sodium -> SodiumCompat.isSectionReadyOrOutOfView(pos.x, y, pos.z)
                 else -> Minecraft.getInstance().levelRenderer.let {
                     it.isChunkCompiled(BlockPos(pos.x shl 4, y shl 4, pos.z shl 4)) ||
