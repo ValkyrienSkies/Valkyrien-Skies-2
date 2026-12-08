@@ -324,6 +324,10 @@ public final class ShipBatchRenderer {
         DistantShips.collect(level, ships, drawOrder);
     }
 
+    public boolean hasPendingDistantMeshes() {
+        return currentLevel != null && DistantShips.hasPendingMeshes(currentLevel);
+    }
+
     public void buildPendingDistantMeshes(final double camX, final double camY, final double camZ,
         final Frustum frustum) {
         if (currentLevel == null || !DistantShips.hasPendingMeshes(currentLevel)) {
@@ -1142,6 +1146,10 @@ public final class ShipBatchRenderer {
 
         final var allShips = currentLevel != null ? VSGameUtilsKt.getAllShips(currentLevel) : null;
         final boolean worldHasPieces = allShips != null && !allShips.getSplitShipIds().isEmpty();
+        final boolean hasHidden = ShipRenderViews.hasHiddenShips();
+        final boolean hasFrameMaterials = ShipRenderViews.hasActiveMaterials();
+        final Integer distLimit = ShipRenderViews.shipRenderDistanceLimitBlocks();
+        final double maxShipDistSq = distLimit != null ? (double) distLimit * distLimit : -1.0;
         final int translucentLayerBit = 1 << ShipSectionMesh.layerIndex(RenderType.translucent());
 
         for (int i = 0; i < drawOrder.size(); i++) {
@@ -1167,13 +1175,18 @@ public final class ShipBatchRenderer {
                 data.deferred = false;
                 data.clearVisibleSections();
 
-                if (loaded != null && !ShipRenderViews.shouldRenderShip(loaded.ship)) {
+                if (loaded == null && (renderObject.isEmpty() || data.mesh == null)) {
+                    data.visible = false;
+                    continue;
+                }
+
+                if (loaded != null && hasHidden && !ShipRenderViews.shouldRenderShip(loaded.ship)) {
                     data.visible = false;
                     continue;
                 }
 
                 final AABBdc worldAABB = piece == null ? renderObject.renderWorldAABB() : piece.getWorldBounds();
-                if (!ShipRenderViews.isWithinShipRenderDistance(worldAABB, camX, camY, camZ)
+                if ((maxShipDistSq >= 0.0 && VSClientGameUtils.distanceToAabbSq(worldAABB, camX, camY, camZ) > maxShipDistSq)
                     || (viewFrustum != null && !viewFrustum.isVisible(VectorConversionsMCKt.toMinecraft(worldAABB)))) {
                     data.visible = false;
                     continue;
@@ -1213,7 +1226,7 @@ public final class ShipBatchRenderer {
                     continue;
                 }
 
-                if (loaded != null) {
+                if (loaded != null && hasFrameMaterials) {
                     data.materials = ShipRenderViews.materialsFor(loaded.ship);
                     if (data.materials != null) {
                         hasMaterials = true;
@@ -1339,12 +1352,13 @@ public final class ShipBatchRenderer {
         final boolean hasFrame = preparedFrameToken == currentFrameToken;
         final var allShips = VSGameUtilsKt.getAllShips(level);
         final boolean worldHasPieces = !allShips.getSplitShipIds().isEmpty();
+        final boolean hasHidden = ShipRenderViews.hasHiddenShips();
 
         for (int shipIdx = 0; shipIdx < drawOrder.size(); shipIdx++) {
             if (!(drawOrder.get(shipIdx) instanceof final ShipRenderObject renderObject)) {
                 continue;
             }
-            if (!ShipRenderViews.shouldRenderShip(renderObject.ship)) {
+            if (hasHidden && !ShipRenderViews.shouldRenderShip(renderObject.ship)) {
                 continue;
             }
             final List<ShipPhysicalPiece> pieces = worldHasPieces

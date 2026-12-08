@@ -82,6 +82,7 @@ import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 import org.valkyrienskies.mod.mixinducks.client.render.IVSViewAreaMethods;
+import org.valkyrienskies.mod.mixin.accessors.client.render.LightTextureAccessor;
 import org.valkyrienskies.mod.mixin.mod_compat.optifine.RenderChunkInfoAccessorOptifine;
 import org.valkyrienskies.mod.mixinducks.mod_compat.vanilla_renderer.LevelRendererDuck;
 import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck;
@@ -962,27 +963,31 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
 
     @Override
     public boolean vs$hasCompiledShipGeometry(final ClientShip ship) {
-        if (level == null || viewArea == null || this.vs$shipChunkVisibilityDirty || !vs$hasAllActiveChunksLoaded(ship)) {
+        if (level == null || viewArea == null) {
             return false;
         }
         final ObjectList<RenderChunkInfo> chunks = shipRenderChunks.get(ship);
         if (chunks != null && !chunks.isEmpty()) {
             boolean anyRenderable = false;
+            boolean allCompiled = true;
             for (int i = 0; i < chunks.size(); i++) {
                 final ChunkRenderDispatcher.RenderChunk renderChunk =
                     ((RenderChunkInfoAccessor) chunks.get(i)).getChunk();
                 final ChunkRenderDispatcher.CompiledChunk compiled = renderChunk.getCompiledChunk();
                 if (compiled == ChunkRenderDispatcher.CompiledChunk.UNCOMPILED) {
-                    return false;
-                }
-                if (!compiled.hasNoRenderableLayers()) {
+                    allCompiled = false;
+                } else if (!compiled.hasNoRenderableLayers()) {
                     anyRenderable = true;
                 }
             }
-            if (anyRenderable) {
+            if (anyRenderable && (allCompiled || !vs$hasAllActiveChunksLoaded(ship))) {
                 vs$syncRenderableChunkCachesIfCompiledChanged();
+                return true;
             }
-            return anyRenderable;
+            return false;
+        }
+        if (!vs$hasAllActiveChunksLoaded(ship)) {
+            return false;
         }
         final ShipSectionCache cache = vs$getShipSectionCache(ship);
         if (cache.sections.isEmpty()) {

@@ -82,6 +82,10 @@ public final class LodCompat {
         return backends;
     }
 
+    public static boolean hasActiveBackends() {
+        return backends().length > 0;
+    }
+
     /** Remove a backend whose mod threw, so one incompatible version does not break every frame. */
     private static void disable(final LodRenderBackend backend, final Throwable error) {
         LOGGER.error("Disabling {} compat after an error", backend.name(), error);
@@ -107,11 +111,17 @@ public final class LodCompat {
 
     /** Furthest distance, in blocks, at which a LOD mod draws terrain. 0 without an active LOD mod. */
     public static int renderDistanceBlocks() {
+        final LodRenderBackend[] active = backends();
+        if (active.length == 0) {
+            distance = 0;
+            distanceBackend = null;
+            return 0;
+        }
         if (distanceFrame != frame) {
             distanceFrame = frame;
             distance = 0;
             distanceBackend = null;
-            for (final LodRenderBackend backend : backends()) {
+            for (final LodRenderBackend backend : active) {
                 try {
                     final int blocks = backend.renderDistanceBlocks();
                     if (blocks > distance) {
@@ -134,13 +144,17 @@ public final class LodCompat {
      * {@link Float#POSITIVE_INFINITY} when no LOD mod paints over anything.
      */
     public static float overpaintDistanceBlocks() {
+        final LodRenderBackend[] active = backends();
+        if (active.length == 0) {
+            return Float.POSITIVE_INFINITY;
+        }
         final Minecraft minecraft = Minecraft.getInstance();
         // With Fabulous graphics the late hook draws into the weather target, so do not defer. DH turns it off.
         if (Minecraft.useShaderTransparency() || ShipRenderViews.isNestedView()) {
             return Float.POSITIVE_INFINITY;
         }
         float distance = Float.POSITIVE_INFINITY;
-        for (final LodRenderBackend backend : backends()) {
+        for (final LodRenderBackend backend : active) {
             try {
                 distance = Math.min(distance, backend.overpaintDistanceBlocks(minecraft.getFrameTime()));
             } catch (final Throwable t) {
@@ -152,12 +166,13 @@ public final class LodCompat {
     }
 
     public static float nearClipDistanceBlocks() {
-        if (ShipRenderViews.isNestedView()) {
+        final LodRenderBackend[] active = backends();
+        if (active.length == 0 || ShipRenderViews.isNestedView()) {
             return Float.POSITIVE_INFINITY;
         }
         final Minecraft minecraft = Minecraft.getInstance();
         float distance = Float.POSITIVE_INFINITY;
-        for (final LodRenderBackend backend : backends()) {
+        for (final LodRenderBackend backend : active) {
             try {
                 distance = Math.min(distance, backend.nearClipDistanceBlocks(minecraft.getFrameTime()));
             } catch (final Throwable t) {
@@ -168,7 +183,17 @@ public final class LodCompat {
         return distance;
     }
 
+    private static boolean loggedNoLodMod;
+
     public static boolean isDepthAvailableThisFrame() {
+        final LodRenderBackend[] active = backends();
+        if (active.length == 0) {
+            if (!loggedNoLodMod) {
+                loggedNoLodMod = true;
+                logOcclusionState(false);
+            }
+            return false;
+        }
         if (ShipRenderViews.isNestedView()) {
             return false;
         }
@@ -310,26 +335,36 @@ public final class LodCompat {
      * @param fog {@code fog[0]} fog start and {@code fog[1]} fog end, in blocks; changed in place
      */
     public static void adjustShipFog(final float[] fog) {
-        if (!isTerrainFog()) return;
         final int blocks = renderDistanceBlocks();
         final LodRenderBackend backend = distanceBackend;
-        if (blocks > 0 && backend != null) {
-            boolean lodFog;
-            try {
-                lodFog = backend.fogFractions(FOG);
-            } catch (final Throwable t) {
-                disable(backend, t);
-                lodFog = false;
-            }
-            if (lodFog) {
-                fog[0] = blocks * FOG[0];
-                fog[1] = blocks * FOG[1];
-            } else {
-                fog[0] = Math.max(fog[0], blocks * 4.0f);
-                fog[1] = Math.max(fog[1], blocks * 4.0f + 1.0f);
-            }
+        final boolean hasLod = blocks > 0 && backend != null;
+        final boolean renderDistant = VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips();
+        if (!hasLod) {
+            if (!renderDistant || fog[1] <= 0.0f) return;
+            final float shipBlocks = DistantShips.viewDistanceBlocks(Minecraft.getInstance());
+            if (shipBlocks <= fog[1]) return;
+            if (!isTerrainFog()) return;
+            final float scale = shipBlocks / fog[1];
+            fog[0] *= scale;
+            fog[1] = shipBlocks;
+            return;
         }
-        if (!VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips()) return;
+        if (!isTerrainFog()) return;
+        boolean lodFog;
+        try {
+            lodFog = backend.fogFractions(FOG);
+        } catch (final Throwable t) {
+            disable(backend, t);
+            lodFog = false;
+        }
+        if (lodFog) {
+            fog[0] = blocks * FOG[0];
+            fog[1] = blocks * FOG[1];
+        } else {
+            fog[0] = Math.max(fog[0], blocks * 4.0f);
+            fog[1] = Math.max(fog[1], blocks * 4.0f + 1.0f);
+        }
+        if (!renderDistant) return;
         final float shipBlocks = DistantShips.viewDistanceBlocks(Minecraft.getInstance());
         if (fog[1] > 0.0f && shipBlocks > fog[1]) {
             final float scale = shipBlocks / fog[1];

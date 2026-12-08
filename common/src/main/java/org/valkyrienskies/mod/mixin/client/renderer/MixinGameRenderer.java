@@ -393,13 +393,18 @@ public abstract class MixinGameRenderer {
         }
         final Vec3 camera = ShipRenderViews.getCameraPosition();
         final String dimension = VSGameUtilsKt.getDimensionId(level);
+        final boolean hasHidden = ShipRenderViews.hasHiddenShips();
+        final Integer distLimit = ShipRenderViews.shipRenderDistanceLimitBlocks();
+        final double maxShipDistSq = distLimit != null ? (double) distLimit * distLimit : -1.0;
         double maxDistanceSq = (double) originalDepth * originalDepth;
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
-            if (!dimension.equals(ship.getChunkClaimDimension()) || !ShipRenderViews.shouldRenderShip(ship)) {
+            if (!dimension.equals(ship.getChunkClaimDimension())
+                || (hasHidden && !ShipRenderViews.shouldRenderShip(ship))) {
                 continue;
             }
             final var aabb = ship.getRenderAABB();
-            if (!ShipRenderViews.isWithinShipRenderDistance(aabb, camera.x, camera.y, camera.z)) {
+            if (maxShipDistSq >= 0.0
+                && VSClientGameUtils.distanceToAabbSq(aabb, camera.x, camera.y, camera.z) > maxShipDistSq) {
                 continue;
             }
             maxDistanceSq = Math.max(maxDistanceSq,

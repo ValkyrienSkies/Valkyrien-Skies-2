@@ -66,6 +66,8 @@ object ShipRenderViews {
 
     @JvmStatic fun hasHiddenShips(): Boolean = active.get()?.hidden?.isNotEmpty() == true
 
+    @JvmStatic fun hasActiveMaterials(): Boolean = active.get()?.materials?.isNotEmpty() == true
+
     @JvmStatic fun isNestedView(): Boolean = active.get()?.outer != null
 
     fun register(predicate: ShipRenderPredicate): RegisteredListener {

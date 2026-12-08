@@ -42,6 +42,10 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
     }
 
     private static boolean classExists(final String className) {
+        final ClassLoader loader = ValkyrienCommonMixinConfigPlugin.class.getClassLoader();
+        if (loader != null && loader.getResource(className.replace('.', '/') + ".class") != null) {
+            return true;
+        }
         try {
             Class.forName(className, false, ValkyrienCommonMixinConfigPlugin.class.getClassLoader());
             return true;

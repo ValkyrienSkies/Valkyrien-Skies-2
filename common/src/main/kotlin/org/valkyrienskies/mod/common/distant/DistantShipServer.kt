@@ -357,32 +357,52 @@ object DistantShipServer {
         return max(MIN_DEFAULT_MAX_RENDER_DISTANCE, server.playerList.viewDistance * 16)
     }
 
-    private fun shipsInShell(
-        level: ServerLevel, x: Double, y: Double, z: Double, innerRadius: Double, outerRadius: Double
-    ): Sequence<ServerShip> {
+    private inline fun forEachShipInShell(
+        level: ServerLevel,
+        x: Double,
+        y: Double,
+        z: Double,
+        innerRadius: Double,
+        outerRadius: Double,
+        action: (ServerShip) -> Unit
+    ) {
         val dimension = level.dimensionId
         val ships = level.shipObjectWorld.allShips
         val r = outerRadius
         val h = min(innerRadius / sqrt(3.0), r)
-        val boxes = if (h <= 0.0) {
-            listOf(AABBd(-r, -r, -r, r, r, r))
-        } else {
-            listOf(
-                AABBd(-r, h, -r, r, r, r),   // above the inner cube
-                AABBd(-r, -r, -r, r, -h, r), // below
-                AABBd(h, -h, -r, r, h, r),   // +x side
-                AABBd(-r, -h, -r, -h, h, r), // -x side
-                AABBd(-h, -h, h, h, h, r),   // +z side
-                AABBd(-h, -h, -r, h, h, -h), // -z side
-            )
+        val scratch = AABBd()
+        if (h <= 0.0) {
+            scratch.setMin(x - r, y - r, z - r).setMax(x + r, y + r, z + r)
+            for (ship in ships.getIntersecting(scratch, dimension)) {
+                action(ship)
+            }
+            return
         }
-        return boxes.asSequence().flatMap { box ->
-            ships.getIntersecting(box.translate(x, y, z), dimension).asSequence()
-        }
+        scratch.setMin(x - r, y + h, z - r).setMax(x + r, y + r, z + r)
+        for (ship in ships.getIntersecting(scratch, dimension)) action(ship)
+        scratch.setMin(x - r, y - r, z - r).setMax(x + r, y - h, z + r)
+        for (ship in ships.getIntersecting(scratch, dimension)) action(ship)
+        scratch.setMin(x + h, y - h, z - r).setMax(x + r, y + h, z + r)
+        for (ship in ships.getIntersecting(scratch, dimension)) action(ship)
+        scratch.setMin(x - r, y - h, z - r).setMax(x - h, y + h, z + r)
+        for (ship in ships.getIntersecting(scratch, dimension)) action(ship)
+        scratch.setMin(x - h, y - h, z + h).setMax(x + h, y + h, z + r)
+        for (ship in ships.getIntersecting(scratch, dimension)) action(ship)
+        scratch.setMin(x - h, y - h, z - r).setMax(x + h, y + h, z - h)
+        for (ship in ships.getIntersecting(scratch, dimension)) action(ship)
     }
 
     /** Find the ships this player should have as distant ships. */
     private fun reevaluate(player: ServerPlayer, level: ServerLevel, state: RemoteClientState, distance: Int) {
+        if (distance <= VSCoreConfig.SERVER.shipLoadDistance) {
+            if (state.sent.isNotEmpty()) {
+                packetSender(player, PacketRemoveDistantShips(state.sent.keys.toLongArray()))
+                state.sent.clear()
+            }
+            state.pending.clear()
+            state.unavailable.clear()
+            return
+        }
         val known = (player as PlayerKnownShipsDuck).vs_getKnownShips()
         val preload = max(16.0, VSCoreConfig.SERVER.shipLoadDistance * VSGameConfig.SERVER.DistantShips.preloadDistanceFraction)
         val x = player.x
@@ -395,8 +415,8 @@ object DistantShipServer {
         val retainedUnavailable = LongOpenHashSet()
         val added = ArrayList<Pair<Double, Long>>()
         val visited = LongOpenHashSet()
-        for (ship in shipsInShell(level, x, y, z, max(0.0, preload - PRELOAD_HYSTERESIS), removalDistance.toDouble())) {
-            if (ship.shipAABB == null || !visited.add(ship.id)) continue
+        forEachShipInShell(level, x, y, z, max(0.0, preload - PRELOAD_HYSTERESIS), removalDistance.toDouble()) { ship ->
+            if (ship.shipAABB == null || !visited.add(ship.id)) return@forEachShipInShell
             val id = ship.id
             val shipDistance = ship.worldAABB.signedDistanceTo(position)
             val isSent = state.sent.containsKey(id)
@@ -406,7 +426,7 @@ object DistantShipServer {
                 val currentRev = revisions.get(id)
                 if (state.unavailable.get(id) == currentRev) {
                     retainedUnavailable.add(id)
-                    continue
+                    return@forEachShipInShell
                 }
                 wanted.add(id)
                 if (!isSent && !state.pending.contains(id)) added.add(shipDistance to id)

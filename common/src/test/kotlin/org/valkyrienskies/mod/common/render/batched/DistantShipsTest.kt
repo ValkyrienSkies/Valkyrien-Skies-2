@@ -720,4 +720,78 @@ class DistantShipsTest {
         assertEquals(2, sent.size)
         assertEquals(2048, sent[1].viewDistance)
     }
+
+    @Test
+    fun `updatePose settles at end of blend and recomputes after blendTo, setTransform, and setSnapshot`() {
+        val ship = DistantShipRenderObject(55L)
+        fun transformArray(x: Double) = DoubleArray(DistantShipTransforms.SIZE).apply {
+            this[DistantShipTransforms.POSITION] = x
+            this[DistantShipTransforms.ROTATION + 3] = 1.0
+            this[DistantShipTransforms.SCALING] = 1.0
+            this[DistantShipTransforms.SCALING + 1] = 1.0
+            this[DistantShipTransforms.SCALING + 2] = 1.0
+        }
+
+        ship.setTransform(transformArray(10.0), 0)
+        ship.updatePose(1L, 0L) // blendNanos == 0 -> t == 1.0 -> settled
+        assertEquals(10.0, ship.renderPosition().x(), 1e-9)
+
+        ship.blendTo(transformArray(20.0), 0, 1000L, 0L)
+        ship.updatePose(2L, 500L) // mid-blend: must not be stuck settled
+        assertEquals(15.0, ship.renderPosition().x(), 1e-9)
+        ship.updatePose(3L, 1000L) // reaches t == 1.0 -> settles
+        assertEquals(20.0, ship.renderPosition().x(), 1e-9)
+
+        ship.setTransform(transformArray(30.0), 0)
+        ship.updatePose(4L, 1000L)
+        assertEquals(30.0, ship.renderPosition().x(), 1e-9)
+
+        val blocks = Long2ObjectOpenHashMap<LevelChunkSection>()
+        val decoded = DistantShipSnapshots.Decoded(blocks, Long2ObjectOpenHashMap(), Long2ObjectOpenHashMap())
+        ship.setSnapshot(2, intArrayOf(0, 64, 0, 31, 79, 15), decoded)
+        ship.updatePose(5L, 1000L)
+        assertEquals(62.0, ship.renderWorldAABB().maxX(), 1e-9)
+    }
+
+    @Test
+    fun `hasPendingMeshes clears once built and wakes on applySections and freeMeshes`() {
+        val level = fakeLevel()
+        val ship = makeShip(56L, 2)
+        DistantShips.putForTest(level, ship)
+        assertTrue(DistantShips.hasPendingMeshes(level))
+
+        DistantShips.buildPendingMeshes(level, Predicate { true }, FakeClock(), fakeStepCompiler(), 0.0, 64.0, 0.0, 1)
+        assertFalse(DistantShips.hasPendingMeshes(level))
+
+        val changed = Long2ObjectOpenHashMap<LevelChunkSection>()
+        val key = SectionPos.asLong(0, 4, 0)
+        changed.put(key, mockk(relaxed = true))
+        val decoded = DistantShipSnapshots.Decoded(changed, Long2ObjectOpenHashMap(), Long2ObjectOpenHashMap())
+        decoded.sections.add(key)
+        ship.applySections(2, intArrayOf(0, 64, 0, 15, 79, 15), decoded, LongArray(0))
+        assertTrue(DistantShips.hasPendingMeshes(level))
+
+        DistantShips.buildPendingMeshes(level, Predicate { true }, FakeClock(), fakeStepCompiler(), 0.0, 64.0, 0.0, 2)
+        assertFalse(DistantShips.hasPendingMeshes(level))
+
+        DistantShips.freeMeshes()
+        assertTrue(DistantShips.hasPendingMeshes(level))
+    }
+
+    @Test
+    fun `suppressed preloaded ships stop after one heavy section under suppressed budget`() {
+        val level = fakeLevel()
+        val preloaded = makeShip(57L, 4, posX = 200.0)
+        preloaded.suppressed = true
+        DistantShips.putForTest(level, preloaded)
+
+        val clock = FakeClock()
+        var compiled = 0
+        val compiler = fakeStepCompiler(clock, 600_000L) { _, _ -> compiled++ }
+        DistantShips.buildPendingMeshes(level, Predicate { true }, clock, compiler, 0.0, 64.0, 0.0, 1)
+
+        assertEquals(1, compiled)
+        assertTrue(preloaded.isBuildInProgress)
+        assertNull(preloaded.getMesh())
+    }
 }

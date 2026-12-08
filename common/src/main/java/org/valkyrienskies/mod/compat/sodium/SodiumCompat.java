@@ -434,6 +434,23 @@ public class SodiumCompat {
         }
     }
 
+    public static boolean hasCompiledShipGeometry(final ClientShip ship) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        if (!(renderer instanceof final SodiumWorldRendererDuck duck)) {
+            return false;
+        }
+        final SortedRenderLists list = duck.vs$getShipRenderList(ship);
+        if (list == null) {
+            return false;
+        }
+        for (final TerrainRenderPass pass : DefaultTerrainRenderPasses.ALL) {
+            if (hasRenderableGeometryForPass(list, pass)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void markShipRenderListsDirty() {
         final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
         if (renderer instanceof SodiumWorldRendererDuck duck) {
@@ -511,6 +528,11 @@ public class SodiumCompat {
         }
     }
 
+    private static final float[] CACHED_SHIP_FOG = new float[2];
+    private static boolean shipFogValid;
+    private static float shipFogInputStart = Float.NaN;
+    private static float shipFogInputEnd = Float.NaN;
+
     private static void drawShipImage(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
         TerrainRenderPass pass, double x, double y, double z, CommandList commandList, ClientShip ship,
         SortedRenderLists renderList, ShipMaterialStack materials, VsShipLightStorage storage,
@@ -521,10 +543,16 @@ public class SodiumCompat {
         final float distanceScaling = 1 / (float) shipTransform.getShipToWorldScaling().x();
         final float initialFogStart = RenderSystem.getShaderFogStart();
         final float initialFogEnd = RenderSystem.getShaderFogEnd();
-        final float[] shipFog = {initialFogStart, initialFogEnd};
-        LodCompat.adjustShipFog(shipFog);
-        final float targetFogStart = shipFog[0] * distanceScaling;
-        final float targetFogEnd = shipFog[1] * distanceScaling;
+        if (!shipFogValid || initialFogStart != shipFogInputStart || initialFogEnd != shipFogInputEnd) {
+            shipFogInputStart = initialFogStart;
+            shipFogInputEnd = initialFogEnd;
+            CACHED_SHIP_FOG[0] = initialFogStart;
+            CACHED_SHIP_FOG[1] = initialFogEnd;
+            LodCompat.adjustShipFog(CACHED_SHIP_FOG);
+            shipFogValid = true;
+        }
+        final float targetFogStart = CACHED_SHIP_FOG[0] * distanceScaling;
+        final float targetFogEnd = CACHED_SHIP_FOG[1] * distanceScaling;
         final boolean fogAdjusted = targetFogStart != initialFogStart || targetFogEnd != initialFogEnd;
 
         if (fogAdjusted) {
@@ -661,6 +689,7 @@ public class SodiumCompat {
 
     private static ShipGeometryMask geometryMask(final RenderSectionManager manager, final ShipMaskTarget target,
         final ClientShip ship, final ShipMaskTerrain terrain) {
+        shipFogValid = false;
         final var list = ((RenderSectionManagerDuck) manager).vs_getShipRenderLists().get(ship);
         if (list == null) return null;
         final var matrices = new ChunkRenderMatrices(terrain.getProjection(), terrain.getModelView());
@@ -703,10 +732,16 @@ public class SodiumCompat {
             syncBatchedAnimatedSpriteIndex();
             final var view = ShipRenderViews.getCurrent();
             ShipBatchRenderer.INSTANCE.beginFrame(view == null ? Minecraft.getInstance().level : view.getLevel());
+            final boolean hasShips = ShipBatchRenderer.INSTANCE.hasRenderableShips();
+            if (!hasShips && !ShipBatchRenderer.INSTANCE.hasPendingDistantMeshes()) {
+                return;
+            }
             BATCHED_POSE_STACK.last().pose().set(matrices.modelView());
             BATCHED_PROJECTION.set(matrices.projection());
-            final Frustum frustum = ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
-            if (!ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
+            final Frustum frustum = view != null
+                ? view.getFrustum()
+                : ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
+            if (!hasShips) {
                 ShipBatchRenderer.INSTANCE.buildPendingDistantMeshes(x, y, z, frustum);
                 return;
             }
@@ -718,7 +753,10 @@ public class SodiumCompat {
             }
             BATCHED_POSE_STACK.last().pose().set(matrices.modelView());
             BATCHED_PROJECTION.set(matrices.projection());
-            final Frustum frustum = ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
+            final var view = ShipRenderViews.getCurrent();
+            final Frustum frustum = view != null
+                ? view.getFrustum()
+                : ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
             // Sorted layers (translucent, tripwire) draw after the terrain they blend over.
             drawBatchedLayers(true, BATCHED_POSE_STACK, x, y, z, BATCHED_PROJECTION, frustum);
         }
@@ -758,6 +796,7 @@ public class SodiumCompat {
 
     private static void renderShipsForPass(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
             TerrainRenderPass pass, double x, double y, double z) {
+        shipFogValid = false;
         CommandList commandList = RenderDevice.INSTANCE.createCommandList();
         try {
             vsRenderLayer(renderSectionManager, matrices, pass, x, y, z, commandList);
