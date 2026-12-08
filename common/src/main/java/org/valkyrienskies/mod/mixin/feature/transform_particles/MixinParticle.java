@@ -154,20 +154,15 @@ public abstract class MixinParticle implements ParticleDuck {
     public void vs$carry(final ClientShip ship, final ShipPhysicalPiece piece) {
         final ShipParticleState s = new ShipParticleState(ship, piece);
         final Matrix4dc toShip = piece != null ? piece.getWorldToShip() : ship.getWorldToShip();
-        toShip.transformPosition(vs$point.set(xo, yo, zo));
-        s.lxo = vs$point.x;
-        s.lyo = vs$point.y;
-        s.lzo = vs$point.z;
-        toShip.transformPosition(vs$point.set(x, y, z));
-        s.hx = s.lx = vs$point.x;
-        s.hy = s.ly = vs$point.y;
-        s.hz = s.lz = vs$point.z;
-        ShipParticlePlacement.velocity(ship, piece, vs$point, s.velocity);
+        toShip.transformPosition(s.onShipOld.set(xo, yo, zo));
+        toShip.transformPosition(s.onShip.set(x, y, z));
+        s.spawnOnShip.set(s.onShip);
+        ShipParticlePlacement.velocity(ship, piece, s.onShip, s.velocity);
         vs$state = s;
     }
 
     @Override
-    public void vs$carry() {
+    public void vs$onAdded() {
         if (vs$spawnShip != null) {
             vs$carry(vs$spawnShip, vs$spawnPiece);
             vs$spawnShip = null;
@@ -204,33 +199,31 @@ public abstract class MixinParticle implements ParticleDuck {
             vs$release();
             return;
         }
-        s.piece = ShipParticlePlacement.pieceAt(level, ship, vs$point.set(s.hx, s.hy, s.hz), s.lx, s.ly, s.lz, x, y, z);
+        s.piece = ShipParticlePlacement.pieceAt(level, ship, s.spawnOnShip, s.onShip, x, y, z);
         final Matrix4dc toWorld = vs$frame(ship, s.piece);
         // Carried since its last tick
-        final Vector3d now = toWorld.transformPosition(vs$point.set(s.lx, s.ly, s.lz));
+        final Vector3d now = toWorld.transformPosition(vs$point.set(s.onShip));
         final double dx = now.x - x, dy = now.y - y, dz = now.z - z;
-        final Vector3d u = ShipParticlePlacement.velocity(ship, s.piece, vs$point.set(s.lx, s.ly, s.lz), vs$point);
+        final Vector3d u = ShipParticlePlacement.velocity(ship, s.piece, s.onShip, vs$point);
         if (vs$moved) {
             // Inertia: it keeps its world velocity when the ship's changes, drift included
             final double ux = u.x - s.velocity.x, uy = u.y - s.velocity.y, uz = u.z - s.velocity.z;
             this.xd -= ux;
             this.yd -= uy;
             this.zd -= uz;
-            s.driftX -= ux;
-            s.driftZ -= uz;
+            s.windDriftX -= ux;
+            s.windDriftZ -= uz;
         }
         s.velocity.set(u);
         final Matrix4dc toShip = s.piece != null ? s.piece.getWorldToShip() : ship.getWorldToShip();
-        s.air.set(s.velocity).mul(-ShipParticlePlacement.openAir(level, ship, toShip, vs$point.set(s.lx, s.ly, s.lz), s.velocity));
+        s.air.set(s.velocity).mul(-ShipParticlePlacement.openAir(level, ship, toShip, s.onShip, s.velocity));
         s.lastOffset.set(s.offset);
         s.offset.add(dx, dy, dz);
         this.setPos(x - s.lastOffset.x, y - s.lastOffset.y, z - s.lastOffset.z);
         this.xo -= s.lastOffset.x;
         this.yo -= s.lastOffset.y;
         this.zo -= s.lastOffset.z;
-        s.sx = x;
-        s.sy = y;
-        s.sz = z;
+        s.tickStart.set(x, y, z);
         s.landed = false;
         ShipParticleCarry.level = level;
         ShipParticleCarry.thread = Thread.currentThread();
@@ -246,20 +239,16 @@ public abstract class MixinParticle implements ParticleDuck {
     public void vs$tickEnd() {
         final ShipParticleState s = vs$state;
         if (vs$moved && !vs$friction && !removed) {
-            final double ax = (1.0 - 0.98) * (s.air.x - s.driftX), az = (1.0 - 0.98) * (s.air.z - s.driftZ);
-            s.driftX += ax;
-            s.driftZ += az;
+            final double ax = (1.0 - 0.98) * (s.air.x - s.windDriftX), az = (1.0 - 0.98) * (s.air.z - s.windDriftZ);
+            s.windDriftX += ax;
+            s.windDriftZ += az;
             this.xd += ax;
             this.zd += az;
         }
         ShipParticleCarry.level = null;
-        ShipParticleCarry.toShip.transformDirection(vs$point.set(x - s.sx, y - s.sy, z - s.sz));
-        s.lxo = s.lx;
-        s.lyo = s.ly;
-        s.lzo = s.lz;
-        s.lx += vs$point.x;
-        s.ly += vs$point.y;
-        s.lz += vs$point.z;
+        ShipParticleCarry.toShip.transformDirection(vs$point.set(x, y, z).sub(s.tickStart));
+        s.onShipOld.set(s.onShip);
+        s.onShip.add(vs$point);
         this.setPos(x + s.offset.x, y + s.offset.y, z + s.offset.z);
         this.xo += s.lastOffset.x;
         this.yo += s.lastOffset.y;
@@ -270,12 +259,12 @@ public abstract class MixinParticle implements ParticleDuck {
             final ClientShip under = ShipParticlePlacement.shipUnder(level, ShipParticleCarry.ship, x, y, z);
             if (under != null) {
                 under.getWorldToShip().transformPosition(vs$point.set(x, y, z));
-                vs$carry(under, ShipParticlePlacement.pieceAt(level, under, vs$point, vs$point.x, vs$point.y, vs$point.z, x, y, z));
+                vs$carry(under, ShipParticlePlacement.pieceAt(level, under, vs$point, vs$point, x, y, z));
                 this.xd -= vs$state.velocity.x;
                 this.yd -= vs$state.velocity.y;
                 this.zd -= vs$state.velocity.z;
-                vs$state.driftX = -vs$state.velocity.x;
-                vs$state.driftZ = -vs$state.velocity.z;
+                vs$state.windDriftX = -vs$state.velocity.x;
+                vs$state.windDriftZ = -vs$state.velocity.z;
             }
         }
     }
@@ -283,22 +272,17 @@ public abstract class MixinParticle implements ParticleDuck {
     @Override
     public void vs$drawStart(final float partialTick) {
         final ShipParticleState s = vs$state;
-        s.x = x;
-        s.y = y;
-        s.z = z;
-        s.xo = xo;
-        s.yo = yo;
-        s.zo = zo;
+        s.savedPos.set(x, y, z);
+        s.savedOld.set(xo, yo, zo);
         final ClientShip ship = VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips().getById(s.shipId);
         if (ship == null) {
             return;
         }
         final ShipPhysicalPiece piece = s.piece == null ? null : ShipParticlePlacement.pieceAt(
-            level, ship, vs$point.set(s.hx, s.hy, s.hz), s.lx, s.ly, s.lz, x, y, z);
+            level, ship, s.spawnOnShip, s.onShip, x, y, z);
         final Matrix4dc frame = piece != null ? ShipPieceRenderFrames.rendered(piece).getShipToWorld()
             : ship.getRenderTransform().getShipToWorld();
-        final Vector3d at = frame.transformPosition(vs$point.set(
-            Mth.lerp(partialTick, s.lxo, s.lx), Mth.lerp(partialTick, s.lyo, s.ly), Mth.lerp(partialTick, s.lzo, s.lz)));
+        final Vector3d at = frame.transformPosition(s.onShipOld.lerp(s.onShip, partialTick, vs$point));
         this.xo = this.x = at.x;
         this.yo = this.y = at.y;
         this.zo = this.z = at.z;
@@ -307,12 +291,12 @@ public abstract class MixinParticle implements ParticleDuck {
     @Override
     public void vs$drawEnd() {
         final ShipParticleState s = vs$state;
-        this.x = s.x;
-        this.y = s.y;
-        this.z = s.z;
-        this.xo = s.xo;
-        this.yo = s.yo;
-        this.zo = s.zo;
+        this.x = s.savedPos.x;
+        this.y = s.savedPos.y;
+        this.z = s.savedPos.z;
+        this.xo = s.savedOld.x;
+        this.yo = s.savedOld.y;
+        this.zo = s.savedOld.z;
     }
 
     @WrapOperation(method = "move", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;collideBoundingBox(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/world/level/Level;Ljava/util/List;)Lnet/minecraft/world/phys/Vec3;"))
@@ -322,30 +306,21 @@ public abstract class MixinParticle implements ParticleDuck {
             return original.call(entity, movement, box, world, hits);
         }
         final ShipParticleState s = vs$state;
-        final AABB placed = ShipParticleCarry.place(box);
-        ShipParticleCarry.level = null;
-        ShipParticleCarry.colliding = ShipParticleCarry.ship;
-        try {
-            final Vector3d step = ShipParticleCarry.toShip.transformDirection(new Vector3d(movement.x, movement.y, movement.z));
-            final AABB onHull = box.move(s.lx - s.sx, s.ly - s.sy, s.lz - s.sz);
-            Vec3 onShip = new Vec3(step.x, step.y, step.z);
-            if (ShipParticleCarry.collidesWithShips(placed) && ShipParticleCarry.nearHull(onHull.expandTowards(onShip))) {
-                ShipParticleCarry.inShipyard = true;
-                onShip = original.call(entity, onShip, onHull, world, hits);
-                ShipParticleCarry.inShipyard = false;
-            }
-            final Vector3d back = ShipParticleCarry.toWorld.transformDirection(new Vector3d(onShip.x, onShip.y, onShip.z));
-            // Vanilla stops any velocity whose movement came back changed
-            final Vec3 asked = new Vec3(vs$unchanged(back.x, movement.x), vs$unchanged(back.y, movement.y),
-                vs$unchanged(back.z, movement.z));
-            final Vec3 moved = original.call(entity, asked, placed, world, hits);
-            s.landed |= ShipDraggingMath.landedOnWorld(new Vector3d(asked.x, asked.y, asked.z), new Vector3d(moved.x, moved.y, moved.z));
-            return moved;
-        } finally {
-            ShipParticleCarry.level = level;
-            ShipParticleCarry.colliding = null;
-            ShipParticleCarry.inShipyard = false;
+        final AABB placed = ShipParticleCarry.boxInWorld(box);
+        final Vector3d step = ShipParticleCarry.toShip.transformDirection(new Vector3d(movement.x, movement.y, movement.z));
+        final AABB onHull = box.move(s.onShip.x - s.tickStart.x, s.onShip.y - s.tickStart.y, s.onShip.z - s.tickStart.z);
+        Vec3 onShip = new Vec3(step.x, step.y, step.z);
+        if (ShipParticleCarry.inShipCollisionRange(placed) && ShipParticleCarry.nearHull(onHull.expandTowards(onShip))) {
+            final Vec3 toCollide = onShip;
+            onShip = ShipParticleCarry.collideAtRealPosition(true, () -> original.call(entity, toCollide, onHull, world, hits));
         }
+        final Vector3d back = ShipParticleCarry.toWorld.transformDirection(new Vector3d(onShip.x, onShip.y, onShip.z));
+        // Vanilla stops any velocity whose movement came back changed
+        final Vec3 asked = new Vec3(vs$unchanged(back.x, movement.x), vs$unchanged(back.y, movement.y),
+            vs$unchanged(back.z, movement.z));
+        final Vec3 moved = ShipParticleCarry.collideAtRealPosition(false, () -> original.call(entity, asked, placed, world, hits));
+        s.landed |= ShipDraggingMath.landedOnWorld(new Vector3d(asked.x, asked.y, asked.z), new Vector3d(moved.x, moved.y, moved.z));
+        return moved;
     }
 
     @Unique

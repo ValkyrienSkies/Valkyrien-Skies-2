@@ -34,7 +34,7 @@ public class MixinEntity {
         if (entity != null || !level.isClientSide || ShipParticleCarry.inShipyard) {
             return movement;
         }
-        if (!ShipParticleCarry.collidesWithShips(entityBoundingBox)) {
+        if (!ShipParticleCarry.inShipCollisionRange(entityBoundingBox)) {
             return movement;
         }
         final Ship carrier = ShipParticleCarry.colliding;

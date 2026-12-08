@@ -5,13 +5,15 @@ import net.minecraft.client.particle.Particle;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4dc;
 import org.valkyrienskies.mod.client.ShipParticlePlacement;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.valkyrienskies.mod.client.ShipParticleCarry;
-import org.valkyrienskies.mod.client.ShipParticleState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -50,16 +52,6 @@ public abstract class MixinLevelRenderer {
         final CallbackInfoReturnable<Particle> cir
     ) {
         if (ShipParticleCarry.active(level)) {
-            final ShipParticleState parent = ShipParticleCarry.state;
-            final Vector3dc d = parent.offset;
-            ShipParticleCarry.level = null;
-            final Particle particle = addParticleInternal(parameters, alwaysSpawn, canSpawnOnMinimal, x + d.x(), y + d.y(), z + d.z(),
-                velocityX, velocityY, velocityZ);
-            ShipParticleCarry.level = level;
-            if (particle != null) {
-                ((ParticleDuck) particle).vs$carry(ShipParticleCarry.ship, parent.piece);
-            }
-            cir.setReturnValue(particle);
             return;
         }
 
@@ -92,4 +84,16 @@ public abstract class MixinLevelRenderer {
         cir.setReturnValue(particle);
     }
 
+    @WrapOperation(
+        method = "addParticleInternal(Lnet/minecraft/core/particles/ParticleOptions;ZZDDDDDD)Lnet/minecraft/client/particle/Particle;",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;distanceToSqr(DDD)D")
+    )
+    private double distanceInWorld(final Vec3 camera, final double x, final double y, final double z,
+        final Operation<Double> original) {
+        if (!ShipParticleCarry.active(level)) {
+            return original.call(camera, x, y, z);
+        }
+        final Vector3dc d = ShipParticleCarry.offset();
+        return original.call(camera, x + d.x(), y + d.y(), z + d.z());
+    }
 }

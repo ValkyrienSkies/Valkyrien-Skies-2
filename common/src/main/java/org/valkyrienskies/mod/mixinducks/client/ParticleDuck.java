@@ -7,7 +7,7 @@ public interface ParticleDuck {
 
     void vs$carry(ClientShip ship, ShipPhysicalPiece piece);
 
-    void vs$carry();
+    void vs$onAdded();
 
     boolean vs$carried();
 
