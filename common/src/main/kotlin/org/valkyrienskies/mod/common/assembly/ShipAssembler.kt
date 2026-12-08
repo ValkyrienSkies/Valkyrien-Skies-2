@@ -18,6 +18,8 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlac
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessor
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorType
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate
+import net.minecraft.world.ticks.LevelChunkTicks
+import net.minecraft.world.ticks.ScheduledTick
 import org.joml.Matrix4dc
 import org.joml.Quaterniond
 import org.joml.RoundingMode
@@ -146,6 +148,17 @@ object ShipAssembler {
         for (cp in chunks) chunkSource.addRegionTicket(TicketType.UNKNOWN, cp, 0, cp)
         // We run this ourselves as to start loading chunks now
         (chunkSource as ServerChunkCacheAccessor).callRunDistanceManagerUpdates()
+    }
+
+    private fun copyBlockTicks(level: ServerLevel, blocks: Set<BlockPos>, offset: BlockPos) {
+        for (chunkPos in blocks.mapTo(HashSet()) { ChunkPos(it) }) {
+            val ticks = level.getChunk(chunkPos.x, chunkPos.z).blockTicks as? LevelChunkTicks<Block> ?: continue
+            for (tick in ticks.all.filter { it.pos() in blocks }.toList()) {
+                level.blockTicks.schedule(
+                    ScheduledTick(tick.type(), tick.pos().offset(offset), tick.triggerTick(), tick.priority(), level.nextSubTickCount())
+                )
+            }
+        }
     }
 
     data class AssembleContext(val ship: ServerShip, val fromCenter: Vector3d, val toCenter: Vector3d)
@@ -369,6 +382,8 @@ object ShipAssembler {
                 fluidTransfer?.complete()
             }
         }
+        // Pending block ticks, such as a pressed button's release, move with their blocks
+        copyBlockTicks(level, blocks, cornerOfShip.subtract(minStructurePos))
 
         if (removeOriginal) {
             transferRetainedWater(level, fromShip, toShip, blocks, minStructurePos, cornerOfShip)
@@ -736,6 +751,7 @@ object ShipAssembler {
                 fluidTransfer?.complete()
                 transferRetainedWater(level, pending.fromShip, pending.toShip,
                     filteredBlocks, pending.minB, cornerOfShip)
+                copyBlockTicks(level, filteredBlocks, cornerOfShip.subtract(pending.minB))
                 }
 
                 // Set kinematics
