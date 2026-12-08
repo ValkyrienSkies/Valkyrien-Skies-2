@@ -104,6 +104,7 @@ object ShipAssembler {
         return chunkSet
     }
 
+    //test
     @JvmStatic
     private fun computeExpectedCenterOfMass(
         blocksWithState: List<Pair<BlockPos, BlockState>>,
