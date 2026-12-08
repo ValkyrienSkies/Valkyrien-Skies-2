@@ -247,7 +247,8 @@ object ShipAssembler {
                 (sourceToWorld?.transformPosition(Vector3d(fromCenter)) ?: fromCenter).add(imagePosOffset),
                 fromShip?.transform?.shipToWorldRotation?.let { Quaterniond(image).mul(it) } ?: Quaterniond(),
                 Vector3d(scale * oldScale, scale * oldScale, scale * oldScale),
-                toCenter
+                // The position is the centre of mass in the world, so the origin must be too until physics takes over
+                Vector3d(toShip.inertiaData.centerOfMass)
             )
         ))
         toShip.isStatic = false
@@ -770,7 +771,7 @@ object ShipAssembler {
                         (pending.fromShip?.shipToWorld?.transformPosition(Vector3d(fromCenter)) ?: fromCenter).add(posOffset),
                         pending.fromShip?.transform?.shipToWorldRotation ?: Quaterniond(),
                         Vector3d(scale * oldScale, scale * oldScale, scale * oldScale),
-                        centerOfShip
+                        Vector3d(pending.toShip.inertiaData.centerOfMass)
                     )
                 ))
                 pending.toShip.isStatic = false
