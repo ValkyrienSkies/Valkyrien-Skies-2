@@ -117,9 +117,7 @@ object ShipRenderViews {
 
     @JvmStatic
     fun isWithinShipRenderDistance(aabb: AABBdc, camX: Double, camY: Double, camZ: Double): Boolean {
-        val chunks = VSGameConfig.CLIENT.DistantShips.shipRenderDistance
-        if (chunks <= 0) return true
-        val limit = chunks * 16.0
+        val limit = shipRenderDistanceLimitBlocks()?.toDouble() ?: return true
         return VSClientGameUtils.distanceToAabbSq(aabb, camX, camY, camZ) <= limit * limit
     }
 

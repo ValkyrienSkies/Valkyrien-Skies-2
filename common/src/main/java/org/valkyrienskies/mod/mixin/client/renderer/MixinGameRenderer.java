@@ -39,6 +39,7 @@ import org.valkyrienskies.mod.common.entity.ShipMountedToData;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.render.batched.DistantShips;
+import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation;
@@ -125,6 +126,7 @@ public abstract class MixinGameRenderer {
     private void vs$onFrameStart(final float tickDelta, final long startTime, final boolean renderLevel,
         final CallbackInfo ci) {
         LodCompat.onFrameStart();
+        ShipBatchRenderer.INSTANCE.onFrameStart();
         CameraFluidState.clearFrameCache();
     }
 

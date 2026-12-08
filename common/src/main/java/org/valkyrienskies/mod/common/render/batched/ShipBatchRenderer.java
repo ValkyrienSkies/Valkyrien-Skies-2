@@ -29,6 +29,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.FrustumIntersection;
@@ -57,13 +58,17 @@ import org.valkyrienskies.mod.common.VSRenderTypes;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.NativeShipPieces;
+import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.common.render.light.ShipShadowRenderer;
 import org.valkyrienskies.mod.common.render.light.ShipShadowUniforms;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
+import org.valkyrienskies.mod.compat.VSRenderer;
+import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.compat.lod.LodDepth;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
+import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 
 public final class ShipBatchRenderer {
 
@@ -73,8 +78,19 @@ public final class ShipBatchRenderer {
     private final IdentityHashMap<ClientLevel, Long2ObjectMap<ShipRenderObject>> inactiveLevels = new IdentityHashMap<>();
     private final ShipSectionCompiler compiler = new ShipSectionCompiler();
     private final LongOpenHashSet presentScratch = new LongOpenHashSet();
+    private final LongOpenHashSet drawScratch = new LongOpenHashSet();
     /** Loaded ships first, then distant ships. Rebuilt every frame. */
     private final ArrayList<BatchedShipDrawable> drawOrder = new ArrayList<>();
+
+    private final LongOpenHashSet farTerrainShips = new LongOpenHashSet();
+    private final LongOpenHashSet nextFarTerrainShips = new LongOpenHashSet();
+    /** Pre-build the mesh this far before the hand-over, so the ship is not missing while it compiles. */
+    private static final float FAR_TERRAIN_PREPARE_BLOCKS = 48.0f;
+    /** Hand the ship back this much closer than the hand-over, so it does not switch back and forth. */
+    private static final float FAR_TERRAIN_RETURN_BLOCKS = 16.0f;
+    private static final float SHADER_PACK_FAR_TERRAIN_FRACTION = 0.5f;
+    private boolean frameShaderPack;
+    private final Matrix4f shaderPackModelView = new Matrix4f();
 
     private final ArrayList<ShipFrameData> frameData = new ArrayList<>();
     private final ArrayList<ShipFrameData> translucentShips = new ArrayList<>();
@@ -189,6 +205,45 @@ public final class ShipBatchRenderer {
             || (!ShipRendererKt.getUsesTerrainChunkRenderer(ship) && SplitShipRenderer.split(level, ship.getId()));
     }
 
+    /** Whether this renderer keeps a mesh of the ship, so its block and light changes must be forwarded here. */
+    public static boolean meshesShip(final ClientLevel level, final ClientShip ship) {
+        if (usesMesh(level, ship)) {
+            return true;
+        }
+        synchronized (INSTANCE.inactiveLevels) {
+            return INSTANCE.ships.containsKey(ship.getId());
+        }
+    }
+
+    /** Whether this renderer draws the terrain-path ship this frame, so the Sodium terrain path must skip it. */
+    public boolean drawsFarTerrainShip(final long shipId) {
+        // Ships are only drawn here for the main view; the shader pack's shadow pass keeps them on the terrain path.
+        return !ShipRenderViews.isNestedView() && farTerrainShips.contains(shipId)
+            && !(frameShaderPack && IrisCompat.isRenderingShadowPass());
+    }
+
+    /** Call at the start of each frame, before any ship is drawn. */
+    public void onFrameStart() {
+        farTerrainShips.clear();
+        farTerrainShips.addAll(nextFarTerrainShips);
+    }
+
+    private static float farTerrainDistanceBlocks(final boolean shaderPack) {
+        if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() != VSRenderer.SODIUM) {
+            return Float.POSITIVE_INFINITY;
+        }
+        if (shaderPack) {
+            return LodCompat.renderDistanceBlocks() > 0
+                ? Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0f * SHADER_PACK_FAR_TERRAIN_FRACTION
+                : Float.POSITIVE_INFINITY;
+        }
+        float distance = LodCompat.overpaintDistanceBlocks();
+        if (LodCompat.isDepthAvailableThisFrame()) {
+            distance = Math.min(distance, Math.max(0.0f, LodCompat.nearClipDistanceBlocks() - 2.0f));
+        }
+        return distance;
+    }
+
     public void setAnimatedSpriteIndex(final Object texturesKey, final List<TextureAtlasSprite> animatedSprites) {
         if (animatedSpriteIndex == null) {
             animatedSpriteIndex = new AnimatedSpriteIndex();
@@ -285,23 +340,59 @@ public final class ShipBatchRenderer {
         final BlockRenderDispatcher dispatcher = Minecraft.getInstance().getBlockRenderer();
         presentScratch.clear();
 
+        drawScratch.clear();
+        // Under a shader pack, Sodium draws the loaded ships with the pack's terrain programs, except the far ones.
+        frameShaderPack = ShipRenderConfig.shaderPackActive();
+        final boolean nested = ShipRenderViews.isNestedView();
+        final float farTerrain = nested ? Float.POSITIVE_INFINITY : farTerrainDistanceBlocks(frameShaderPack);
+        final Vec3 camera = Float.isFinite(farTerrain) ? ShipRenderViews.getCameraPosition() : null;
+        if (!nested) {
+            nextFarTerrainShips.clear();
+        }
+
         int reMeshBudget = MAX_SHIP_REMESH_PER_FRAME;
         final String dimension = VSGameUtilsKt.getDimensionId(level);
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
-            if (!dimension.equals(ship.getChunkClaimDimension()) || !usesMesh(level, ship)) {
+            if (!dimension.equals(ship.getChunkClaimDimension())) {
                 continue;
             }
-            presentScratch.add(ship.getId());
+            final long id = ship.getId();
+            final boolean meshed = !frameShaderPack && usesMesh(level, ship);
+            final boolean drawnFar = !meshed && !nested && farTerrainShips.contains(id);
+            // Under a shader pack, Sodium also draws the batched renderer's ships.
+            final boolean terrainPath = ShipRendererKt.getUsesTerrainChunkRenderer(ship)
+                || (frameShaderPack && ShipRendererKt.getUsesBatchedRenderer(ship));
+            double farthestSq = -1.0;
+            if (!meshed && camera != null && terrainPath && !SplitShipRenderer.split(level, id)) {
+                farthestSq = VSClientGameUtils.farthestCornerDistanceSq(ship.getRenderAABB(), camera.x, camera.y,
+                    camera.z);
+            }
+            final boolean prepareFar = farthestSq > Mth.square((double) Math.max(0.0f, farTerrain - FAR_TERRAIN_PREPARE_BLOCKS));
+            // A nested view keeps the meshes of the outer view's far ships, without drawing them.
+            final boolean keepFar = nested && ships.containsKey(id);
+            if (!meshed && !drawnFar && !prepareFar && !keepFar) {
+                continue;
+            }
+            presentScratch.add(id);
             ShipRenderObject renderObject;
             synchronized (inactiveLevels) {
-                renderObject = ships.get(ship.getId());
+                renderObject = ships.get(id);
                 if (renderObject == null) {
                     renderObject = new ShipRenderObject(ship);
-                    ships.put(ship.getId(), renderObject);
+                    ships.put(id, renderObject);
                 }
             }
             if (renderObject.ensureCompiled(level, dispatcher, compiler, animatedSpriteIndex, reMeshBudget > 0)) {
                 reMeshBudget--;
+            }
+            renderObject.drawnFar = drawnFar;
+            if (meshed || drawnFar) {
+                drawScratch.add(id);
+            }
+            if (renderObject.isBuilt()
+                && farthestSq > Mth.square((double) Math.max(0.0f,
+                    drawnFar ? farTerrain - FAR_TERRAIN_RETURN_BLOCKS : farTerrain))) {
+                nextFarTerrainShips.add(id);
             }
         }
 
@@ -318,7 +409,9 @@ public final class ShipBatchRenderer {
             }
             drawOrder.clear();
             for (final ShipRenderObject ship : ships.values()) {
-                drawOrder.add(ship);
+                if (drawScratch.contains(ship.ship.getId())) {
+                    drawOrder.add(ship);
+                }
             }
         }
         DistantShips.collect(level, ships, drawOrder);
@@ -330,7 +423,7 @@ public final class ShipBatchRenderer {
 
     public void buildPendingDistantMeshes(final double camX, final double camY, final double camZ,
         final Frustum frustum) {
-        if (currentLevel == null || !DistantShips.hasPendingMeshes(currentLevel)) {
+        if (currentLevel == null) {
             return;
         }
         RenderSystem.assertOnRenderThread();
@@ -413,6 +506,13 @@ public final class ShipBatchRenderer {
                 } finally {
                     renderType.clearRenderState();
                 }
+            }
+            return;
+        }
+
+        if (frameShaderPack) {
+            if (!deferredPass) {
+                drawPreparedLayerShaderPack(renderType, layerIndex, projectionMatrix);
             }
             return;
         }
@@ -578,6 +678,86 @@ public final class ShipBatchRenderer {
             VertexBuffer.unbind();
             renderType.clearRenderState();
         }
+    }
+
+    private void drawPreparedLayerShaderPack(final RenderType renderType, final int layerIndex,
+        final Matrix4f projectionMatrix) {
+        final int layerBit = 1 << layerIndex;
+        final boolean sorted = ShipSectionMesh.isSorted(layerIndex);
+        final Runnable endBlockProgram = IrisCompat.beginBlockProgram();
+        renderType.setupRenderState();
+        final ShaderInstance shader = RenderSystem.getShader();
+        boolean applied = false;
+        try {
+            if (shader == null) {
+                return;
+            }
+            for (int k = 0; k < 12; ++k) {
+                shader.setSampler("Sampler" + k, RenderSystem.getShaderTexture(k));
+            }
+            if (shader.PROJECTION_MATRIX != null) shader.PROJECTION_MATRIX.set(projectionMatrix);
+            if (shader.INVERSE_VIEW_ROTATION_MATRIX != null) {
+                shader.INVERSE_VIEW_ROTATION_MATRIX.set(RenderSystem.getInverseViewRotationMatrix());
+            }
+            if (shader.COLOR_MODULATOR != null) shader.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
+            updateShipFog();
+            if (shader.FOG_START != null) shader.FOG_START.set(shipFog[0]);
+            if (shader.FOG_END != null) shader.FOG_END.set(shipFog[1]);
+            if (shader.FOG_COLOR != null) shader.FOG_COLOR.set(RenderSystem.getShaderFogColor());
+            if (shader.FOG_SHAPE != null) shader.FOG_SHAPE.set(RenderSystem.getShaderFogShape().getIndex());
+            if (shader.TEXTURE_MATRIX != null) shader.TEXTURE_MATRIX.set(RenderSystem.getTextureMatrix());
+            if (shader.GAME_TIME != null) shader.GAME_TIME.set(RenderSystem.getShaderGameTime());
+            RenderSystem.setupShaderLights(shader);
+
+            for (int shipIdx = 0; shipIdx < frameData.size(); shipIdx++) {
+                final ShipFrameData data = frameData.get(shipIdx);
+                if (!data.visible || data.mesh == null || (data.visibleLayerMask & layerBit) == 0) {
+                    continue;
+                }
+                if (sorted) {
+                    final ArrayList<ShipMesh.SectionRecord> visible = data.visibleSections;
+                    final int[] order = data.sortedOrderIndices;
+                    for (int i = visible.size() - 1; i >= 0; i--) {
+                        final ShipMesh.SectionRecord sec = visible.get(order[i]);
+                        if (sec.sortedMesh == null) continue;
+                        final VertexBuffer buffer = sec.sortedMesh.getBuffer(layerIndex);
+                        if (buffer == null) continue;
+                        applyShaderPackDraw(shader, data, (float) (sec.originX - data.camShipX),
+                            (float) (sec.originY - data.camShipY), (float) (sec.originZ - data.camShipZ));
+                        applied = true;
+                        buffer.bind();
+                        buffer.draw();
+                    }
+                } else {
+                    final ShipLayerArena arena = data.mesh.arenas[layerIndex];
+                    if (arena == null || arena.isEmpty()) continue;
+                    final int drawCount = buildVisibleArenaDraws(data, layerIndex);
+                    if (drawCount <= 0) continue;
+                    applyShaderPackDraw(shader, data, data.mergedOffsetX, data.mergedOffsetY, data.mergedOffsetZ);
+                    applied = true;
+                    arena.drawMulti(multiCounts, multiOffsets, multiBaseVertices, drawCount);
+                }
+            }
+        } finally {
+            if (applied) {
+                if (shader.CHUNK_OFFSET != null) shader.CHUNK_OFFSET.set(0.0f, 0.0f, 0.0f);
+                shader.clear();
+            }
+            VertexBuffer.unbind();
+            renderType.clearRenderState();
+            endBlockProgram.run();
+        }
+    }
+
+    private void applyShaderPackDraw(final ShaderInstance shader, final ShipFrameData data, final float offsetX,
+        final float offsetY, final float offsetZ) {
+        if (shader.CHUNK_OFFSET != null) {
+            shader.CHUNK_OFFSET.set(offsetX, offsetY, offsetZ);
+            if (shader.MODEL_VIEW_MATRIX != null) shader.MODEL_VIEW_MATRIX.set(data.modelView);
+        } else if (shader.MODEL_VIEW_MATRIX != null) {
+            shader.MODEL_VIEW_MATRIX.set(shaderPackModelView.set(data.modelView).translate(offsetX, offsetY, offsetZ));
+        }
+        shader.apply();
     }
 
     private void updateShipFog() {
@@ -1124,7 +1304,7 @@ public final class ShipBatchRenderer {
         frameShipLight = VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
         final boolean shipShadows = ShipShadowRenderer.isActive();
         final boolean betterShading = VSGameConfig.CLIENT.getBetterVanillaShipShading();
-        frameShadeStrength = (float) Math.max(0.0, Math.min(1.0, VSGameConfig.CLIENT.getShipShadeStrength()));
+        frameShadeStrength = (float) VSGameConfig.CLIENT.getShipShadeStrength();
 
         int baseFeatures = 0;
         if (frameDynamicLight) baseFeatures |= ShipBatchedShaderCache.FEAT_DYNAMIC_LIGHT;
@@ -1356,6 +1536,10 @@ public final class ShipBatchRenderer {
 
         for (int shipIdx = 0; shipIdx < drawOrder.size(); shipIdx++) {
             if (!(drawOrder.get(shipIdx) instanceof final ShipRenderObject renderObject)) {
+                continue;
+            }
+            // Ships of the terrain path drawn here for their LOD handling keep their block entities on that path.
+            if (frameShaderPack || renderObject.drawnFar) {
                 continue;
             }
             if (hasHidden && !ShipRenderViews.shouldRenderShip(renderObject.ship)) {

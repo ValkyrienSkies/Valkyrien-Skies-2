@@ -30,6 +30,8 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.material.FluidState;
 import org.lwjgl.system.MemoryUtil;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.mod.compat.LoadedMods;
+import org.valkyrienskies.mod.compat.iris.IrisCompat;
 
 public final class ShipSectionCompiler implements AutoCloseable {
 
@@ -336,7 +338,11 @@ public final class ShipSectionCompiler implements AutoCloseable {
         final BufferBuilder builder = buffers.builder(ShipSectionMesh.CHUNK_LAYERS[layerIndex]);
         if (!started[layerIndex]) {
             started[layerIndex] = true;
-            builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+            if (LoadedMods.getIris()) {
+                IrisCompat.beginWithoutExtending(builder, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+            } else {
+                builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+            }
         }
         return builder;
     }

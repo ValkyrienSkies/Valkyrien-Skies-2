@@ -111,12 +111,11 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         // neighbors (their smooth lighting samples across the section edge), like vanilla's
         // setSectionDirtyWithNeighbors. On Sodium nothing else forwards these updates.
         if (VSGameUtilsKt.getShipManagingPos(this.level, pos.getX(), pos.getZ()) instanceof final ClientShip ship
-            && ShipBatchRenderer.usesMesh(this.level, ship)) {
+            && ShipBatchRenderer.meshesShip(this.level, ship)) {
             for (int x = pos.getX() - 1; x <= pos.getX() + 1; x++) {
                 for (int y = pos.getY() - 1; y <= pos.getY() + 1; y++) {
                     for (int z = pos.getZ() - 1; z <= pos.getZ() + 1; z++) {
-                        org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer.INSTANCE
-                            .markSectionLightDirty(ship.getId(), x, y, z);
+                        ShipBatchRenderer.INSTANCE.markSectionLightDirty(ship.getId(), x, y, z);
                     }
                 }
             }
@@ -239,7 +238,7 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
             // is not safe anyway as the class references Sodium classes so the game
             // crashes with NoClassDefFoundError.
             SodiumCompat.onChunkAdded(this.level, x, z);
-        } else if (loadedShip != null && ShipBatchRenderer.usesMesh(this.level, loadedShip)) {
+        } else if (loadedShip != null && ShipBatchRenderer.meshesShip(this.level, loadedShip)) {
             for (int sy = level.getMinSection(); sy < level.getMaxSection(); sy++) {
                 ShipBatchRenderer.INSTANCE.markSectionDirty(loadedShip.getId(), x, sy, z);
             }

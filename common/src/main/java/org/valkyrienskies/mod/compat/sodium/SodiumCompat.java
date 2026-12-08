@@ -75,7 +75,6 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents.ShipRenderEventSodium;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
-import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
@@ -419,7 +418,7 @@ public class SodiumCompat {
             ChunkTrackerHolder.get(level).onChunkStatusAdded(x, z, ChunkStatus.FLAG_HAS_BLOCK_DATA);
             markShipSectionCacheDirty(level, x, z);
             if (VSGameUtilsKt.getShipManagingPos(level, x, z) instanceof final ClientShip ship
-                    && ShipBatchRenderer.usesMesh(level, ship)) {
+                    && ShipBatchRenderer.meshesShip(level, ship)) {
                 for (int sy = level.getMinSection(); sy < level.getMaxSection(); sy++) {
                     ShipBatchRenderer.INSTANCE.markSectionDirty(ship.getId(), x, sy, z);
                 }
@@ -484,13 +483,14 @@ public class SodiumCompat {
         final VsShipLightStorage storage = dynamicLight ? getLightStorage() : null;
         final VsShipBiomeColorStorage biomeStorageLocal = dynamicBiome ? getBiomeStorage() : null;
         final var lists = ((RenderSectionManagerDuck) renderSectionManager).vs_getShipRenderLists();
-        final boolean materialsEnabled = ShipRenderViews.getMaterialTable() != null &&
-            !(LoadedMods.getIris() && IrisCompat.isIrisShaderActive());
+        final boolean materialsEnabled = ShipRenderViews.getMaterialTable() != null
+            && !ShipRenderConfig.shaderPackActive();
         final var renderableShips = new ArrayList<ClientShip>();
         boolean sort = false;
         for (final var entry : lists.entrySet()) {
             final var ship = entry.getKey();
             if (!ShipRenderViews.shouldRenderShip(ship)) continue;
+            if (ShipBatchRenderer.INSTANCE.drawsFarTerrainShip(ship.getId())) continue;
             final var stack = materialsEnabled ? ShipRenderViews.materialsFor(ship) : null;
             if (stack != null && stack.getBlended()) {
                 if (pass != DefaultTerrainRenderPasses.TRANSLUCENT) continue;
@@ -679,7 +679,7 @@ public class SodiumCompat {
         }
         renderBatchedShips(renderLayer, matrices, x, y, z);
         if (renderLayer == RenderType.solid() && ShipRenderViews.hasOverlayListeners()
-            && !(LoadedMods.getIris() && IrisCompat.isIrisShaderActive())) {
+            && !ShipRenderConfig.shaderPackActive()) {
             final PoseStack pose = new PoseStack();
             pose.last().pose().set(matrices.modelView());
             ShipRenderViews.recordNativeTerrain(pose, new Matrix4f(matrices.projection()), x, y, z,
@@ -725,7 +725,7 @@ public class SodiumCompat {
 
     public static void renderBatchedShips(RenderType renderLayer, ChunkRenderMatrices matrices,
             double x, double y, double z) {
-        if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) {
+        if (ShipRenderConfig.shaderPackActive() && IrisCompat.isRenderingShadowPass()) {
             return;
         }
         if (renderLayer == RenderType.solid()) {
