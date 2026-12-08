@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.Vec3i
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.server.level.TicketType
 import net.minecraft.world.Clearable
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
@@ -112,6 +113,33 @@ object ShipAssembler {
             destinationChunks.add(ChunkPos((pos.x + dx) shr 4, (pos.z + dz) shr 4))
         }
         return sourceChunks to destinationChunks
+    }
+
+    // Placement updates each edge block's outside neighbours, which lie in the next chunk when the edge is on a border
+    // These chunks are loaded anyways, this groups them to save single-chunk-load slowdowns
+    private fun edgeNeighbourChunks(
+        blocks: Set<BlockPos>, sourceCorner: BlockPos, destinationCorner: BlockPos
+    ): Set<ChunkPos> {
+        val chunks = linkedSetOf<ChunkPos>()
+        val dx = destinationCorner.x - sourceCorner.x
+        val dz = destinationCorner.z - sourceCorner.z
+        for (pos in blocks) {
+            val x = pos.x + dx
+            val z = pos.z + dz
+            if (x and 15 == 0) chunks.add(ChunkPos((x - 1) shr 4, z shr 4))
+            if (x and 15 == 15) chunks.add(ChunkPos((x + 1) shr 4, z shr 4))
+            if (z and 15 == 0) chunks.add(ChunkPos(x shr 4, (z - 1) shr 4))
+            if (z and 15 == 15) chunks.add(ChunkPos(x shr 4, (z + 1) shr 4))
+        }
+        return chunks
+    }
+
+    // Waiting for the whole chunk pipeline is slow per wait. We skip this by waiting in parallel.
+    private fun requestChunks(level: ServerLevel, chunks: Collection<ChunkPos>) {
+        val chunkSource = level.chunkSource
+        for (cp in chunks) chunkSource.addRegionTicket(TicketType.UNKNOWN, cp, 0, cp)
+        // We run this ourselves as to start loading chunks now
+        (chunkSource as ServerChunkCacheAccessor).callRunDistanceManagerUpdates()
     }
 
     data class AssembleContext(val ship: ServerShip, val fromCenter: Vector3d, val toCenter: Vector3d)
@@ -253,6 +281,10 @@ object ShipAssembler {
         val fromCenter = offset.get(Vector3d()).add(oldMin)
 
         val cornerOfShip = destinationCorner(toCenter, offset)
+        val (sourceChunks, destChunks) = chunksForMove(blocks, minStructurePos, cornerOfShip)
+        // waiting only at placement lets queued light work finish while the old blocks are removed
+        val placementChunks = destChunks + edgeNeighbourChunks(blocks, minStructurePos, cornerOfShip)
+        requestChunks(level, placementChunks)
         FractionalFluidLifecycle.beginMove(level, blocks, fromShip, toShip, minStructurePos, cornerOfShip, !removeOriginal).use { fluidTransfer ->
         var wasSplittingEnabled = true
         if (fromShip is LoadedServerShip) {
@@ -275,7 +307,6 @@ object ShipAssembler {
 
         // ========== Pause Chunk Updates
 
-        val (sourceChunks, destChunks) = chunksForMove(blocks, minStructurePos, cornerOfShip)
         val chunkPoses = sourceChunks + destChunks
         val chunkPosesJOML = chunkPoses.map { it.toJOML() }
 
@@ -337,6 +368,8 @@ object ShipAssembler {
 
         structureSettings.rotationPivot = cornerOfShip
 
+        // preload target chunks in batch to skip slow single chunk loads
+        for (cp in placementChunks) level.getChunk(cp.x, cp.z)
         VSAssemblyEvents.onPasteBeforeBlocksAreLoaded.emit(VSAssemblyEvents.OnPasteBeforeBlocksAreLoaded(level, fromShip, toShip, Pair(fromCenter, centerOfShip), eventData))
         if (template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, Block.UPDATE_CLIENTS)) {
             fluidTransfer?.complete()
