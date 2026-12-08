@@ -336,7 +336,10 @@ object ShipAssembler {
                     level.removeBlockEntity(pos)
                 }
 
-                level.setBlock(pos, Blocks.BARRIER.defaultBlockState(), Block.UPDATE_CLIENTS)
+                val state = level.getBlockState(pos)
+                level.setBlock(pos, Blocks.BARRIER.defaultBlockState(), Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE)
+                // The flag also skips redstone wire's diagonal updates
+                state.updateIndirectNeighbourShapes(level, pos, Block.UPDATE_CLIENTS, 511)
             }
             for (pos in blocks) {
                 level.removeBlock(pos, false)
