@@ -123,21 +123,22 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         val level = Minecraft.getInstance().level
         val (shipChunks, worldChunks) = packet.chunks.map { it.toMinecraft() }
             .partition { level?.isChunkInShipyard(it.x, it.z) != false }
-        releaseChunks(shipChunks)
+        releaseChunks(shipChunks, deferredDispatch::add)
+        // Later world packets are no longer deferred, so the released ones must not wait behind the queue
         if (shipChunks.isEmpty() || worldChunks.isEmpty()) {
-            releaseChunks(worldChunks)
+            releaseChunks(worldChunks, ::dispatch)
         } else {
             heldChunks.add(HeldChunks(worldChunks.toMutableList(), shipChunks, System.nanoTime() + HOLD_LIMIT_NANOS))
         }
     }
 
-    private fun releaseChunks(chunks: List<ChunkPos>) {
+    private fun releaseChunks(chunks: List<ChunkPos>, apply: (Packet<*>) -> Unit) {
         chunks.forEach { pos ->
             stalledChunks.remove(pos.toLong())
             val packets = queuedUpdates.remove(pos)
             if (!packets.isNullOrEmpty()) {
                 logger.debug("Executing ${packets.size} deferred updates at <${pos.x}, ${pos.z}>")
-                packets.pollUntilEmpty { deferredDispatch.add(it) }
+                packets.pollUntilEmpty(apply)
             }
         }
     }
@@ -261,12 +262,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
                 }
                 deferredDispatch.poll()
                 if (packet is ClientboundLevelChunkWithLightPacket) chunksProcessed++
-                when (packet) {
-                    is ClientboundBlockUpdatePacket -> listener.handleBlockUpdate(packet)
-                    is ClientboundSectionBlocksUpdatePacket -> listener.handleChunkBlocksUpdate(packet)
-                    is ClientboundLevelChunkWithLightPacket -> listener.handleLevelChunkWithLight(packet)
-                    else -> throw IllegalStateException("Didn't know how to dispatch packet: ${packet::class}")
-                }
+                dispatch(packet)
             }
         } finally {
             dispatching = false
@@ -323,12 +319,19 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         }
     }
 
+    private fun dispatch(packet: Packet<*>) = when (packet) {
+        is ClientboundBlockUpdatePacket -> listener.handleBlockUpdate(packet)
+        is ClientboundSectionBlocksUpdatePacket -> listener.handleChunkBlocksUpdate(packet)
+        is ClientboundLevelChunkWithLightPacket -> listener.handleLevelChunkWithLight(packet)
+        else -> throw IllegalStateException("Didn't know how to dispatch packet: ${packet::class}")
+    }
+
     private fun releaseDrawnHolds(level: ClientLevel?) {
         if (heldChunks.isEmpty()) return
         val now = System.nanoTime()
         heldChunks.removeIf { held ->
             val release = level == null || now > held.deadline || held.ship.all { isShipChunkDrawn(level, it) }
-            if (release) releaseChunks(held.world)
+            if (release) releaseChunks(held.world, ::dispatch)
             release
         }
     }
