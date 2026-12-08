@@ -4,13 +4,19 @@ import net.minecraft.network.chat.Component
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.InteractionResult
 import net.minecraft.world.item.context.UseOnContext
+import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.block.Rotation.NONE
 import net.minecraft.world.level.block.state.BlockState
 import org.joml.Vector3d
 import org.valkyrienskies.core.api.VsBeta
 import org.valkyrienskies.core.internal.ships.VsiServerShip
+import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.executeIf
 import org.valkyrienskies.mod.common.getShipManagingPos
+import org.valkyrienskies.mod.common.networking.sendRestartChunkUpdates
+import org.valkyrienskies.mod.common.networking.sendStopChunkUpdates
+import org.valkyrienskies.mod.common.playerWrapper
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
 import org.valkyrienskies.mod.common.util.toBlockPos
@@ -57,8 +63,21 @@ class ShipCreatorItem(
                 val centerPos = serverShip.chunkClaim.getCenterBlockCoordinates(level.yRange).toBlockPos()
                 org.slf4j.LoggerFactory.getLogger("VS2").info(" ShipCreatorItem: relocating block from $blockPos to $centerPos in shipyard")
 
-                // Move the block from the world to a ship
-                level.relocateBlock(blockPos, centerPos, true, serverShip, NONE)
+                // Clients keep showing the block until its ship is drawn
+                val chunks = listOf(ChunkPos(blockPos).toJOML(), ChunkPos(centerPos).toJOML())
+                level.players().forEach { with(vsCore.simplePacketNetworking) { sendStopChunkUpdates(chunks, it.playerWrapper) } }
+
+                try {
+                    // Move the block from the world to a ship
+                    ValkyrienSkiesMod.platformUtils.withoutBlockSnapshots(level) {
+                        level.relocateBlock(blockPos, centerPos, true, serverShip, NONE)
+                    }
+                } finally {
+                    val stopTick = level.server.tickCount
+                    level.server.executeIf({ level.server.tickCount > stopTick }) {
+                        level.players().forEach { with(vsCore.simplePacketNetworking) { sendRestartChunkUpdates(chunks, it.playerWrapper) } }
+                    }
+                }
 
                 org.slf4j.LoggerFactory.getLogger("VS2").info(" ShipCreatorItem: block relocated. Ship transform pos=(${serverShip.transform.position})")
 
