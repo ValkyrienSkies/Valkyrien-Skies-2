@@ -8,23 +8,32 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.networking.PacketReconnectShip;
+import org.valkyrienskies.mod.common.networking.ServerShipMovement;
+import org.valkyrienskies.mod.common.networking.VsMessages;
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
+import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck;
 
 @Mixin(ServerPlayer.class)
 public abstract class MixinServerPlayer extends Player {
 
     @Shadow
     public abstract ServerLevel serverLevel();
+
+    @Unique
+    private Vector3d vs$reconnectPosition;
 
     public MixinServerPlayer(final Level level, final BlockPos blockPos, final float f,
         final GameProfile gameProfile) {
@@ -53,9 +62,29 @@ public abstract class MixinServerPlayer extends Player {
         final double z = compoundTag.getDouble("RelativeShipZ");
 
         final Vector3d playerShipPosition = new Vector3d(x, y, z);
-        final Vector3d playerWorldPosition = ship.getShipToWorld().transformPosition(playerShipPosition);
+        final Vector3d playerWorldPosition = ship.getShipToWorld().transformPosition(playerShipPosition, new Vector3d());
 
         setPos(playerWorldPosition.x, playerWorldPosition.y, playerWorldPosition.z);
+        ((IEntityDraggingInformationProvider) this).getDraggingInformation().setReconnectShip(lastShipId);
+        vs$reconnectPosition = playerShipPosition;
+    }
+
+    @Inject(method = "tick", at = @At("HEAD"))
+    void keepOnReconnectedShip(final CallbackInfo ci) {
+        final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) this).getDraggingInformation();
+        final Long reconnectShip = info.getReconnectShip();
+        if (reconnectShip == null) return;
+        final Ship ship = VSGameUtilsKt.getShipObjectWorld(serverLevel()).getAllShips().getById(reconnectShip);
+        if (ship == null || tickCount > 200 || !ship.getChunkClaimDimension().equals(VSGameUtilsKt.getDimensionId(serverLevel()))
+            || (reconnectShip.equals(info.getLastShipStoodOn()) && info.getServerRelativePlayerPosition() != null)) {
+            info.setReconnectShip(null);
+            return;
+        }
+        if (tickCount == 1) VsMessages.INSTANCE.getRECONNECT_SHIP().sendToClient(VSGameUtilsKt.getPlayerWrapper(this),
+            new PacketReconnectShip(reconnectShip, vs$reconnectPosition.x, vs$reconnectPosition.y, vs$reconnectPosition.z));
+        if (!((PlayerKnownShipsDuck) this).vs_isKnownShip(reconnectShip)) return;
+        final Vector3d position = ship.getShipToWorld().transformPosition(vs$reconnectPosition, new Vector3d());
+        ServerShipMovement.INSTANCE.correct((ServerPlayer) (Object) this, this, reconnectShip, new Vec3(position.x, position.y, position.z));
     }
 
     @Inject(method = "addAdditionalSaveData", at = @At("RETURN"))

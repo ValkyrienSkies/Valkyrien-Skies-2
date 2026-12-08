@@ -29,6 +29,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.FrustumIntersection;
@@ -254,6 +255,14 @@ public final class ShipBatchRenderer {
             preparedFrameToken = -1;
             removed.close();
         }
+    }
+
+    public boolean isSectionReady(final long shipId, final BlockPos pos) {
+        final ShipRenderObject renderObject;
+        synchronized (inactiveLevels) {
+            renderObject = ships.get(shipId);
+        }
+        return renderObject != null && renderObject.isSectionReady(SectionPos.asLong(pos));
     }
 
     public boolean hasRenderableShips() {

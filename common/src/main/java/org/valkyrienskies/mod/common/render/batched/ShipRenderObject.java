@@ -84,6 +84,16 @@ public final class ShipRenderObject implements BatchedShipDrawable {
         return mesh;
     }
 
+    public boolean isSectionReady(final long section) {
+        // A newly arrived chunk's sections are only marked dirty once ensureCompiled next polls the ship's chunks
+        if (!built || !knownActiveChunks.contains(ChunkPos.asLong(SectionPos.x(section), SectionPos.z(section)))) {
+            return false;
+        }
+        synchronized (dirtySections) {
+            return !dirtySections.contains(section);
+        }
+    }
+
     @Override
     public boolean isEmpty() {
         return meshEmpty;

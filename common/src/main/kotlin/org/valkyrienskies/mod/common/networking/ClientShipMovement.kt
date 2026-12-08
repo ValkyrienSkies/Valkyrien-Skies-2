@@ -10,6 +10,8 @@ import org.valkyrienskies.mod.common.util.EntityDragger
 
 object ClientShipMovement {
     private val pending = PendingEntityUpdates<PacketEntityShipMotion>()
+    private var reconnect: PacketReconnectShip? = null
+    private var reconnectPlayer: LocalPlayer? = null
 
     fun enqueue(minecraft: Minecraft, packet: PacketEntityShipMotion) {
         val connection = minecraft.connection
@@ -47,10 +49,40 @@ object ClientShipMovement {
         val level = Minecraft.getInstance().level
         pending.useContext(level)
         if (level != null) pending.tick { apply(level, it) }
+        keepOnReconnectedShip()
     }
 
     fun clear() {
         pending.useContext(null)
+        reconnect = null
+        reconnectPlayer = null
+    }
+
+    fun reconnect(packet: PacketReconnectShip) {
+        reconnect = packet
+        reconnectPlayer = Minecraft.getInstance().player
+    }
+
+    fun isReconnecting() = reconnect != null
+
+    // The client's copy of a moving ship can jump ahead of him while it catches up
+    private fun keepOnReconnectedShip() {
+        val packet = reconnect ?: return
+        val player = Minecraft.getInstance().player ?: return
+        // A respawn or dimension change makes a new player, who did not reconnect on the ship
+        if (player !== reconnectPlayer || player.tickCount > 200 ||
+            ((player as IEntityDraggingInformationProvider).draggingInformation.lastShipStoodOn == packet.shipID && player.onGround())) {
+            reconnect = null
+            reconnectPlayer = null
+            return
+        }
+        val ship = player.level().shipObjectWorld.allShips.getById(packet.shipID) ?: return
+        val local = Vector3d(packet.x, packet.y, packet.z)
+        val piece = player.level().shipObjectWorld.allShips.getSplitPieces(ship.id)
+            .minByOrNull { it.shipToWorld.transformPosition(local, Vector3d()).distanceSquared(player.x, player.y, player.z) }
+        val position = (piece?.shipToWorld ?: ship.shipToWorld).transformPosition(local)
+        player.setPos(position.x, position.y, position.z)
+        player.setDeltaMovement(0.0, 0.0, 0.0)
     }
 
     internal fun apply(level: ClientLevel, packet: PacketEntityShipMotion): Boolean {

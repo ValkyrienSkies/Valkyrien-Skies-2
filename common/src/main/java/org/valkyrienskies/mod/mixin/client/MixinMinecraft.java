@@ -235,6 +235,7 @@ public abstract class MixinMinecraft
     )
     private void postClearLevel(final CallbackInfo ci) {
         org.valkyrienskies.mod.client.network.VsNetworkClient.detach();
+        ClientShipMovement.INSTANCE.clear();
         ShipPieceRenderFrames.clear();
         FluidParcelRenderer.clear();
         ClientFluidTypes.clear();

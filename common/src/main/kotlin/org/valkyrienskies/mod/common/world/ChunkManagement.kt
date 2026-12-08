@@ -17,6 +17,7 @@ import org.valkyrienskies.mod.common.VS2ChunkAllocator
 import org.valkyrienskies.mod.common.getLevelFromDimensionId
 import org.valkyrienskies.mod.common.mcPlayer
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
 import org.valkyrienskies.mod.common.util.VSServerLevel
 import org.valkyrienskies.mod.mixin.accessors.server.level.ChunkMapAccessor
@@ -50,7 +51,13 @@ object ChunkManagement {
         val executedUnwatchTasks =
             ArrayList<VsiChunkUnwatchTask>(minOf(chunkUnwatchTasks.size, maxUnwatchTasks))
 
-        for (chunkWatchTask in chunkWatchTasks.asSequence().take(maxWatchTasks)) {
+        // A joining player's own ship sent first, so it reaches him in his first tick
+        val reconnectShips = if (chunkWatchTasks.size <= maxWatchTasks) emptyList() else
+            server.playerList.players.mapNotNull { (it as IEntityDraggingInformationProvider).draggingInformation.reconnectShip }
+        val orderedWatchTasks = if (reconnectShips.isEmpty()) chunkWatchTasks else
+            chunkWatchTasks.partition { it.ship.id in reconnectShips }.let { it.first + it.second }
+
+        for (chunkWatchTask in orderedWatchTasks.asSequence().take(maxWatchTasks)) {
             logger.debug(
                 "Watch task for dimension " + chunkWatchTask.dimensionId + ": " +
                     chunkWatchTask.chunkX + " : " + chunkWatchTask.chunkZ

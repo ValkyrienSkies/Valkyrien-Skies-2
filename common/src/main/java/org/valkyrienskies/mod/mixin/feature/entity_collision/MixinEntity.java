@@ -86,6 +86,7 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider,
     )
     private void beforeMove(final MoverType type, final Vec3 pos, final CallbackInfo ci) {
         if (EntityShipCollisionUtils.isCollidingWithUnloadedShips(Entity.class.cast(this))) {
+            setDeltaMovement(0, 0, 0);
             ci.cancel();
         }
     }
