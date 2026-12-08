@@ -2511,6 +2511,115 @@ fun Level?.transformToShipsAt(shipAt: Vec3i, aabb: AABB, dest: MutableCollection
     dest.also { c -> c.addAll(getShipsIntersecting(shipAt).map { it.transformToShip(aabb) }) }
 // endregion
 
+// region Level distance stuff
+@GameTickOnly
+fun Level?.distanceSquared(x1: Double, y1: Double, z1: Double, x2: Double, y2: Double, z2: Double): Double {
+    var inWorldX1 = x1
+    var inWorldY1 = y1
+    var inWorldZ1 = z1
+    var inWorldX2 = x2
+    var inWorldY2 = y2
+    var inWorldZ2 = z2
+
+    val ship1 = getShipManagingPos(x1, z1)
+    val ship2 = getShipManagingPos(x2, z2)
+
+    // Do this transform manually to avoid allocation
+    if (ship1 != ship2) {
+        ship1?.shipToWorld?.transformPositionInline(x1, y1, z1) { x, y, z ->
+            inWorldX1 = x
+            inWorldY1 = y
+            inWorldZ1 = z
+        }
+        ship2?.shipToWorld?.transformPositionInline(x2, y2, z2) { x, y, z ->
+            inWorldX2 = x
+            inWorldY2 = y
+            inWorldZ2 = z
+        }
+    }
+
+    val dx = inWorldX2 - inWorldX1
+    val dy = inWorldY2 - inWorldY1
+    val dz = inWorldZ2 - inWorldZ1
+
+    return dx * dx + dy * dy + dz * dz
+}
+
+@GameTickOnly
+fun Level?.distanceSquared(v1: Position, v2: Position): Double =
+    distanceSquared(v1.x(), v1.y(), v1.z(), v2.x(), v2.y(), v2.z())
+
+@GameTickOnly
+fun Level?.distanceSquared(v: Position, x: Double, y: Double, z: Double): Double =
+    distanceSquared(v.x(), v.y(), v.z(), x, y, z)
+
+@GameTickOnly
+fun Level?.distanceSquared(v1: Vector3dc, v2: Vector3dc): Double =
+    distanceSquared(v1.x(), v1.y(), v1.z(), v2.x(), v2.y(), v2.z())
+
+@GameTickOnly
+fun Level?.distanceSquared(v1: Vec3i, v2: Vec3i): Double =
+    distanceSquared(v1.x.toDouble(), v1.y.toDouble(), v1.z.toDouble(),
+        v2.x.toDouble(), v2.y.toDouble(), v2.z.toDouble())
+
+@GameTickOnly
+fun Level?.distanceSquared(v: Vec3i, x: Double, y: Double, z: Double): Double =
+    distanceSquared(v.x.toDouble(), v.y.toDouble(), v.z.toDouble(), x, y, z)
+
+
+@GameTickOnly
+fun Level?.distance(x1: Double, y1: Double, z1: Double, x2: Double, y2: Double, z2: Double): Double =
+    sqrt(distanceSquared(x1, y1, z1, x2, y2, z2))
+
+@GameTickOnly
+fun Level?.distance(v1: Position, v2: Position): Double =
+    sqrt(distanceSquared(v1, v2))
+
+@GameTickOnly
+fun Level?.distance(v1: Vector3dc, v2: Vector3dc): Double =
+    sqrt(distanceSquared(v1, v2))
+
+@GameTickOnly
+fun Level?.distance(v1: Vec3i, v2: Vec3i): Double =
+    sqrt(distanceSquared(v1, v2))
+
+@GameTickOnly
+fun Level?.distanceToCenterSquared(v: Vec3i, x: Double, y: Double, z: Double): Double =
+    distanceSquared(v.x.toDouble() + 0.5, v.y.toDouble() + 0.5, v.z.toDouble() + 0.5, x, y, z)
+
+@GameTickOnly
+fun Level?.distanceToCenterSquared(v1: Vec3i, v2: Position): Double =
+    distanceToCenterSquared(v1, v2.x(), v2.y(), v2.z())
+
+/**
+ * Variant of [Vec3.closerThan] including ships.
+ */
+@GameTickOnly
+fun Level?.closerThan(v1: Position, v2: Position, distance: Double): Boolean =
+    distanceSquared(v1, v2) < distance.squared()
+
+/**
+ * Variant of [Vec3i.closerThan] including ships
+ */
+@GameTickOnly
+fun Level?.closerThan(v1: Vec3i, v2: Vec3i, distance: Double): Boolean =
+    distanceSquared(v1, v2) < distance.squared()
+
+/**
+ * Variant of [Vec3i.closerToCenterThan] including ships
+ */
+@GameTickOnly
+fun Level?.closerToCenterThan(v1: Vec3i, x2: Double, y2: Double, z2: Double, distance: Double): Boolean =
+    distanceToCenterSquared(v1, x2, y2, z2) < distance.squared()
+
+/**
+ * Variant of [Vec3i.closerToCenterThan] including ships
+ */
+@GameTickOnly
+fun Level?.closerToCenterThan(v1: Vec3i, v2: Position, distance: Double): Boolean =
+    distanceToCenterSquared(v1, v2) < distance.squared()
+// endregion
+
 // region ServerLevel / MinecraftServer extensions
 @GameTickOnly
 val MinecraftServer?.shipWorldNullable: VsiServerShipWorld?
@@ -2594,15 +2703,16 @@ val ServerLevel?.vsPipeline
 @GameTickOnly val MinecraftServer?.unloadedBodies get() = this?.shipWorld?.unloadedBodies
 
 @GameTickOnly
-fun MinecraftServer.executeIf(condition: () -> Boolean, toExecute: Runnable) {
+@JvmOverloads
+fun MinecraftServer.executeIf(condition: () -> Boolean, toExecute: Runnable, timeout: Double = 600.0) {
     val registeredAtTick = this.tickCount
     vsCore.tickEndEvent.on { ev, handler ->
         if (ev.world == this.shipWorld) {
             if (condition()) {
                 toExecute.run()
                 handler.unregister()
-            } else if (this.tickCount - registeredAtTick > 600) {
-                LoggerFactory.getLogger("VS2").info("executeIf timed out after 600 ticks, forcing execution")
+            } else if (this.tickCount - registeredAtTick > timeout) {
+                LoggerFactory.getLogger("VS2").info("executeIf timed out after $timeout ticks, forcing execution")
                 toExecute.run()
                 handler.unregister()
             }
@@ -3127,110 +3237,110 @@ fun ServerShip.safeRenameTo(level: ServerLevel, newSlug: String) {
 @GameTickOnly
 @JvmOverloads
 fun ClientShip?.transformRenderToWorld(x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
-    this?.transform.transformToWorld(x, y, z, dest)
+    this?.renderTransform.transformToWorld(x, y, z, dest)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToWorld(pos: Position): Vec3 =
-    this?.transform.transformToWorld(pos)
+    this?.renderTransform.transformToWorld(pos)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToWorld(pos: Vector3d): Vector3d =
-    this?.transform.transformToWorld(pos)
+    this?.renderTransform.transformToWorld(pos)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToWorld(pos: Vector3dc, dest: Vector3d): Vector3d =
-    this?.transform.transformToWorld(pos, dest)
+    this?.renderTransform.transformToWorld(pos, dest)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToWorld(pos: Vec3i): Vector3d =
-    this?.transform.transformToWorld(pos)
+    this?.renderTransform.transformToWorld(pos)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToWorld(aabb: AABBd): AABBd =
-    this?.transform.transformToWorld(aabb)
+    this?.renderTransform.transformToWorld(aabb)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToWorld(aabb: AABBdc, dest: AABBd): AABBd =
-    this?.transform.transformToWorld(aabb, dest)
+    this?.renderTransform.transformToWorld(aabb, dest)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToWorld(aabb: AABB): AABB =
-    this?.transform.transformToWorld(aabb)
+    this?.renderTransform.transformToWorld(aabb)
 
 @GameTickOnly
 @JvmOverloads
 fun ClientShip?.transformRenderToShip(x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
-    this?.transform.transformToShip(x, y, z, dest)
+    this?.renderTransform.transformToShip(x, y, z, dest)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToShip(pos: Position): Vec3 =
-    this?.transform.transformToShip(pos)
+    this?.renderTransform.transformToShip(pos)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToShip(pos: Vector3d): Vector3d =
-    this?.transform.transformToShip(pos)
+    this?.renderTransform.transformToShip(pos)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToShip(pos: Vector3dc, dest: Vector3d): Vector3d =
-    this?.transform.transformToShip(pos, dest)
+    this?.renderTransform.transformToShip(pos, dest)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToShip(pos: Vec3i): Vector3d =
-    this?.transform.transformToShip(pos)
+    this?.renderTransform.transformToShip(pos)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToShip(aabb: AABBd): AABBd =
-    this?.transform.transformToShip(aabb)
+    this?.renderTransform.transformToShip(aabb)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToShip(aabb: AABBdc, dest: AABBd): AABBd =
-    this?.transform.transformToShip(aabb, dest)
+    this?.renderTransform.transformToShip(aabb, dest)
 
 @GameTickOnly
 fun ClientShip?.transformRenderToShip(aabb: AABB): AABB =
-    this?.transform.transformToShip(aabb)
+    this?.renderTransform.transformToShip(aabb)
 
 @GameTickOnly
 @JvmOverloads
 fun ClientShip?.rotateRenderToWorld(x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
-    this?.transform.rotateToWorld(x, y, z, dest)
+    this?.renderTransform.rotateToWorld(x, y, z, dest)
 
 @GameTickOnly
 fun ClientShip?.rotateRenderToWorld(dir: Position): Vec3 =
-    this?.transform.rotateToWorld(dir)
+    this?.renderTransform.rotateToWorld(dir)
 
 @GameTickOnly
 fun ClientShip?.rotateRenderToWorld(dir: Vector3d): Vector3d =
-    this?.transform.rotateToWorld(dir)
+    this?.renderTransform.rotateToWorld(dir)
 
 @GameTickOnly
 fun ClientShip?.rotateRenderToWorld(dir: Vector3dc, dest: Vector3d): Vector3d =
-    this?.transform.rotateToWorld(dir, dest)
+    this?.renderTransform.rotateToWorld(dir, dest)
 
 @GameTickOnly
 fun ClientShip?.rotateRenderToWorld(dir: Vec3i): Vector3d =
-    this?.transform.rotateToWorld(dir)
+    this?.renderTransform.rotateToWorld(dir)
 
 @GameTickOnly
 @JvmOverloads
 fun ClientShip?.rotateRenderToShip(x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
-    this?.transform.rotateToShip(x, y, z, dest)
+    this?.renderTransform.rotateToShip(x, y, z, dest)
 
 @GameTickOnly
 fun ClientShip?.rotateRenderToShip(dir: Position): Vec3 =
-    this?.transform.rotateToShip(dir)
+    this?.renderTransform.rotateToShip(dir)
 
 @GameTickOnly
 fun ClientShip?.rotateRenderToShip(dir: Vector3d): Vector3d =
-    this?.transform.rotateToShip(dir)
+    this?.renderTransform.rotateToShip(dir)
 
 @GameTickOnly
 fun ClientShip?.rotateRenderToShip(dir: Vector3dc, dest: Vector3d): Vector3d =
-    this?.transform.rotateToShip(dir, dest)
+    this?.renderTransform.rotateToShip(dir, dest)
 
 @GameTickOnly
 fun ClientShip?.rotateRenderToShip(dir: Vec3i): Vector3d =
-    this?.transform.rotateToShip(dir)
+    this?.renderTransform.rotateToShip(dir)
 
 @JvmOverloads
 fun Ship?.transformToWorld(x: Double, y: Double, z: Double, dest: Vector3d = Vector3d()): Vector3d =
@@ -3442,109 +3552,6 @@ fun ShipTransform?.rotateToShip(dir: Vector3dc, dest: Vector3d): Vector3d = this
 fun ShipTransform?.rotateToShip(dir: Vec3i): Vector3d = this.rotateToModel(dir)
 // endregion
 
-
-fun Level?.distance(x1: Double, y1: Double, z1: Double, x2: Double, y2: Double, z2: Double): Double =
-    sqrt(distanceSquared(x1, y1, z1, x2, y2, z2))
-
-fun Level?.distance(v1: Position, v2: Position): Double =
-    sqrt(distanceSquared(v1, v2))
-
-/**
- * Calculates squared distance including ships.
- *
- * Transforms the points into world space, then calculates the squared distance
- * between them.
- */
-@GameTickOnly
-fun Level?.distanceSquared(x1: Double, y1: Double, z1: Double, x2: Double, y2: Double, z2: Double): Double {
-    var inWorldX1 = x1
-    var inWorldY1 = y1
-    var inWorldZ1 = z1
-    var inWorldX2 = x2
-    var inWorldY2 = y2
-    var inWorldZ2 = z2
-
-    val ship1 = getShipManagingPos(x1, z1)
-    val ship2 = getShipManagingPos(x2, z2)
-
-    // Do this transform manually to avoid allocation
-    if (ship1 != ship2) {
-        ship1?.shipToWorld?.transformPositionInline(x1, y1, z1) { x, y, z ->
-            inWorldX1 = x
-            inWorldY1 = y
-            inWorldZ1 = z
-        }
-        ship2?.shipToWorld?.transformPositionInline(x2, y2, z2) { x, y, z ->
-            inWorldX2 = x
-            inWorldY2 = y
-            inWorldZ2 = z
-        }
-    }
-
-    val dx = inWorldX2 - inWorldX1
-    val dy = inWorldY2 - inWorldY1
-    val dz = inWorldZ2 - inWorldZ1
-
-    return dx * dx + dy * dy + dz * dz
-}
-
-/**
- * Variant of [Vec3.distanceToSqr] including ships.
- */
-@GameTickOnly
-fun Level?.distanceSquared(v1: Position, v2: Position): Double =
-    distanceSquared(v1.x(), v1.y(), v1.z(), v2.x(), v2.y(), v2.z())
-
-/**
- * Variant of [Vec3i.distSqr] including ships.
- */
-@GameTickOnly
-fun Level?.distanceSquared(v1: Vec3i, v2: Vec3i): Double =
-    distanceSquared(v1.x.toDouble(), v1.y.toDouble(), v1.z.toDouble(),
-        v2.x.toDouble(), v2.y.toDouble(), v2.z.toDouble())
-
-/**
- * Variant of [Vec3i.distToCenterSqr] including ships.
- */
-@GameTickOnly
-fun Level?.distanceToCenterSquared(v1: Vec3i, x2: Double, y2: Double, z2: Double): Double =
-    distanceSquared(v1.x.toDouble() + 0.5, v1.y.toDouble() + 0.5, v1.z.toDouble() + 0.5, x2, y2, z2)
-
-/**
- * Variant of [Vec3i.distToCenterSqr] including ships.
- */
-@GameTickOnly
-fun Level?.distanceToCenterSquared(v1: Vec3i, v2: Position): Double =
-    distanceToCenterSquared(v1, v2.x(), v2.y(), v2.z())
-
-/**
- * Variant of [Vec3.closerThan] including ships.
- */
-@GameTickOnly
-fun Level?.closerThan(v1: Position, v2: Position, distance: Double): Boolean =
-    distanceSquared(v1, v2) < distance.squared()
-
-/**
- * Variant of [Vec3i.closerThan] including ships
- */
-@GameTickOnly
-fun Level?.closerThan(v1: Vec3i, v2: Vec3i, distance: Double): Boolean =
-    distanceSquared(v1, v2) < distance.squared()
-
-/**
- * Variant of [Vec3i.closerToCenterThan] including ships
- */
-@GameTickOnly
-fun Level?.closerToCenterThan(v1: Vec3i, x2: Double, y2: Double, z2: Double, distance: Double): Boolean =
-    distanceToCenterSquared(v1, x2, y2, z2) < distance.squared()
-
-/**
- * Variant of [Vec3i.closerToCenterThan] including ships
- */
-@GameTickOnly
-fun Level?.closerToCenterThan(v1: Vec3i, v2: Position, distance: Double): Boolean =
-    distanceToCenterSquared(v1, v2) < distance.squared()
-
 // region joml to mc conversions
 /**
  * Converts a [Vector3ic] to a [Vec3i].
@@ -3743,6 +3750,19 @@ fun PoseStack.multiply(modelTransform: Matrix4dc) = also {
 fun Vec3i.toDouble() = Vec3(x.toDouble(), y.toDouble(), z.toDouble())
 fun Vec3.toInt() = Vec3i(x.toInt(), y.toInt(), z.toInt())
 fun Vec3.toContaining(): BlockPos = BlockPos.containing(this)
+
+@GameTickOnly fun Vec3.closerThan(level: Level, v: Position, distance: Double) = level.closerThan(this, v, distance)
+@GameTickOnly fun Vec3.distanceTo(level: Level, v: Position) = level.distance(this, v)
+@GameTickOnly fun Vec3.distanceToSqr(level: Level, v: Position) = level.distanceSquared(this, v)
+@GameTickOnly fun Vec3.distanceToSqr(level: Level, x: Double, y: Double, z: Double) = level.distanceSquared(this, x, y, z)
+
+@GameTickOnly fun Vec3i.closerThan(level: Level, v: Vec3i, distance: Double) = level.closerThan(this, v, distance)
+@GameTickOnly fun Vec3i.closerToCenterThan(level: Level, v: Position, distance: Double) = level.closerToCenterThan(this, v, distance)
+@GameTickOnly fun Vec3i.distSqr(level: Level, v: Vec3i) = level.distanceSquared(this, v)
+@GameTickOnly fun Vec3i.distToCenterSqr(level: Level, v: Position) = level.distanceToCenterSquared(this, v)
+@GameTickOnly fun Vec3i.distToCenterSqr(level: Level, x: Double, y: Double, z: Double) = level.distanceToCenterSquared(this, x, y, z)
+@GameTickOnly fun Vec3i.distToLowCornerSqr(level: Level, x: Double, y: Double, z: Double) = level.distanceSquared(this, x, y, z)
+
 
 fun Position.vec3() = Vec3(x(), y(), z())
 

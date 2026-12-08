@@ -72,8 +72,12 @@ import org.valkyrienskies.mod.mixin.accessors.resource.ResourceKeyAccessor
 import org.valkyrienskies.mod.mixinducks.world.entity.PlayerDuck
 import java.util.function.Consumer
 
+private const val dep = "Use ValkyrienSkies instead."
+
+@Deprecated(dep, ReplaceWith("vsCore", "org.valkyrienskies.mod.api.vsCore"))
 val vsCore get() = ValkyrienSkiesMod.vsCore
 
+@Deprecated(dep, ReplaceWith("shipWorldNullable", "org.valkyrienskies.mod.api.shipWorldNullable"))
 val Level?.shipWorldNullable: VsiShipWorld?
     get() = when {
         this == null -> null
@@ -82,20 +86,28 @@ val Level?.shipWorldNullable: VsiShipWorld?
         else -> null
     }
 
+@Deprecated(dep, ReplaceWith("shipWorld", "org.valkyrienskies.mod.api.shipWorld"))
 val Level?.shipObjectWorld
     get() = shipWorldNullable ?: vsCore.dummyShipWorldClient
 
+@Deprecated(dep, ReplaceWith("allShips", "org.valkyrienskies.mod.api.allShips"))
 val Level?.allShips get() = this.shipObjectWorld.allShips
+@Deprecated(dep, ReplaceWith("unloadedShips", "org.valkyrienskies.mod.api.unloadedShips"))
 val Level?.unloadedShips get() = this.shipObjectWorld.unloadedShips
+@Deprecated(dep, ReplaceWith("allBodies", "org.valkyrienskies.mod.api.allBodies"))
 val Level?.allBodies get() = this.shipObjectWorld.allBodies
 
+@Deprecated(dep, ReplaceWith("shipWorld", "org.valkyrienskies.mod.api.shipWorld"))
 val MinecraftServer.shipObjectWorld: VsiServerShipWorld
     get() = (this as IShipObjectWorldServerProvider).shipObjectWorld ?: vsCore.dummyShipWorldServer
+@Deprecated(dep, ReplaceWith("vsPipeline", "org.valkyrienskies.mod.api.vsPipeline"))
 val MinecraftServer.vsPipeline get() = (this as IShipObjectWorldServerProvider).vsPipeline!!
 
+@Deprecated(dep, ReplaceWith("shipWorld", "org.valkyrienskies.mod.api.shipWorld"))
 val ServerLevel?.shipObjectWorld: VsiServerShipWorld
     get() = this?.server?.shipObjectWorld ?: vsCore.dummyShipWorldServer
 
+@Deprecated(dep, ReplaceWith("dimensionId", "org.valkyrienskies.mod.api.dimensionId"))
 val Level.dimensionId: DimensionId
     get() {
         this as DimensionIdProvider
@@ -104,6 +116,7 @@ val Level.dimensionId: DimensionId
 
 private val levelResourceKeyMap: MutableMap<DimensionId, ResourceKey<Level>> = HashMap()
 
+@Deprecated(dep, ReplaceWith("getResourceKey(dimensionId)", "org.valkyrienskies.mod.api.getResourceKey"))
 fun getResourceKey(dimensionId: DimensionId): ResourceKey<Level> {
     val cached = levelResourceKeyMap[dimensionId]
     if (cached == null) {
@@ -117,6 +130,7 @@ fun getResourceKey(dimensionId: DimensionId): ResourceKey<Level> {
     return cached
 }
 
+@Deprecated(dep, ReplaceWith("executeIf(condition, toExecute)", "org.valkyrienskies.mod.api.executeIf"))
 fun MinecraftServer.executeIf(condition: () -> Boolean, toExecute: Runnable) {
     val registeredAtTick = this.tickCount
     vsCore.tickEndEvent.on { ev, handler ->
@@ -136,9 +150,12 @@ fun MinecraftServer.executeIf(condition: () -> Boolean, toExecute: Runnable) {
     }
 }
 
+@Deprecated(dep, ReplaceWith("yRange", "org.valkyrienskies.mod.api.yRange"))
 val Level.yRange get() = LevelYRange(minBuildHeight, maxBuildHeight - 1)
 
+@Deprecated(dep, ReplaceWith("isTickingChunk(pos)", "org.valkyrienskies.mod.api.isTickingChunk"))
 fun Level.isTickingChunk(pos: ChunkPos) = isTickingChunk(pos.x, pos.z)
+@Deprecated(dep, ReplaceWith("isTickingChunk(chunkX, chunkZ)", "org.valkyrienskies.mod.api.isTickingChunk"))
 fun Level.isTickingChunk(chunkX: Int, chunkZ: Int) =
     (chunkSource as ServerChunkCache).isPositionTicking(ChunkPos.asLong(chunkX, chunkZ))
 
@@ -152,6 +169,7 @@ fun Level.isTickingChunk(chunkX: Int, chunkZ: Int) =
  * only reach FULL status, so they won't pass [isPositionTicking]. For those chunks we accept a
  * non-null [ServerChunkCache.getChunkNow].
  */
+@Deprecated(dep, ReplaceWith("isChunkLoadedForVS(pos)", "org.valkyrienskies.mod.api.isChunkLoadedForVS"))
 fun Level.isChunkLoadedForVS(pos: ChunkPos): Boolean {
     if (VS2ChunkAllocator.isChunkInShipyardCompanion(pos.x, pos.z)) {
         return (chunkSource as ServerChunkCache).getChunkNow(pos.x, pos.z) != null
@@ -159,21 +177,28 @@ fun Level.isChunkLoadedForVS(pos: ChunkPos): Boolean {
     return isTickingChunk(pos)
 }
 
+@Deprecated(dep, ReplaceWith("getLevel(dimensionId)", "org.valkyrienskies.mod.api.getLevel"))
 fun MinecraftServer.getLevelFromDimensionId(dimensionId: DimensionId): ServerLevel? {
     return getLevel(getResourceKey(dimensionId))
 }
 
+@Deprecated(dep, ReplaceWith("shipWorld", "org.valkyrienskies.mod.api.shipWorld"))
 val Minecraft.shipObjectWorld
     get() = (this as IShipObjectWorldClientProvider).shipObjectWorld ?: vsCore.dummyShipWorldClient
+
+@Deprecated(dep, ReplaceWith("shipWorld", "org.valkyrienskies.mod.api.shipWorld"))
 val ClientLevel?.shipObjectWorld get() = Minecraft.getInstance().shipObjectWorld
 
+@Deprecated(dep, ReplaceWith("mcPlayer", "org.valkyrienskies.mod.api.mcPlayer"))
 val VsiPlayer.mcPlayer: Player get() = (this as MinecraftPlayer).playerEntityReference.get()!!
 
+@Deprecated(dep, ReplaceWith("playerWrapper", "org.valkyrienskies.mod.api.playerWrapper"))
 val Player.playerWrapper get() = (this as PlayerDuck).vs_getPlayer()
 
 /**
  * Like [Entity.squaredDistanceTo] except the destination is transformed into world coordinates if it is a ship
  */
+@Deprecated(dep, ReplaceWith("shipAwareDistanceToSqr(x, y, z)", "org.valkyrienskies.mod.api.shipAwareDistanceToSqr"))
 fun Entity.squaredDistanceToInclShips(x: Double, y: Double, z: Double): Double {
     val pos = if (getShipMountedTo(this) != null) getShipMountedToData(
         this, null
