@@ -54,7 +54,6 @@ import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.common.world.VSTicketType
 import org.valkyrienskies.mod.common.yRange
 import org.valkyrienskies.mod.mixin.accessors.server.level.ServerChunkCacheAccessor
-import org.valkyrienskies.mod.util.AIR
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet
 import org.valkyrienskies.mod.util.logger
 import org.valkyrienskies.mod.util.updateBlock
@@ -340,23 +339,7 @@ object ShipAssembler {
                 level.setBlock(pos, Blocks.BARRIER.defaultBlockState(), Block.UPDATE_CLIENTS)
             }
             for (pos in blocks) {
-                val block = level.getBlockState(pos)
                 level.removeBlock(pos, false)
-                // 75 = flag 1 (block update) & flag 2 (send to clients) + flag 8 (force rerenders)
-                val flags = 11 or Block.UPDATE_MOVE_BY_PISTON or Block.UPDATE_SUPPRESS_DROPS
-
-                //updateNeighbourShapes recurses through nearby blocks, recursionLeft is the limit
-                val recursionLeft = 511
-
-                level.setBlocksDirty(pos, block, AIR)
-                level.sendBlockUpdated(pos, block, AIR, flags)
-                level.blockUpdated(pos, AIR.block)
-                // This handles the update for neighboring blocks in worldspace
-                AIR.updateIndirectNeighbourShapes(level, pos, flags, recursionLeft - 1)
-                AIR.updateNeighbourShapes(level, pos, flags, recursionLeft)
-                AIR.updateIndirectNeighbourShapes(level, pos, flags, recursionLeft)
-                //This updates lighting for blocks in worldspace
-                level.chunkSource.lightEngine.checkBlock(pos)
             }
         }
         // ========== Placing New Blocks
