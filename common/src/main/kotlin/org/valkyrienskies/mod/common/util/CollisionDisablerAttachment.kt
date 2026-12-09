@@ -13,12 +13,17 @@ import org.valkyrienskies.core.api.ships.ShipPhysicsListener
 import org.valkyrienskies.core.api.ships.properties.ShipId
 import org.valkyrienskies.core.api.util.PhysTickOnly
 import org.valkyrienskies.core.api.world.PhysLevel
+import org.valkyrienskies.core.api.world.properties.DimensionId
 import org.valkyrienskies.core.util.pollUntilEmpty
 import org.valkyrienskies.mod.common.assembly.ICopyableAttachment
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 class CollisionDisablerAttachment : ShipPhysicsListener, ICopyableAttachment {
+    companion object GroundBodyIdHolder {
+        var dimensionToGroundBodyIdImmutable: Map<DimensionId, ShipId> = mapOf()
+    }
+
     private val state = ConcurrentHashMap<ShipId, Boolean>()
     @JsonIgnore
     private var dirty = ConcurrentLinkedQueue<Pair<ShipId, Boolean>>()
@@ -41,10 +46,13 @@ class CollisionDisablerAttachment : ShipPhysicsListener, ICopyableAttachment {
         physShip: PhysShip, physLevel: PhysLevel
     ) {
         dirty.pollUntilEmpty { pair ->
-            if (pair.second) {
-                physLevel.disableCollisionBetween(physShip.id, pair.first)
-            } else {
-                physLevel.enableCollisionBetween(physShip.id, pair.first)
+            val other = if (pair.first == -1L) dimensionToGroundBodyIdImmutable[physLevel.dimension] else pair.first
+            other?.let {
+                if (pair.second) {
+                    physLevel.disableCollisionBetween(physShip.id, other)
+                } else {
+                    physLevel.enableCollisionBetween(physShip.id, other)
+                }
             }
         }
     }

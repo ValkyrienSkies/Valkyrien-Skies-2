@@ -196,6 +196,7 @@ object ValkyrienSkiesMod {
             val level = currentServer?.getLevelFromDimensionId(event.ship.chunkClaimDimension)
             // Maybe we should perf test this?
             level?.let {
+                CollisionDisablerAttachment.GroundBodyIdHolder.dimensionToGroundBodyIdImmutable = level.shipObjectWorld.dimensionToGroundBodyIdImmutable
                 event.ship.getAttachment(WorldBorderAttachment::class.java)!!.border = it.worldBorder
                 if (!(DimensionParametersResolver.dimensionMap[level.dimensionId]?.disableVoidSaving ?: false)) {
                     event.ship.getAttachment(VoidAttachment::class.java)!!.lowestHeight = it.yRange.minY + (DimensionParametersResolver.dimensionMap[level.dimensionId]?.voidHeight ?: -64)

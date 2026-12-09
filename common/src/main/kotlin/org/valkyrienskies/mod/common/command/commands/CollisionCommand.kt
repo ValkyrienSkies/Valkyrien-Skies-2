@@ -18,30 +18,39 @@ object CollisionCommand {
         vs.then(literal("collision")
             .requires { it.hasPermission(VSGameConfig.SERVER.Commands.collisionCommandPerms) }
             .then(literal("enable")
-                .then(argument("shipA", ShipArgument.ships())
-                    .then(argument("shipB", ShipArgument.ships())
-                        .executes { setCollision(it, false) }
+                .then(argument("shipsA", ShipArgument.ships())
+                    .then(argument("shipsB", ShipArgument.ships())
+                        .executes { setCollisionShip(it, false) }
+                    )
+                    .then(literal("world")
+                        .executes { setCollisionWorld(it, false) }
                     )
                 )
             )
             .then(literal("disable")
-                .then(argument("shipA", ShipArgument.ships())
-                    .then(argument("shipB", ShipArgument.ships())
-                        .executes { setCollision(it, true) }
+                .then(argument("shipsA", ShipArgument.ships())
+                    .then(argument("shipsB", ShipArgument.ships())
+                        .executes { setCollisionShip(it, true) }
+                    )
+                    .then(literal("world")
+                        .executes { setCollisionWorld(it, true) }
                     )
                 )
             )
         )
     }
 
-    private fun setCollision(context: CommandContext<CommandSourceStack>, disable: Boolean): Int {
-        val shipA = ShipArgument.getShip(context, "shipA")
-        val shipB = ShipArgument.getShip(context, "shipB")
-        if (shipA.id == shipB.id) return 1
+    private fun setCollisionShip(context: CommandContext<CommandSourceStack>, disable: Boolean): Int {
+        val shipsA = ShipArgument.getShips(context, "shipsA")
+        val shipsB = ShipArgument.getShips(context, "shipsB")
 
-        if (shipA is LoadedServerShip) {
-            val attachment = shipA.getOrPutAttachment(CollisionDisablerAttachment::class.java, { CollisionDisablerAttachment() })
-            attachment.set(shipB.id, disable)
+        shipsA.forEach { shipA ->
+            if (shipA is LoadedServerShip) {
+                val attachment = shipA.getOrPutAttachment(CollisionDisablerAttachment::class.java) { CollisionDisablerAttachment() }
+                shipsB.forEach { shipB ->
+                    attachment.set(shipB.id, disable)
+                }
+            }
         }
 
         context.source.sendSuccess(
@@ -49,10 +58,36 @@ object CollisionCommand {
                 translatable(
                     COLLISION_MESSAGE,
                     if (disable) "Disabled" else "Enabled",
-                    shipA.slug,
-                    shipB.slug
+                    if (shipsA.size == 1) shipsA.first().slug else "(${shipsA.size} ships)",
+                    if (shipsB.size == 1) shipsB.first().slug else "(${shipsB.size} ships)"
                 )
-            }, true
+            },
+            true
+        )
+
+        return 1
+    }
+
+    private fun setCollisionWorld(context: CommandContext<CommandSourceStack>, disable: Boolean): Int {
+        val shipsA = ShipArgument.getShips(context, "shipsA")
+
+        shipsA.forEach { shipA ->
+            if (shipA is LoadedServerShip) {
+                val attachment = shipA.getOrPutAttachment(CollisionDisablerAttachment::class.java) { CollisionDisablerAttachment() }
+                attachment.set(-1, disable)
+            }
+        }
+
+        context.source.sendSuccess(
+            {
+                translatable(
+                    COLLISION_MESSAGE,
+                    if (disable) "Disabled" else "Enabled",
+                    if (shipsA.size == 1) shipsA.first().slug else "(${shipsA.size} ships)",
+                    "World"
+                )
+            },
+            true
         )
 
         return 1
