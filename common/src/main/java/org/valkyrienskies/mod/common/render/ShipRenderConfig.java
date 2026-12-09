@@ -18,7 +18,7 @@ import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 /** Apply config changes before a render path can use old meshes or light data. */
 public final class ShipRenderConfig {
     private record State(ShipRenderer renderer, boolean shade, boolean biome, boolean light,
-        boolean emitters, boolean shadows, boolean tint, boolean shaderPack, boolean terrainForFlywheel, double bakedShade) { }
+        boolean emitters, boolean shadows, boolean tint, boolean shaderPack, boolean terrainForFlywheel) { }
     private static ClientLevel currentLevel;
     private static State previous;
     private static ClientLevel flywheelMaskLevel;
@@ -49,8 +49,7 @@ public final class ShipRenderConfig {
             config.getShipShadows() && config.getShipShadowStrength() > 0.0,
             config.getBlockTinting().getFixBlockTinting(),
             shaderPack, !shaderPack && LoadedMods.getFlywheel() == LoadedMods.FlywheelVersion.V1 &&
-                (ShipRenderViews.hasMaterialSelectors() || (level != null && flywheelMaskLevel == level)),
-            config.getBetterVanillaShipShading() ? 0.0 : config.getShipShadeStrength());
+                (ShipRenderViews.hasMaterialSelectors() || (level != null && flywheelMaskLevel == level)));
         final boolean sameLevel = currentLevel == level;
         final boolean configChanged = previous != null && !previous.equals(state);
         final boolean changed = previous != null && (!sameLevel || configChanged);

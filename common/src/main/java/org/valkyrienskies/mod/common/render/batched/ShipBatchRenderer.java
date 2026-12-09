@@ -143,8 +143,6 @@ public final class ShipBatchRenderer {
     private IntBuffer multiBaseVertices = MemoryUtil.memAllocInt(128);
     private int multiCapacity = 128;
 
-    private static final int MAX_SHIP_REMESH_PER_FRAME = 2;
-
     private static final class ShipFrameData {
         final Matrix4f modelView = new Matrix4f();
         final Matrix4f localToCameraRel = new Matrix4f();
@@ -350,7 +348,6 @@ public final class ShipBatchRenderer {
             nextFarTerrainShips.clear();
         }
 
-        int reMeshBudget = MAX_SHIP_REMESH_PER_FRAME;
         final String dimension = VSGameUtilsKt.getDimensionId(level);
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
             if (!dimension.equals(ship.getChunkClaimDimension())) {
@@ -382,9 +379,7 @@ public final class ShipBatchRenderer {
                     ships.put(id, renderObject);
                 }
             }
-            if (renderObject.ensureCompiled(level, dispatcher, compiler, animatedSpriteIndex, reMeshBudget > 0)) {
-                reMeshBudget--;
-            }
+            renderObject.ensureCompiled(level, dispatcher, compiler, animatedSpriteIndex);
             renderObject.drawnFar = drawnFar;
             if (meshed || drawnFar) {
                 drawScratch.add(id);
