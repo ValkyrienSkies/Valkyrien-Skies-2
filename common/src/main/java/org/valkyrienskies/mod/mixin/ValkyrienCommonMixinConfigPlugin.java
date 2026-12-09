@@ -71,6 +71,16 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
         }
     }
 
+    /**
+     * Like {@link #classExists}, but finds the class file without loading the class. Use it for a class that
+     * one of these mixins targets: loading it here, before the mixin is applied, fails the whole mixin config
+     * with "target was loaded too early".
+     */
+    private static boolean classFileExists(final String className) {
+        return ValkyrienCommonMixinConfigPlugin.class.getClassLoader()
+            .getResource(className.replace('.', '/') + ".class") != null;
+    }
+
     private static boolean supportsInterfaceInjections() {
         return classExists("org.sinytra.mixinbooster.MixinTransformationService");
     }
@@ -101,7 +111,7 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
         }
 
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.iris")) {
-            return renderer == VSRenderer.SODIUM && classExists("net.irisshaders.iris.pipeline.SodiumTerrainPipeline");
+            return renderer == VSRenderer.SODIUM && classFileExists("net.irisshaders.iris.pipeline.SodiumTerrainPipeline");
         }
         // The two Sodium compat packages target disjoint class names; sodium_common targets vanilla
         // classes and is good for either generation.

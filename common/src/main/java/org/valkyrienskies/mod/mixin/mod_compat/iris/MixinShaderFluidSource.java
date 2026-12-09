@@ -1,7 +1,6 @@
 package org.valkyrienskies.mod.mixin.mod_compat.iris;
 
 import java.util.Optional;
-import net.irisshaders.iris.shaderpack.loading.ProgramArrayId;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
 import net.irisshaders.iris.shaderpack.programs.ProgramSource;
 import org.spongepowered.asm.mixin.Final;
@@ -11,6 +10,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.valkyrienskies.mod.compat.iris.IrisProgramSets;
 import org.valkyrienskies.mod.compat.flooding.shaders.bliss.BlissFluidCompat;
 import org.valkyrienskies.mod.compat.flooding.shaders.bsl.BslFluidCompat;
 import org.valkyrienskies.mod.compat.flooding.shaders.derivative.DerivativeFluidCompat;
@@ -34,8 +34,14 @@ public abstract class MixinShaderFluidSource {
             final String patched = IterationRpFluidCompat.fragment(name, DerivativeFluidCompat.fragment(name,
                 BlissFluidCompat.fragment(name, PhotonFluidCompat.fragment(name, complementary))));
             return BslFluidCompat.fragment(name, patched,
-                () -> Optional.ofNullable(getParent().getComposite(ProgramArrayId.Composite)[0])
-                    .flatMap(ProgramSource::getFragmentSource).orElse(""));
+                () -> {
+                    // Null only for the ProgramDirectives read inside the ProgramSet constructor, which runs
+                    // before the composites are read and only parses directives; the compile-time read sees
+                    // them and gets the fog (checked in patched_shaders/deferred1.fsh).
+                    final ProgramSource[] composite = IrisProgramSets.composite(getParent());
+                    if (composite == null) return "";
+                    return Optional.ofNullable(composite[0]).flatMap(ProgramSource::getFragmentSource).orElse("");
+                });
         }));
     }
 

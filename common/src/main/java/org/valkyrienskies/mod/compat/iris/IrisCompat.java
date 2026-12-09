@@ -1,5 +1,14 @@
 package org.valkyrienskies.mod.compat.iris;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.shaderpack.ShaderPack;
+import net.irisshaders.iris.shaderpack.option.MergedStringOption;
+import net.irisshaders.iris.shaderpack.option.OptionSet;
+import net.irisshaders.iris.shaderpack.option.values.OptionValues;
 import net.irisshaders.iris.api.v0.IrisApi;
+import net.irisshaders.iris.pipeline.SodiumTerrainPipeline;
 import net.irisshaders.iris.gl.blending.DepthColorStorage;
 
 public class IrisCompat {
@@ -10,5 +19,89 @@ public class IrisCompat {
     public static boolean isIrisShaderActive() {
         IrisApi irisApi = IrisApi.getInstance();
         return irisApi != null && irisApi.isShaderPackInUse();
+    }
+
+    /**
+     * Returns true only when the active Iris/Oculus pack supplies terrain
+     * programs. A minimal pack can be active without overriding terrain; in
+     * that case VS must keep using its vanilla Sodium programs.
+     */
+    public static boolean hasTerrainShaderOverride() {
+        if (!isIrisShaderActive()) {
+            return false;
+        }
+
+        // Shader-pack state changes before Oculus finishes replacing its
+        // world pipeline. During that transition there is no safe proof that
+        // terrain uses Sodium's vanilla programs, so keep the original Iris
+        // gate closed. Selecting a VS program in this window leaves Oculus's
+        // samplers/framebuffer attached to the wrong GL program and produces
+        // blank terrain.
+        return Iris.getPipelineManager().getPipeline()
+            .map(pipeline -> pipeline.getSodiumTerrainPipeline())
+            .map(IrisCompat::hasTerrainSource)
+            .orElse(true);
+    }
+
+    private static boolean hasTerrainSource(final SodiumTerrainPipeline terrain) {
+        final Optional<String> solidVertex = terrain.getTerrainSolidVertexShaderSource();
+        final Optional<String> solidFragment = terrain.getTerrainSolidFragmentShaderSource();
+        final Optional<String> cutoutVertex = terrain.getTerrainCutoutVertexShaderSource();
+        final Optional<String> cutoutFragment = terrain.getTerrainCutoutFragmentShaderSource();
+        final Optional<String> translucentVertex = terrain.getTranslucentVertexShaderSource();
+        final Optional<String> translucentFragment = terrain.getTranslucentFragmentShaderSource();
+
+        // Oculus 1.8 temporarily exposes null getters while building/reloading
+        // the pipeline. Null means "unknown", not "the pack has no override".
+        // Only six non-null Optional.empty() values prove that a minimal pack
+        // deliberately omitted all terrain programs.
+        if (solidVertex == null || solidFragment == null ||
+            cutoutVertex == null || cutoutFragment == null ||
+            translucentVertex == null || translucentFragment == null) {
+            return true;
+        }
+
+        return solidVertex.isPresent() || solidFragment.isPresent() ||
+            cutoutVertex.isPresent() || cutoutFragment.isPresent() ||
+            translucentVertex.isPresent() || translucentFragment.isPresent();
+    }
+
+    /**
+     * Whether the active shader pack has temporal anti-aliasing on, from its own settings: each option's value as
+     * set in the pack's settings, or its default where it was never changed. Packs switch TAA one of two ways, and
+     * it is on when every switch the pack has is:
+     * <ul>
+     *   <li>a boolean option {@code TAA} (BSL, Eclipse);</li>
+     *   <li>a choice {@code TAA_MODE}, off at the value the pack's own English labels call "off" (Amethyst:
+     *       "OFF"), or at 0 where it labels none. In a pack that also has the boolean (BSL), it picks a style and
+     *       labels no value off.</li>
+     * </ul>
+     * A pack with neither has no TAA this can see.
+     */
+    public static boolean shaderPackUsesTaa() {
+        final Optional<ShaderPack> pack = Iris.getCurrentPack();
+        if (pack.isEmpty()) return false;
+        final OptionValues values = pack.get().getShaderPackOptions().getOptionValues();
+        final OptionSet options = values.getOptionSet();
+        final boolean hasSwitch = options.getBooleanOptions().containsKey("TAA");
+        final MergedStringOption mode = options.getStringOptions().get("TAA_MODE");
+        if (!hasSwitch && mode == null) return false;
+        if (hasSwitch && !values.getBooleanValueOrDefault("TAA")) return false;
+        if (mode != null) {
+            final String value = values.getStringValueOrDefault("TAA_MODE");
+            final Map<String, String> labels = pack.get().getLanguageMap().getTranslations("en_us");
+            boolean labelsOff = false;
+            boolean isOff = false;
+            for (final String allowed : mode.getOption().getAllowedValues()) {
+                final String label = labels == null ? null : labels.get("value.TAA_MODE." + allowed);
+                // Labels carry formatting codes and remarks: "OFF §c[-]".
+                final boolean off = label != null
+                    && label.replaceAll("§.", "").trim().toLowerCase(Locale.ROOT).matches("off\\b.*");
+                labelsOff |= off;
+                if (allowed.equals(value)) isOff = off;
+            }
+            if (labelsOff ? isOff : "0".equals(value) && !hasSwitch) return false;
+        }
+        return true;
     }
 }
