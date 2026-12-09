@@ -1,0 +1,50 @@
+world jenga_move
+wait-level
+wait 80
+hud off
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd tp @s 0 -60 -6 0 30
+look 0 30
+wait 40
+run fps BEFORE
+cmd vs perf-test jenga 20
+wait 3
+# Frozen while the client loads the pieces, then let go with no gravity and kicked into spinning: the pieces
+# tumble and knock into each other for the rest of the run, so every frame has every ship moving.
+cmd vs set-static @v true
+wait 300
+cmd gamemode spectator
+cmd tp @s 1.5 -50 -8 0 15
+look 0 15
+wait 40
+run ships
+cmd vs gravity @v 0
+cmd vs set-static @v false
+cmd vs apply torque @v 6 10 3
+wait 2
+cmd vs apply torque @v -4 8 6
+wait 2
+cmd vs apply torque @v 5 -9 -4
+wait 2
+cmd vs apply force @v 0 3 0
+wait 40
+run fps MOVE
+walk 0 0 0.03
+wait 40
+run fps MOVE
+wait 40
+run fps MOVE
+screenshot jenga_move
+wait 40
+run fps MOVE
+wait 40
+run fps MOVE
+wait 40
+run fps MOVE
+walk_stop
+run ships
+quit

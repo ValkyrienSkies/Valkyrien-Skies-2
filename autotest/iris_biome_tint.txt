@@ -1,0 +1,19 @@
+world iris_biome_tint
+wait-level
+wait 80
+hud off
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -18 -60 -4 -3 -60 11 minecraft:grass_block
+cmd fill 3 -60 -4 18 -60 11 minecraft:grass_block
+cmd fill -18 -61 -4 -3 -61 11 minecraft:dirt
+cmd fill 3 -61 -4 18 -61 11 minecraft:dirt
+cmd fillbiome -18 -64 -4 -3 -55 11 minecraft:desert
+cmd fillbiome 3 -64 -4 18 -55 11 minecraft:swamp
+cmd tp @s 0 -52 -20 0 35
+wait 160
+screenshot iris_biome_tint_on
+quit

@@ -1,0 +1,18 @@
+world world_light_partial
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set midnight
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -24 -61 -16 24 -61 16 minecraft:grass_block
+cmd setblock 0 -60 0 minecraft:glowstone
+run light_ship 4 -59 0 minecraft:stone
+wait 200
+cmd tp @s 2 -45 0 0 90
+look 0 90
+wait 120
+screenshot world_light_partial
+quit

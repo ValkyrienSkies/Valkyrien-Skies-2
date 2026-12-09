@@ -1,0 +1,12 @@
+load-world vs_leak_copy
+wait-level
+wait 200
+hud off
+cmd tp @s 4.2 -59.3 23.6 -90 5
+look -90 5
+wait 60
+screenshot skirt_world
+run flood_dump 3 sky
+run flood_dump 3 coverage
+run flood_dump 3 block
+quit

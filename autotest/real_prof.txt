@@ -1,0 +1,8 @@
+load-world vs_leak_copy
+wait-level
+wait 200
+hud off
+run fps PLAYER_VIEW
+log PROFILE_WINDOW_START
+wait 6000
+quit

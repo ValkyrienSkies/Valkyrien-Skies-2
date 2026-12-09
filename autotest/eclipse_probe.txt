@@ -1,0 +1,17 @@
+world eclipse_probe
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -24 -61 -16 24 -61 16 minecraft:grass_block
+run light_ship -6 -56 0 minecraft:oak_planks
+wait 160
+cmd tp @s 0 -50 14 180 30
+look 180 30
+wait 120
+screenshot eclipse_probe
+quit

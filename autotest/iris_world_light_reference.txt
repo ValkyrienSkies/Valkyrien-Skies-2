@@ -1,0 +1,19 @@
+world iris_world_light_reference
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set midnight
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -16 -61 -16 16 -61 16 minecraft:white_wool
+cmd fill -1 -57 -1 1 -55 1 minecraft:stone
+cmd setblock 0 -56 0 minecraft:glowstone
+cmd setblock 0 -57 0 minecraft:air
+wait 180
+cmd tp @s 0 -49 -18 0 32
+look 0 32
+wait 100
+screenshot iris_world_light_reference
+quit

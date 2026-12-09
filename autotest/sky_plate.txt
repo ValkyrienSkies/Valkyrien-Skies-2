@@ -1,0 +1,18 @@
+world sky_plate
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -24 -61 -16 24 -61 16 minecraft:grass_block
+run plate_ship 0 -56 0 4
+wait 200
+cmd tp @s 0 -55 14 180 25
+look 180 25
+wait 120
+screenshot sky_plate
+run flood_dump 2
+quit

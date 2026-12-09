@@ -1,0 +1,22 @@
+world glow_ao
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -24 -61 -16 24 -61 16 minecraft:grass_block
+cmd setblock -2 -60 0 minecraft:glowstone
+cmd setblock -1 -60 0 minecraft:stone
+cmd setblock 0 -60 0 minecraft:glowstone
+cmd setblock 1 -60 0 minecraft:stone
+cmd setblock 2 -60 0 minecraft:glowstone
+run plate_ship 0 -59 0 3
+wait 200
+cmd tp @s 0 -59.6 3.2 180 -5
+look 180 -5
+wait 120
+screenshot glow_ao
+quit

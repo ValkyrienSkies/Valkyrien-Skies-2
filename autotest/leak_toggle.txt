@@ -1,0 +1,31 @@
+world leak_toggle
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set midnight
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -24 -61 -16 24 -61 16 minecraft:grass_block
+cmd fill 5 -60 -3 11 -54 3 minecraft:stone hollow
+run light_ship 8 -57 0 minecraft:glowstone
+wait 120
+run hull open
+wait 40
+run light_ship -8 -57 0 minecraft:air
+wait 120
+cmd setblock -8 -57 0 minecraft:glowstone
+wait 200
+cmd tp @s 0 -44 16 180 45
+look 180 45
+wait 120
+shaders off
+wait 200
+screenshot leak_toggle
+run flood_probe 3 -57 0 14
+run flood_probe 3 -59 0 14
+run flood_probe 3 -60 0 14
+run flood_probe 3 -59 4 14
+run flood_probe 3 -60 4 14
+quit

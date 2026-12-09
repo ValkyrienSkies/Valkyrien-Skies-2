@@ -1,0 +1,5 @@
+load-world vs_leak_copy
+wait-level
+wait 100
+run dump_blocks 4 -61 18 14 -56 28
+quit

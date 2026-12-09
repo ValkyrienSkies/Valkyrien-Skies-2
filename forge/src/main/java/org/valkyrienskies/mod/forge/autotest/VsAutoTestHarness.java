@@ -37,6 +37,7 @@ import org.slf4j.LoggerFactory;
 import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.core.util.datastructures.DenseBlockPosSet;
 import org.valkyrienskies.mod.common.assembly.ShipAssemblyKt;
+import org.valkyrienskies.mod.compat.sodium.shader.VsWorldFromShipLightStorage;
 
 /**
  * Script-driven in-game test harness with screenshot capture, for driving the dev client without a human (or a
@@ -83,6 +84,7 @@ public final class VsAutoTestHarness {
     private Path scriptPath;
     private int pc;
     private int waitTicks;
+    private org.joml.Vector3d walkStep;
     private int burstRemaining;
     private int burstIndex;
     private String burstPrefix = "burst";
@@ -150,6 +152,11 @@ public final class VsAutoTestHarness {
         // A burst grabs one frame per tick with nothing else running in between, so the frames form a
         // real time series. Flicker is a frame-to-frame property and cannot be seen in settled shots
         // taken seconds apart -- the first attempt at a motion test did exactly that and found nothing.
+        // Moves the player every tick, bursts included, so camera motion can be captured frame by frame.
+        if (this.walkStep != null && minecraft.player != null) {
+            minecraft.player.setPos(minecraft.player.getX() + this.walkStep.x, minecraft.player.getY() + this.walkStep.y,
+                minecraft.player.getZ() + this.walkStep.z);
+        }
         if (this.burstRemaining > 0) {
             this.burstRemaining--;
             screenshot(minecraft, String.format("%s_%03d", this.burstPrefix, this.burstIndex++));
@@ -205,6 +212,17 @@ public final class VsAutoTestHarness {
                 this.burstIndex = 0;
             }
             case "cmd" -> minecraft.player.connection.sendCommand(join(inst, 1));
+            case "walk" -> this.walkStep = new org.joml.Vector3d(Double.parseDouble(inst[1]),
+                Double.parseDouble(inst[2]), Double.parseDouble(inst[3]));
+            case "walk_stop" -> this.walkStep = null;
+            case "shaders" -> {
+                try {
+                    net.irisshaders.iris.api.v0.IrisApi.getInstance().getConfig()
+                        .setShadersEnabledAndApply("on".equalsIgnoreCase(inst[1]));
+                } catch (final Exception e) {
+                    throw new IllegalStateException("shaders: could not switch", e);
+                }
+            }
             case "look" -> {
                 minecraft.player.setYRot(Float.parseFloat(inst[1]));
                 minecraft.player.setXRot(Float.parseFloat(inst[2]));
@@ -223,11 +241,40 @@ public final class VsAutoTestHarness {
             case "light_ship" -> spawnLightShip(minecraft,
                 Integer.parseInt(inst[2]), Integer.parseInt(inst[3]), Integer.parseInt(inst[4]),
                 blockByName(inst[5]));
+            case "biome_ship" -> spawnBiomeShip(minecraft,
+                Integer.parseInt(inst[2]), Integer.parseInt(inst[3]), Integer.parseInt(inst[4]));
             case "hull" -> setHull(minecraft, "open".equalsIgnoreCase(inst[2]));
             case "ship_light_info" -> logShipLightInfo(minecraft);
             case "rotate_ship" -> rotateShip(minecraft,
                 Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
             case "light_probe" -> lightProbe(minecraft);
+            case "flood_dump" -> floodDump(minecraft, Integer.parseInt(inst[2]), inst.length > 3 ? inst[3] : "light");
+            case "dump_programs" -> dumpPrograms(minecraft);
+            case "occluders" -> LOGGER.info("[autotest] occluders {}:{}",
+                org.valkyrienskies.mod.common.render.light.VsDynamicLight.getShipOccluderList().size(),
+                org.valkyrienskies.mod.common.render.light.VsDynamicLight.getShipOccluderList().describe());
+            case "ships" -> {
+                final StringBuilder client = new StringBuilder();
+                for (final var ship : org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(minecraft.level).getLoadedShips()) {
+                    client.append(' ').append(ship.getId());
+                }
+                final MinecraftServer server = minecraft.getSingleplayerServer();
+                final StringBuilder all = new StringBuilder();
+                if (server != null) {
+                    for (final var ship : org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(server).getAllShips()) {
+                        all.append(' ').append(ship.getId()).append('@').append(ship.getTransform().getPositionInWorld());
+                    }
+                }
+                LOGGER.info("[autotest] ships client loaded:{} | server all:{}", client, all);
+            }
+            case "dump_blocks" -> dumpBlocks(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
+                Integer.parseInt(inst[4]), Integer.parseInt(inst[5]), Integer.parseInt(inst[6]), Integer.parseInt(inst[7]));
+            case "shipify" -> shipifyBox(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
+                Integer.parseInt(inst[4]), Integer.parseInt(inst[2]), Integer.parseInt(inst[3]), Integer.parseInt(inst[4]));
+            case "shipify_box" -> shipifyBox(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
+                Integer.parseInt(inst[4]), Integer.parseInt(inst[5]), Integer.parseInt(inst[6]), Integer.parseInt(inst[7]));
+            case "flood_probe" -> floodProbe(Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
+                Integer.parseInt(inst[4]), Integer.parseInt(inst[5]));
             case "emitter" -> setEmitter(minecraft, "on".equalsIgnoreCase(inst[2]));
             case "plate_ship" -> spawnPlateShip(minecraft, Integer.parseInt(inst[2]),
                 Integer.parseInt(inst[3]), Integer.parseInt(inst[4]), Integer.parseInt(inst[5]),
@@ -312,6 +359,47 @@ public final class VsAutoTestHarness {
                 LOGGER.error("[autotest] light_ship: emitter {} not found in the ship's shipyard AABB {}",
                     emitter, aabb);
             }
+        });
+    }
+
+    /**
+     * Builds a 17x17 grass platform and assembles it into a static ship.
+     * The broad top face provides a deterministic biome-tint screenshot ROI.
+     */
+    private static void spawnBiomeShip(
+        final Minecraft minecraft,
+        final int x,
+        final int y,
+        final int z
+    ) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        if (server == null) {
+            throw new IllegalStateException("biome_ship: no integrated server");
+        }
+        final ResourceKey<Level> dimension = minecraft.level.dimension();
+        server.execute(() -> {
+            final ServerLevel level = server.getLevel(dimension);
+            final DenseBlockPosSet blocks = new DenseBlockPosSet();
+            for (int dx = -8; dx <= 8; dx++) {
+                for (int dz = -8; dz <= 8; dz++) {
+                    final BlockPos grass = new BlockPos(x + dx, y, z + dz);
+                    final BlockPos dirt = grass.below();
+                    level.setBlock(grass, Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                    level.setBlock(dirt, Blocks.DIRT.defaultBlockState(), 3);
+                    blocks.add(grass.getX(), grass.getY(), grass.getZ());
+                    blocks.add(dirt.getX(), dirt.getY(), dirt.getZ());
+                }
+            }
+            final ServerShip ship =
+                ShipAssemblyKt.createNewShipWithBlocks(new BlockPos(x, y, z), blocks, level);
+            ship.setStatic(true);
+            lightShip = ship;
+            lightShipSpawnPos =
+                new org.joml.Vector3d(ship.getTransform().getPositionInWorld());
+            LOGGER.info(
+                "[autotest] biome_ship id={} world=({},{},{}) shipyardAabb={}",
+                ship.getId(), x, y, z, ship.getShipAABB()
+            );
         });
     }
 
@@ -464,6 +552,138 @@ public final class VsAutoTestHarness {
      * millions of blocks from the player, so that is worth confirming rather than assuming: if these
      * read 0, the light engine is not running there and nothing built on it can work.
      */
+    /**
+     * Reads the GPU light flood back along world x in [x0, x1] at (y, z): per block, whether the world light
+     * storage marks it solid (what the flood bakes as terrain), and the packed flood output's blocker bit and
+     * light, in levels. "-" for an untracked section.
+     */
+    private static void floodProbe(final int x0, final int y, final int z, final int x1) {
+        final var world = org.valkyrienskies.mod.common.render.light.VsDynamicLight.getLightStorage();
+        final var flood = org.valkyrienskies.mod.common.render.light.VsDynamicLight.getWorldFromShipStorage();
+        final StringBuilder row = new StringBuilder();
+        for (int x = x0; x <= x1; x++) {
+            final int sx = x >> 4, sy = y >> 4, sz = z >> 4;
+            final int bit = ((x & 15) + 1) + ((z & 15) + 1) * 18 + ((y & 15) + 1) * 324;
+            final int wi = world.lookupSection(sx, sy, sz);
+            final int fi = flood.lookupSection(sx, sy, sz);
+            final String worldSolid = wi < 0 ? "-" : (readInt(world.sectionsBufferId(),
+                (long) wi * 1641 + (bit >> 5)) >>> (bit & 31) & 1) == 1 ? "#" : ".";
+            String floodText = "-";
+            if (fi >= 0) {
+                final int solid = readInt(flood.sectionsBufferId(), (long) fi * VsWorldFromShipLightStorage.SECTION_SIZE_INTS + (bit >> 5)) >>> (bit & 31) & 1;
+                final int light = readInt(flood.sectionsBufferId(), (long) fi * VsWorldFromShipLightStorage.SECTION_SIZE_INTS + 183 + (bit >> 2))
+                    >>> ((bit & 3) * 8) & 0xFF;
+                floodText = (solid == 1 ? "#" : "") + String.format(Locale.ROOT, "%.1f", light / 16.0);
+            }
+            row.append(String.format(Locale.ROOT, " x%d:w%s f%s", x, worldSolid, floodText));
+        }
+        LOGGER.info("[autotest] flood_probe y={} z={}:{}", y, z, row);
+    }
+
+    /**
+     * For every loaded client ship, the GPU flood in a cube of radius r around the block holding its render AABB
+     * centre, one line per (y, z) row: per block "#" when the world light storage marks it solid, then the
+     * flood's light in whole levels as a hex digit ("." for 0, "-" for an untracked section).
+     */
+    private static void floodDump(final Minecraft minecraft, final int r, final String plane) {
+        final var world = org.valkyrienskies.mod.common.render.light.VsDynamicLight.getLightStorage();
+        final var flood = org.valkyrienskies.mod.common.render.light.VsDynamicLight.getWorldFromShipStorage();
+        LOGGER.info("[autotest] flood_dump player at {} yaw {} pitch {}", minecraft.player.position(),
+            minecraft.player.getYRot(), minecraft.player.getXRot());
+        for (final org.valkyrienskies.core.api.ships.ClientShip ship
+            : org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(minecraft.level).getLoadedShips()) {
+            final var aabb = ship.getRenderAABB();
+            final int cx = (int) Math.floor((aabb.minX() + aabb.maxX()) / 2);
+            final int cy = (int) Math.floor((aabb.minY() + aabb.maxY()) / 2);
+            final int cz = (int) Math.floor((aabb.minZ() + aabb.maxZ()) / 2);
+            LOGGER.info("[autotest] flood_dump {} ship {} renderAabb={} centre=({}, {}, {}) pos={}", plane, ship.getId(), aabb,
+                cx, cy, cz, ship.getRenderTransform().getPositionInWorld());
+            for (int y = cy + r; y >= cy - r; y--) {
+                for (int z = cz - r; z <= cz + r; z++) {
+                    final StringBuilder row = new StringBuilder();
+                    for (int x = cx - r; x <= cx + r; x++) {
+                        final int bit = ((x & 15) + 1) + ((z & 15) + 1) * 18 + ((y & 15) + 1) * 324;
+                        final int wi = world.lookupSection(x >> 4, y >> 4, z >> 4);
+                        final int fi = flood.lookupSection(x >> 4, y >> 4, z >> 4);
+                        final boolean solid = wi >= 0
+                            && (readInt(world.sectionsBufferId(), (long) wi * 1641 + (bit >> 5)) >>> (bit & 31) & 1) == 1;
+                        row.append(solid ? '#' : ' ');
+                        if (fi < 0) {
+                            row.append('-');
+                        } else {
+                            final long base = (long) fi * VsWorldFromShipLightStorage.SECTION_SIZE_INTS;
+                            final int level;
+                            if (plane.equals("coverage")) {
+                                level = readInt(flood.sectionsBufferId(),
+                                    base + VsWorldFromShipLightStorage.COVERAGE_START_BYTES / 4 + (bit >> 3)) >>> ((bit & 7) * 4) & 15;
+                            } else {
+                                final int start = plane.equals("sky") ? VsWorldFromShipLightStorage.SKY_DEFICIT_START_BYTES / 4
+                                    : plane.equals("block") ? VsWorldFromShipLightStorage.DEFICIT_START_BYTES / 4 : 183;
+                                level = Math.round((readInt(flood.sectionsBufferId(), base + start + (bit >> 2))
+                                    >>> ((bit & 3) * 8) & 0xFF) / 16f);
+                            }
+                            row.append(level == 0 ? '.' : Character.forDigit(Math.min(level, 15), 16));
+                        }
+                    }
+                    LOGGER.info("[autotest] flood_dump y={} z={} x={}..{} |{}|", y, z, cx - r, cx + r, row);
+                }
+            }
+        }
+    }
+
+    /** Logs the client's blocks in [x0,x1]x[y0,y1]x[z0,z1], one line per (y, z) row: '.' air, else a letter per id. */
+    private static void dumpBlocks(final Minecraft minecraft, final int x0, final int y0, final int z0, final int x1,
+        final int y1, final int z1) {
+        final java.util.Map<String, Character> legend = new java.util.LinkedHashMap<>();
+        for (int y = y1; y >= y0; y--) {
+            for (int z = z0; z <= z1; z++) {
+                final StringBuilder row = new StringBuilder();
+                for (int x = x0; x <= x1; x++) {
+                    final var state = minecraft.level.getBlockState(new BlockPos(x, y, z));
+                    if (state.isAir()) {
+                        row.append('.');
+                        continue;
+                    }
+                    final String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+                    row.append(legend.computeIfAbsent(id, k -> (char) ('A' + legend.size())));
+                }
+                LOGGER.info("[autotest] dump_blocks y={} z={} x={}..{} |{}|", y, z, x0, x1, row);
+            }
+        }
+        LOGGER.info("[autotest] dump_blocks legend {}", legend);
+    }
+
+    /** Turns the non-air world blocks of a box into one ship, as the ship creator does. */
+    private static void shipifyBox(final Minecraft minecraft, final int x0, final int y0, final int z0, final int x1,
+        final int y1, final int z1) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        if (server == null) {
+            throw new IllegalStateException("shipify: no integrated server");
+        }
+        final ResourceKey<Level> dimension = minecraft.level.dimension();
+        server.execute(() -> {
+            final ServerLevel level = server.getLevel(dimension);
+            final DenseBlockPosSet blocks = new DenseBlockPosSet();
+            for (int x = x0; x <= x1; x++) {
+                for (int y = y0; y <= y1; y++) {
+                    for (int z = z0; z <= z1; z++) {
+                        if (!level.getBlockState(new BlockPos(x, y, z)).isAir()) blocks.add(x, y, z);
+                    }
+                }
+            }
+            ShipAssemblyKt.createNewShipWithBlocks(new BlockPos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), blocks,
+                level).setStatic(true);
+        });
+    }
+
+    private static int readInt(final int buffer, final long intIndex) {
+        final int[] out = new int[1];
+        org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL31.GL_COPY_READ_BUFFER, buffer);
+        org.lwjgl.opengl.GL15.glGetBufferSubData(org.lwjgl.opengl.GL31.GL_COPY_READ_BUFFER, intIndex * 4, out);
+        org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL31.GL_COPY_READ_BUFFER, 0);
+        return out[0];
+    }
+
     private static void lightProbe(final Minecraft minecraft) {
         if (lightShip == null || lightShipCentre == null) {
             LOGGER.info("[autotest] light_probe: no ship");
@@ -720,6 +940,22 @@ public final class VsAutoTestHarness {
     }
 
     private void createWorld(final Minecraft minecraft, final String name) {
+        // createFreshLevel reuses a save folder of the same name, and VS's ship data in it survives: every rerun of a
+        // scene stacked another ship onto the last run's, which then all shaded the world at once. Start clean.
+        final Path save = minecraft.getLevelSource().getBaseDir().resolve(name);
+        if (Files.isDirectory(save)) {
+            try (var walk = Files.walk(save)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.delete(path);
+                    } catch (final IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                });
+            } catch (final IOException e) {
+                throw new IllegalStateException("world: could not clear the old save " + save, e);
+            }
+        }
         final LevelSettings settings = new LevelSettings(name, GameType.CREATIVE, false, Difficulty.PEACEFUL, true,
             new GameRules(), WorldDataConfiguration.DEFAULT);
         final WorldOptions options = new WorldOptions(0L, false, false);
@@ -776,4 +1012,46 @@ public final class VsAutoTestHarness {
     private static String join(final String[] parts, final int from) {
         return String.join(" ", java.util.Arrays.copyOfRange(parts, from, parts.length));
     }
+
+    /**
+     * Saves every live GL program's binary to run/autotest_programs/ and logs, per program, the driver's own
+     * accounting where it carries one: NVIDIA's binaries embed the compiled assembly as text, with the temporary
+     * registers and the local-memory array ("TEMP lmem0[n]") each stage declares.
+     */
+    private static void dumpPrograms(final Minecraft minecraft) {
+        final Path dir = minecraft.gameDirectory.toPath().resolve("autotest_programs");
+        try {
+            Files.createDirectories(dir);
+            for (int id = 1; id < 4096; id++) {
+                if (!org.lwjgl.opengl.GL20.glIsProgram(id)) continue;
+                final int len = org.lwjgl.opengl.GL20.glGetProgrami(id, org.lwjgl.opengl.GL41.GL_PROGRAM_BINARY_LENGTH);
+                if (len <= 0) continue;
+                final java.nio.ByteBuffer buf = org.lwjgl.system.MemoryUtil.memAlloc(len);
+                try {
+                    final int[] fmt = new int[1];
+                    org.lwjgl.opengl.GL41.glGetProgramBinary(id, null, fmt, buf);
+                    final byte[] bytes = new byte[buf.remaining()];
+                    buf.get(bytes);
+                    Files.write(dir.resolve("program_" + id + ".bin"), bytes);
+                    final String text = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+                    final StringBuilder info = new StringBuilder();
+                    final java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("(!!NV[a-z]+[0-9.]+)|TEMP (lmem[0-9]+\\[[0-9]+\\])").matcher(text);
+                    while (m.find()) info.append(' ').append(m.group(1) != null ? m.group(1) : m.group(2));
+                    final int uniforms = org.lwjgl.opengl.GL20.glGetProgrami(id, org.lwjgl.opengl.GL20.GL_ACTIVE_UNIFORMS);
+                    final StringBuilder vs = new StringBuilder();
+                    for (int u = 0; u < uniforms; u++) {
+                        final String name = org.lwjgl.opengl.GL31.glGetActiveUniformName(id, u);
+                        if (name.startsWith("u_Vs")) vs.append(' ').append(name);
+                    }
+                    LOGGER.info("[autotest] program {}: {} bytes;{} | uniforms:{}", id, len, info, vs);
+                } finally {
+                    org.lwjgl.system.MemoryUtil.memFree(buf);
+                }
+            }
+        } catch (final IOException e) {
+            throw new RuntimeException("dump_programs failed", e);
+        }
+    }
+
 }

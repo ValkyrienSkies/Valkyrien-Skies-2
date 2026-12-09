@@ -1,0 +1,21 @@
+load-world vs_leak_copy
+wait-level
+wait 200
+hud off
+run ships
+run fps PLAYER_VIEW
+wait 40
+run fps PLAYER_VIEW
+wait 40
+run fps PLAYER_VIEW
+screenshot real_jenga
+cmd vs delete @v
+wait 100
+run ships
+run fps NO_SHIPS
+wait 40
+run fps NO_SHIPS
+wait 40
+run fps NO_SHIPS
+screenshot real_jenga_noships
+quit

@@ -1,0 +1,37 @@
+# Frame rate of a shader pack's terrain with VS's patch variants: near ships, and plain terrain away from them.
+world autotest
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+run light_ship 0 -56 0 minecraft:stone
+wait 40
+run plate_ship 6 -60 0 0
+wait 20
+run plate_ship 8 -60 0 0 0 0.5
+wait 20
+run plate_ship 10 -60 2 0
+wait 120
+cmd tp @s 4 -55 -10 0 25
+wait 200
+run fps SHIPS
+wait 40
+run fps SHIPS
+wait 40
+run fps SHIPS
+wait 40
+run fps SHIPS
+cmd tp @s 4 -55 -10 180 10
+wait 200
+run fps TERRAIN
+wait 40
+run fps TERRAIN
+wait 40
+run fps TERRAIN
+wait 40
+run fps TERRAIN
+quit

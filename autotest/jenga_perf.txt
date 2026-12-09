@@ -1,0 +1,52 @@
+world jenga_perf
+wait-level
+wait 80
+hud off
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd tp @s 0 -60 -6 0 30
+look 0 30
+wait 40
+run fps BEFORE
+cmd vs perf-test jenga 20
+wait 3
+# Frozen as built, so every run renders the same tower: physics settles it differently each time otherwise,
+# which moved fps by 15% between identical builds.
+cmd vs set-static @v true
+wait 20
+run fps FALLING
+wait 20
+run fps FALLING
+wait 20
+run fps FALLING
+wait 20
+run fps FALLING
+wait 200
+cmd gamemode spectator
+cmd tp @s 1.5 -48 -1 0 20
+look 0 20
+wait 100
+run ships
+screenshot jenga_perf
+run fps JENGA
+wait 60
+run fps JENGA
+wait 60
+run fps JENGA
+wait 60
+run fps JENGA
+look 0 -90
+wait 60
+run fps SKY
+wait 40
+run fps SKY
+cmd tp @s 1.5 -40 -60 0 10
+look 0 10
+wait 100
+run fps FAR
+wait 40
+run fps FAR
+quit

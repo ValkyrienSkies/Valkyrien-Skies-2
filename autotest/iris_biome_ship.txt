@@ -1,0 +1,17 @@
+world iris_biome_ship
+wait-level
+wait 80
+hud off
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fillbiome -16 -64 -16 16 -48 16 minecraft:swamp
+run biome_ship 0 -56 0
+wait 180
+cmd tp @s 0 -48 -24 0 35
+look 0 35
+wait 100
+screenshot iris_biome_ship
+quit

@@ -66,17 +66,19 @@ CRASH_COUNT_BEFORE="$(find "$CRASH_DIR" -maxdepth 1 -type f | wc -l)"
 rm -f "$LOG_FILE"
 
 # The client JVM is forked by the gradle *daemon*, so it is not in this script's process group and a group kill
-# does not reach it. Match it by this project's own dev-launch classpath instead.
-CLIENT_PATTERN="architectury.main.class"
+# does not reach it. Match it by the script it was handed (forge/build.gradle passes -Dvs.autotest=<script>), so
+# only this run's client is ever matched: "architectury.main.class" alone also matched every other dev client on
+# the machine, other checkouts and other projects included, and killed them.
+CLIENT_PATTERN="-Dvs.autotest=$SCRIPT( |$)"
 
 kill_client() {
-    pkill -f "$CLIENT_PATTERN" 2>/dev/null || true
+    pkill -f -- "$CLIENT_PATTERN" 2>/dev/null || true
     sleep 2
-    pkill -9 -f "$CLIENT_PATTERN" 2>/dev/null || true
+    pkill -9 -f -- "$CLIENT_PATTERN" 2>/dev/null || true
 }
 
-setsid gamescope -W 1600 -H 900 --backend headless -- \
-    ./gradlew ":forge:runClient" -Pvs_autotest="$SCRIPT" ${AUTOTEST_GRADLE_ARGS:-} \
+setsid gamescope -W "${AUTOTEST_W:-1600}" -H "${AUTOTEST_H:-900}" --backend headless -- \
+    ${AUTOTEST_WRAP:-} ./gradlew ":forge:runClient" -Pvs_autotest="$SCRIPT" ${AUTOTEST_GRADLE_ARGS:-} \
     --console=plain &
 LAUNCHER_PID=$!
 
