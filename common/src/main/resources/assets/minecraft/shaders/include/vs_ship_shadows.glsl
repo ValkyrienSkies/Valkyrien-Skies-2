@@ -27,6 +27,16 @@ float vs_shadowCompare(vec2 uv, int layer, vec2 receiverXZ, float depth, vec2 sl
     return mix(mix(visible.x, visible.y, weight.x), mix(visible.z, visible.w, weight.x), weight.y);
 }
 
+// One sample of vs_shadowCascade's disk filter at disk offset `offset`, mirrored out of the receiver's face.
+float vs_shadowDiskTap(vec2 offset, vec2 outward, vec2 uv, float radius, float mapSize, bool horizontal, int layer,
+                       vec2 receiverXZ, float depth, vec2 slope, float bias) {
+    float behind = dot(offset, outward);
+    if (behind < 0.0) offset -= 2.0 * behind * outward;
+    vec2 sampleUV = uv + offset * radius / (2.0 * mapSize);
+    if (horizontal) return texture(u_VsShipShadowCompare, vec4(sampleUV, float(layer), depth - bias));
+    return vs_shadowCompare(sampleUV, layer, receiverXZ, depth, slope, bias);
+}
+
 float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
     vec4 map = u_VsShipShadowCascades[layer];
     float texelSize = 2.0 * map.z / float(textureSize(u_VsShipShadowMap, 0).x);
@@ -53,39 +63,28 @@ float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
         if (blocker < 1.0) separation = max(0.0, (depth - blocker) * u_VsShipShadowHeight.y);
     }
     float radius = min(8.0, softness + clamp(u_VsShipShadowBlurGrowth, 0.0, 0.5) * separation);
-    // Fixed disk samples avoid aligned filter rows at a moving silhouette.
-    const vec2 offsets[16] = vec2[16](
-        vec2(0.17677670, 0.00000000),
-        vec2(-0.22577219, 0.20682582),
-        vec2(0.03455805, -0.39377118),
-        vec2(0.28457122, 0.37117276),
-        vec2(-0.52222319, -0.09237393),
-        vec2(0.49469539, -0.31468471),
-        vec2(-0.16546593, 0.61552500),
-        vec2(-0.31556147, -0.60759440),
-        vec2(0.68464216, 0.25003022),
-        vec2(-0.71225609, 0.29400896),
-        vec2(0.34335450, -0.73372862),
-        vec2(0.25373024, 0.80893199),
-        vec2(-0.76474589, -0.44318588),
-        vec2(0.89713398, -0.19723239),
-        vec2(-0.54750690, 0.77877223),
-        vec2(-0.12648677, -0.97608970));
     vec2 outward = vec2(0.0);
     float outwardLen = length(normal.xz);
     if (abs(normal.y) < 0.5 && outwardLen > 0.0) outward = normal.xz / outwardLen;
+    // Fixed disk samples avoid aligned filter rows at a moving silhouette. Each one written out: a table of them
+    // read in a loop is copied into local memory at the start of every fragment, filter or not.
     float sum = 0.0;
-    for (int i = 0; i < 16; i++) {
-        vec2 offset = offsets[i];
-        float behind = dot(offset, outward);
-        if (behind < 0.0) offset -= 2.0 * behind * outward;
-        vec2 sampleUV = uv + offset * radius / (2.0 * map.z);
-        if (horizontal) {
-            sum += texture(u_VsShipShadowCompare, vec4(sampleUV, float(layer), depth - bias));
-        } else {
-            sum += vs_shadowCompare(sampleUV, layer, receiverXZ, depth, slope, bias);
-        }
-    }
+    sum += vs_shadowDiskTap(vec2(0.17677670, 0.00000000), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(-0.22577219, 0.20682582), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(0.03455805, -0.39377118), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(0.28457122, 0.37117276), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(-0.52222319, -0.09237393), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(0.49469539, -0.31468471), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(-0.16546593, 0.61552500), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(-0.31556147, -0.60759440), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(0.68464216, 0.25003022), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(-0.71225609, 0.29400896), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(0.34335450, -0.73372862), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(0.25373024, 0.80893199), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(-0.76474589, -0.44318588), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(0.89713398, -0.19723239), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(-0.54750690, 0.77877223), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
+    sum += vs_shadowDiskTap(vec2(-0.12648677, -0.97608970), outward, uv, radius, map.z, horizontal, layer, receiverXZ, depth, slope, bias);
     return sum / 16.0;
 }
 

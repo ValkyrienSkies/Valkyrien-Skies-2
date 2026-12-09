@@ -40,7 +40,10 @@ public final class ShipShadowRenderer {
             delete();
             currentLevel = level;
         }
-        if (level == null || !VSGameConfig.CLIENT.getShipShadows()
+        // The flood's sky channel shades whatever ships cover from the sky exactly as vanilla's sky light would, so
+        // the shadow map would only darken the same places twice -- and its soft edge spilled past every ship's
+        // footprint as a ring vanilla never draws. It stays as the fallback where there is no compute flood.
+        if (level == null || !VSGameConfig.CLIENT.getShipShadows() || VsDynamicLight.isSkyFlooded()
             || VSGameConfig.CLIENT.getShipShadowStrength() <= 0.0
             || !level.dimensionType().hasSkyLight()) {
             delete();
@@ -166,9 +169,8 @@ public final class ShipShadowRenderer {
     }
 
     public static void bind(final int programId) {
-        final boolean enabled = VSGameConfig.CLIENT.getShipShadows() && ready;
+        final boolean enabled = VSGameConfig.CLIENT.getShipShadows() && ready && !VsDynamicLight.isSkyFlooded();
         setStrength(programId, "u_VsShipShadowStrength", enabled ? VSGameConfig.CLIENT.getShipShadowStrength() : 0.0);
-        setStrength(programId, "u_VsShipShadeStrength", VSGameConfig.CLIENT.getShipShadeStrength());
         final int softness = GL20.glGetUniformLocation(programId, "u_VsShipShadowSoftness");
         if (softness >= 0) {
             GL20.glUniform1f(softness, (float) Math.max(0.0, Math.min(4.0, VSGameConfig.CLIENT.getShipShadowSoftness())));
