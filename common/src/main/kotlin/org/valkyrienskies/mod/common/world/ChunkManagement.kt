@@ -51,7 +51,7 @@ object ChunkManagement {
         val executedUnwatchTasks =
             ArrayList<VsiChunkUnwatchTask>(minOf(chunkUnwatchTasks.size, maxUnwatchTasks))
 
-        // A joining player's own ship sent first, so it reaches him in his first tick
+        // A joining player's own ship sent first, so it reaches the player in their first tick
         val reconnectShips = if (chunkWatchTasks.size <= maxWatchTasks) emptyList() else
             server.playerList.players.mapNotNull { (it as IEntityDraggingInformationProvider).draggingInformation.reconnectShip }
         val orderedWatchTasks = if (reconnectShips.isEmpty()) chunkWatchTasks else

@@ -23,8 +23,8 @@ import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck;
 
 /**
  * Keeps the loading screen up until the ship chunk under the player is ready, as vanilla does for real chunks
- * Ready: the first ship packet has arrived, a reconnect onto a ship has settled, and the ship chunk under his feet has
- * rendered. Vanilla's 30 second limit still closes the screen.
+ * Ready: the first ship packet has arrived, a reconnect onto a ship has settled, and the ship chunk under the
+ * player's feet has rendered. Vanilla's 30 second limit still closes the screen.
  */
 @Mixin(ReceivingLevelScreen.class)
 public class MixinReceivingLevelScreen {
