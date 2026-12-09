@@ -144,7 +144,19 @@ object VSGameConfig {
         fun isShipToWorldLightingEnabled(): Boolean =
             dynamicShipToWorldLighting
 
-        @ConfigEntry(description = "Draw ship shadows on terrain and other ships. Disable this to skip the shadow map pass.")
+        @ConfigEntry(description = "Ship AO merging: ships packed close together shade one another as one ship of the same blocks would. Each surface traces up to three nearby ships cheaply; a surface near more ships than that (a crowd, such as a collapsed pile of small ships) has to trace the rest voxel by voxel. EXACT traces them exactly, which can cost several milliseconds per frame in a big pile. FAST traces them at under half that cost, with corners of their lone blocks shading slightly darker than exact. OFF does not trace them: only the three nearest ships shade the surface. Changes rebuild the chunk shaders; under a shader pack, reload the pack.")
+        var shipAoMerging = ShipAoMerging.EXACT
+
+        @ConfigEntry(description = "Ship AO is worked out per pixel within this many blocks of the camera. Farther out each vertex works it out at its own position and the face blends between them, the way vanilla's smooth AO works, which costs far less in a crowd of ships. 0 does it per vertex everywhere; a large value per pixel everywhere it reaches.")
+        var shipAoPixelDistance = 16.0
+
+        @ConfigEntry(description = "Past this many blocks from the camera, per-vertex ship AO stops merging crowds (see shipAoMerging): each surface is shaded by its three nearest ships only.")
+        var shipAoMergeDistance = 48.0
+
+        @ConfigEntry(description = "How ship AO passes from per-pixel to per-vertex at shipAoPixelDistance. DITHER mixes the two pixel by pixel with a pattern that changes every frame, and needs a shader pack with temporal anti-aliasing to smooth it. CROSSFADE switches regions of the world as the camera moves away or closer and fades them over a few frames. AUTO picks DITHER under a shader pack that uses temporal anti-aliasing and CROSSFADE otherwise. Changes rebuild the chunk shaders; under a shader pack, reload the pack.")
+        var shipAoLodTransition = ShipAoLodTransition.AUTO
+
+        @ConfigEntry(description = "Draw ship shadows on terrain and other ships with a top-down shadow map. Only used where the GPU light flood cannot carry sky light (shipsBlockWorldLight off, or no OpenGL 4.3): the flood shades what ships cover from the sky the way vanilla's sky light would, and replaces this. Disable this to skip the shadow map pass.")
         var shipShadows = false
 
         fun isShipToWorldShaderEnabled(): Boolean =
@@ -159,8 +171,6 @@ object VSGameConfig {
         @ConfigEntry(description = "Increase shadow filter width per block between the surface and the shadow caster. Zero keeps a fixed width. A softness of zero keeps hard shadows.", min = 0.0, max = 0.5)
         var shipShadowBlurGrowth = 0.08
 
-        @ConfigEntry(description = "Directional shade strength for ship faces. 0 gives all faces the same shade. 1 uses the full Minecraft face shade.", min = 0.0, max = 1.0)
-        var shipShadeStrength = 0.6
 
         @ConfigEntry(description = "Enable searching by block physical properties in JEI")
         var jeiSearch = true
@@ -176,6 +186,9 @@ object VSGameConfig {
         var computeDragDebugInfo = true
         @ConfigEntry(description = "Flood ship-to-world light on the GPU with compute shaders instead of on the CPU. Runs every frame instead of every 15th, and lets hulls and terrain actually block ship light. Requires OpenGL 4.3; falls back to the CPU flood automatically when unavailable.")
         var gpuDynamicLightFlood = true
+
+        @ConfigEntry(description = "Let ships block world light: a torch boxed in by a ship's hull stops lighting the terrain and ship surfaces outside it, and a ship overhead shades what is under it from the sky. Re-floods world block and sky light around every ship on the GPU each frame. Needs the GPU light flood (gpuDynamicLightFlood) and ship-to-world lighting.")
+        var shipsBlockWorldLight = true
 
         @ConfigEntry(description = "Debug paint for the GPU light flood, replacing world terrain shading. 0 = off. 1 = leak hunt: GREEN is light the flood justifies, RED is light applied beyond it, BLUE is a fragment outside the tracked grid. 2 = accuracy: RED is vanilla's own block light, GREEN is the flood, so agreement reads yellow. 3 = ship chunks: RED is the shipyard-baked lightmap, GREEN is the world-sampled light, showing which source lights a ship's own blocks. Diagnostic only.")
         var debugFloodPaint = 0
