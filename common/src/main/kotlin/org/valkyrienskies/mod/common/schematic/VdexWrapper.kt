@@ -27,7 +27,6 @@ import org.joml.Vector3i
 import org.valkyrienskies.core.api.attachment.AttachmentHolder
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
-import org.valkyrienskies.core.api.ships.saveAttachment
 import org.valkyrienskies.core.internal.joints.VSD6Joint
 import org.valkyrienskies.core.internal.joints.VSDistanceJoint
 import org.valkyrienskies.core.internal.joints.VSFixedJoint
@@ -66,7 +65,6 @@ import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.UUID
-import kotlin.math.log
 
 object VdexWrapper {
     fun getSchematicDirectory(server: MinecraftServer): Path {

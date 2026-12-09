@@ -7,7 +7,6 @@ import org.joml.Vector3dc
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
-import java.util.function.Supplier
 //TODO refine docs
 //TODO finish
 //TODO move to .api?
