@@ -41,7 +41,7 @@ public class ShipThing extends DefaultShaderInterface {
     // queries, so one ship can shadow / illuminate another ship that happens to be nearby in world space.
     private final GlUniformInt uniformShipEmitters;
     private final GlUniformInt uniformShipEmitterCount;
-    // Same per-frame solid-voxel list the world FSH uses for ship-to-world AO; binding it on the ship
+    // Same per-frame solid-voxel list the world shader uses for ship-to-world AO; binding it on the ship
     // shader too lets one ship's voxels shadow another ship's surface (and the same ship's own concave
     // geometry).
     private final GlUniformInt uniformShipOccluders;
@@ -160,7 +160,7 @@ public class ShipThing extends DefaultShaderInterface {
         }
     }
 
-    /** Index of the ship being drawn, so its own voxels can be skipped by the per-fragment AO. */
+    /** Index of the ship being drawn, so the ship AO can leave out its own voxels. */
     public void setSelfShipIndex(final int index) {
         if (this.uniformSelfShipIndex != null) {
             this.uniformSelfShipIndex.setInt(index);

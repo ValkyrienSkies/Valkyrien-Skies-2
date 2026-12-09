@@ -96,7 +96,14 @@ public abstract class MixinBlockRenderer {
             // Divide out the directional shade sodium pre-multiplied so the FSH can re-apply it from the
             // actual world-space orientation. Ensures no double-darkening.
             final float ao = shadeFactor > 1e-6f ? out.ao / shadeFactor : out.ao;
-            out.color = VsVertexFlagPacker.packColor(out.color, ao, resolverType, faceSlot);
+            // Vertex positions are section-relative, so this is the vertex's position relative to its block,
+            // model offset included. Shipyard vertices only: world chunks keep their colour bit for bit.
+            final int blockSideBits = inShipyard
+                ? VsVertexFlagPacker.blockSideBits(out.x - (pos.getX() & 15), out.y - (pos.getY() & 15),
+                    out.z - (pos.getZ() & 15))
+                : VsVertexFlagPacker.NO_BLOCK_SIDE_BITS;
+            out.color = VsVertexFlagPacker.packColor(out.color, ao, resolverType, faceSlot, blockSideBits,
+                VsVertexFlagPacker.receivesNoAo(state));
             // Leave RGB alone: mulRGB(color, 1.0) is the identity, and the alpha byte we just wrote
             // survives it untouched.
             out.ao = 1.0f;

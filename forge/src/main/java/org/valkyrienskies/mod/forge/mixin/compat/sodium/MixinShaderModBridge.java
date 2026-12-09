@@ -12,6 +12,11 @@ import org.valkyrienskies.mod.common.config.VSGameConfig;
 public abstract class MixinShaderModBridge {
     @Inject(method = "emulateLegacyColorBrightnessFormat", at = @At("HEAD"), cancellable = true)
     private static void useLegacyColorBrightnessFormat(final CallbackInfoReturnable<Boolean> cir) {
+        // A shader pack drawing terrain gets the colour format Oculus asks for; the VS chunk programs that need
+        // the legacy one are not in use then.
+        if (org.valkyrienskies.mod.compat.sodium.shader.VsVertexFlagPacker.irisOwnsTerrain) {
+            return;
+        }
         if (!VSGameConfig.CLIENT.getDynamicShipBiomeTinting() && !VSGameConfig.CLIENT.getDynamicShipLighting() && !VSGameConfig.CLIENT.getBetterVanillaShipShading()) {
             return;
         }

@@ -45,6 +45,7 @@ import org.joml.primitives.AABBdc;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.core.api.ships.properties.ShipTransform;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.config.ShipAoLodTransition;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
@@ -57,6 +58,7 @@ import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.flywheel.FlywheelDynLightCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShaderSource;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipBiomeColorStorage;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipEmitterList;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipLightStorage;
@@ -117,6 +119,26 @@ public class SodiumCompat {
     static final int FEATURE_DEBUG_FLOOD_2 = 64;
     /** debugFloodPaint 3: paint SHIP chunks with where their own block light comes from. */
     static final int FEATURE_DEBUG_SHIP_LIGHT = 128;
+    /** Ship AO merging off: VS_NO_AO_MERGE drops the AO crowd fallback; see VSGameConfig.shipAoMerging. */
+    static final int FEATURE_NO_AO_MERGE = 256;
+    /** Ship AO merging FAST: VS_AO_MERGE_FAST traces the AO crowd fallback in one pass; see VSGameConfig.shipAoMerging. */
+    static final int FEATURE_AO_MERGE_FAST = 512;
+    /** Ship AO's distance tiers dithered: VS_AO_LOD_DITHER; see VSGameConfig.shipAoLodTransition. */
+    static final int FEATURE_AO_LOD_DITHER = 1024;
+    /** The ship AO bits; they change the shader but are not a reason to swap in the VS ship shader. */
+    static final int FEATURE_AO_BITS = FEATURE_NO_AO_MERGE | FEATURE_AO_MERGE_FAST | FEATURE_AO_LOD_DITHER;
+
+    /** The feature bits for VSGameConfig.shipAoMerging and shipAoLodTransition. */
+    static int aoFeatures() {
+        final int merge = switch (VSGameConfig.CLIENT.getShipAoMerging()) {
+            case EXACT -> 0;
+            case FAST -> FEATURE_AO_MERGE_FAST;
+            case OFF -> FEATURE_NO_AO_MERGE;
+        };
+        // No shader pack, so no temporal anti-aliasing to blend a dither: AUTO crossfades.
+        return merge | (VSGameConfig.CLIENT.getShipAoLodTransition() == ShipAoLodTransition.DITHER
+            ? FEATURE_AO_LOD_DITHER : 0);
+    }
 
     private static final Map<ShaderCacheKey, GlProgram<ShipThing>> cachedPrograms = new HashMap<>();
     private static final Map<ShaderCacheKey, GlProgram<WorldThing>> cachedWorldPrograms = new HashMap<>();
@@ -242,6 +264,7 @@ public class SodiumCompat {
         if (VSGameConfig.CLIENT.getBetterVanillaShipShading()) {
             bits |= FEATURE_SHADE;
         }
+        bits |= aoFeatures();
         if (VSGameConfig.CLIENT.getDynamicShipToWorldLighting()) {
             bits |= FEATURE_SHIP_ON_SHIP;
             // The flood grid only ever gates ship-on-ship light, so it rides along with that bit.
@@ -258,7 +281,7 @@ public class SodiumCompat {
      * encoding and sodium's stock chunk shader renders ship blocks correctly.
      */
     public static boolean anyShipShaderFeatureEnabled() {
-        return computeFeatureBits() != 0;
+        return (computeFeatureBits() & ~FEATURE_AO_BITS) != 0;
     }
 
     @SuppressWarnings("unchecked")
@@ -270,7 +293,7 @@ public class SodiumCompat {
         final ShaderCacheKey key = new ShaderCacheKey(options, features);
         GlProgram<ShipThing> program = cachedPrograms.get(key);
         if (program == null) {
-            program = createShipShader("blocks09/block_layer_opaque", options, features);
+            program = createShipShader("chunk/ship", options, features);
             cachedPrograms.put(key, program);
         }
         return (GlProgram<ChunkShaderInterface>) (Object) program;
@@ -289,10 +312,11 @@ public class SodiumCompat {
                 features |= FEATURE_DEBUG_FLOOD_2;
             }
         }
+        features |= aoFeatures();
         final ShaderCacheKey key = new ShaderCacheKey(options, features);
         GlProgram<WorldThing> program = cachedWorldPrograms.get(key);
         if (program == null) {
-            program = createWorldShader("blocks09/world_layer_opaque", options, features);
+            program = createWorldShader("chunk/world", options, features);
             cachedWorldPrograms.put(key, program);
         }
         return (GlProgram<ChunkShaderInterface>) (Object) program;
@@ -356,33 +380,14 @@ public class SodiumCompat {
     }
 
     /**
-     * Loads one of VS's own shader sources.
-     *
-     * <p>Sodium's {@code ShaderLoader} resolves through {@code ShaderLoader.class.getResourceAsStream},
-     * which finds resources in Sodium's own jar. On Fabric every mod shares a class loader, so VS's
-     * assets happen to be visible that way too — but on Forge each mod is its own ModLauncher module and
-     * the lookup misses, failing with "Shader not found". Reading the source through VS's own class
-     * loader and handing it to the parser directly works identically on both.
-     *
-     * <p>The {@code #import <sodium:...>} directives inside these files still go through Sodium's loader,
-     * which is correct: those really are Sodium's resources.
+     * One of VS's chunk shader stages, through {@link VsShaderSource} (VS's imports and the generation conditionals
+     * settled, read through VS's own class loader: on Forge, Sodium's loader cannot see VS's resources) and then
+     * Sodium's parser (the program's defines, Sodium's own imports).
      */
     private static GlShader loadVsShader(final ShaderType type, final String path,
         final ShaderConstants constants) {
-        final String resource = "/assets/valkyrienskies/shaders/" + path;
-        final String src;
-
-        try (java.io.InputStream in = SodiumCompat.class.getResourceAsStream(resource)) {
-            if (in == null) {
-                throw new RuntimeException("Shader not found: " + resource);
-            }
-            src = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        } catch (final java.io.IOException e) {
-            throw new RuntimeException("Failed to read shader source for " + resource, e);
-        }
-
         return new GlShader(type, new ResourceLocation("valkyrienskies", path),
-            ShaderParser.parseShader(src, constants));
+            ShaderParser.parseShader(VsShaderSource.load(path, VsShaderSource.SODIUM_09), constants));
     }
 
     /**
@@ -425,6 +430,15 @@ public class SodiumCompat {
         }
         if ((features & FEATURE_DEBUG_SHIP_LIGHT) != 0) {
             builder.add("VS_DEBUG_SHIP_LIGHT", VSGameConfig.CLIENT.getDebugFloodPaint() == 4 ? "4" : "3");
+        }
+        if ((features & FEATURE_NO_AO_MERGE) != 0) {
+            builder.add("VS_NO_AO_MERGE");
+        }
+        if ((features & FEATURE_AO_MERGE_FAST) != 0) {
+            builder.add("VS_AO_MERGE_FAST");
+        }
+        if ((features & FEATURE_AO_LOD_DITHER) != 0) {
+            builder.add("VS_AO_LOD_DITHER");
         }
 
         return builder.build();

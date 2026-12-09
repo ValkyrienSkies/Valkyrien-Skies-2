@@ -5,7 +5,7 @@ import me.jellysquid.mods.sodium.client.gl.device.RenderDevice;
 import me.jellysquid.mods.sodium.client.gl.shader.GlProgram;
 import me.jellysquid.mods.sodium.client.gl.shader.GlShader;
 import me.jellysquid.mods.sodium.client.gl.shader.ShaderConstants;
-import me.jellysquid.mods.sodium.client.gl.shader.ShaderLoader;
+import me.jellysquid.mods.sodium.client.gl.shader.ShaderParser;
 import me.jellysquid.mods.sodium.client.gl.shader.ShaderType;
 import me.jellysquid.mods.sodium.client.render.chunk.ChunkRenderMatrices;
 import me.jellysquid.mods.sodium.client.render.chunk.DefaultChunkRenderer;
@@ -35,6 +35,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
+import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -48,7 +49,9 @@ import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.system.MemoryStack;
 import org.valkyrienskies.core.api.ships.properties.ShipTransform;
+import org.valkyrienskies.mod.common.config.ShipAoLodTransition;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
@@ -66,6 +69,7 @@ import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.flywheel.FlywheelDynLightCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShaderSource;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipBiomeColorStorage;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipEmitterList;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipOccluderList;
@@ -105,6 +109,26 @@ public class SodiumCompat {
     static final int FEATURE_DEBUG_FLOOD_2 = 64;
     /** debugFloodPaint 3: paint SHIP chunks with where their own block light comes from. */
     static final int FEATURE_DEBUG_SHIP_LIGHT = 128;
+    /** Ship AO merging off: VS_NO_AO_MERGE drops the AO crowd fallback; see VSGameConfig.shipAoMerging. */
+    static final int FEATURE_NO_AO_MERGE = 256;
+    /** Ship AO merging FAST: VS_AO_MERGE_FAST traces the AO crowd fallback in one pass; see VSGameConfig.shipAoMerging. */
+    static final int FEATURE_AO_MERGE_FAST = 512;
+    /** Ship AO's distance tiers dithered: VS_AO_LOD_DITHER; see VSGameConfig.shipAoLodTransition. */
+    static final int FEATURE_AO_LOD_DITHER = 1024;
+    /** The ship AO bits; they change the shader but are not a reason to swap in the VS ship shader. */
+    static final int FEATURE_AO_BITS = FEATURE_NO_AO_MERGE | FEATURE_AO_MERGE_FAST | FEATURE_AO_LOD_DITHER;
+
+    /** The feature bits for VSGameConfig.shipAoMerging and shipAoLodTransition. */
+    static int aoFeatures() {
+        final int merge = switch (VSGameConfig.CLIENT.getShipAoMerging()) {
+            case EXACT -> 0;
+            case FAST -> FEATURE_AO_MERGE_FAST;
+            case OFF -> FEATURE_NO_AO_MERGE;
+        };
+        // No shader pack, so no temporal anti-aliasing to blend a dither: AUTO crossfades.
+        return merge | (VSGameConfig.CLIENT.getShipAoLodTransition() == ShipAoLodTransition.DITHER
+            ? FEATURE_AO_LOD_DITHER : 0);
+    }
 
     static Map<ShaderCacheKey, GlProgram<ShipThing>> cachedPrograms = new HashMap<>();
     private static final ThreadLocal<Matrix4f> CURRENT_TRANSFORM = new ThreadLocal<>();
@@ -230,7 +254,7 @@ public class SodiumCompat {
         ShaderCacheKey key = new ShaderCacheKey(options, features);
         GlProgram<ShipThing> program = cachedPrograms.get(key);
         if (program == null) {
-            program = createShader("blocks/block_layer_opaque", options, features);
+            program = createShader("chunk/ship", options, features);
             cachedPrograms.put(key, program);
         }
         return (GlProgram<ChunkShaderInterface>) (Object) program;
@@ -242,6 +266,7 @@ public class SodiumCompat {
         if (VSGameConfig.CLIENT.getDynamicShipBiomeTinting()) bits |= FEATURE_BIOME;
         if (VSGameConfig.CLIENT.getDynamicShipLighting()) bits |= FEATURE_LIGHT;
         if (VSGameConfig.CLIENT.getBetterVanillaShipShading()) bits |= FEATURE_SHADE;
+        bits |= aoFeatures();
         if (VSGameConfig.CLIENT.isShipToWorldShaderEnabled()) {
             bits |= FEATURE_SHIP_ON_SHIP;
             // The flood grid only ever gates ship-on-ship light, so it rides along with that bit.
@@ -259,12 +284,19 @@ public class SodiumCompat {
      * sodium's stock chunk shader can render ship blocks correctly.
      */
     public static boolean anyShipShaderFeatureEnabled() {
-        return computeFeatureBits() != 0;
+        return (computeFeatureBits() & ~FEATURE_AO_BITS) != 0;
     }
 
-    public static void setupShipShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices, Matrix4fc transformMatrix) {
-        ShipShadowRenderer.bind(
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+    /**
+     * The ship program's uniforms for one ship's draw.
+     *
+     * @param programBound whether the program was just bound for this pass: the shadow map's uniforms and textures
+     *     are the same for every ship of a pass, so they are set then, not per ship (that takes a dozen uniform
+     *     lookups and texture binds, times the ships)
+     */
+    public static void setupShipShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices, Matrix4fc transformMatrix,
+            boolean programBound) {
+        if (programBound) ShipShadowRenderer.bind(program.handle());
         ShipThing shipInterface = (ShipThing) program.getInterface();
         shipInterface.setupState();
         // Set projection and model-view matrices
@@ -310,6 +342,19 @@ public class SodiumCompat {
 
     public static void pushLocalToWorld(Matrix4f m) {
         CURRENT_LOCAL_TO_WORLD.set(m);
+    }
+
+    public static Matrix4f currentLocalToWorld() {
+        return CURRENT_LOCAL_TO_WORLD.get();
+    }
+
+    public static int[] currentRenderOrigin() {
+        return CURRENT_RENDER_ORIGIN.get();
+    }
+
+    /** Occluder index of the ship being drawn, or -1; see pushSelfShipIndex. */
+    public static int currentSelfShipIndex() {
+        return CURRENT_SELF_SHIP_INDEX.get();
     }
 
     public static void pushSelfShipIndex(final int index) {
@@ -682,10 +727,11 @@ public class SodiumCompat {
             if (paint == 1) features |= FEATURE_DEBUG_FLOOD_1;
             else if (paint >= 2) features |= FEATURE_DEBUG_FLOOD_2;
         }
+        features |= aoFeatures();
         ShaderCacheKey key = new ShaderCacheKey(options, features);
         GlProgram<WorldThing> program = cachedWorldPrograms.get(key);
         if (program == null) {
-            program = createWorldShader("blocks/world_layer_opaque", options, features);
+            program = createWorldShader("chunk/world", options, features);
             cachedWorldPrograms.put(key, program);
         }
         return (GlProgram<ChunkShaderInterface>) (Object) program;
@@ -722,25 +768,87 @@ public class SodiumCompat {
         wt.setFloodGridValid(lighting && VsDynamicLight.isFloodGridValid());
     }
 
+    /**
+     * Vertex inputs of the chunk programs, by the name each 0.5-generation runtime declares them under, with the
+     * location the vertex format feeds. Fabric Sodium 0.5.13's {@code chunk_vertex.glsl} says {@code a_Position} /
+     * {@code a_LightAndData}; Embeddium (Forge) says {@code a_PosId} / {@code a_LightCoord}. Our VSHs import whichever
+     * is installed, so both spellings are bound: binding a name the program lacks is a no-op. Binding only one set left
+     * Embeddium's position and light inputs at driver-chosen locations. NVIDIA and Mesa happen to choose 0 and 3, but
+     * the AMD driver on a Radeon Pro Vega 20 did not, so every chunk vertex read its position from the light bytes
+     * and world and ship terrain vanished.
+     */
+    private static final String[] CHUNK_ATTRIBUTE_NAMES = {
+        "a_Position", "a_PosId", "a_Color", "a_TexCoord", "a_LightAndData", "a_LightCoord"};
+    private static final int[] CHUNK_ATTRIBUTE_LOCATIONS = {
+        ChunkShaderBindingPoints.ATTRIBUTE_POSITION, ChunkShaderBindingPoints.ATTRIBUTE_POSITION,
+        ChunkShaderBindingPoints.ATTRIBUTE_COLOR, ChunkShaderBindingPoints.ATTRIBUTE_TEXTURE,
+        ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX,
+        ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX};
+
+    private static GlProgram.Builder bindChunkAttributes(final GlProgram.Builder builder) {
+        for (int i = 0; i < CHUNK_ATTRIBUTE_NAMES.length; i++) {
+            builder.bindAttribute(CHUNK_ATTRIBUTE_NAMES[i], CHUNK_ATTRIBUTE_LOCATIONS[i]);
+        }
+        return builder;
+    }
+
+    /**
+     * Crashes when a chunk program's vertex input is not at the location the vertex format feeds. A runtime renaming
+     * its inputs again would otherwise leave them at driver-chosen locations, which renders on some drivers and
+     * draws garbage on others.
+     */
+    private static <T> GlProgram<T> verifyChunkAttributes(final GlProgram<T> program, final String path) {
+        final int handle = program.handle();
+        final int count = GL20.glGetProgrami(handle, GL20.GL_ACTIVE_ATTRIBUTES);
+        final StringBuilder wrong = new StringBuilder();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final IntBuffer size = stack.mallocInt(1);
+            final IntBuffer type = stack.mallocInt(1);
+            for (int i = 0; i < count; i++) {
+                final String name = GL20.glGetActiveAttrib(handle, i, size, type);
+                if (name.startsWith("gl_")) continue;
+                final int location = GL20.glGetAttribLocation(handle, name);
+                int expected = -1;
+                for (int k = 0; k < CHUNK_ATTRIBUTE_NAMES.length; k++) {
+                    if (CHUNK_ATTRIBUTE_NAMES[k].equals(name)) expected = CHUNK_ATTRIBUTE_LOCATIONS[k];
+                }
+                if (location != expected) {
+                    wrong.append(' ').append(name).append('=').append(location)
+                        .append(expected < 0 ? " (unknown name)" : " (want " + expected + ")");
+                }
+            }
+        }
+        if (wrong.length() > 0) {
+            program.delete();
+            throw new IllegalStateException("VS chunk shader " + path + ": vertex inputs not at sodium's binding points:"
+                + wrong + " (the installed sodium/embeddium renamed its chunk_vertex.glsl inputs?)");
+        }
+        return program;
+    }
+
+    /**
+     * One of VS's chunk shader stages, through {@link VsShaderSource} (VS's imports and the generation conditionals
+     * settled) and then Sodium's parser (the program's defines, Sodium's own imports).
+     */
+    private static GlShader loadVsShader(final ShaderType type, final String path, final ShaderConstants constants) {
+        return new GlShader(type, new ResourceLocation("valkyrienskies", path),
+            ShaderParser.parseShader(VsShaderSource.load(path, VsShaderSource.SODIUM_05), constants));
+    }
+
     private static GlProgram<WorldThing> createWorldShader(String path, ChunkShaderOptions options,
             int features) {
         ShaderConstants constants = createWorldShaderConstants(options, features);
 
-        GlShader vertShader = ShaderLoader.loadShader(ShaderType.VERTEX,
-                new ResourceLocation("valkyrienskies", path + ".vsh"), constants);
-        GlShader fragShader = ShaderLoader.loadShader(ShaderType.FRAGMENT,
-                new ResourceLocation("valkyrienskies", path + ".fsh"), constants);
+        GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants);
+        GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants);
 
         try {
-            return GlProgram.builder(new ResourceLocation("valkyrienskies", "world_chunk_shader"))
+            return verifyChunkAttributes(bindChunkAttributes(
+                GlProgram.builder(new ResourceLocation("valkyrienskies", "world_chunk_shader"))
                     .attachShader(vertShader)
-                    .attachShader(fragShader)
-                    .bindAttribute("a_Position", ChunkShaderBindingPoints.ATTRIBUTE_POSITION)
-                    .bindAttribute("a_Color", ChunkShaderBindingPoints.ATTRIBUTE_COLOR)
-                    .bindAttribute("a_TexCoord", ChunkShaderBindingPoints.ATTRIBUTE_TEXTURE)
-                    .bindAttribute("a_LightAndData", ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX)
+                    .attachShader(fragShader))
                     .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR)
-                    .link((shader) -> new WorldThing(shader, options, features));
+                    .link((shader) -> new WorldThing(shader, options, features)), path);
         } finally {
             vertShader.delete();
             fragShader.delete();
@@ -767,6 +875,9 @@ public class SodiumCompat {
         if ((features & FEATURE_DEBUG_FLOOD_1) != 0) builder.add("VS_DEBUG_FLOOD", "1");
         if ((features & FEATURE_DEBUG_FLOOD_2) != 0) builder.add("VS_DEBUG_FLOOD", "2");
         if ((features & FEATURE_DEBUG_SHIP_LIGHT) != 0) builder.add("VS_DEBUG_SHIP_LIGHT", VSGameConfig.CLIENT.getDebugFloodPaint() == 4 ? "4" : "3");
+        if ((features & FEATURE_NO_AO_MERGE) != 0) builder.add("VS_NO_AO_MERGE");
+        if ((features & FEATURE_AO_MERGE_FAST) != 0) builder.add("VS_AO_MERGE_FAST");
+        if ((features & FEATURE_AO_LOD_DITHER) != 0) builder.add("VS_AO_LOD_DITHER");
         return builder.build();
     }
 
@@ -786,22 +897,16 @@ public class SodiumCompat {
     private static GlProgram<ShipThing> createShader(String path, ChunkShaderOptions options, int features) {
         ShaderConstants constants = createShipShaderConstants(options, features);
 
-        GlShader vertShader = ShaderLoader.loadShader(ShaderType.VERTEX,
-                new ResourceLocation("valkyrienskies", path + ".vsh"), constants);
-        
-        GlShader fragShader = ShaderLoader.loadShader(ShaderType.FRAGMENT,
-                new ResourceLocation("valkyrienskies", path + ".fsh"), constants);
+        GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants);
+        GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants);
 
         try {
-            return GlProgram.builder(new ResourceLocation("valkyrienskies", "chunk_shader"))
+            return verifyChunkAttributes(bindChunkAttributes(
+                GlProgram.builder(new ResourceLocation("valkyrienskies", "chunk_shader"))
                     .attachShader(vertShader)
-                    .attachShader(fragShader)
-                    .bindAttribute("a_Position", ChunkShaderBindingPoints.ATTRIBUTE_POSITION)
-                    .bindAttribute("a_Color", ChunkShaderBindingPoints.ATTRIBUTE_COLOR)
-                    .bindAttribute("a_TexCoord", ChunkShaderBindingPoints.ATTRIBUTE_TEXTURE)
-                    .bindAttribute("a_LightAndData", ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX)
+                    .attachShader(fragShader))
                     .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR)
-                    .link((shader) -> new ShipThing(shader, options, features));
+                    .link((shader) -> new ShipThing(shader, options, features)), path);
         } finally {
             vertShader.delete();
             fragShader.delete();
@@ -836,6 +941,9 @@ public class SodiumCompat {
         if ((features & FEATURE_SHADE) != 0) builder.add("VS_DYNAMIC_SHADE");
         if ((features & FEATURE_SHIP_ON_SHIP) != 0) builder.add("VS_SHIP_ON_SHIP");
         if ((features & FEATURE_FLOOD_GRID) != 0) builder.add("VS_FLOOD_GRID");
+        if ((features & FEATURE_NO_AO_MERGE) != 0) builder.add("VS_NO_AO_MERGE");
+        if ((features & FEATURE_AO_MERGE_FAST) != 0) builder.add("VS_AO_MERGE_FAST");
+        if ((features & FEATURE_AO_LOD_DITHER) != 0) builder.add("VS_AO_LOD_DITHER");
 
         return builder.build();
     }

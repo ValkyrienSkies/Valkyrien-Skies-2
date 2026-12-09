@@ -26,9 +26,12 @@ public abstract class MixinDefaultChunkRenderer {
         Matrix4f transform = SodiumCompat.popTransform();
         ShaderChunkRendererAccessor accessor = (ShaderChunkRendererAccessor) instance;
 
-        boolean irisActive = LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
-        boolean wantShip = SodiumCompat.isRenderingShip() && !irisActive && SodiumCompat.anyShipShaderFeatureEnabled();
-        boolean wantWorld = !SodiumCompat.isRenderingShip() && !irisActive && SodiumCompat.shouldUseWorldFromShipShader();
+        // Under Iris/Oculus the VS programs stay in use only while the pack has no terrain programs of its own. A pack
+        // terrain shader owns its samplers, images and framebuffer, and swapping it for a VS program breaks all of
+        // them; the VS features reach those packs by patching the pack's shaders (IrisTerrainLightingShader) instead.
+        boolean irisOwnsTerrain = LoadedMods.getIris() && IrisCompat.hasTerrainShaderOverride();
+        boolean wantShip = SodiumCompat.isRenderingShip() && !irisOwnsTerrain && SodiumCompat.anyShipShaderFeatureEnabled();
+        boolean wantWorld = !SodiumCompat.isRenderingShip() && !irisOwnsTerrain && SodiumCompat.shouldUseWorldFromShipShader();
         // The lists are deleted while ship-to-world lighting is off; binding them would recreate them.
         boolean lighting = org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
 
@@ -36,14 +39,15 @@ public abstract class MixinDefaultChunkRenderer {
             ChunkShaderOptions options = new ChunkShaderOptions(ChunkFogMode.SMOOTH, renderPass, accessor.getVertexType());
             accessor.setActiveProgram(SodiumCompat.getOrCreateShipProgram(options));
 
-            if (SodiumCompat.needsShipProgramBind(renderPass)) {
+            final boolean programBound = SodiumCompat.needsShipProgramBind(renderPass);
+            if (programBound) {
                 renderPass.startDrawing();
                 accessor.getActiveProgram().bind();
                 SodiumCompat.recordShipProgramBound(renderPass);
             }
 
-            // Per-ship uniforms — never elidable, these differ every ship.
-            SodiumCompat.setupShipShaderState(accessor.getActiveProgram(), matrices, transform);
+            // Per-ship uniforms (and, when just bound, the per-pass ones).
+            SodiumCompat.setupShipShaderState(accessor.getActiveProgram(), matrices, transform, programBound);
 
             if (lighting && SodiumCompat.needsListRebind()) {
                 SodiumCompat.getShipEmitterList().bind(SodiumCompat.SHIP_EMITTER_LIST_TEXTURE_UNIT);
