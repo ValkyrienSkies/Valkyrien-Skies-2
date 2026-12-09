@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.common.schematic
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import net.minecraft.core.BlockPos
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
@@ -24,7 +25,9 @@ import org.joml.Vector3d
 import org.joml.Vector3dc
 import org.joml.Vector3i
 import org.valkyrienskies.core.api.attachment.AttachmentHolder
+import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
+import org.valkyrienskies.core.api.ships.saveAttachment
 import org.valkyrienskies.core.internal.joints.VSD6Joint
 import org.valkyrienskies.core.internal.joints.VSDistanceJoint
 import org.valkyrienskies.core.internal.joints.VSFixedJoint
@@ -42,7 +45,6 @@ import org.valkyrienskies.mod.common.assembly.ICopyableBlock
 import org.valkyrienskies.mod.common.assembly.ICopyableEntity
 import org.valkyrienskies.mod.common.assembly.MovedBlockEntityTags
 import org.valkyrienskies.mod.common.assembly.ShipAssembler
-import org.valkyrienskies.mod.common.command.commands.SchematicCommand.shipsNeedingAttachmentLoad
 import org.valkyrienskies.mod.common.debug.ShipDebugService
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getLevelFromDimensionId
@@ -55,13 +57,16 @@ import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.common.yRange
 import org.valkyrienskies.mod.util.EntityStructureProcessor
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.UUID
+import kotlin.math.log
 
 object VdexWrapper {
     fun getSchematicDirectory(server: MinecraftServer): Path {
@@ -118,6 +123,8 @@ object VdexWrapper {
         val oldIdToNewShip = mutableMapOf<Long, ServerShip>()
         val oldIdToOldCenter = mutableMapOf<Long, Vector3dc>()
 
+        val shipsNeedingAttachmentLoad = Long2ObjectOpenHashMap<ByteArray>()
+
         // Assemble all the ships and store their new ids
         // This does not paste their structure data just yet
         schem.metadata.ships.forEachIndexed { index, vdexShipEntry ->
@@ -157,7 +164,6 @@ object VdexWrapper {
 
         // Put them into maps that ICopyableBlock expects
         val oldIdToNewId: Map<Long, Long> = oldIdToNewShip.mapValues { it.value.id }
-
 
         val blocksToProcess: MutableMap<Long, List<StructureTemplate.StructureBlockInfo>> = mutableMapOf()
         val entitiesToProcess: MutableMap<Long, List<StructureTemplate.StructureEntityInfo>> = mutableMapOf()
@@ -312,6 +318,26 @@ object VdexWrapper {
                             }
                         }
                     }
+                    for ((shipId, attachmentBytes) in shipsNeedingAttachmentLoad) {
+                        val ship = event_.world.loadedShips.getById(shipId) as LoadedServerShip?
+                        if (ship !is AttachmentHolder) continue
+
+                        val attachmentData = NbtIo.read(DataInputStream(ByteArrayInputStream(attachmentBytes)))
+                        for (className in attachmentData.allKeys) {
+                            val clazz = try {
+                                Class.forName(className)
+                            } catch (e: ClassNotFoundException) {
+                                print(e)
+                                continue
+                            }
+                            if (!ICopyableAttachment::class.java.isAssignableFrom(clazz)) continue
+
+                            val attachmentTag = attachmentData.getCompound(className)
+                            val attachment = (ship.getAttachment(clazz) ?: clazz.getDeclaredConstructor().newInstance()) as ICopyableAttachment
+                            attachment.onPaste(sl, ship, oldIdToNewShip, centerMigrate, oldJointIdsToNewIds, attachmentTag)
+                            ship.setAttachment(attachment)
+                        }
+                    }
                     listener_.unregister()/**/
                 }
                 listener.unregister()
@@ -330,7 +356,7 @@ object VdexWrapper {
         val gtpa = ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId)
         val connectedIds = gtpa.getAllConnectedShips(mainShip.id)
         val allShips = connectedIds.mapNotNull { id ->
-            level.shipObjectWorld.allShips.getById(id)
+            level.shipObjectWorld.loadedShips.getById(id)
         }
         val collectedModList = mutableListOf<String>()
 
@@ -356,16 +382,16 @@ object VdexWrapper {
             val ship = orderedShips[idx]
             val nbtFileName = "ship_$idx.nbt"
             val blocks = collectShipBlocks(level, ship, collectedModList)
+            val centerPositions = allShips.centerPositions(level)
             if (blocks.isEmpty()) continue
 
             val minMax = ShipAssembler.findMinAndMax(blocks)
             val minB = minMax.first
             val maxB = minMax.second
             val template = StructureTemplate()
-            println(allShips.centerPositions(level))
             (template as StructureTemplateFillFromVoxelSet).`vs$fillFromVoxelSet`(
                 level, blocks, ship, allShips,
-                allShips.centerPositions(level),
+                centerPositions,
                 minB, maxB
             )
 
@@ -384,7 +410,8 @@ object VdexWrapper {
                 val attachments = (ship as AttachmentHolder).getAllAttachments()
                 for (attachment in attachments) {
                     if (attachment is ICopyableAttachment) {
-                        attachmentData.put(attachment.javaClass.name, attachment.saveToTag())
+                        val attachmentTag = attachment.onCopy(level, ship as LoadedServerShip, allShips, centerPositions)
+                        attachmentData.put(attachment.javaClass.name, attachmentTag)
                     }
                 }
             }

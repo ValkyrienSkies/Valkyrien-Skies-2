@@ -14,9 +14,6 @@ import org.valkyrienskies.mod.common.command.arguments.ShipArgument
 import org.valkyrienskies.mod.common.schematic.VdexWrapper
 
 object SchematicCommand {
-
-    val shipsNeedingAttachmentLoad = Long2ObjectOpenHashMap<ByteArray>()
-
     fun register(vs: LiteralArgumentBuilder<CommandSourceStack>) {
         vs.then(literal("schematic")
             .requires { it.hasPermission(2) }
