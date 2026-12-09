@@ -27,6 +27,36 @@ float vs_shadowCompare(vec2 uv, int layer, vec2 receiverXZ, float depth, vec2 sl
     return mix(mix(visible.x, visible.y, weight.x), mix(visible.z, visible.w, weight.x), weight.y);
 }
 
+void vs_checkBlocker(vec2 uv, int layer, bool hasBottomLayer, float invMapSpan,
+    float depth, vec2 slope, float bias, float softness, float blurGrowth,
+    vec2 tapOffset, float tapDist,
+    inout float rNear, inout float rFar, inout bool foundNear, inout bool foundFar) {
+    vec2 sampleUV = uv + tapOffset * invMapSpan;
+    float refDepth = depth + dot(slope, tapOffset) - bias;
+    if (refDepth <= 0.0) return;
+    float dTop = texture(u_VsShipShadowMap, vec3(sampleUV, float(layer))).r;
+    if (dTop < refDepth) {
+        float sepTop = max(0.0, (refDepth - dTop) * u_VsShipShadowHeight.y);
+        float radTop = min(8.0, softness + blurGrowth * sepTop);
+        if (tapDist <= radTop) {
+            rFar = max(rFar, radTop);
+            foundFar = true;
+            float radLow = radTop;
+            if (hasBottomLayer) {
+                float dBot = texture(u_VsShipShadowMap, vec3(sampleUV, float(layer + 3))).r;
+                if (dBot > 0.0 && dBot < refDepth) {
+                    float sepBot = max(0.0, (refDepth - dBot) * u_VsShipShadowHeight.y);
+                    radLow = min(8.0, softness + blurGrowth * sepBot);
+                }
+            }
+            if (tapDist <= radLow) {
+                rNear = min(rNear, radLow);
+                foundNear = true;
+            }
+        }
+    }
+}
+
 // Each tap below is written out rather than read from a table in a loop: a const vec2[] indexed in a
 // loop is copied into local memory at the start of every fragment, filter or not.
 
@@ -80,36 +110,6 @@ float vs_shadowRayTap(vec2 offset, vec2 outward, vec2 uv, int layer, bool horizo
         }
     }
     return rayVis;
-}
-
-void vs_checkBlocker(vec2 uv, int layer, bool hasBottomLayer, float invMapSpan,
-    float depth, vec2 slope, float bias, float softness, float blurGrowth,
-    vec2 tapOffset, float tapDist,
-    inout float rNear, inout float rFar, inout bool foundNear, inout bool foundFar) {
-    vec2 sampleUV = uv + tapOffset * invMapSpan;
-    float refDepth = depth + dot(slope, tapOffset) - bias;
-    if (refDepth <= 0.0) return;
-    float dTop = texture(u_VsShipShadowMap, vec3(sampleUV, float(layer))).r;
-    if (dTop < refDepth) {
-        float sepTop = max(0.0, (refDepth - dTop) * u_VsShipShadowHeight.y);
-        float radTop = min(8.0, softness + blurGrowth * sepTop);
-        if (tapDist <= radTop) {
-            rFar = max(rFar, radTop);
-            foundFar = true;
-            float radLow = radTop;
-            if (hasBottomLayer) {
-                float dBot = texture(u_VsShipShadowMap, vec3(sampleUV, float(layer + 3))).r;
-                if (dBot > 0.0 && dBot < refDepth) {
-                    float sepBot = max(0.0, (refDepth - dBot) * u_VsShipShadowHeight.y);
-                    radLow = min(8.0, softness + blurGrowth * sepBot);
-                }
-            }
-            if (tapDist <= radLow) {
-                rNear = min(rNear, radLow);
-                foundNear = true;
-            }
-        }
-    }
 }
 
 float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
