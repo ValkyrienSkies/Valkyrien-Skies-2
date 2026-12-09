@@ -20,6 +20,7 @@ import org.lwjgl.opengl.GL20;
 import org.valkyrienskies.mod.api.render.ShipRenderView;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.common.render.batched.DistantShips;
 import org.valkyrienskies.mod.compat.LoadedMods;
 
@@ -62,7 +63,7 @@ public final class LodCompat {
         backends();
     }
 
-    static long currentFrame() {
+    public static long currentFrame() {
         return frame;
     }
 
@@ -80,6 +81,10 @@ public final class LodCompat {
             backends = found.toArray(new LodRenderBackend[0]);
         }
         return backends;
+    }
+
+    public static boolean hasActiveBackends() {
+        return backends().length > 0;
     }
 
     /** Remove a backend whose mod threw, so one incompatible version does not break every frame. */
@@ -107,11 +112,17 @@ public final class LodCompat {
 
     /** Furthest distance, in blocks, at which a LOD mod draws terrain. 0 without an active LOD mod. */
     public static int renderDistanceBlocks() {
+        final LodRenderBackend[] active = backends();
+        if (active.length == 0) {
+            distance = 0;
+            distanceBackend = null;
+            return 0;
+        }
         if (distanceFrame != frame) {
             distanceFrame = frame;
             distance = 0;
             distanceBackend = null;
-            for (final LodRenderBackend backend : backends()) {
+            for (final LodRenderBackend backend : active) {
                 try {
                     final int blocks = backend.renderDistanceBlocks();
                     if (blocks > distance) {
@@ -134,13 +145,19 @@ public final class LodCompat {
      * {@link Float#POSITIVE_INFINITY} when no LOD mod paints over anything.
      */
     public static float overpaintDistanceBlocks() {
+        final LodRenderBackend[] active = backends();
+        if (active.length == 0) {
+            return Float.POSITIVE_INFINITY;
+        }
         final Minecraft minecraft = Minecraft.getInstance();
         // With Fabulous graphics the late hook draws into the weather target, so do not defer. DH turns it off.
-        if (Minecraft.useShaderTransparency() || ShipRenderViews.isNestedView()) {
+        // DH also skips its fade while a shader pack is in use.
+        if (Minecraft.useShaderTransparency() || ShipRenderViews.isNestedView()
+            || ShipRenderConfig.shaderPackActive()) {
             return Float.POSITIVE_INFINITY;
         }
         float distance = Float.POSITIVE_INFINITY;
-        for (final LodRenderBackend backend : backends()) {
+        for (final LodRenderBackend backend : active) {
             try {
                 distance = Math.min(distance, backend.overpaintDistanceBlocks(minecraft.getFrameTime()));
             } catch (final Throwable t) {
@@ -152,12 +169,13 @@ public final class LodCompat {
     }
 
     public static float nearClipDistanceBlocks() {
-        if (ShipRenderViews.isNestedView()) {
+        final LodRenderBackend[] active = backends();
+        if (active.length == 0 || ShipRenderViews.isNestedView()) {
             return Float.POSITIVE_INFINITY;
         }
         final Minecraft minecraft = Minecraft.getInstance();
         float distance = Float.POSITIVE_INFINITY;
-        for (final LodRenderBackend backend : backends()) {
+        for (final LodRenderBackend backend : active) {
             try {
                 distance = Math.min(distance, backend.nearClipDistanceBlocks(minecraft.getFrameTime()));
             } catch (final Throwable t) {
@@ -168,8 +186,18 @@ public final class LodCompat {
         return distance;
     }
 
+    private static boolean loggedNoLodMod;
+
     public static boolean isDepthAvailableThisFrame() {
-        if (ShipRenderViews.isNestedView()) {
+        final LodRenderBackend[] active = backends();
+        if (active.length == 0) {
+            if (!loggedNoLodMod) {
+                loggedNoLodMod = true;
+                logOcclusionState(false);
+            }
+            return false;
+        }
+        if (ShipRenderViews.isNestedView() || ShipRenderConfig.shaderPackActive()) {
             return false;
         }
         if (depthFrame != frame) {
@@ -332,8 +360,7 @@ public final class LodCompat {
         if (!VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips()) return;
         final float shipBlocks = DistantShips.viewDistanceBlocks(Minecraft.getInstance());
         if (fog[1] > 0.0f && shipBlocks > fog[1]) {
-            final float scale = shipBlocks / fog[1];
-            fog[0] *= scale;
+            fog[0] *= shipBlocks / fog[1];
             fog[1] = shipBlocks;
         }
     }

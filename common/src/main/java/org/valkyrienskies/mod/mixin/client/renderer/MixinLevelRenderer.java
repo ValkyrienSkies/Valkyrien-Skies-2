@@ -11,8 +11,6 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.llamalad7.mixinextras.sugar.Share;
-import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
@@ -52,6 +50,7 @@ import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
 public abstract class MixinLevelRenderer {
     @Shadow private Frustum cullingFrustum;
     @Shadow private @Nullable Frustum capturedFrustum;
+    @Unique private @Nullable Entity vs$renderedEntityForChunkCheck;
 
     @Inject(method = "setLevel", at = @At("HEAD"))
     private void vs$releaseShipMeshes(final ClientLevel next, final CallbackInfo ci) {
@@ -74,6 +73,8 @@ public abstract class MixinLevelRenderer {
             new Matrix4f(projection), frustum, partialTick);
         final Runnable draw = () ->
             original.call(poses, partialTick, finishNanoTime, blockOutline, camera, renderer, light, projection);
+        final Entity prevRenderedEntity = this.vs$renderedEntityForChunkCheck;
+        this.vs$renderedEntityForChunkCheck = null;
         try {
             ShipRenderViews.render(view, () -> VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips(), () -> {
                 if (outer != null && (Object) this instanceof NestedShipView nested) {
@@ -83,6 +84,7 @@ public abstract class MixinLevelRenderer {
                 }
             });
         } finally {
+            this.vs$renderedEntityForChunkCheck = prevRenderedEntity;
             if (outer != null) VsDynamicLight.prepareFrame(outer.getLevel());
         }
     }
@@ -95,9 +97,15 @@ public abstract class MixinLevelRenderer {
         ShipRenderViews.renderOverlays(poses);
     }
 
-    @Inject(method = "allChanged", at = @At("HEAD"))
-    private void vs$resetShipBackend(final CallbackInfo ci) {
-        ShipRenderConfig.onRendererReload();
+    @WrapMethod(method = "allChanged")
+    private void vs$resetShipBackend(final Operation<Void> original) {
+        ShipRenderConfig.beginAllChanged();
+        try {
+            ShipRenderConfig.onRendererReload();
+            original.call();
+        } finally {
+            ShipRenderConfig.endAllChanged();
+        }
     }
 
     @Inject(method = "renderLevel", at = @At("HEAD"))
@@ -252,9 +260,8 @@ public abstract class MixinLevelRenderer {
         method = "renderLevel",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;blockPosition()Lnet/minecraft/core/BlockPos;")
     )
-    private BlockPos vs$captureRenderedEntityForChunkCheck(final Entity entity, final Operation<BlockPos> original,
-        @Share("vs$renderedEntity") final LocalRef<Entity> renderedEntity) {
-        renderedEntity.set(entity);
+    private BlockPos vs$captureRenderedEntityForChunkCheck(final Entity entity, final Operation<BlockPos> original) {
+        this.vs$renderedEntityForChunkCheck = entity;
         return original.call(entity);
     }
 
@@ -267,10 +274,10 @@ public abstract class MixinLevelRenderer {
         method = "renderLevel",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;isChunkCompiled(Lnet/minecraft/core/BlockPos;)Z")
     )
-    private boolean isInShipyardBorder(LevelRenderer instance, BlockPos blockPos, Operation<Boolean> original,
-        @Share("vs$renderedEntity") final LocalRef<Entity> renderedEntity) {
+    private boolean isInShipyardBorder(LevelRenderer instance, BlockPos blockPos, Operation<Boolean> original) {
+        final Entity entity = this.vs$renderedEntityForChunkCheck;
+        this.vs$renderedEntityForChunkCheck = null;
         if (original.call(instance, blockPos)) return true;
-        final Entity entity = renderedEntity.get();
         if (entity != null && (VSGameUtilsKt.getShipMountedTo(entity) != null
             || (entity instanceof final IEntityDraggingInformationProvider provider
                 && provider.getDraggingInformation().isEntityBeingDraggedByAShip()))) {

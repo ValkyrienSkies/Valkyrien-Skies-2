@@ -27,8 +27,8 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.ConfigType;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
-import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.distant.DistantShipSnapshots;
+import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.networking.DistantShipTransforms;
 import org.valkyrienskies.mod.common.networking.PacketDistantShip;
 import org.valkyrienskies.mod.common.networking.PacketDistantShipSections;
@@ -36,8 +36,12 @@ import org.valkyrienskies.mod.common.networking.PacketDistantShipTransforms;
 import org.valkyrienskies.mod.common.networking.PacketRemoveDistantShips;
 import org.valkyrienskies.mod.common.networking.PacketShipRenderDistance;
 import org.valkyrienskies.mod.common.networking.VsMessages;
+import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
+import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
+import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
+import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck;
 
 /**
@@ -59,11 +63,14 @@ public final class DistantShips {
     static final long MAX_BUILD_NANOS_PER_FRAME = 2_000_000L;
     static final int OFFSCREEN_MAX_SECTIONS_PER_FRAME = 4;
     static final long OFFSCREEN_BUILD_NANOS_PER_FRAME = 1_000_000L;
+    static final long SUPPRESSED_BUILD_NANOS_PER_FRAME = 500_000L;
     private static final long NANOS_PER_TICK = 50_000_000L;
 
     private static final class LevelState {
         final Long2ObjectOpenHashMap<DistantShipRenderObject> ships = new Long2ObjectOpenHashMap<>();
         final Long2LongOpenHashMap loadedSince = new Long2LongOpenHashMap();
+        long cleanMeshVersion = Long.MIN_VALUE;
+        boolean hasUnsuppressedWithSnapshot;
 
         void freeMeshes() {
             for (final DistantShipRenderObject ship : ships.values()) {
@@ -109,11 +116,14 @@ public final class DistantShips {
     private static final ArrayList<BuildCandidate> CANDIDATE_POOL = new ArrayList<>();
 
     private static long frame = 1;
+    private static long loadedSincePruneTick = 0;
+    private static long meshDirtyVersion = 1L;
     private static int lastBudgetFrameToken = Integer.MIN_VALUE;
     private static int frameSectionsRemaining;
     private static long frameNanosRemaining;
     private static int frameOffscreenSectionsRemaining;
     private static long frameOffscreenNanosRemaining;
+    private static long frameSuppressedNanosRemaining;
     private static boolean frameBuiltAnySection;
 
     @FunctionalInterface
@@ -121,8 +131,9 @@ public final class DistantShips {
         void send(PacketShipRenderDistance packet);
     }
 
-    private static RenderDistanceSender renderDistanceSender =
+    private static final RenderDistanceSender SEND_TO_SERVER =
         packet -> VsMessages.INSTANCE.getSHIP_RENDER_DISTANCE().sendToServer(packet);
+    private static RenderDistanceSender renderDistanceSender = SEND_TO_SERVER;
 
     private static int sentDistance = -1;
     private static boolean sentEnabled;
@@ -155,7 +166,7 @@ public final class DistantShips {
     }
 
     static void onShip(final ClientLevel current, final Registry<Biome> biomes, final PacketDistantShip packet) {
-        if (current == null || !packet.getDimension().equals(VSGameUtilsKt.getDimensionId(current))) {
+        if (!packet.getDimension().equals(VSGameUtilsKt.getDimensionId(current))) {
             return;
         }
         if (!VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips()) {
@@ -194,6 +205,9 @@ public final class DistantShips {
         ship.removeRequestedNanos = -1;
         ship.setSnapshot(packet.getRevision(), packet.getShipAABB(), decoded, packet.getRemainingParts());
         ship.updatePose(0);
+        if (ship.hasSnapshot() && !ship.suppressed) {
+            state.hasUnsuppressedWithSnapshot = true;
+        }
     }
 
     private static DistantShipSnapshots.Decoded decode(final long shipId, final byte[] payload,
@@ -245,13 +259,27 @@ public final class DistantShips {
         }
         if (part) {
             ship.addSnapshotPart(decoded);
+            if (ship.hasSnapshot() && !ship.suppressed) {
+                state.hasUnsuppressedWithSnapshot = true;
+            }
         } else {
             ship.applySections(packet.getRevision(), packet.getShipAABB(), decoded, packet.getRemovedSections());
         }
     }
 
     static void putForTest(final ClientLevel level, final DistantShipRenderObject ship) {
-        stateFor(level, true).ships.put(ship.id, ship);
+        final LevelState state = stateFor(level, true);
+        state.ships.put(ship.id, ship);
+        if (ship.needsMesh()) {
+            onShipMeshDirtied();
+        }
+        if (!ship.suppressed && ship.hasSnapshot()) {
+            state.hasUnsuppressedWithSnapshot = true;
+        }
+    }
+
+    static void onShipMeshDirtied() {
+        meshDirtyVersion++;
     }
 
     public static void onTransforms(final PacketDistantShipTransforms packet) {
@@ -301,24 +329,27 @@ public final class DistantShips {
     }
 
     static void setRenderDistanceSenderForTest(final RenderDistanceSender sender) {
-        renderDistanceSender = sender != null
-            ? sender
-            : packet -> VsMessages.INSTANCE.getSHIP_RENDER_DISTANCE().sendToServer(packet);
+        renderDistanceSender = sender != null ? sender : SEND_TO_SERVER;
     }
 
     static void resetForTest() {
         clear();
+        meshDirtyVersion++;
+        loadedSincePruneTick = 0;
         sentDistance = -1;
         sentEnabled = false;
         sentDimension = null;
         viewDistanceDirty = true;
-        renderDistanceSender = packet -> VsMessages.INSTANCE.getSHIP_RENDER_DISTANCE().sendToServer(packet);
+        renderDistanceSender = SEND_TO_SERVER;
     }
 
     public static void tick(final Minecraft minecraft) {
+        if (!viewDistanceDirty) {
+            return;
+        }
         final ClientLevel current = minecraft.level;
         if (current == null || minecraft.getConnection() == null) {
-            return;
+            return; // Stays dirty until there is a level to report.
         }
         viewDistanceDirty = false;
         final boolean enabled = VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips();
@@ -326,8 +357,7 @@ public final class DistantShips {
             clear();
         }
         final String dimension = VSGameUtilsKt.getDimensionId(current);
-        final int lodDistance = LodCompat.renderDistanceBlocks();
-        final int distance = viewDistanceBlocks(minecraft, lodDistance);
+        final int distance = viewDistanceBlocks(minecraft);
         if (distance == sentDistance && enabled == sentEnabled && dimension.equals(sentDimension)) {
             return;
         }
@@ -338,31 +368,28 @@ public final class DistantShips {
     }
 
     public static int viewDistanceBlocks(final Minecraft minecraft) {
-        return viewDistanceBlocks(minecraft, LodCompat.renderDistanceBlocks());
-    }
-
-    private static int viewDistanceBlocks(final Minecraft minecraft, final int lodDistanceBlocks) {
-        final var config = VSGameConfig.CLIENT.getDistantShips();
-        if (config.getShipRenderDistance() > 0) {
-            return config.getShipRenderDistance() * 16;
+        final Integer limit = ShipRenderViews.shipRenderDistanceLimitBlocks();
+        if (limit != null) {
+            return limit;
         }
-        return Math.max(minecraft.options.getEffectiveRenderDistance() * 16, lodDistanceBlocks);
+        return Math.max(minecraft.options.getEffectiveRenderDistance() * 16, LodCompat.renderDistanceBlocks());
     }
 
     /** Squared distance from the camera to the furthest corner of any distant ship, for the projection's far plane. */
     public static double farthestCornerDistanceSq(final Vec3 camera) {
         final ClientLevel current = ShipRenderViews.getRenderLevel();
         final LevelState state = current == null ? null : LEVELS.get(current);
-        if (state == null || state.ships.isEmpty()) {
+        if (state == null || state.ships.isEmpty() || !state.hasUnsuppressedWithSnapshot) {
             return 0.0;
         }
+        final double maxDistSq = shipRenderDistanceLimitSq();
         double farthest = 0.0;
         for (final DistantShipRenderObject ship : state.ships.values()) {
             if (!ship.hasSnapshot() || ship.suppressed) {
                 continue;
             }
             final AABBdc aabb = ship.renderWorldAABB();
-            if (!ShipRenderViews.isWithinShipRenderDistance(aabb, camera.x, camera.y, camera.z)) {
+            if (maxDistSq >= 0.0 && VSClientGameUtils.distanceToAabbSq(aabb, camera.x, camera.y, camera.z) > maxDistSq) {
                 continue;
             }
             farthest = Math.max(farthest, VSClientGameUtils.farthestCornerDistanceSq(
@@ -378,12 +405,6 @@ public final class DistantShips {
      */
     static void collect(final ClientLevel current, final Long2ObjectMap<ShipRenderObject> loaded,
         final List<BatchedShipDrawable> out) {
-        if (!VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips()) {
-            if (!LEVELS.isEmpty()) {
-                clear();
-            }
-            return;
-        }
         final LevelState state = stateFor(current, false);
         if (state == null || (state.ships.isEmpty() && state.loadedSince.isEmpty())) {
             return;
@@ -393,12 +414,23 @@ public final class DistantShips {
         if (!state.ships.isEmpty()) {
             frame++;
             final long now = System.nanoTime();
+            boolean anyUnsuppressedWithSnapshot = false;
             final var iterator = state.ships.long2ObjectEntrySet().iterator();
             while (iterator.hasNext()) {
                 final DistantShipRenderObject ship = iterator.next().getValue();
                 final long id = ship.id;
-                final ClientShip loadedShip = loadedShips.getById(id);
-                final boolean loadedDraws = loadedShipDraws(loadedShip, loaded.get(id), state.loadedSince, now);
+                final ShipRenderObject batched = loaded.get(id);
+                final boolean loadedDraws;
+                ClientShip loadedShip = null;
+                if (batched != null) {
+                    loadedDraws = !batched.isEmpty();
+                    if (!loadedDraws && ship.removeRequestedNanos >= 0) {
+                        loadedShip = loadedShips.getById(id);
+                    }
+                } else {
+                    loadedShip = loadedShips.getById(id);
+                    loadedDraws = loadedShipDraws(loadedShip, state.loadedSince, now);
+                }
                 ship.suppressed = loadedDraws;
 
                 if (ship.removeRequestedNanos >= 0
@@ -411,12 +443,18 @@ public final class DistantShips {
                 if (loadedDraws) {
                     continue;
                 }
+                if (ship.hasSnapshot()) {
+                    anyUnsuppressedWithSnapshot = true;
+                }
                 if (ship.getMesh() != null || ship.needsMesh()) {
                     out.add(ship);
                 }
             }
+            state.hasUnsuppressedWithSnapshot = anyUnsuppressedWithSnapshot;
+        } else {
+            state.hasUnsuppressedWithSnapshot = false;
         }
-        if (!state.loadedSince.isEmpty()) {
+        if (!state.loadedSince.isEmpty() && (++loadedSincePruneTick & 31L) == 0L) {
             final var loadedIterator = state.loadedSince.keySet().iterator();
             while (loadedIterator.hasNext()) {
                 if (loadedShips.getById(loadedIterator.nextLong()) == null) {
@@ -428,13 +466,21 @@ public final class DistantShips {
 
     static boolean hasPendingMeshes(final ClientLevel current) {
         final LevelState state = stateFor(current, false);
-        if (state == null || state.ships.isEmpty()) {
+        if (state == null || state.ships.isEmpty() || state.cleanMeshVersion == meshDirtyVersion) {
             return false;
         }
+        boolean anyNeedsMesh = false;
         for (final DistantShipRenderObject ship : state.ships.values()) {
-            if (ship.needsMesh() && (!ship.suppressed || ship.removeRequestedNanos < 0)) {
+            if (!ship.needsMesh()) {
+                continue;
+            }
+            anyNeedsMesh = true;
+            if (!ship.suppressed || ship.removeRequestedNanos < 0) {
                 return true;
             }
+        }
+        if (!anyNeedsMesh) {
+            state.cleanMeshVersion = meshDirtyVersion;
         }
         return false;
     }
@@ -442,25 +488,6 @@ public final class DistantShips {
     static void buildPendingMeshes(final ClientLevel current, final BlockRenderDispatcher dispatcher,
         final ShipSectionCompiler compiler, final AnimatedSpriteIndex spriteIndex,
         final Frustum frustum, final double camX, final double camY, final double camZ, final int frameToken) {
-        if (frameToken == lastBudgetFrameToken && frameSectionsRemaining <= 0) {
-            return;
-        }
-        final LevelState state = stateFor(current, false);
-        if (state == null || state.ships.isEmpty()) {
-            return;
-        }
-        boolean anyPending = false;
-        for (final DistantShipRenderObject ship : state.ships.values()) {
-            if (ship.needsMesh()
-                && (!ship.suppressed || ship.removeRequestedNanos < 0)
-                && ShipRenderViews.isWithinShipRenderDistance(ship.renderWorldAABB(), camX, camY, camZ)) {
-                anyPending = true;
-                break;
-            }
-        }
-        if (!anyPending) {
-            return;
-        }
         final Predicate<AABBdc> visibleTest = aabb ->
             frustum == null || frustum.isVisible(VectorConversionsMCKt.toMinecraft(aabb));
         buildPendingMeshes(current, visibleTest, System::nanoTime,
@@ -477,26 +504,32 @@ public final class DistantShips {
             frameNanosRemaining = MAX_BUILD_NANOS_PER_FRAME;
             frameOffscreenSectionsRemaining = OFFSCREEN_MAX_SECTIONS_PER_FRAME;
             frameOffscreenNanosRemaining = OFFSCREEN_BUILD_NANOS_PER_FRAME;
+            frameSuppressedNanosRemaining = SUPPRESSED_BUILD_NANOS_PER_FRAME;
             frameBuiltAnySection = false;
         }
         if (frameSectionsRemaining <= 0) {
             return;
         }
         final LevelState state = stateFor(current, false);
-        if (state == null || state.ships.isEmpty()) {
+        if (state == null || state.ships.isEmpty() || state.cleanMeshVersion == meshDirtyVersion) {
             return;
         }
-        final Integer limit = ShipRenderViews.shipRenderDistanceLimitBlocks();
-        final double maxDistSq = limit != null ? (double) limit * limit : -1.0;
+        final double maxDistSq = shipRenderDistanceLimitSq();
+        boolean anySkippedNeedsMesh = false;
 
         try {
             for (final DistantShipRenderObject ship : state.ships.values()) {
-                if (!ship.needsMesh() || (ship.suppressed && ship.removeRequestedNanos >= 0)) {
+                if (!ship.needsMesh()) {
+                    continue;
+                }
+                if (ship.suppressed && ship.removeRequestedNanos >= 0) {
+                    anySkippedNeedsMesh = true;
                     continue;
                 }
                 final AABBdc worldAABB = ship.renderWorldAABB();
                 final double distSq = VSClientGameUtils.distanceToAabbSq(worldAABB, camX, camY, camZ);
                 if (maxDistSq >= 0.0 && distSq > maxDistSq) {
+                    anySkippedNeedsMesh = true;
                     continue;
                 }
                 final BuildCandidate candidate = CANDIDATE_POOL.isEmpty()
@@ -511,13 +544,17 @@ public final class DistantShips {
                 BUILD_CANDIDATES.add(candidate);
             }
             if (BUILD_CANDIDATES.isEmpty()) {
+                if (!anySkippedNeedsMesh) {
+                    state.cleanMeshVersion = meshDirtyVersion;
+                }
                 return;
             }
             BUILD_CANDIDATES.sort(CANDIDATE_ORDER);
 
             for (int i = 0; i < BUILD_CANDIDATES.size(); i++) {
                 final BuildCandidate candidate = BUILD_CANDIDATES.get(i);
-                final boolean foreground = candidate.visible && !candidate.suppressed;
+                final boolean suppressed = candidate.suppressed;
+                final boolean foreground = candidate.visible && !suppressed;
                 final int maxSections = foreground
                     ? frameSectionsRemaining
                     : Math.min(frameSectionsRemaining, frameOffscreenSectionsRemaining);
@@ -526,10 +563,12 @@ public final class DistantShips {
                 }
                 final long budgetNanos = foreground
                     ? frameNanosRemaining
-                    : Math.min(frameNanosRemaining, frameOffscreenNanosRemaining);
+                    : suppressed
+                        ? Math.min(Math.min(frameNanosRemaining, frameOffscreenNanosRemaining), frameSuppressedNanosRemaining)
+                        : Math.min(frameNanosRemaining, frameOffscreenNanosRemaining);
                 final long passStart = nanoClock.getAsLong();
                 final long deadline = passStart + budgetNanos;
-                final boolean allowFirstOverBudget = !frameBuiltAnySection;
+                final boolean allowFirstOverBudget = !frameBuiltAnySection && (!suppressed || budgetNanos > 0);
                 if (!allowFirstOverBudget && budgetNanos <= 0) {
                     break;
                 }
@@ -542,8 +581,23 @@ public final class DistantShips {
                     frameOffscreenNanosRemaining -= elapsed;
                     frameOffscreenSectionsRemaining -= built;
                 }
+                if (suppressed) {
+                    frameSuppressedNanosRemaining -= elapsed;
+                }
                 if (built > 0) {
                     frameBuiltAnySection = true;
+                }
+            }
+            if (!anySkippedNeedsMesh) {
+                boolean anyRemaining = false;
+                for (int i = 0; i < BUILD_CANDIDATES.size(); i++) {
+                    if (BUILD_CANDIDATES.get(i).ship.needsMesh()) {
+                        anyRemaining = true;
+                        break;
+                    }
+                }
+                if (!anyRemaining) {
+                    state.cleanMeshVersion = meshDirtyVersion;
                 }
             }
         } finally {
@@ -556,23 +610,33 @@ public final class DistantShips {
         }
     }
 
+    /** Squared ship render distance limit, or -1 without one. */
+    private static double shipRenderDistanceLimitSq() {
+        final Integer limit = ShipRenderViews.shipRenderDistanceLimitBlocks();
+        return limit != null ? (double) limit * limit : -1.0;
+    }
+
     /** Whether the loaded counterpart of a distant ship is drawing, so the copy can step aside. */
-    private static boolean loadedShipDraws(final ClientShip loadedShip, final ShipRenderObject batched,
-        final Long2LongOpenHashMap loadedSince, final long now) {
-        if (batched != null) {
-            return !batched.isEmpty();
-        }
-        if (loadedShip == null || ShipRendererKt.getUsesBatchedRenderer(loadedShip)) {
+    private static boolean loadedShipDraws(final ClientShip loadedShip, final Long2LongOpenHashMap loadedSince,
+        final long now) {
+        if (loadedShip == null) {
             return false;
         }
-        if (ShipRendererKt.getUsesTerrainChunkRenderer(loadedShip)
-            && Minecraft.getInstance().levelRenderer instanceof final LevelRendererVanillaDuck vanilla) {
-            return vanilla.vs$hasCompiledShipGeometry(loadedShip);
+        final boolean sodium = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM;
+        final boolean batchedRenderer = ShipRendererKt.getUsesBatchedRenderer(loadedShip);
+        if (batchedRenderer && !(sodium && ShipRenderConfig.shaderPackActive())) {
+            return false;
+        }
+        if (batchedRenderer || ShipRendererKt.getUsesTerrainChunkRenderer(loadedShip)) {
+            if (Minecraft.getInstance().levelRenderer instanceof final LevelRendererVanillaDuck vanilla) {
+                return vanilla.vs$hasCompiledShipGeometry(loadedShip);
+            }
+            if (sodium) {
+                return SodiumCompat.hasCompiledShipGeometry(loadedShip);
+            }
         }
         final long id = loadedShip.getId();
-        if (!loadedSince.containsKey(id)) {
-            loadedSince.put(id, now);
-        }
+        loadedSince.putIfAbsent(id, now);
         return now - loadedSince.get(id) > OTHER_RENDERER_DELAY_NANOS;
     }
 

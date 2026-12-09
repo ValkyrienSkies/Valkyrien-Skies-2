@@ -49,6 +49,7 @@ import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipTransform
 import org.valkyrienskies.core.api.util.functions.IntBinaryConsumer
+import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider
 import org.valkyrienskies.mod.common.VS2ChunkAllocator
@@ -447,7 +448,7 @@ class DistantShipServerTest {
     }
 
     @Test
-    fun `emptying player list clears cached snapshots so returning players do not get stale revision 0`() {
+    fun `last player leaving clears cached snapshots so returning players do not get stale revision 0`() {
         val h = Harness()
         h.registerPlayer(viewDistance = 512)
         h.tickN(10)
@@ -456,6 +457,7 @@ class DistantShipServerTest {
         val firstPayload = first[0].snapshot
 
         h.activePlayers.clear()
+        DistantShipServer.onPlayerDisconnect(h.player)
         h.tickN(1)
 
         h.sectionPayloadBytes = 512
@@ -711,5 +713,29 @@ class DistantShipServerTest {
         h.posX = 200.0
         h.tickN(10)
         assertEquals(1, sentPackets.count { it is PacketDistantShip })
+    }
+
+    @Test
+    fun `viewDistance within shipLoadDistance sends no distant ships and removes sent ones`() {
+        val loadDistance = VSCoreConfig.SERVER.shipLoadDistance
+        val loadDistanceInt = loadDistance.toInt()
+        val h = Harness()
+        h.posX = loadDistance
+        h.registerPlayer(viewDistance = loadDistanceInt)
+        h.tickN(10)
+        assertEquals(0, sentPackets.count { it is PacketDistantShip })
+
+        sentPackets.clear()
+        h.posX = loadDistance + 80.0
+        h.registerPlayer(viewDistance = loadDistanceInt + 256)
+        h.tickN(10)
+        assertEquals(1, sentPackets.count { it is PacketDistantShip })
+
+        sentPackets.clear()
+        h.registerPlayer(viewDistance = loadDistanceInt)
+        h.tickN(10)
+        val removals = sentPackets.filterIsInstance<PacketRemoveDistantShips>()
+        assertEquals(1, removals.size)
+        assertTrue(removals[0].shipIds.contentEquals(longArrayOf(h.shipId)))
     }
 }

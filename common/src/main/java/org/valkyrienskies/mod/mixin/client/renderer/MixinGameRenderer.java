@@ -39,6 +39,7 @@ import org.valkyrienskies.mod.common.entity.ShipMountedToData;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.render.batched.DistantShips;
+import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation;
@@ -125,6 +126,7 @@ public abstract class MixinGameRenderer {
     private void vs$onFrameStart(final float tickDelta, final long startTime, final boolean renderLevel,
         final CallbackInfo ci) {
         LodCompat.onFrameStart();
+        ShipBatchRenderer.INSTANCE.onFrameStart();
         CameraFluidState.clearFrameCache();
     }
 
@@ -393,13 +395,18 @@ public abstract class MixinGameRenderer {
         }
         final Vec3 camera = ShipRenderViews.getCameraPosition();
         final String dimension = VSGameUtilsKt.getDimensionId(level);
+        final boolean hasHidden = ShipRenderViews.hasHiddenShips();
+        final Integer distLimit = ShipRenderViews.shipRenderDistanceLimitBlocks();
+        final double maxShipDistSq = distLimit != null ? (double) distLimit * distLimit : -1.0;
         double maxDistanceSq = (double) originalDepth * originalDepth;
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
-            if (!dimension.equals(ship.getChunkClaimDimension()) || !ShipRenderViews.shouldRenderShip(ship)) {
+            if (!dimension.equals(ship.getChunkClaimDimension())
+                || (hasHidden && !ShipRenderViews.shouldRenderShip(ship))) {
                 continue;
             }
             final var aabb = ship.getRenderAABB();
-            if (!ShipRenderViews.isWithinShipRenderDistance(aabb, camera.x, camera.y, camera.z)) {
+            if (maxShipDistSq >= 0.0
+                && VSClientGameUtils.distanceToAabbSq(aabb, camera.x, camera.y, camera.z) > maxShipDistSq) {
                 continue;
             }
             maxDistanceSq = Math.max(maxDistanceSq,

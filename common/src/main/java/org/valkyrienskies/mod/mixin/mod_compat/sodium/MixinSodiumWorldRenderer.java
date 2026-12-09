@@ -87,6 +87,13 @@ public abstract class MixinSodiumWorldRenderer implements SodiumWorldRendererDuc
         ((RenderSectionManagerDuck) this.renderSectionManager).vs$invalidateShipSectionCache(ship);
     }
 
+    @Override
+    public SortedRenderLists vs$getShipRenderList(final ClientShip ship) {
+        return this.renderSectionManager instanceof final RenderSectionManagerDuck duck
+            ? duck.vs_getShipRenderLists().get(ship)
+            : null;
+    }
+
     @Redirect(
         method = "renderBlockEntity",
         at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V")

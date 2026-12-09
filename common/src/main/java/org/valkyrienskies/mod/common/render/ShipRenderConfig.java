@@ -22,6 +22,7 @@ public final class ShipRenderConfig {
     private static ClientLevel currentLevel;
     private static State previous;
     private static ClientLevel flywheelMaskLevel;
+    private static int allChangedDepth;
 
     public static void requestFlywheelMask(final ClientLevel level) {
         flywheelMaskLevel = level;
@@ -33,10 +34,15 @@ public final class ShipRenderConfig {
         return previous != null && previous.terrainForFlywheel();
     }
 
+    /** True while an Iris (or Oculus) shader pack draws the level. */
+    public static boolean shaderPackActive() {
+        return LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
+    }
+
     public static void update(final ClientLevel level) {
         final var config = VSGameConfig.CLIENT;
         if (flywheelMaskLevel != level || !ShipRenderViews.hasOverlayListeners()) flywheelMaskLevel = null;
-        final boolean shaderPack = LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
+        final boolean shaderPack = shaderPackActive();
         final State state = new State(ShipRendererKt.resolveShipRenderer(config.getDefaultRenderer()),
             config.getBetterVanillaShipShading(), config.getDynamicShipBiomeTinting(),
             config.getDynamicShipLighting(), config.isShipToWorldLightingEnabled(),
@@ -58,11 +64,23 @@ public final class ShipRenderConfig {
             } else {
                 VsDynamicLight.deleteStorages();
             }
-            if (sameLevel && level != null) Minecraft.getInstance().levelRenderer.allChanged();
+            if (sameLevel && level != null && allChangedDepth == 0) {
+                Minecraft.getInstance().levelRenderer.allChanged();
+            }
         }
         if ((changed || state.renderer() == ShipRenderer.FLYWHEEL)
             && LoadedMods.getFlywheel() == LoadedMods.FlywheelVersion.V1) {
             FlywheelCompat.INSTANCE.refreshShipRendering(level);
+        }
+    }
+
+    public static void beginAllChanged() {
+        allChangedDepth++;
+    }
+
+    public static void endAllChanged() {
+        if (allChangedDepth > 0) {
+            allChangedDepth--;
         }
     }
 

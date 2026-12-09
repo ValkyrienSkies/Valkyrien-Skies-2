@@ -36,6 +36,7 @@ public final class ShipRenderObject implements BatchedShipDrawable {
 
     private ShipMesh mesh = null;
     private boolean meshEmpty = true;
+    boolean drawnFar;
 
     // Locked on initial build until the ship loses all active chunks or is closed.
     private int refX, refY, refZ;
@@ -93,6 +94,10 @@ public final class ShipRenderObject implements BatchedShipDrawable {
     @Override
     public boolean isEmpty() {
         return meshEmpty;
+    }
+
+    public boolean isBuilt() {
+        return built;
     }
 
     @Override

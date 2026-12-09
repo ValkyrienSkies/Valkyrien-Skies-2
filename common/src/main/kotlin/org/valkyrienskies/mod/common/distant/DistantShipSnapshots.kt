@@ -20,7 +20,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainer
 
 object DistantShipSnapshots {
-    private const val FORMAT = 2
+    private const val FORMAT = 3
 
     const val PART_BYTES = 256 * 1024
 
@@ -38,7 +38,7 @@ object DistantShipSnapshots {
     /** One chunk section of a ship. Any part can be missing: a light-only section has no [blocks]. */
     class Section(
         val x: Int, val y: Int, val z: Int,
-        val blocks: LevelChunkSection?,
+        val blocks: PalettedContainer<BlockState>?,
         val blockLight: ByteArray?,
         val skyLight: ByteArray?,
     )
@@ -51,8 +51,6 @@ object DistantShipSnapshots {
     ) {
         @JvmField val sections: LongSet = LongOpenHashSet()
     }
-
-    fun encode(sections: List<Section>): ByteArray = assemble(sections.map(::encodeSection))
 
     fun encodeSection(entry: Section): ByteArray {
         val buf = FriendlyByteBuf(Unpooled.buffer())
@@ -92,13 +90,20 @@ object DistantShipSnapshots {
         if (buf.readVarInt() != FORMAT) return false
         val count = buf.readVarInt()
         if (count < 0) return false
+        // Unused, but a LevelChunkSection needs one. Never written, so every section shares it.
+        val noBiomes = PalettedContainer(
+            biomes.asHolderIdMap(), biomes.getHolderOrThrow(Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES
+        )
         repeat(count) {
             val key = SectionPos.asLong(buf.readInt(), buf.readInt(), buf.readInt())
             out.sections.add(key)
             val flags = buf.readByte().toInt()
             if (flags and HAS_BLOCKS != 0) {
-                val section = LevelChunkSection(biomes)
-                section.read(buf)
+                val states = PalettedContainer(
+                    Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES
+                )
+                states.read(buf)
+                val section = LevelChunkSection(states, noBiomes)
                 if (!section.hasOnlyAir()) out.blocks.put(key, section)
             }
             if (flags and HAS_BLOCK_LIGHT != 0) out.blockLight.put(key, DataLayer(readLight(buf)))
@@ -111,26 +116,17 @@ object DistantShipSnapshots {
         ByteArray(DataLayer.SIZE).also { buf.readBytes(it) }
 
     fun sectionsFromSavedChunk(
-        tag: CompoundTag, chunkX: Int, chunkZ: Int, minY: Int, maxY: Int, biomes: Registry<Biome>,
-        out: MutableList<Section>
+        tag: CompoundTag, chunkX: Int, chunkZ: Int, minY: Int, maxY: Int, out: MutableList<Section>
     ) {
         val list = tag.getList("sections", Tag.TAG_COMPOUND.toInt())
-        val plains = biomes.getHolder(Biomes.PLAINS).orElseGet { biomes.holders().findFirst().orElseThrow() }
         for (i in 0 until list.size) {
             val sectionTag = list.getCompound(i)
             val y = sectionTag.getByte("Y").toInt()
             if (y < minY || y > maxY) continue
-            var blocks: LevelChunkSection? = null
-            if (sectionTag.contains("block_states", Tag.TAG_COMPOUND.toInt())) {
-                val states = BLOCK_STATE_CODEC.parse(NbtOps.INSTANCE, sectionTag.getCompound("block_states"))
-                    .result().orElse(null)
-                if (states != null) {
-                    val biomeContainer = PalettedContainer(
-                        biomes.asHolderIdMap(), plains, PalettedContainer.Strategy.SECTION_BIOMES
-                    )
-                    blocks = LevelChunkSection(states, biomeContainer).takeIf { !it.hasOnlyAir() }
-                }
-            }
+            val blocks = if (sectionTag.contains("block_states", Tag.TAG_COMPOUND.toInt())) {
+                BLOCK_STATE_CODEC.parse(NbtOps.INSTANCE, sectionTag.getCompound("block_states")).result()
+                    .orElse(null)?.takeIf { states -> states.maybeHas { !it.isAir } }
+            } else null
             val blockLight = savedLight(sectionTag, "BlockLight")
             val skyLight = savedLight(sectionTag, "SkyLight")
             if (blocks != null || blockLight != null || skyLight != null) {
