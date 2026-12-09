@@ -699,6 +699,13 @@ object VSGameConfig {
                 max = 4.0
             )
             var setSplittingCommandPerms = 2
+
+            @ConfigEntry(
+                description = "The permission level required to use the /vs collision command",
+                min = 0.0,
+                max = 4.0
+            )
+            var collisionCommandPerms = 2
         }
     }
 

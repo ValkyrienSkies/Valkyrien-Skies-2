@@ -51,6 +51,7 @@ import org.valkyrienskies.mod.common.util.GameToPhysicsAdapter
 import org.valkyrienskies.mod.common.util.FractureEventHandler
 import org.valkyrienskies.mod.common.util.ImpactCrackOverlay
 import org.valkyrienskies.core.api.events.BlockCrackEvents
+import org.valkyrienskies.mod.common.util.CollisionDisablerAttachment
 import org.valkyrienskies.mod.common.util.ImpactFractureHandler
 import org.valkyrienskies.mod.common.util.ShipGravityAttachment
 import org.valkyrienskies.mod.common.util.ShipSettings
@@ -175,6 +176,7 @@ object ValkyrienSkiesMod {
         core.registerAttachment(SeatedControllingPlayer::class.java) {
             useLegacySerializer()
         }
+        core.registerAttachment(CollisionDisablerAttachment::class.java)
         core.registerAttachment(SplittingDisablerAttachment::class.java) {
             useLegacySerializer()
         }
@@ -190,6 +192,7 @@ object ValkyrienSkiesMod {
             event.ship.setAttachment(BuoyancyHandlerAttachment())
             event.ship.setAttachment(WorldBorderAttachment())
             event.ship.setAttachment(VoidAttachment())
+            event.ship.getAttachment(CollisionDisablerAttachment::class.java)?.markDirty()
             val level = currentServer?.getLevelFromDimensionId(event.ship.chunkClaimDimension)
             // Maybe we should perf test this?
             level?.let {
