@@ -14,6 +14,9 @@ dependencies {
     compileOnly("net.caffeinemc:sodium-forge:${rootProject.sodium_backport_version}:dev")
     modCompileOnly("maven.modrinth:iris:${iris_version}")
 
+    // Distant Horizons
+    compileOnly("maven.modrinth:distanthorizons:${distant_horizons_version}") { transitive = false }
+
     // Alex Caves
     modCompileOnly("maven.modrinth:alexs-caves:$alexscaves_version")
 

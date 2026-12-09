@@ -5,7 +5,7 @@
     "dstrgb": "1-srcalpha"
   },
   "vertex": "rendertype_ship_translucent",
-  "fragment": "rendertype_translucent",
+  "fragment": "rendertype_ship_translucent",
   "attributes": [
     "Position",
     "Color",

@@ -78,23 +78,25 @@ final class ExteriorFluidField implements AutoCloseable {
                 for (int y = 0; y < SECTIONS; y++) pending.add(new BlockPos(sx, minimum.getY() + y, sz));
             }
         }
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
-        final int alignment = GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT);
-        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
-        try {
-            final var iterator = pending.iterator();
-            for (int work = 0; work < 32 && iterator.hasNext(); work++) {
-                final var section = iterator.next(); iterator.remove();
-                final byte[] data = sample(section);
-                if (!Arrays.equals(data, sections.get(section))) {
-                    upload.clear(); upload.put(data).flip();
-                    GL12.glTexSubImage3D(GL12.GL_TEXTURE_3D, 0,
-                        Math.floorMod(section.getX(), SECTIONS) * 16, Math.floorMod(section.getY(), SECTIONS) * 16,
-                        Math.floorMod(section.getZ(), SECTIONS) * 16, 16, 16, 16, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, upload);
-                    sections.put(section, data);
+        if (!pending.isEmpty()) {
+            GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+            final int alignment = GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT);
+            GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+            try {
+                final var iterator = pending.iterator();
+                for (int work = 0; work < 32 && iterator.hasNext(); work++) {
+                    final var section = iterator.next(); iterator.remove();
+                    final byte[] data = sample(section);
+                    if (!Arrays.equals(data, sections.get(section))) {
+                        upload.clear(); upload.put(data).flip();
+                        GL12.glTexSubImage3D(GL12.GL_TEXTURE_3D, 0,
+                            Math.floorMod(section.getX(), SECTIONS) * 16, Math.floorMod(section.getY(), SECTIONS) * 16,
+                            Math.floorMod(section.getZ(), SECTIONS) * 16, 16, 16, 16, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, upload);
+                        sections.put(section, data);
+                    }
                 }
-            }
-        } finally { GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment); }
+            } finally { GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment); }
+        }
         initialized |= pending.isEmpty();
         return initialized;
     }

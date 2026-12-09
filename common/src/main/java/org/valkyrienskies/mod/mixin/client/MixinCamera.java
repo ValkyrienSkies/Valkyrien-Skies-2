@@ -31,7 +31,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.client.IVSCamera;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
+import org.valkyrienskies.mod.mixinducks.client.player.LocalPlayerDuck;
 
 @Mixin(Camera.class)
 public abstract class MixinCamera implements IVSCamera {
@@ -102,6 +104,18 @@ public abstract class MixinCamera implements IVSCamera {
         else original.call(camera, d, e, f);
     }
 
+    // Ordinal 2 is the sleeping view; the bed's facing is ship-local
+    @WrapOperation(method = "setup", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setRotation(FF)V", ordinal = 2))
+    private void vs$turnSleepingView(final Camera camera, final float yaw, final float pitch, final Operation<Void> original) {
+        if (!(VSGameUtilsKt.getShipMountedTo(this.entity) instanceof ClientShip ship)) {
+            original.call(camera, yaw, pitch);
+            return;
+        }
+        final Vector3d look = ship.getRenderTransform().getShipToWorldRotation()
+            .transform(VectorConversionsMCKt.toJOML(Vec3.directionFromRotation(pitch, yaw)));
+        original.call(camera, (float) Math.toDegrees(Math.atan2(-look.x, look.z)), (float) Math.toDegrees(Math.asin(Mth.clamp(-look.y, -1.0, 1.0))));
+    }
+
     @Override
     public void setupWithShipMounted(final @NotNull BlockGetter level, final @NotNull Entity renderViewEntity,
         final boolean thirdPerson, final boolean thirdPersonReverse, final float partialTicks,
@@ -135,6 +149,9 @@ public abstract class MixinCamera implements IVSCamera {
         }
 
         final Vector3d shipUp = ship.getRenderTransform().getRotation().transform(new Vector3d(0.0, 1.0, 0.0));
+        if (this.entity instanceof LocalPlayerDuck player && player.vs$getMountedCameraRotation().isMounted()) {
+            player.vs$getMountedCameraRotation().getRotation().transform(shipUp.set(0.0, 1.0, 0.0));
+        }
         final double up = shipUp.dot(this.up.x(), this.up.y(), this.up.z());
         final double left = shipUp.dot(this.left.x(), this.left.y(), this.left.z());
         if (up * up + left * left > 1.0E-12) {

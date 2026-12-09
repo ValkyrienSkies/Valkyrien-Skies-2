@@ -63,6 +63,10 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
     }
 
     private static boolean classExists(final String className) {
+        final ClassLoader loader = ValkyrienCommonMixinConfigPlugin.class.getClassLoader();
+        if (loader != null && loader.getResource(className.replace('.', '/') + ".class") != null) {
+            return true;
+        }
         try {
             Class.forName(className, false, ValkyrienCommonMixinConfigPlugin.class.getClassLoader());
             return true;
@@ -100,6 +104,9 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(final String s, final String mixinClassName) {
         final VSRenderer renderer = getVSRenderer();
 
+        if (mixinClassName.endsWith(".fix_frustum_dead_loop.MixinFrustum") && LoadedMods.getImmersivePortals()) {
+            return false;
+        }
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.immersive_portals")) {
             return LoadedMods.getImmersivePortals(); // Only load this mixin if immersive portals is present
         }

@@ -44,6 +44,7 @@ import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager;
 import org.valkyrienskies.mod.common.VS2ChunkAllocator;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.SodiumDispatch;
@@ -105,13 +106,16 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
     @Inject(method = "onLightUpdate", at = @At("HEAD"))
     private void vs_sodium$onLightUpdate(LightLayer layer, SectionPos pos, CallbackInfo ci) {
         VsDynamicLight.invalidateLightSection(pos.asLong());
+        // Batched ships bake light into their meshes. A light change can spread up to 15 blocks
+        // from the block that caused it, so rebuild every section whose light changed, plus its
+        // neighbors (their smooth lighting samples across the section edge), like vanilla's
+        // setSectionDirtyWithNeighbors. On Sodium nothing else forwards these updates.
         if (VSGameUtilsKt.getShipManagingPos(this.level, pos.getX(), pos.getZ()) instanceof final ClientShip ship
-            && org.valkyrienskies.mod.common.config.ShipRendererKt.getUsesBatchedRenderer(ship)) {
+            && ShipBatchRenderer.meshesShip(this.level, ship)) {
             for (int x = pos.getX() - 1; x <= pos.getX() + 1; x++) {
                 for (int y = pos.getY() - 1; y <= pos.getY() + 1; y++) {
                     for (int z = pos.getZ() - 1; z <= pos.getZ() + 1; z++) {
-                        org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer.INSTANCE
-                            .markSectionLightDirty(ship.getId(), x, y, z);
+                        ShipBatchRenderer.INSTANCE.markSectionLightDirty(ship.getId(), x, y, z);
                     }
                 }
             }
@@ -233,7 +237,13 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
             // Methods of SodiumDispatch check if Sodium is present but calling them
             // is not safe anyway as the class references Sodium classes so the game
             // crashes with NoClassDefFoundError.
+            // SodiumDispatch picks the generation the dev client launched with; calling SodiumCompat
+            // directly would load the other generation's classes.
             SodiumDispatch.onChunkAdded(this.level, x, z);
+        } else if (loadedShip != null && ShipBatchRenderer.meshesShip(this.level, loadedShip)) {
+            for (int sy = level.getMinSection(); sy < level.getMaxSection(); sy++) {
+                ShipBatchRenderer.INSTANCE.markSectionDirty(loadedShip.getId(), x, sy, z);
+            }
         }
         cir.setReturnValue(worldChunk);
     }

@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.mixin.client.player;
 
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
@@ -12,6 +13,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.mod.client.MountedCameraRotation;
+import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.mixinducks.client.player.LocalPlayerDuck;
 
 @Mixin(LocalPlayer.class)
@@ -20,6 +24,10 @@ public abstract class MixinLocalPlayer extends LivingEntity implements LocalPlay
     private Vec3 lastPosition = null;
     @Unique
     private Vector3dc velocity = new Vector3d();
+    @Unique
+    private final MountedCameraRotation vs$mountedCameraRotation = new MountedCameraRotation();
+
+    @Unique private MountedCameraRotation vs$frameRotation;
 
     protected MixinLocalPlayer() {
         super(null, null);
@@ -44,8 +52,57 @@ public abstract class MixinLocalPlayer extends LivingEntity implements LocalPlay
         return this.velocity;
     }
 
+    @Override
+    public MountedCameraRotation vs$getMountedCameraRotation() {
+        return vs$frameRotation != null ? vs$frameRotation : vs$mountedCameraRotation;
+    }
+
+    @Override
+    public void vs$updateMountedCameraRotation(final boolean render) {
+        vs$frameRotation = render ? vs$mountedCameraRotation.copy() : null;
+        final MountedCameraRotation active = vs$getMountedCameraRotation();
+        final Entity vehicle = this.getVehicle();
+        if (vehicle == null || !(VSGameUtilsKt.getShipMountedTo(this) instanceof ClientShip ship)) {
+            active.clear();
+            return;
+        }
+        active.update(vehicle, ship.getId(),
+            (render ? ship.getRenderTransform() : ship.getTransform()).getRotation(), this.getYRot(), this.getXRot());
+        this.vs$applyMountedCameraRotation();
+    }
+
+    @Override
+    public MountedCameraRotation vs$exchangeFrameRotation(MountedCameraRotation rotation) {
+        MountedCameraRotation old = vs$frameRotation;
+        vs$frameRotation = rotation;
+        return old;
+    }
+
+    @Override
+    public void turn(final double yaw, final double pitch) {
+        this.vs$updateMountedCameraRotation(false);
+        if (!this.vs$mountedCameraRotation.isMounted()) {
+            super.turn(yaw, pitch);
+            return;
+        }
+        this.vs$mountedCameraRotation.turn(yaw, pitch);
+        this.vs$applyMountedCameraRotation();
+        this.getVehicle().onPassengerTurned(this);
+    }
+
+    @Unique
+    private void vs$applyMountedCameraRotation() {
+        this.setYRot(vs$getMountedCameraRotation().getWorldYaw());
+        this.setXRot(vs$getMountedCameraRotation().getWorldPitch());
+        this.yRotO = this.getYRot();
+        this.xRotO = this.getXRot();
+        this.yHeadRot = this.getYRot();
+        this.yHeadRotO = this.yHeadRot;
+    }
+
     @Inject(method = "tick", at = @At("HEAD"))
     private void tick(final CallbackInfo ci) {
+        this.vs$updateMountedCameraRotation(false);
         final Vec3 pos = this.position();
         if (this.lastPosition != null) {
             this.velocity = new Vector3d(pos.x - this.lastPosition.x, pos.y - this.lastPosition.y, pos.z - this.lastPosition.z);

@@ -9,9 +9,12 @@ import net.minecraft.commands.Commands.argument
 import net.minecraft.commands.Commands.literal
 import net.minecraft.network.chat.Component.translatable
 import net.minecraftforge.common.ForgeConfigSpec
+import org.valkyrienskies.core.internal.config.VsiConfigModelEntry
+import org.valkyrienskies.mod.api.config.VSConfigApi
 import org.valkyrienskies.mod.common.config.ConfigType
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.hooks.VSGameEvents
 import java.util.concurrent.CompletableFuture
 
 object ConfigCommand {
@@ -61,7 +64,7 @@ object ConfigCommand {
                         it.source.sendSuccess(
                             {
                                 //"$input is set to $result"
-                                translatable(CONFIG_PROP_RESULT, input, result.toString())
+                                translatable(CONFIG_PROP_RESULT, input, formatValue(result))
                             },
                             true
                         )
@@ -94,9 +97,9 @@ object ConfigCommand {
                         .suggests { c, builder -> suggestValue(StringArgumentType.getString(c, "path"), configType, builder) }
                         .executes {
                             val input = StringArgumentType.getString(it, "path")
-                            val resultEntry = VSConfigUpdater.pathAwareConfigValuesMap.get(configType)!!.get(input)?.second
+                            val entryPair = VSConfigUpdater.pathAwareConfigValuesMap.get(configType)!!.get(input)
 
-                            if (resultEntry == null) {
+                            if (entryPair == null) {
                                 it.source.sendFailure(
                                     //"No such $typeName config entry: $input.trim()"
                                     translatable(CONFIG_PROP_NOT_FOUND, typeName, input.trim())
@@ -104,17 +107,39 @@ object ConfigCommand {
                                 return@executes 0
                             }
 
+                            val modelEntry = entryPair.first
+                            val resultEntry = entryPair.second
                             val valueString = StringArgumentType.getString(it, "value")
                             val desiredType = resultEntry.get()
 
-                            val value = stringToType(valueString, desiredType)
+                            val default = modelEntry.default
+                            val value = if (desiredType is List<*>) {
+                                parseList(valueString, default as? List<*> ?: desiredType)
+                            } else {
+                                stringToType(valueString, desiredType)
+                            }
 
+                            @Suppress("UNCHECKED_CAST")
                             (resultEntry as ForgeConfigSpec.ConfigValue<Any>).set(value)
+                            try {
+                                resultEntry.save()
+                            } catch (_: Exception) {
+                            }
+
+                            val previous = modelEntry.getValue()
+                            @Suppress("UNCHECKED_CAST")
+                            (modelEntry as VsiConfigModelEntry<Any>).setValue(value)
+                            if (previous != value) {
+                                val category = resultEntry.path.dropLast(1)
+                                VSGameEvents.configUpdated.emit(
+                                    setOf(VSGameEvents.ConfigUpdateEntry(configType, category, modelEntry.name))
+                                )
+                            }
 
                             it.source.sendSuccess(
                                 {
                                     //"Set $input value: $old -> $new"
-                                    translatable(CONFIG_PROP_SET, input, desiredType, value)
+                                    translatable(CONFIG_PROP_SET, input, formatValue(desiredType), formatValue(value))
                                 },
                                 true
                             )
@@ -126,6 +151,29 @@ object ConfigCommand {
                 )
             )
         )
+    }
+
+    /** Lists print as their comma-separated elements; everything else as itself. */
+    internal fun formatValue(value: Any?): String =
+        if (value is List<*>) value.joinToString(", ") else value.toString()
+
+    /**
+     * Parses comma-separated [input] for a list option whose default is [default]: elements are trimmed, blank ones
+     * dropped, and each is converted to the default's element type. An element that doesn't parse throws.
+     */
+    internal fun parseList(input: String, default: List<*>): List<Any> {
+        val elementType = VSConfigApi.listElementType(default)
+        return input.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { element ->
+            val parsed: Any? = when (elementType) {
+                String::class.java -> element
+                Int::class.javaObjectType -> element.toIntOrNull()
+                Long::class.javaObjectType -> element.toLongOrNull()
+                Double::class.javaObjectType -> element.toDoubleOrNull()
+                Boolean::class.javaObjectType -> element.lowercase().toBooleanStrictOrNull()
+                else -> null
+            }
+            parsed ?: throw IllegalArgumentException("'$element' is not a valid ${elementType.simpleName}")
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -224,6 +272,10 @@ object ConfigCommand {
             (desiredType.javaClass as Class<out Enum<*>>).enumConstants.forEach { enum ->
                 builder.suggest(enum.name)
             }
+        }
+
+        if (desiredType is List<*>) {
+            builder.suggest(StringArgumentType.escapeIfRequired(desiredType.joinToString(",")))
         }
 
         return builder.buildFuture()

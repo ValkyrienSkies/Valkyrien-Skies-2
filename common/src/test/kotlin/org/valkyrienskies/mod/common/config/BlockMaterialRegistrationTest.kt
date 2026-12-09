@@ -83,16 +83,20 @@ class BlockMaterialRegistrationTest {
             }
             every { core.newSolidStateBuilder() } answers {
                 var value = -1.0
+                var strength = Double.NaN
                 var boundary: FluidBoundaryShape? = null
                 val builder = mockk<SolidState.Builder>()
                 every { builder.shape(any()) } returns builder
                 every { builder.fluidBoundary(any()) } answers { boundary = firstArg(); builder }
                 every { builder.elasticity(any()) } returns builder
-                every { builder.hardness(any()) } returns builder
+                every { builder.hardness(any()) } answers { strength = firstArg(); builder }
                 every { builder.friction(any()) } answers { value = firstArg(); builder }
                 every { builder.build() } answers {
                     val captured = value
-                    mockk<SolidState> { every { friction } returns captured }.also { boundaries[it] = boundary }
+                    mockk<SolidState> {
+                        every { friction } returns captured
+                        every { hardness } returns strength
+                    }.also { boundaries[it] = boundary }
                 }
                 builder
             }
@@ -113,8 +117,9 @@ class BlockMaterialRegistrationTest {
                 {"block":"minecraft:oak_slab","fluid_mixing_group":"test:wrong_solid_group","priority":999}
             ]""")
             val loader = MassDatapackResolver.loader
-            loader.javaClass.getDeclaredMethod("apply", Map::class.java, ResourceManager::class.java, ProfilerFiller::class.java)
-                .apply { isAccessible = true }.invoke(loader, resources, null, null)
+            val apply = loader.javaClass.getDeclaredMethod("apply", Map::class.java, ResourceManager::class.java, ProfilerFiller::class.java)
+                .apply { isAccessible = true }
+            apply.invoke(loader, resources, null, null)
             val overrides = listOf(Blocks.DANDELION.defaultBlockState(), Blocks.STONE.defaultBlockState())
             MassDatapackResolver.registerAllBlockStates(blocks + overrides)
             MassDatapackResolver.blockStateData.forEach { registered[it] = mockk() }
@@ -145,6 +150,23 @@ class BlockMaterialRegistrationTest {
                     val expected = if (state.block == Blocks.LAVA) "minecraft:lava" to "minecraft:lava"
                         else "minecraft:water" to "test:aqueous"
                     assertEquals(expected, fluids[material], "Material registration for $state")
+                }
+            }
+            val oak = Blocks.OAK_PLANKS.defaultBlockState()
+            val bedrock = Blocks.BEDROCK.defaultBlockState()
+            val pack = ResourceLocation("test", "oak")
+            for ((entry, expected) in listOf(
+                """{"block":"minecraft:oak_planks","mass":500}""" to 2.0,
+                """{"block":"minecraft:oak_planks","mass":500,"hardness":4}""" to 4.0,
+                """{"block":"minecraft:oak_planks","mass":500,"hardness":0}""" to 0.0,
+            )) {
+                apply.invoke(loader, mutableMapOf(pack to JsonParser.parseString(entry)), null, null)
+                MassDatapackResolver.registerAllBlockStates(listOf(oak, bedrock))
+                MassDatapackResolver.blockStateData.forEach { registered[it] = mockk() }
+                for ((state, hardness) in listOf(oak to expected, bedrock to -1.0)) {
+                    val type = MassDatapackResolver.getBlockStateType(state)
+                    val solid = registered.entries.single { it.value === type }.key.solidState!!
+                    assertEquals(hardness, solid.hardness, "$state with $entry")
                 }
             }
         } finally {

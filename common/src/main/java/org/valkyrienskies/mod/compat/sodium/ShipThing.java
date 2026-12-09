@@ -1,12 +1,14 @@
 package org.valkyrienskies.mod.compat.sodium;
 
 import org.joml.Matrix4fc;
+import org.valkyrienskies.mod.common.render.batched.ShipMaterialUniforms;
 
 import me.jellysquid.mods.sodium.client.gl.shader.uniform.GlUniformInt;
 import me.jellysquid.mods.sodium.client.gl.shader.uniform.GlUniformMatrix4f;
 import me.jellysquid.mods.sodium.client.render.chunk.shader.ChunkShaderInterface;
 import me.jellysquid.mods.sodium.client.render.chunk.shader.ChunkShaderOptions;
 import me.jellysquid.mods.sodium.client.render.chunk.shader.ShaderBindingContext;
+import org.valkyrienskies.mod.common.render.light.ShipShadowUniforms;
 import org.valkyrienskies.mod.compat.sodium.shader.GlUniformInt3v;
 
 /**
@@ -49,6 +51,9 @@ public class ShipThing extends ChunkShaderInterface {
     private final GlUniformInt uniformWorldFromShipSections;
     private final GlUniformInt uniformWorldFromShipLut;
     private final GlUniformInt uniformFloodGridValid;
+    private ShipShadowUniforms shadowUniforms;
+
+    ShipMaterialUniforms materials;
 
     public ShipThing(ShaderBindingContext context, ChunkShaderOptions options, int features) {
         super(context, options);
@@ -93,6 +98,11 @@ public class ShipThing extends ChunkShaderInterface {
                 ? context.bindUniform("u_VsWorldFromShipLut", GlUniformInt::new) : null;
         this.uniformFloodGridValid = floodGrid
             ? context.bindUniform("u_VsFloodGridValid", GlUniformInt::new) : null;
+    }
+
+    public ShipShadowUniforms shadowUniforms(int programId) {
+        if (this.shadowUniforms == null) this.shadowUniforms = ShipShadowUniforms.lookup(programId);
+        return this.shadowUniforms;
     }
 
     public void setTransformMatrix(Matrix4fc matrix) {

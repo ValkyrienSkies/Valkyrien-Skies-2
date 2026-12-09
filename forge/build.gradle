@@ -36,6 +36,10 @@ sourceSets {
 // the Gradle project.
 def vsSodiumRuntime = rootProject.sodium_runtime
 
+// IntelliJ run configs only build `classes`, so refresh the Architectury transformer config here too. It names the
+// common dev jar by git hash; without this, IDE launches after a commit silently load an old jar.
+tasks.named("classes") { dependsOn("prepareArchitecturyTransformer") }
+
 loom {
     accessWidenerPath = project(":common").loom.accessWidenerPath
 
@@ -378,6 +382,7 @@ shadowJar {
 }
 
 remapJar {
+    classpath.from(project(":common").sourceSets.main.compileClasspath.filter { it.name.startsWith("imm_ptl_core-") })
     input.set shadowJar.archiveFile
     dependsOn shadowJar
     archiveClassifier.set null

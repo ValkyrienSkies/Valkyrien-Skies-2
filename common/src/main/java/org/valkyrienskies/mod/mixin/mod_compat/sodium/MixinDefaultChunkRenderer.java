@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.mixin.mod_compat.sodium;
 
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -15,6 +16,7 @@ import me.jellysquid.mods.sodium.client.render.chunk.shader.ChunkFogMode;
 import me.jellysquid.mods.sodium.client.render.chunk.shader.ChunkShaderOptions;
 import me.jellysquid.mods.sodium.client.render.chunk.terrain.TerrainRenderPass;
 
+import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
@@ -41,7 +43,7 @@ public abstract class MixinDefaultChunkRenderer {
 
             final boolean programBound = SodiumCompat.needsShipProgramBind(renderPass);
             if (programBound) {
-                renderPass.startDrawing();
+                SodiumCompat.drawingPass(renderPass).startDrawing();
                 accessor.getActiveProgram().bind();
                 SodiumCompat.recordShipProgramBound(renderPass);
             }
@@ -57,7 +59,7 @@ public abstract class MixinDefaultChunkRenderer {
                 SodiumCompat.getShipOccluderList().bind(SodiumCompat.SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
                 SodiumCompat.recordListsBound();
             }
-            SodiumFluidOcclusion.begin();
+            SodiumFluidOcclusion.begin(accessor.getActiveProgram().handle());
             return;
         }
 
@@ -66,7 +68,7 @@ public abstract class MixinDefaultChunkRenderer {
             accessor.setActiveProgram(SodiumCompat.getOrCreateWorldProgram(options));
 
             if (SodiumCompat.needsWorldProgramBind(renderPass)) {
-                renderPass.startDrawing();
+                SodiumCompat.drawingPass(renderPass).startDrawing();
                 accessor.getActiveProgram().bind();
                 SodiumCompat.recordWorldProgramBound(renderPass);
             }
@@ -81,13 +83,28 @@ public abstract class MixinDefaultChunkRenderer {
                 SodiumCompat.getShipOccluderList().bind(SodiumCompat.SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
                 SodiumCompat.recordListsBound();
             }
-            SodiumFluidOcclusion.begin();
+            SodiumFluidOcclusion.begin(accessor.getActiveProgram().handle());
             return;
         }
 
         SodiumCompat.recordVanillaBound(renderPass);
         ((ShaderChunkRendererAccessor) this).invokeBegin(renderPass);
+        // Fluid occlusion patches whichever program Sodium just bound, so hand that one over rather than
+        // reading whatever happens to be current.
+        if (!irisOwnsTerrain) {
+            final var activeProgram = accessor.getActiveProgram();
+            if (activeProgram != null) {
+                SodiumFluidOcclusion.begin(activeProgram.handle());
+                return;
+            }
+        }
         SodiumFluidOcclusion.begin();
+    }
+
+    @ModifyArg(method = "render", at = @At(value = "INVOKE",
+        target = "Lme/jellysquid/mods/sodium/client/render/chunk/ShaderChunkRenderer;end(Lme/jellysquid/mods/sodium/client/render/chunk/terrain/TerrainRenderPass;)V"), index = 0, remap = false)
+    private TerrainRenderPass vs$endShipPass(TerrainRenderPass source) {
+        return SodiumCompat.drawingPass(source);
     }
 
     @Inject(method = "render", at = @At("RETURN"), remap = false)

@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.common.render.light;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import java.util.BitSet;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,6 +15,7 @@ import org.joml.Vector3d;
 import org.joml.primitives.AABBi;
 import org.joml.primitives.AABBd;
 import org.joml.primitives.AABBic;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
@@ -168,23 +170,48 @@ public final class ShipShadowRenderer {
         return new Geometry(result, dynamic[0], shapeBounds);
     }
 
-    public static void bind(final int programId) {
-        final boolean enabled = VSGameConfig.CLIENT.getShipShadows() && ready && !VsDynamicLight.isSkyFlooded();
-        setStrength(programId, "u_VsShipShadowStrength", enabled ? VSGameConfig.CLIENT.getShipShadowStrength() : 0.0);
-        final int softness = GL20.glGetUniformLocation(programId, "u_VsShipShadowSoftness");
-        if (softness >= 0) {
-            GL20.glUniform1f(softness, (float) Math.max(0.0, Math.min(4.0, VSGameConfig.CLIENT.getShipShadowSoftness())));
-        }
-        final int growth = GL20.glGetUniformLocation(programId, "u_VsShipShadowBlurGrowth");
-        if (growth >= 0) {
-            GL20.glUniform1f(growth, (float) Math.max(0.0, Math.min(0.5, VSGameConfig.CLIENT.getShipShadowBlurGrowth())));
-        }
-        MAP.bind(programId, LAYOUT, enabled);
+    public static boolean isActive() {
+        return VSGameConfig.CLIENT.getShipShadows() && ready && !VsDynamicLight.isSkyFlooded()
+            && VSGameConfig.CLIENT.getShipShadowStrength() > 0.0;
     }
 
-    private static void setStrength(final int programId, final String name, final double value) {
-        final int location = GL20.glGetUniformLocation(programId, name);
-        if (location >= 0) GL20.glUniform1f(location, (float) Math.max(0.0, Math.min(1.0, value)));
+    public static void bind(final ShipShadowUniforms uniforms) {
+        bindCached(uniforms.shadowStrength, uniforms.shadeStrength, uniforms.softness, uniforms.blurGrowth,
+            uniforms.map, uniforms.compare, uniforms.enabled, uniforms.origin, uniforms.height, uniforms.cascades,
+            GlStateManager._getActiveTexture() - GL13.GL_TEXTURE0);
+    }
+
+    public static void bindCachedOnUnitZero(
+        final int uShadowStrength, final int uShadeStrength,
+        final int uSoftness, final int uBlurGrowth,
+        final int uMap, final int uCompare, final int uEnabled,
+        final int uOrigin, final int uHeight, final int uCascades) {
+        bindCached(uShadowStrength, uShadeStrength, uSoftness, uBlurGrowth,
+            uMap, uCompare, uEnabled, uOrigin, uHeight, uCascades, 0);
+    }
+
+    private static void bindCached(
+        final int uShadowStrength, final int uShadeStrength,
+        final int uSoftness, final int uBlurGrowth,
+        final int uMap, final int uCompare, final int uEnabled,
+        final int uOrigin, final int uHeight, final int uCascades,
+        final int activeTextureUnit) {
+        // The flood's sky channel shades what ships cover from the sky already, so a shadow map on top of it
+        // darkens the same places twice.
+        final boolean enabled = VSGameConfig.CLIENT.getShipShadows() && ready && !VsDynamicLight.isSkyFlooded();
+        if (uShadowStrength >= 0) {
+            GL20.glUniform1f(uShadowStrength, enabled ? (float) VSGameConfig.CLIENT.getShipShadowStrength() : 0.0f);
+        }
+        if (uShadeStrength >= 0) {
+            GL20.glUniform1f(uShadeStrength, (float) VSGameConfig.CLIENT.getShipShadeStrength());
+        }
+        if (uSoftness >= 0) {
+            GL20.glUniform1f(uSoftness, (float) VSGameConfig.CLIENT.getShipShadowSoftness());
+        }
+        if (uBlurGrowth >= 0) {
+            GL20.glUniform1f(uBlurGrowth, (float) VSGameConfig.CLIENT.getShipShadowBlurGrowth());
+        }
+        MAP.bindCached(LAYOUT, enabled, uMap, uCompare, uEnabled, uOrigin, uHeight, uCascades, activeTextureUnit);
     }
 
     public static void delete() {

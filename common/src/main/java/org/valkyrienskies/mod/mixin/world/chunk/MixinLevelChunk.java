@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.mixin.world.chunk;
 
+import org.valkyrienskies.mod.common.fluid.FractionalFluidSources;
+import org.valkyrienskies.mod.common.fluid.RetainedFluidBlockInteractions;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -41,6 +43,7 @@ import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.BlockStateInfo;
 import org.valkyrienskies.mod.common.VS2ChunkAllocator;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.distant.DistantShipServer;
 import org.valkyrienskies.mod.common.fluid.VanillaFluidFlowWindProvider;
 import org.valkyrienskies.mod.common.util.VSLevelChunk;
 
@@ -113,7 +116,8 @@ public abstract class MixinLevelChunk extends ChunkAccess implements VSLevelChun
         VSGameUtilsKt.executeOrSchedule(level, () -> {
             BlockStateInfo.INSTANCE.onSetBlock(level, pos, prevState, state);
             VanillaFluidFlowWindProvider.INSTANCE.markDirty(level, pos, prevState, state);
-            org.valkyrienskies.mod.common.fluid.RetainedFluidBlockInteractions.onBlockChanged(level, pos, prevState, state);
+            RetainedFluidBlockInteractions.onBlockChanged(level, pos, prevState, state);
+            DistantShipServer.onBlockChanged(level, pos);
         });
         // VS benchmark patch (air pockets removed): per-block fluid snapshot updates are no longer needed.
     }
@@ -146,8 +150,8 @@ public abstract class MixinLevelChunk extends ChunkAccess implements VSLevelChun
         registerTickContainerInLevel((ServerLevel) level);
         this.unsaved = true;
         if (level instanceof ServerLevel serverLevel) {
-            final org.valkyrienskies.mod.common.fluid.FractionalFluidSources sources =
-                org.valkyrienskies.mod.common.fluid.FractionalFluidSources.Companion.forLevel(serverLevel);
+            final FractionalFluidSources sources =
+                FractionalFluidSources.Companion.forLevel(serverLevel);
             if (sources != null) sources.clearChunk(VSGameUtilsKt.getDimensionId(serverLevel), chunkPos.x, chunkPos.z);
         }
     }

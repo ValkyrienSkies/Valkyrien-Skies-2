@@ -19,9 +19,11 @@ import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.mod.api.VsApi
 import org.valkyrienskies.mod.api.render.ShipMaterial
+import org.valkyrienskies.mod.api.render.ShipMaterialPass
 import org.valkyrienskies.mod.api.render.ShipMaterialSelection
 import org.valkyrienskies.mod.api.render.ShipRenderView
 import org.valkyrienskies.mod.api_impl.events.VsApiImpl
+import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.util.DimensionIdProvider
 
 class ShipRenderViewsTest {
@@ -47,7 +49,7 @@ class ShipRenderViewsTest {
         val ship = hull(0.0)
         val outside = hull(10.0)
         val material = ShipMaterialSelection(ShipMaterial(ResourceLocation("test:effect"), 1))
-        val other = material.copy(x = 0.5f)
+        val other = material.copy(x = 0.5f, pass = ShipMaterialPass.BLENDED)
         val calls = mutableListOf<ShipRenderView>()
         val filter = api.registerShipRenderPredicate { candidate, _ -> candidate !== hidden }
         val first = api.registerShipMaterialSelector { candidate, view ->
@@ -55,24 +57,23 @@ class ShipRenderViewsTest {
             calls.add(view)
             material.takeIf { view === outer }
         }
-        val second = api.registerShipMaterialSelector { _, view ->
-            assertSame(inner, view)
-            other
-        }
+        val second = api.registerShipMaterialSelector { _, _ -> other }
         try {
             ShipRenderViews.render(outer, { listOf(ship, hidden, outside) }) {
-                assertNull(ShipRenderViews.materialFor(hidden))
-                assertNull(ShipRenderViews.materialFor(outside))
-                assertSame(material, ShipRenderViews.materialFor(ship))
+                assertNull(ShipRenderViews.materialsFor(hidden))
+                assertNull(ShipRenderViews.materialsFor(outside))
+                val stack = requireNotNull(ShipRenderViews.materialsFor(ship))
+                assertEquals(2, stack.count)
+                assertTrue(stack.blended)
                 ShipRenderViews.render(inner, { listOf(ship) }) {
-                    assertSame(other, ShipRenderViews.materialFor(ship))
+                    assertEquals(1, ShipRenderViews.materialsFor(ship)?.count)
                     first.unregister()
                     second.unregister()
                 }
-                assertSame(material, ShipRenderViews.materialFor(ship))
+                assertSame(stack, ShipRenderViews.materialsFor(ship))
             }
             assertEquals(listOf(outer, inner), calls)
-            assertNull(ShipRenderViews.materialFor(ship))
+            assertNull(ShipRenderViews.materialsFor(ship))
         } finally {
             second.unregister()
             first.unregister()
@@ -146,6 +147,48 @@ class ShipRenderViewsTest {
         }
         ShipRenderViews.render(main, { error("no visibility filters registered") }) {
             assertTrue(ShipRenderViews.shouldRenderShip(ship))
+        }
+    }
+
+    @Test
+    fun `shipRenderDistance override caps loaded ships without hiding large nearby ships`() {
+        val view = mockk<ShipRenderView> {
+            every { camera.position } returns Vec3(0.0, 64.0, 0.0)
+        }
+        val within = mockk<ClientShip> {
+            every { id } returns 1L
+            every { renderAABB } returns AABBd(45.0, 60.0, -5.0, 55.0, 70.0, 5.0)
+        }
+        val beyond = mockk<ClientShip> {
+            every { id } returns 2L
+            every { renderAABB } returns AABBd(95.0, 60.0, -5.0, 105.0, 70.0, 5.0)
+        }
+        val largeNearby = mockk<ClientShip> {
+            every { id } returns 3L
+            every { renderAABB } returns AABBd(10.0, 60.0, -5.0, 390.0, 70.0, 5.0)
+        }
+
+        val previous = VSGameConfig.CLIENT.DistantShips.shipRenderDistance
+        try {
+            VSGameConfig.CLIENT.DistantShips.shipRenderDistance = 4 // 64 blocks
+            assertEquals(64, ShipRenderViews.shipRenderDistanceLimitBlocks())
+            assertTrue(ShipRenderViews.isWithinShipRenderDistance(within.renderAABB, 0.0, 64.0, 0.0))
+            assertFalse(ShipRenderViews.isWithinShipRenderDistance(beyond.renderAABB, 0.0, 64.0, 0.0))
+            assertTrue(ShipRenderViews.isWithinShipRenderDistance(largeNearby.renderAABB, 0.0, 64.0, 0.0))
+
+            ShipRenderViews.render(view, { listOf(within, beyond, largeNearby) }) {
+                assertTrue(ShipRenderViews.shouldRenderShip(within))
+                assertFalse(ShipRenderViews.shouldRenderShip(beyond))
+                assertTrue(ShipRenderViews.shouldRenderShip(largeNearby))
+            }
+
+            VSGameConfig.CLIENT.DistantShips.shipRenderDistance = 0
+            assertNull(ShipRenderViews.shipRenderDistanceLimitBlocks())
+            ShipRenderViews.render(view, { error("should not query ships when limit is off and no predicates exist") }) {
+                assertTrue(ShipRenderViews.shouldRenderShip(beyond))
+            }
+        } finally {
+            VSGameConfig.CLIENT.DistantShips.shipRenderDistance = previous
         }
     }
 }

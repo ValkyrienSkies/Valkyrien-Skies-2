@@ -23,6 +23,8 @@ final class FluidOcclusionOverflow implements AutoCloseable {
     static final int RECORD_TEXELS = 8;
     private int maskTexture;
     private int descriptorTexture;
+    private int maxTextureSize;
+    private int maxArrayLayers;
     private Layout layout;
     private static final FluidOcclusionMaskData[] EMPTY = new FluidOcclusionMaskData[0];
     private FluidOcclusionMaskData[] uploaded = EMPTY;
@@ -75,11 +77,17 @@ final class FluidOcclusionOverflow implements AutoCloseable {
     }
 
     void update(final List<Entry> entries, final double cameraX, final double cameraY, final double cameraZ) {
-        update(entries, cameraX, cameraY, cameraZ, MASK_UNIT, DESCRIPTOR_UNIT);
+        update(entries, cameraX, cameraY, cameraZ, MASK_UNIT, DESCRIPTOR_UNIT, -1, true);
     }
 
     void update(final List<Entry> entries, final double cameraX, final double cameraY, final double cameraZ,
                 final int maskUnit, final int descriptorUnit) {
+        update(entries, cameraX, cameraY, cameraZ, maskUnit, descriptorUnit, -1, true);
+    }
+
+    void update(final List<Entry> entries, final double cameraX, final double cameraY, final double cameraZ,
+                final int maskUnit, final int descriptorUnit, final int knownActiveTexture,
+                final boolean preserveUnpackState) {
         if (entries.isEmpty()) {
             close();
             return;
@@ -91,14 +99,25 @@ final class FluidOcclusionOverflow implements AutoCloseable {
         }
         final int[] words = new int[entries.size()];
         for (int i = 0; i < words.length; i++) words[i] = entries.get(i).data.bytes.capacity() / 4;
-        final Layout next = Layout.plan(words, GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE),
-            GL11.glGetInteger(GL30.GL_MAX_ARRAY_TEXTURE_LAYERS));
-        boolean changed = !next.sameStorage(layout) || uploaded.length != entries.size() || !live(maskTexture);
+        if (maxTextureSize <= 0) maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
+        if (maxArrayLayers <= 0) maxArrayLayers = GL11.glGetInteger(GL30.GL_MAX_ARRAY_TEXTURE_LAYERS);
+        final Layout next = Layout.plan(words, maxTextureSize, maxArrayLayers);
+        boolean changed = !next.sameStorage(layout) || uploaded.length != entries.size() || maskTexture == 0;
         for (int i = 0; !changed && i < uploaded.length; i++) changed = uploaded[i] != entries.get(i).data;
-        final int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        try (UnpackState ignored = new UnpackState()) {
+        final int active = knownActiveTexture >= 0 ? knownActiveTexture : GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        final UnpackState unpackState = preserveUnpackState ? new UnpackState() : null;
+        if (unpackState == null) {
+            GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+            GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+            GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+            GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+            GL11.glPixelStorei(GL12.GL_UNPACK_IMAGE_HEIGHT, 0);
+            GL11.glPixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 0);
+            GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+        }
+        try {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + maskUnit);
-            if (!next.sameStorage(layout) || !live(maskTexture)) {
+            if (!next.sameStorage(layout) || maskTexture == 0) {
                 final int replacement = TextureUtil.generateTextureId();
                 GL11.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, replacement);
                 parameters(GL30.GL_TEXTURE_2D_ARRAY);
@@ -118,7 +137,7 @@ final class FluidOcclusionOverflow implements AutoCloseable {
                 uploaded = entries.stream().map(Entry::data).toArray(FluidOcclusionMaskData[]::new);
             }
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + descriptorUnit);
-            final boolean newDescriptor = !live(descriptorTexture);
+            final boolean newDescriptor = descriptorTexture == 0;
             if (newDescriptor) descriptorTexture = TextureUtil.generateTextureId();
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, descriptorTexture);
             if (layout == null || layout.descriptorWidth != next.descriptorWidth ||
@@ -145,22 +164,32 @@ final class FluidOcclusionOverflow implements AutoCloseable {
                 next.descriptorHeight, GL11.GL_RGBA, GL11.GL_FLOAT, descriptors);
             layout = next;
         } finally {
+            if (unpackState != null) {
+                unpackState.close();
+            } else {
+                GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
+            }
             // Raw bindings above deliberately avoid GlStateManager's finite 2D texture-state array.
             GL13.glActiveTexture(active);
         }
     }
 
     void bind(final int maskLocation, final int descriptorLocation, final int countLocation, final int count) {
-        bind(maskLocation, descriptorLocation, countLocation, count, MASK_UNIT, DESCRIPTOR_UNIT);
+        bind(maskLocation, descriptorLocation, countLocation, count, MASK_UNIT, DESCRIPTOR_UNIT, -1);
     }
 
     void bind(final int maskLocation, final int descriptorLocation, final int countLocation, final int count,
               final int maskUnit, final int descriptorUnit) {
+        bind(maskLocation, descriptorLocation, countLocation, count, maskUnit, descriptorUnit, -1);
+    }
+
+    void bind(final int maskLocation, final int descriptorLocation, final int countLocation, final int count,
+              final int maskUnit, final int descriptorUnit, final int knownActiveTexture) {
         GL20.glUniform1i(maskLocation, maskUnit);
         GL20.glUniform1i(descriptorLocation, descriptorUnit);
         GL20.glUniform1i(countLocation, count);
         if (count == 0) return;
-        final int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        final int active = knownActiveTexture >= 0 ? knownActiveTexture : GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         try {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + maskUnit);
             GL11.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, maskTexture);

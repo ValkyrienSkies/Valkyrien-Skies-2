@@ -4,7 +4,7 @@ import io.mockk.*
 import net.minecraft.SharedConstants
 import net.minecraft.server.Bootstrap
 import net.minecraft.world.entity.Entity
-import org.valkyrienskies.mod.mixinducks.client.ShipWalkAnimation
+import org.valkyrienskies.mod.mixinducks.client.ShipWalkAnimationDuck
 import org.joml.Matrix4d
 import org.joml.Quaterniond
 import org.joml.Vector3d
@@ -19,7 +19,7 @@ class EntityLerperTest {
     }
 
     private val info = EntityDraggingInformation()
-    private val entity = mockk<Entity>(relaxed = true, moreInterfaces = arrayOf(IEntityDraggingInformationProvider::class, ShipWalkAnimation::class))
+    private val entity = mockk<Entity>(relaxed = true, moreInterfaces = arrayOf(IEntityDraggingInformationProvider::class, ShipWalkAnimationDuck::class))
     private val ship = mockk<ClientShip>()
     private var position = Vector3d()
     private var yaw = 0f
@@ -85,10 +85,10 @@ class EntityLerperTest {
         info.lerpSteps = 3
         info.pendingWalkAnimation = false
         EntityLerper.lerpStep(info, ship, entity)
-        verify(exactly = 1) { (entity as ShipWalkAnimation).`vs$updateShipWalkAnimation`(0.2f) }
+        verify(exactly = 1) { (entity as ShipWalkAnimationDuck).`vs$updateShipWalkAnimation`(0.2f) }
         assertNull(info.pendingWalkAnimation)
         EntityLerper.lerpStep(info, ship, entity)
-        verify(exactly = 1) { (entity as ShipWalkAnimation).`vs$updateShipWalkAnimation`(any()) }
+        verify(exactly = 1) { (entity as ShipWalkAnimationDuck).`vs$updateShipWalkAnimation`(any()) }
     }
 
     @Test fun `standing on a translating rotating ship does not animate walking`() {
@@ -97,7 +97,7 @@ class EntityLerperTest {
         every { ship.transform } returns transform(10.0, Math.PI / 2)
         info.pendingWalkAnimation = false
         EntityLerper.lerpStep(info, ship, entity)
-        verify { (entity as ShipWalkAnimation).`vs$updateShipWalkAnimation`(0f) }
+        verify { (entity as ShipWalkAnimationDuck).`vs$updateShipWalkAnimation`(0f) }
     }
 
     @Test fun `walking advances every interpolation tick independently of deck motion`() {
@@ -117,9 +117,9 @@ class EntityLerperTest {
                 assertNull(info.pendingWalkAnimation)
             }
             verify(exactly = (index + 1) * 3) {
-                (entity as ShipWalkAnimation).`vs$updateShipWalkAnimation`(0.2f)
+                (entity as ShipWalkAnimationDuck).`vs$updateShipWalkAnimation`(0.2f)
             }
-            verify(exactly = index + 1) { (entity as ShipWalkAnimation).`vs$updateShipWalkAnimation`(0f) }
+            verify(exactly = index + 1) { (entity as ShipWalkAnimationDuck).`vs$updateShipWalkAnimation`(0f) }
         }
     }
 
@@ -130,10 +130,10 @@ class EntityLerperTest {
         info.lerpSteps = 3
         info.pendingWalkAnimation = false
         EntityLerper.lerpStep(info, ship, entity)
-        verify { (entity as ShipWalkAnimation).`vs$updateShipWalkAnimation`(0f) }
+        verify { (entity as ShipWalkAnimationDuck).`vs$updateShipWalkAnimation`(0f) }
         info.pendingWalkAnimation = true
         EntityLerper.lerpStep(info, ship, entity)
-        verify { (entity as ShipWalkAnimation).`vs$updateShipWalkAnimation`(0.2f) }
+        verify { (entity as ShipWalkAnimationDuck).`vs$updateShipWalkAnimation`(0.2f) }
     }
 
     @Test fun `changing ships clears a deferred animation request`() {
