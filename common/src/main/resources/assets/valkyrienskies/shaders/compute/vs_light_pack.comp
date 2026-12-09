@@ -17,13 +17,15 @@ layout(local_size_x = 256) in;
 #include "vs_light_common.glsl"
 
 uniform int u_ActiveCount;
+// 0 when the world channel was not seeded this frame: the deficit plane is then all zeros.
+uniform int u_WorldChannel;
 
 void main() {
     uint gid = gl_GlobalInvocationID.x;
-    if (gid >= uint(u_ActiveCount) * VS_SECTION_SIZE_INTS) return;
+    if (gid >= uint(u_ActiveCount) * VS_FLOOD_SECTION_SIZE_INTS) return;
 
-    uint si = gid / VS_SECTION_SIZE_INTS;
-    uint local = gid - si * VS_SECTION_SIZE_INTS;
+    uint si = gid / VS_FLOOD_SECTION_SIZE_INTS;
+    uint local = gid - si * VS_FLOOD_SECTION_SIZE_INTS;
 
     ivec4 slotPos = vs_slotPos[si];
     int slot = slotPos.x;
@@ -43,7 +45,7 @@ void main() {
                 out_ |= 1u << b;
             }
         }
-    } else {
+    } else if (local < VS_DEFICIT_START_INTS) {
         uint lightWord = local - VS_LIGHT_START_INTS;
         for (uint b = 0u; b < 4u; b++) {
             uint i = lightWord * 4u + b;
@@ -60,10 +62,55 @@ void main() {
             //
             // The high nibble used to carry occluder strength and nothing ever read it back -- the
             // flood's coverage comes from the vs_occl working buffer, not from here.
-            uint value = min(vs_lightSrc[uint(vi)], 255u);
+            uint value = min(vs_lightSrc[uint(vi)] & VS_LANE_MASK, 255u);
             out_ |= value << (b * 8u);
+        }
+    } else if (u_WorldChannel != 0 && local < VS_SKY_DEFICIT_START_INTS) {
+        // The world block light ships take away, in 16ths: vanilla's level less the world channel's, never
+        // below zero. Where no ship is in the way the flood reproduces vanilla (it can only be brighter, since
+        // it charges one level for anything vanilla lets light through at all), so this is exactly zero there
+        // and a shader can subtract it from vanilla's light unconditionally.
+        uint deficitWord = local - VS_DEFICIT_START_INTS;
+        for (uint b = 0u; b < 4u; b++) {
+            uint i = deficitWord * 4u + b;
+            if (i >= VS_BLOCKS_PER_SECTION) break;
+            int vi = vs_paddedVoxelIndex(sectionPos, slot, i);
+            if (vi < 0) continue;
+            ivec3 p = ivec3(int(i % 18u), int((i / 18u) / 18u), int((i / 18u) % 18u));
+            bool known;
+            uint vanilla = vs_vanillaBlockLight((sectionPos << 4) + p - 1, known) * VS_LIGHT_SCALE;
+            uint flooded = (vs_lightSrc[uint(vi)] >> VS_WORLD_LANE) & VS_LANE_MASK;
+            uint deficit = vanilla > flooded ? min(vanilla - flooded, 255u) : 0u;
+            out_ |= deficit << (b * 8u);
+        }
+    } else if (local >= VS_COVERAGE_START_INTS) {
+        // Ship hull coverage, a nibble per voxel. The deficits above are honest everywhere, inside a hull too, where
+        // nothing gets through; it is the samplers that must not let such a cell stand in for the open air beside it,
+        // so they weight each tap by how open its cell is -- the continuous version of dropping terrain taps.
+        uint coverageWord = local - VS_COVERAGE_START_INTS;
+        for (uint b = 0u; b < 8u; b++) {
+            uint i = coverageWord * 8u + b;
+            if (i >= VS_BLOCKS_PER_SECTION) break;
+            int vi = vs_paddedVoxelIndex(sectionPos, slot, i);
+            if (vi < 0) continue;
+            out_ |= min(vs_occl[uint(vi)], 15u) << (b * 4u);
+        }
+    } else if (u_WorldChannel != 0) {
+        // The sky light ships take away, the same way: vanilla's sky light less the sky channel's.
+        uint deficitWord = local - VS_SKY_DEFICIT_START_INTS;
+        for (uint b = 0u; b < 4u; b++) {
+            uint i = deficitWord * 4u + b;
+            if (i >= VS_BLOCKS_PER_SECTION) break;
+            int vi = vs_paddedVoxelIndex(sectionPos, slot, i);
+            if (vi < 0) continue;
+            ivec3 p = ivec3(int(i % 18u), int((i / 18u) / 18u), int((i / 18u) % 18u));
+            bool known;
+            uint vanilla = vs_vanillaSkyLight((sectionPos << 4) + p - 1, known) * VS_LIGHT_SCALE;
+            uint flooded = (vs_lightSrc[uint(vi)] >> VS_SKY_LANE) & VS_LANE_MASK;
+            uint deficit = vanilla > flooded ? min(vanilla - flooded, 255u) : 0u;
+            out_ |= deficit << (b * 8u);
         }
     }
 
-    vs_sections[uint(slot) * VS_SECTION_SIZE_INTS + local] = out_;
+    vs_sections[uint(slot) * VS_FLOOD_SECTION_SIZE_INTS + local] = out_;
 }

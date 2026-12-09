@@ -38,8 +38,8 @@ uint vs_neighbourLight(ivec3 sectionPos, int slot, ivec3 c, uint cost) {
     // Rejecting solid sources here as well also silenced solid EMITTERS: a glowstone's own cell is
     // marked solid by the stamp, so the seed sat there and lit nothing, which read in game as
     // ship-to-world light being completely dead. Vanilla lights a glowstone's neighbours at 14.
-    uint light = vs_lightSrc[vi];
-    return light < cost ? 0u : light - cost;
+    // Both channels at once, lane by lane (see vs_light_common.glsl).
+    return vs_laneSub(vs_lightSrc[vi], cost);
 }
 
 void main() {
@@ -68,7 +68,7 @@ void main() {
         uint in3 = vs_neighbourLight(sectionPos, slot, c - ivec3(0, 1, 0), cost);
         uint in4 = vs_neighbourLight(sectionPos, slot, c + ivec3(0, 0, 1), cost);
         uint in5 = vs_neighbourLight(sectionPos, slot, c - ivec3(0, 0, 1), cost);
-        best = max(best, max(max(max(in0, in1), max(in2, in3)), max(in4, in5)));
+        best = vs_laneMax(best, vs_laneMax(vs_laneMax(vs_laneMax(in0, in1), vs_laneMax(in2, in3)), vs_laneMax(in4, in5)));
     }
 
     vs_lightDst[self] = best;

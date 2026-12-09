@@ -64,7 +64,23 @@ public class VsWorldFromShipLightStorage {
     public static final int SOLID_SIZE_BYTES = ((BLOCKS_PER_SECTION + 31) / 32) * 4; // 732
     public static final int SOLID_START_BYTES = 0;
     public static final int LIGHT_START_BYTES = SOLID_SIZE_BYTES;
-    public static final int SECTION_SIZE_BYTES = SOLID_SIZE_BYTES + LIGHT_SIZE_BYTES; // 6564
+    /**
+     * One byte per voxel after the light bytes: how much WORLD block light, in 16ths of a level, ships take away
+     * there -- vanilla's level less the level the GPU flood re-propagates with ship hulls in the way. Zero
+     * wherever nothing blocks it, so a shader can always subtract it; the CPU path never writes it.
+     */
+    public static final int DEFICIT_START_BYTES = SOLID_SIZE_BYTES + LIGHT_SIZE_BYTES;
+    public static final int DEFICIT_SIZE_BYTES = BLOCKS_PER_SECTION;
+    /** The same for SKY light: vanilla's sky light less what reaches here with ship hulls in the way. */
+    public static final int SKY_DEFICIT_START_BYTES = DEFICIT_START_BYTES + DEFICIT_SIZE_BYTES;
+    /**
+     * Ship hull coverage, 4 bits per voxel (0 = open, 15 = filled): how much of each cell ships occupy. Shaders weight
+     * their deficit taps by how open each cell is, as they drop terrain taps, so a hull never stands in for the air
+     * around it.
+     */
+    public static final int COVERAGE_START_BYTES = SKY_DEFICIT_START_BYTES + BLOCKS_PER_SECTION;
+    public static final int COVERAGE_SIZE_BYTES = BLOCKS_PER_SECTION / 2;
+    public static final int SECTION_SIZE_BYTES = COVERAGE_START_BYTES + COVERAGE_SIZE_BYTES; // 21144
     public static final int SECTION_SIZE_INTS = SECTION_SIZE_BYTES / 4;
 
     private static final int DEFAULT_CAPACITY = 64;
@@ -649,9 +665,33 @@ public class VsWorldFromShipLightStorage {
         return lutBuffer;
     }
 
-    /** Number of arena slots, allocated or free. GPU working buffers are sized against this. */
+    /** Number of arena slots, allocated or free. */
     public int capacity() {
         return capacity;
+    }
+
+    /**
+     * Slots the GPU-path buffers hold: the highest slot in use plus headroom, rather than the arena's
+     * capacity. Slots are handed out lowest first, so this follows how many sections are live at once,
+     * while the capacity doubles past it. The flood's working buffers, at about 49 KB a slot, are sized
+     * against this too; sizing them by capacity reallocated over 100 MB of VRAM in the frame a scattering
+     * tower of ships pushed the capacity from 1024 to 2048. Set by {@link #uploadForGpu}; it only grows.
+     */
+    public int gpuSlots() {
+        return gpuSlots;
+    }
+
+    private int gpuSlots = 0;
+
+    /**
+     * Raise {@link #gpuSlots} to cover the highest slot now in use, with half again as headroom. No GL; the
+     * offline harness in autotest/perf/harness runs it to measure the reallocations.
+     */
+    public void updateGpuSlots() {
+        final int span = free.previousClearBit(capacity - 1) + 1;
+        if (span > gpuSlots || gpuSlots == 0) {
+            gpuSlots = Math.min(capacity, Math.max(DEFAULT_CAPACITY, span + span / 2));
+        }
     }
 
     /**
@@ -710,13 +750,14 @@ public class VsWorldFromShipLightStorage {
     }
 
     /**
-     * GPU-path upload: size the section buffer to the current capacity and refresh the LUT. The
+     * GPU-path upload: size the section buffer to {@link #gpuSlots} and refresh the LUT. The
      * section contents themselves come from the pack compute pass, so nothing is copied up from the
      * CPU arena.
      */
     public void uploadForGpu() {
         ensureGlObjects();
-        final int needed = capacity * SECTION_SIZE_BYTES;
+        updateGpuSlots();
+        final int needed = gpuSlots * SECTION_SIZE_BYTES;
         if (currentSectionsByteSize != needed) {
             GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, sectionsBuffer);
             GL15.nglBufferData(GL31.GL_TEXTURE_BUFFER, needed, MemoryUtil.NULL, GL15.GL_DYNAMIC_DRAW);
@@ -871,6 +912,12 @@ public class VsWorldFromShipLightStorage {
 
     public Set<Long> trackedSections() { return Set.copyOf(section2Index.keySet()); }
 
+    /** The arena index of a tracked section, or -1: for reading the GPU sections back in diagnostics. */
+    public int lookupSection(final int sx, final int sy, final int sz) {
+        final int index = section2Index.get(SectionPos.asLong(sx, sy, sz));
+        return index == INVALID ? -1 : index;
+    }
+
     private void ensureGlObjects() {
         if (sectionsBuffer == 0) {
             sectionsBuffer = GL15.glGenBuffers();
@@ -922,8 +969,16 @@ public class VsWorldFromShipLightStorage {
 
     private void grow() {
         int newCapacity = capacity * 2;
-        long newPtr = MemoryUtil.nmemAlloc((long) newCapacity * SECTION_SIZE_BYTES);
-        MemoryUtil.memCopy(arenaPtr, newPtr, (long) capacity * SECTION_SIZE_BYTES);
+        final long newPtr;
+        if (gpuMode) {
+            // The compute passes fill the sections on the GPU and nothing reads this arena, so skip
+            // copying it (tens of MB at a thousand sections). Zeroed reads as unlit should the CPU path
+            // take over before every section is rewritten.
+            newPtr = MemoryUtil.nmemCalloc(newCapacity, SECTION_SIZE_BYTES);
+        } else {
+            newPtr = MemoryUtil.nmemAlloc((long) newCapacity * SECTION_SIZE_BYTES);
+            MemoryUtil.memCopy(arenaPtr, newPtr, (long) capacity * SECTION_SIZE_BYTES);
+        }
         MemoryUtil.nmemFree(arenaPtr);
         arenaPtr = newPtr;
         for (int i = capacity; i < newCapacity; i++) free.set(i);

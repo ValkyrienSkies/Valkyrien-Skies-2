@@ -17,6 +17,14 @@ const uint VS_BLOCKS_PER_SECTION = 18u * 18u * 18u;  // 5832
 const uint VS_SOLID_SIZE_INTS    = 183u;             // ceil(5832 / 32)
 const uint VS_LIGHT_START_INTS   = 183u;             // 732 bytes of solid bitmap
 const uint VS_SECTION_SIZE_INTS  = 1641u;            // 183 + 5832/4
+// The flood's own output sections carry two more planes after the light bytes: the world block light and the
+// sky light that ships take away, in 16ths (see vs_light_world_seed.comp and vs_light_sky_column.comp).
+// VS_SECTION_SIZE_INTS stays the world light storage's stride, which is what vs_worldSections is read with.
+const uint VS_DEFICIT_START_INTS       = 1641u;
+const uint VS_SKY_DEFICIT_START_INTS   = 3099u;      // 1641 + 5832/4
+// Then ship hull coverage, a nibble per voxel (8 per int), for the samplers to weight their taps by.
+const uint VS_COVERAGE_START_INTS      = 4557u;      // 3099 + 5832/4
+const uint VS_FLOOD_SECTION_SIZE_INTS  = 5286u;      // 4557 + 5832/8
 
 const uint VS_CORE_VOXELS     = 4096u;               // 16^3
 const uint VS_CORE_SOLID_INTS = 128u;                // 4096 / 32
@@ -42,6 +50,30 @@ const uint VS_LIGHT_SCALE = 16u;
 // so a drifting ship changes attenuation smoothly instead of flipping a bit.
 const uint VS_COVERAGE_SOLID = 8u;
 const uint VS_COVERAGE_COST = 32u;
+
+// Every working light value carries three channels, flooded under the same rules, 10 bits each: SHIP light
+// (bits 0-9), and, re-propagated with ship hulls in the way, WORLD block light (10-19, vs_light_world_seed.comp)
+// and SKY light (20-29, vs_light_sky_column.comp). Every value stays below 256, so no lane can borrow from or
+// carry into another.
+const uint VS_LANE_MASK = 0x3FFu;
+const uint VS_WORLD_LANE = 10u;
+const uint VS_SKY_LANE = 20u;
+
+uint vs_laneSub(uint v, uint cost) {
+    uint ship = v & VS_LANE_MASK;
+    uint world = (v >> VS_WORLD_LANE) & VS_LANE_MASK;
+    uint sky = (v >> VS_SKY_LANE) & VS_LANE_MASK;
+    ship = ship < cost ? 0u : ship - cost;
+    world = world < cost ? 0u : world - cost;
+    sky = sky < cost ? 0u : sky - cost;
+    return ship | (world << VS_WORLD_LANE) | (sky << VS_SKY_LANE);
+}
+
+uint vs_laneMax(uint a, uint b) {
+    return max(a & VS_LANE_MASK, b & VS_LANE_MASK)
+        | (max((a >> VS_WORLD_LANE) & VS_LANE_MASK, (b >> VS_WORLD_LANE) & VS_LANE_MASK) << VS_WORLD_LANE)
+        | (max((a >> VS_SKY_LANE) & VS_LANE_MASK, (b >> VS_SKY_LANE) & VS_LANE_MASK) << VS_SKY_LANE);
+}
 
 layout(std430, binding = 0) buffer VsLightSrc { uint vs_lightSrc[]; };
 layout(std430, binding = 1) buffer VsLightDst { uint vs_lightDst[]; };
@@ -143,4 +175,32 @@ int vs_paddedVoxelIndex(ivec3 sectionPos, int slot, uint i) {
         return slot * int(VS_CORE_VOXELS) + int(vs_coreIndex(c));
     }
     return vs_voxelIndexAt((sectionPos << 4) + c);
+}
+
+// Vanilla's light byte at a world block (block light low nibble, sky light high), from the world light storage.
+// known is false when no tracked world section holds the block.
+uint vs_vanillaLightByte(ivec3 worldBlock, out bool known) {
+    int worldSlot = vs_findWorldSection(worldBlock >> 4);
+    known = worldSlot >= 0;
+    if (!known) return 0u;
+    ivec3 c = (worldBlock & 15) + 1;
+    uint byteOffset = uint(c.x + c.z * 18 + c.y * 324);
+    uint word = vs_worldSections[uint(worldSlot) * VS_SECTION_SIZE_INTS + VS_LIGHT_START_INTS + (byteOffset >> 2u)];
+    return (word >> ((byteOffset & 3u) << 3u)) & 0xFFu;
+}
+
+uint vs_vanillaSkyLight(ivec3 worldBlock, out bool known) {
+    return vs_vanillaLightByte(worldBlock, known) >> 4u;
+}
+
+// Vanilla's block light at a world block, 0-15, from the world light storage (low nibble of its light byte).
+// known is false when no tracked world section holds the block.
+uint vs_vanillaBlockLight(ivec3 worldBlock, out bool known) {
+    int worldSlot = vs_findWorldSection(worldBlock >> 4);
+    known = worldSlot >= 0;
+    if (!known) return 0u;
+    ivec3 c = (worldBlock & 15) + 1;
+    uint byteOffset = uint(c.x + c.z * 18 + c.y * 324);
+    uint word = vs_worldSections[uint(worldSlot) * VS_SECTION_SIZE_INTS + VS_LIGHT_START_INTS + (byteOffset >> 2u)];
+    return (word >> ((byteOffset & 3u) << 3u)) & 15u;
 }

@@ -8,6 +8,8 @@ import java.util.function.Predicate;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
 import org.joml.primitives.AABBdc;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
@@ -23,6 +25,8 @@ import org.valkyrienskies.mod.compat.sodium.shader.VsShipEmitterList;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipLightStorage;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipOccluderList;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipVoxelCache;
+import org.valkyrienskies.mod.compat.sodium.shader.VsVertexFlagPacker;
+import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.sodium.shader.VsWorldFromShipLightStorage;
 
 public final class VsDynamicLight {
@@ -132,6 +136,14 @@ public final class VsDynamicLight {
      * Whether the flood grid is authoritative this frame, i.e. whether the shaders may treat "no section
      * here" as "no ship light here". False on the CPU path and whenever the compute passes were skipped.
      */
+    /**
+     * Whether the GPU flood carries sky light with ships in the way (shipsBlockWorldLight). It then shades what ships
+     * cover from the sky the way vanilla's own sky light would, which supersedes the top-down ship shadow map.
+     */
+    public static boolean isSkyFlooded() {
+        return isGpuFloodActive() && VSGameConfig.CLIENT.getShipsBlockWorldLight();
+    }
+
     public static boolean isFloodGridValid() {
         return isGpuFloodActive() && getGpuLightFlood().isGridValid();
     }
@@ -232,6 +244,9 @@ public final class VsDynamicLight {
 
     /** Prepare one light list for all ship and world render paths. */
     public static void prepareFrame(final ClientLevel level) {
+        // Read off the render thread by the chunk meshers; see VsVertexFlagPacker.irisOwnsTerrain.
+        VsVertexFlagPacker.irisOwnsTerrain =
+            LoadedMods.getIris() && org.valkyrienskies.mod.compat.iris.IrisCompat.hasTerrainShaderOverride();
         ShipRenderConfig.update(level);
         releaseDisabledResources();
         ShipShadowRenderer.prepare(level);
@@ -308,6 +323,7 @@ public final class VsDynamicLight {
                 VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips(), filter,
                 getShipVoxelCache(), storage, null, occluders);
             occluders.upload();
+            refreshAoLod(occluders);
             return;
         }
 
@@ -324,6 +340,7 @@ public final class VsDynamicLight {
                 ship.getRenderTransform().getShipToWorld(), ship.getActiveChunksSet());
         }
         if (WORLD_LIGHT_FRAME.finish() && storage.canReuseUnchangedFrame() && revision == lightingRevision()) {
+            refreshAoLod(occluders);
             return;
         }
 
@@ -339,7 +356,15 @@ public final class VsDynamicLight {
         storage.pruneUnused();
         storage.upload();
         occluders.upload();
+        refreshAoLod(occluders);
         WORLD_LIGHT_FRAME.commit(storage.canReuseUnchangedFrame() && revision == lightingRevision());
+    }
+
+    /** The ship AO distance tiers follow the camera every frame, whether or not the occluders changed. */
+    private static void refreshAoLod(final VsShipOccluderList occluders) {
+        final Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        occluders.refreshLod(camera.x, camera.y, camera.z, (float) VSGameConfig.CLIENT.getShipAoPixelDistance(),
+            (float) VSGameConfig.CLIENT.getShipAoMergeDistance());
     }
 
     /**

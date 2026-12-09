@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
+import java.util.Arrays;
 import java.util.BitSet;
 
 import org.lwjgl.opengl.GL11;
@@ -24,8 +25,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.lighting.LayerLightEventListener;
 
 /**
@@ -74,6 +76,8 @@ public class VsShipLightStorage {
     private boolean lutDirty = true;
 
     private LongSet requestedThisFrame = new LongOpenHashSet();
+
+    private final ChunkAccess[] collectColumns = new ChunkAccess[9];
 
     private static final int SETTLE_WINDOW_TICKS = 100; // ~5s hard cap after first sight
     private static final int WINDOW_EXPIRED = 0;
@@ -312,30 +316,22 @@ public class VsShipLightStorage {
     public void upload() {
         ensureGlObjects();
 
+        final int needed = capacity * SECTION_SIZE_BYTES;
+        if (currentSectionsByteSize != needed) {
+            resizeSectionsBuffer(needed);
+        }
         if (!changed.isEmpty()) {
-            int needed = capacity * SECTION_SIZE_BYTES;
             GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, sectionsBuffer);
-            boolean orphaned = currentSectionsByteSize != needed;
-            if (orphaned) {
-                GL15.nglBufferData(GL31.GL_TEXTURE_BUFFER, needed, arenaPtr, GL15.GL_DYNAMIC_DRAW);
-                currentSectionsByteSize = needed;
-            } else {
-                for (int i = changed.nextSetBit(0); i >= 0; i = changed.nextSetBit(i + 1)) {
-                    GL15.nglBufferSubData(GL31.GL_TEXTURE_BUFFER,
-                            (long) i * SECTION_SIZE_BYTES,
-                            SECTION_SIZE_BYTES,
-                            arenaPtr + (long) i * SECTION_SIZE_BYTES);
-                }
+            // One call per run of consecutive changed slots.
+            for (int start = changed.nextSetBit(0); start >= 0; ) {
+                final int end = changed.nextClearBit(start);
+                GL15.nglBufferSubData(GL31.GL_TEXTURE_BUFFER,
+                        (long) start * SECTION_SIZE_BYTES,
+                        (long) (end - start) * SECTION_SIZE_BYTES,
+                        arenaPtr + (long) start * SECTION_SIZE_BYTES);
+                start = changed.nextSetBit(end);
             }
             GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
-            // Defensively re-associate the texture with the buffer after every
-            // glBufferData orphan — some drivers cache the data-store reference at
-            // glTexBuffer time and won't see the new store otherwise.
-            if (orphaned) {
-                GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, sectionsTexture);
-                GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, GL31.GL_R32UI, sectionsBuffer);
-                GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, 0);
-            }
             changed.clear();
         }
 
@@ -468,6 +464,32 @@ public class VsShipLightStorage {
         }
     }
 
+    /**
+     * Move the sections buffer to a store of {@code bytes}, copying what the old store held on the GPU, so
+     * growing the arena re-uploads nothing: only the sections changed since go up, as on any frame.
+     */
+    private void resizeSectionsBuffer(final int bytes) {
+        // Sodium's GL state tracker may hold the copy targets; leave them as they were found.
+        final int prevRead = GL11.glGetInteger(GL31.GL_COPY_READ_BUFFER);
+        final int prevWrite = GL11.glGetInteger(GL31.GL_COPY_WRITE_BUFFER);
+        final int replacement = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, replacement);
+        GL15.nglBufferData(GL31.GL_COPY_WRITE_BUFFER, bytes, MemoryUtil.NULL, GL15.GL_DYNAMIC_DRAW);
+        final int kept = Math.min(currentSectionsByteSize, bytes);
+        if (kept > 0) {
+            GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, sectionsBuffer);
+            GL31.glCopyBufferSubData(GL31.GL_COPY_READ_BUFFER, GL31.GL_COPY_WRITE_BUFFER, 0L, 0L, kept);
+        }
+        GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, prevRead);
+        GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, prevWrite);
+        GL15.glDeleteBuffers(sectionsBuffer);
+        sectionsBuffer = replacement;
+        currentSectionsByteSize = bytes;
+        GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, sectionsTexture);
+        GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, GL31.GL_R32UI, sectionsBuffer);
+        GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, 0);
+    }
+
     private int allocate() {
         int idx = free.nextSetBit(0);
         if (idx < 0) {
@@ -488,14 +510,7 @@ public class VsShipLightStorage {
             free.set(i);
         }
         capacity = newCapacity;
-        // Force a full upload next flush.
-        currentSectionsByteSize = -1;
-        // Re-mark all currently-used sections as changed so they get re-uploaded into the new buffer.
-        for (int i = 0; i < capacity; i++) {
-            if (!free.get(i)) {
-                changed.set(i);
-            }
-        }
+        // upload() sees the size change and copies the old store across on the GPU.
     }
 
     private void collectSection(LevelAccessor level, long sectionPos, int idx) {
@@ -509,6 +524,18 @@ public class VsShipLightStorage {
         int xMin = SectionPos.sectionToBlockCoord(SectionPos.x(sectionPos));
         int yMin = SectionPos.sectionToBlockCoord(SectionPos.y(sectionPos));
         int zMin = SectionPos.sectionToBlockCoord(SectionPos.z(sectionPos));
+
+        // The 18^3 volume spans the 3x3 chunk columns around the section. Looking each column up once,
+        // instead of once per block through level.getBlockState, gives the same states: Level.getBlockState
+        // is that chunk's getBlockState after the lookup. A column that is not loaded is left null and read
+        // through the level, which answers for it as before.
+        final int cx = SectionPos.x(sectionPos);
+        final int cz = SectionPos.z(sectionPos);
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                collectColumns[(dz + 1) * 3 + dx + 1] = level.getChunk(cx + dx, cz + dz, ChunkStatus.FULL, false);
+            }
+        }
 
         // Single pass over the 18^3 volume: emit one byte of packed light
         // (low nibble = block, high nibble = sky) at offset bitIdx in the
@@ -524,10 +551,14 @@ public class VsShipLightStorage {
         int bitIdx = 0;
         for (int y = -1; y < 17; y++) {
             for (int z = -1; z < 17; z++) {
+                final int columnRow = ((z >> 4) + 1) * 3 + 1;
                 for (int x = -1; x < 17; x++) {
                     pos.set(xMin + x, yMin + y, zMin + z);
-                    BlockState state = level.getBlockState(pos);
-                    if (state.canOcclude() && Block.isShapeFullBlock(state.getOcclusionShape(level, pos))) {
+                    final ChunkAccess column = collectColumns[columnRow + (x >> 4)];
+                    BlockState state = column != null ? column.getBlockState(pos) : level.getBlockState(pos);
+                    // canOcclude && isShapeFullBlock(occlusion shape), answered from the state's cache: the
+                    // same test vanilla's culling and AO make, without a Guava cache lookup per block.
+                    if (state.isSolidRender(level, pos)) {
                         acc |= 1 << (bitIdx & 31);
                     }
                     int b = block.getLightValue(pos);
@@ -546,6 +577,7 @@ public class VsShipLightStorage {
         if ((bitIdx & 31) != 0) {
             MemoryUtil.memPutInt(solidPtr, acc);
         }
+        Arrays.fill(collectColumns, null);
         changed.set(idx);
     }
 }

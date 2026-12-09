@@ -1,0 +1,170 @@
+// The compute flood's sections (VsWorldFromShipLightStorage), as the chunk fragment shaders and shader packs'
+// terrain programs (IrisTerrainLightingShader) read them: the section LUT, the blocker bits, ship light, and the
+// deficit planes -- the world block and sky light ships take away. Each section is 18^3 cells, its 16^3 plus a
+// one-cell border, with a cell's index x + 18 * z + 324 * y.
+uniform usamplerBuffer u_VsWorldFromShipSections;
+uniform usamplerBuffer u_VsWorldFromShipLut;
+
+// Must match VsWorldFromShipLightStorage's packed layout.
+const uint VSF_SECTION_SIZE_INTS = 5286u; // solid bits, ship light, world light deficit (VsWorldFromShipLightStorage)
+const uint VSF_DEFICIT_START_INTS = 1641u;
+const uint VSF_SKY_DEFICIT_START_INTS = 3099u;
+const uint VSF_COVERAGE_START_INTS = 4557u;
+const uint VSF_LIGHT_START_INTS = 183u;
+
+// One level of the section LUT: the entry for coord in the table at base. False when coord is outside it.
+bool vsf_lut(uint base, int coord, out uint next) {
+    int start = int(texelFetch(u_VsWorldFromShipLut, int(base)).r);
+    uint size = texelFetch(u_VsWorldFromShipLut, int(base) + 1).r;
+    int index = coord - start;
+    if (index < 0 || index >= int(size)) return false;
+    next = texelFetch(u_VsWorldFromShipLut, int(base + 2u + uint(index))).r;
+    return true;
+}
+
+// The first int of a tracked section in u_VsWorldFromShipSections, by its section coordinates.
+bool vsf_section(ivec3 sectionPos, out uint sectionOffset) {
+    uint first;
+    if (!vsf_lut(0u, sectionPos.y, first) || first == 0u) return false;
+    uint second;
+    if (!vsf_lut(first, sectionPos.x, second) || second == 0u) return false;
+    uint index;
+    if (!vsf_lut(second, sectionPos.z, index) || index == 0u) return false;
+    sectionOffset = (index - 1u) * VSF_SECTION_SIZE_INTS;
+    return true;
+}
+
+/** True when the packed blocker bitmap marks this voxel opaque (a ship voxel or world terrain). */
+bool vsf_solidAt(uint sectionOffset, ivec3 blockInSection) {
+    uint bitOffset = uint(blockInSection.x)
+        + uint(blockInSection.z) * 18u
+        + uint(blockInSection.y) * 324u;
+    uint word = texelFetch(u_VsWorldFromShipSections, int(sectionOffset + (bitOffset >> 5u))).r;
+    return (word & (1u << (bitOffset & 31u))) != 0u;
+}
+
+float vsf_lightAt(uint sectionOffset, ivec3 blockInSection) {
+    uint byteOffset = uint(blockInSection.x)
+        + uint(blockInSection.z) * 18u
+        + uint(blockInSection.y) * 324u;
+    uint raw = texelFetch(u_VsWorldFromShipSections,
+        int(sectionOffset + VSF_LIGHT_START_INTS + (byteOffset >> 2u))).r;
+    // The whole byte, in 16ths of a level. This is a second copy of the world shader's sampler and it
+    // was left masking 4 bits when the pack pass moved to 16ths, so every ship-on-ship flood read was
+    // taking the low nibble of a fixed-point value -- near zero for anything close to a whole level.
+    return float((raw >> ((byteOffset & 3u) << 3u)) & 0xFFu) * (1.0 / 16.0);
+}
+
+// Trilinearly sampled flooded light, or -1 when this fragment sits outside every tracked section.
+// The caller must leave the emitter field alone in that case rather than gate it to zero: "no data"
+// means the flood simply never covered here, not that the spot is dark.
+float vsf_floodTrilinear(vec3 worldPos) {
+    vec3 p = worldPos - 0.5;              // grid values live at cell centres
+    ivec3 base = ivec3(floor(p));
+    vec3 f = p - vec3(base);
+
+    ivec3 baseSection = base >> 4;
+    uint baseOffset;
+    if (!vsf_section(baseSection, baseOffset)) return -1.0;
+
+    // SOLID taps are dropped and the rest renormalised. A fragment sits ON a block face, so half its
+    // taps land inside the block behind it; averaging those in would halve the value at every lit
+    // surface and the gate would then eat light that belongs there. Excluding them by the blocker
+    // bitmap — rather than by "the tap read zero", which was the earlier rule — keeps genuinely dark
+    // air taps in the average, so light still falls off and still stops at walls. Dropping zero taps
+    // instead let a single lit tap carry a shadowed fragment, which leaked light around corners.
+    float acc = 0.0;
+    float weight = 0.0;
+    for (int i = 0; i < 8; i++) {
+        ivec3 step = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        vec3 w3 = mix(vec3(1.0) - f, f, vec3(step));
+        float w = w3.x * w3.y * w3.z;
+        if (w <= 0.0) continue;
+        ivec3 c = base + step;
+        uint offset = baseOffset;
+        // All eight taps usually land in one section; only re-walk the LUT when one doesn't.
+        if ((c >> 4) != baseSection && !vsf_section(c >> 4, offset)) continue;
+        ivec3 inSection = (c & 15) + 1;
+        if (vsf_solidAt(offset, inSection)) continue;
+        acc += w * vsf_lightAt(offset, inSection);
+        weight += w;
+    }
+    // Every tap opaque: the fragment is buried, so there is no light here.
+    return weight > 0.0 ? acc / weight : 0.0;
+}
+
+// One cell of the deficit planes: the block (.x) and sky (.y) light ships take away there, in levels, and how
+// blocked the cell is -- 1 for terrain, else the ship hull's share of it. False when no tracked section holds it.
+bool vsf_deficitCell(ivec3 cell, out vec2 deficit, out float blocked) {
+    deficit = vec2(0.0);
+    blocked = 0.0;
+    uint offset;
+    if (!vsf_section(cell >> 4, offset)) return false;
+    ivec3 inSection = (cell & 15) + 1;
+    uint bit = uint(inSection.x) + uint(inSection.z) * 18u + uint(inSection.y) * 324u;
+    if (vsf_solidAt(offset, inSection)) {
+        blocked = 1.0;
+        return true;
+    }
+    uint shift = (bit & 3u) << 3u;
+    uint block = texelFetch(u_VsWorldFromShipSections, int(offset + VSF_DEFICIT_START_INTS + (bit >> 2u))).r;
+    uint sky = texelFetch(u_VsWorldFromShipSections, int(offset + VSF_SKY_DEFICIT_START_INTS + (bit >> 2u))).r;
+    uint coverage = (texelFetch(u_VsWorldFromShipSections, int(offset + VSF_COVERAGE_START_INTS + (bit >> 3u))).r
+        >> ((bit & 7u) << 2u)) & 15u;
+    deficit = vec2(float((block >> shift) & 0xFFu), float((sky >> shift) & 0xFFu)) * (1.0 / 16.0);
+    blocked = float(coverage) * (1.0 / 15.0);
+    return true;
+}
+
+// One face corner's average of the four cells touching it: the face's own front cell, the side cell along each
+// face axis, and the diagonal cell, which is left out (the side cell stands in) when both sides are blocked.
+vec2 vsf_deficitCorner(vec2 centre, vec2 sideI, float blockedI, vec2 sideJ, float blockedJ, vec2 diagonal) {
+    vec2 corner = mix(diagonal, sideI, min(blockedI, blockedJ));
+    return (centre + sideI + sideJ + corner) * 0.25;
+}
+
+// The world block (.x) and sky (.y) light ships take away at a point on a face, in levels, smoothed exactly as
+// vanilla smooths light: each corner of the face averages the four cells in front of it that touch the corner, a
+// blocked cell standing in with the face's own front cell (vanilla substitutes the centre's light for an opaque
+// neighbour) and the diagonal cell left out when both sides are blocked, and the face blends between its
+// corners. Smoothing is linear, so vanilla's smooth light less this is vanilla's smoothing of the light that ships
+// leave -- the same shading a world block in the ship's place would give, not a sharper or wider one.
+vec2 vsf_deficitVanilla(vec3 worldPos, vec3 normal) {
+    vec3 a = abs(normal);
+    int axis = a.x >= a.y && a.x >= a.z ? 0 : (a.y >= a.z ? 1 : 2);
+    int iAxis = axis == 0 ? 1 : 0;
+    int jAxis = axis == 2 ? 1 : 2;
+    ivec3 front = ivec3(floor(worldPos + normal * 0.5));
+    ivec3 ei = ivec3(0);
+    ivec3 ej = ivec3(0);
+    ei[iAxis] = 1;
+    ej[jAxis] = 1;
+    vec2 f = vec2(fract(worldPos[iAxis]), fract(worldPos[jAxis]));
+
+    // The 3x3 cells in front, named by their offset along i then j (m = -1, z = 0, p = +1). Named rather than
+    // an array filled in a loop: the compiler keeps a loop around this many buffer fetches rolled, and the
+    // array then lives in local memory.
+    vec2 vmm, vzm, vpm, vmz, vzz, vpz, vmp, vzp, vpp;
+    float bmm, bzm, bpm, bmz, bzz, bpz, bmp, bzp, bpp;
+    bool any = vsf_deficitCell(front - ei - ej, vmm, bmm);
+    any = vsf_deficitCell(front - ej, vzm, bzm) || any;
+    any = vsf_deficitCell(front + ei - ej, vpm, bpm) || any;
+    any = vsf_deficitCell(front - ei, vmz, bmz) || any;
+    any = vsf_deficitCell(front, vzz, bzz) || any;
+    any = vsf_deficitCell(front + ei, vpz, bpz) || any;
+    any = vsf_deficitCell(front - ei + ej, vmp, bmp) || any;
+    any = vsf_deficitCell(front + ej, vzp, bzp) || any;
+    any = vsf_deficitCell(front + ei + ej, vpp, bpp) || any;
+    if (!any) return vec2(0.0);
+    vec2 centre = vzz;
+    vmm = mix(vmm, centre, bmm); vzm = mix(vzm, centre, bzm); vpm = mix(vpm, centre, bpm);
+    vmz = mix(vmz, centre, bmz); vpz = mix(vpz, centre, bpz);
+    vmp = mix(vmp, centre, bmp); vzp = mix(vzp, centre, bzp); vpp = mix(vpp, centre, bpp);
+
+    // Each face corner: its two side cells, and the diagonal cell between them.
+    vec2 c00 = vsf_deficitCorner(centre, vmz, bmz, vzm, bzm, vmm);
+    vec2 c10 = vsf_deficitCorner(centre, vpz, bpz, vzm, bzm, vpm);
+    vec2 c01 = vsf_deficitCorner(centre, vmz, bmz, vzp, bzp, vmp);
+    vec2 c11 = vsf_deficitCorner(centre, vpz, bpz, vzp, bzp, vpp);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}

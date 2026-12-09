@@ -17,8 +17,10 @@ import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 import org.joml.primitives.AABBdc;
 
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.system.MemoryUtil;
@@ -26,6 +28,7 @@ import org.lwjgl.system.MemoryUtil;
 import org.slf4j.LoggerFactory;
 
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.core.api.ships.properties.ShipTransform;
 
 /**
@@ -68,6 +71,10 @@ public final class VsGpuLightFlood {
     private static final int BIND_SLOT_POS = 8;
     private static final int BIND_VOXELS = 9;
     private static final int BIND_COUNT = 10;
+    private final int[] savedBuffer = new int[BIND_COUNT];
+    private final long[] savedOffset = new long[BIND_COUNT];
+    private final long[] savedSize = new long[BIND_COUNT];
+    private int savedGeneric;
 
     private static final int CORE_VOXELS = 4096;      // 16^3
     private static final int CORE_SOLID_INTS = 128;   // 4096 bits
@@ -99,8 +106,12 @@ public final class VsGpuLightFlood {
     private VsComputeProgram bakeProgram;
     private VsComputeProgram stampProgram;
     private VsComputeProgram seedProgram;
+    private VsComputeProgram worldSeedProgram;
+    private VsComputeProgram skyColumnProgram;
     private VsComputeProgram floodProgram;
     private VsComputeProgram packProgram;
+    /** Whether this frame seeds and packs the world channel (VSGameConfig shipsBlockWorldLight). */
+    private boolean worldChannel;
     private boolean programsFailed = false;
 
     private int lightABuffer = 0;
@@ -192,6 +203,7 @@ public final class VsGpuLightFlood {
         readyToDispatch = false;
         dispatches.clear();
         floodRegions.clear();
+        worldChannel = VSGameConfig.CLIENT.getShipsBlockWorldLight();
 
         storage.setGpuMode(true);
         storage.beginFrame();
@@ -266,6 +278,8 @@ public final class VsGpuLightFlood {
         // Exactly the light's own reach: the flood is the light now, not a mask that has to outrun a
         // second field, so there is nothing to overshoot and every extra sweep is wasted frame time.
         floodIterations = Math.max(0, Math.min(maxLight, MAX_LIGHT_LEVEL) - 1);
+        // World light reaches as far as vanilla's does, which the sweeps have to cover whatever the ships carry.
+        if (worldChannel) floodIterations = Math.max(floodIterations, MAX_LIGHT_LEVEL - 1);
 
         voxelRevision = voxelCache.revision();
         voxelCache.pruneUnused();
@@ -317,7 +331,7 @@ public final class VsGpuLightFlood {
         }
         uploadVoxels(totalVoxels, totalExits, signature);
         uploadSlotPositions();
-        ensureWorkingBuffers(storage.capacity());
+        ensureWorkingBuffers(storage.gpuSlots());
         readyToDispatch = true;
     }
 
@@ -384,7 +398,8 @@ public final class VsGpuLightFlood {
         // its emitters, so the region has to be grown from the hull outward. Expanding the render AABB
         // by the brightest exit level covers every cell any of them can reach.
         final AABBdc renderAabb = ship.getRenderAABB();
-        if (renderAabb == null || voxels.exitCount() == 0) {
+        // A hull blocks world light within vanilla's full reach of it, lit or not.
+        if (renderAabb == null || (voxels.exitCount() == 0 && !worldChannel)) {
             return;
         }
         // Reach plus a margin. Sized to the reach exactly, the tracked region ends where the flood
@@ -392,7 +407,8 @@ public final class VsGpuLightFlood {
         // region's own edge became a visible straight line sweeping across the ground as the ship
         // moved. The margin pushes the boundary out to where the flood is genuinely 0, making the cut
         // invisible instead of merely small.
-        final int reach = Math.min(voxels.maxExitLevel(), MAX_LIGHT_LEVEL) + FLOOD_REGION_MARGIN;
+        final int reach = (worldChannel ? MAX_LIGHT_LEVEL : Math.min(voxels.maxExitLevel(), MAX_LIGHT_LEVEL))
+            + FLOOD_REGION_MARGIN;
         final double floodMinX = renderAabb.minX() - reach;
         final double floodMinY = renderAabb.minY() - reach;
         final double floodMinZ = renderAabb.minZ() - reach;
@@ -434,8 +450,7 @@ public final class VsGpuLightFlood {
         }
         readyToDispatch = false;
 
-        final int capacity = storage.capacity();
-
+        saveBindings();
         bind(BIND_OCCL, occlBuffer);
         bind(BIND_SOLID, solidBuffer);
         bind(BIND_LUT, storage.lutBufferId());
@@ -484,6 +499,21 @@ public final class VsGpuLightFlood {
         }
         barrier();
 
+        // World block light and sky light, as vanilla has them, seeded into their lanes for the sweeps to
+        // re-propagate with the ships in the way: direct sky down each column first (vs_light_sky_column.comp),
+        // then block-light sources and the region's edges (vs_light_world_seed.comp). After the ship seeds, which
+        // leave both lanes empty.
+        if (worldChannel) {
+            skyColumnProgram.bind();
+            skyColumnProgram.set("u_ActiveCount", activeSections);
+            skyColumnProgram.dispatch(activeSections * 256);
+            barrier();
+            worldSeedProgram.bind();
+            worldSeedProgram.set("u_ActiveCount", activeSections);
+            worldSeedProgram.dispatch(activeSections * CORE_VOXELS);
+            barrier();
+        }
+
         // Ping-pong: each sweep reads whatever is bound at BIND_LIGHT_SRC and writes BIND_LIGHT_DST,
         // so the two swap every iteration and the last write is re-bound as the source for the pack.
         final int sweeps = BENCH == 2 ? 0 : floodIterations;
@@ -501,6 +531,7 @@ public final class VsGpuLightFlood {
 
         packProgram.bind();
         packProgram.set("u_ActiveCount", activeSections);
+        packProgram.set("u_WorldChannel", worldChannel ? 1 : 0);
         packProgram.dispatch(activeSections * SECTION_SIZE_INTS);
         gridValid = true;
 
@@ -508,11 +539,36 @@ public final class VsGpuLightFlood {
         // The packed sections are sampled as a buffer texture by the chunk shaders later this frame.
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
 
-        // GlStateManager doesn't track SSBO binding points, so leave none behind for Sodium to trip
-        // over.
+        restoreBindings();
+    }
+
+    /**
+     * GlStateManager doesn't track SSBO binding points, and the binding points this borrows are
+     * shared with everyone: a shader pack under Iris binds its own SSBOs to them once, when its
+     * pipeline is built, and never again (Eclipse keeps its exposure and sky state at 4 and 5). So
+     * whatever was bound before the flood -- nothing, for Sodium -- is put back exactly as it was,
+     * rather than left bound or zeroed; zeroing them blacked out such packs whenever a ship was
+     * loaded.
+     */
+    private void saveBindings() {
         for (int i = 0; i < BIND_COUNT; i++) {
-            bind(i, 0);
+            savedBuffer[i] = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, i);
+            savedOffset[i] = GL32.glGetInteger64i(GL43.GL_SHADER_STORAGE_BUFFER_START, i);
+            savedSize[i] = GL32.glGetInteger64i(GL43.GL_SHADER_STORAGE_BUFFER_SIZE, i);
         }
+        savedGeneric = GL11.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING);
+    }
+
+    private void restoreBindings() {
+        for (int i = 0; i < BIND_COUNT; i++) {
+            if (savedBuffer[i] != 0 && savedSize[i] > 0) {
+                GL30.glBindBufferRange(GL43.GL_SHADER_STORAGE_BUFFER, i, savedBuffer[i], savedOffset[i],
+                    savedSize[i]);
+            } else {
+                bind(i, savedBuffer[i]);
+            }
+        }
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, savedGeneric);
     }
 
     private static void barrier() {
@@ -535,6 +591,8 @@ public final class VsGpuLightFlood {
             bakeProgram = VsComputeProgram.load("vs_light_bake_world.comp");
             stampProgram = VsComputeProgram.load("vs_light_stamp.comp");
             seedProgram = VsComputeProgram.load("vs_light_seed.comp");
+            worldSeedProgram = VsComputeProgram.load("vs_light_world_seed.comp");
+            skyColumnProgram = VsComputeProgram.load("vs_light_sky_column.comp");
             floodProgram = VsComputeProgram.load("vs_light_flood.comp");
             packProgram = VsComputeProgram.load("vs_light_pack.comp");
             return true;
@@ -548,9 +606,10 @@ public final class VsGpuLightFlood {
         }
     }
 
-    private void ensureWorkingBuffers(final int capacity) {
-        final int lightBytes = capacity * CORE_VOXELS * 4;
-        final int bitmapBytes = capacity * CORE_SOLID_INTS * 4;
+    /** Sizes the per-slot working buffers to {@code slots}; see {@link VsWorldFromShipLightStorage#gpuSlots}. */
+    private void ensureWorkingBuffers(final int slots) {
+        final int lightBytes = slots * CORE_VOXELS * 4;
+        final int bitmapBytes = slots * CORE_SOLID_INTS * 4;
         lightABuffer = ensureBuffer(lightABuffer, lightABytes, lightBytes);
         lightABytes = lightBytes;
         lightBBuffer = ensureBuffer(lightBBuffer, lightBBytes, lightBytes);
@@ -640,12 +699,16 @@ public final class VsGpuLightFlood {
         if (bakeProgram != null) bakeProgram.delete();
         if (stampProgram != null) stampProgram.delete();
         if (seedProgram != null) seedProgram.delete();
+        if (worldSeedProgram != null) worldSeedProgram.delete();
+        if (skyColumnProgram != null) skyColumnProgram.delete();
         if (floodProgram != null) floodProgram.delete();
         if (packProgram != null) packProgram.delete();
         clearProgram = null;
         bakeProgram = null;
         stampProgram = null;
         seedProgram = null;
+        worldSeedProgram = null;
+        skyColumnProgram = null;
         floodProgram = null;
         packProgram = null;
     }

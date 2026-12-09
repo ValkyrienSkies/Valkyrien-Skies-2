@@ -30,7 +30,11 @@ uniform int u_VoxelCount;
 // jump outward as visible popping.
 void vs_seed(ivec3 cellRel, uint value) {
     int vi = vs_voxelIndexAt(cellRel + u_RenderOrigin);
-    if (vi < 0) return;
+    // Never into terrain. The splat spreads an exit cell over the eight cells around it, so an exit beside
+    // a wall reached into the wall itself; a solid cell keeps its seed for the whole flood and its
+    // neighbours read it without a solid check, so the wall shone out of its far side. The bake has run, so
+    // every solid bit is in place by now.
+    if (vi < 0 || vs_isSolidAt(vi)) return;
     atomicMax(vs_lightSrc[vi], value);
 }
 
@@ -47,6 +51,11 @@ void main() {
     vec3 delta = vec3(float(entry.x & 0xFFFFu), float(entry.x >> 16u), float(entry.y & 0xFFFFu)) - 1.0;
     vec3 centre = u_Rot * delta + u_PosRel;
 
+    // An exit cell that sits inside terrain is not an exit: the ship's light cannot step out into a wall.
+    // Refusing only the splat cells that are solid let it reach past the wall, since the splat also covers
+    // the cells beyond the one the exit is in -- a glowstone ship boxed in by logs lit the far side of them.
+    int home = vs_voxelIndexAt(ivec3(floor(centre)) + u_RenderOrigin);
+    if (home >= 0 && vs_isSolidAt(home)) return;
     vec3 corner = centre - 0.5;
     ivec3 base = ivec3(floor(corner));
 

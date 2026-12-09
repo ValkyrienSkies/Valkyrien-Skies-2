@@ -1,0 +1,59 @@
+#version 430
+
+// Seeds the WORLD block light channel (bits 10-19 of the working light, see vs_light_common.glsl): vanilla's
+// own block light, to be flooded again under the flood's rules, where ship hulls cost light the way terrain
+// blocks it. The pack pass then stores how far below vanilla that lands -- the light ships take away.
+//
+// Only the sources are seeded, and they can be read straight off vanilla's light: it falls by exactly one level
+// per block from where it starts, so a cell at least as bright as all six neighbours is an emitter (or the
+// brightest of a row of them). Every other lit cell is explained by a neighbour and is left for the flood to
+// reach -- or not, if a ship is in the way.
+//
+// A cell on the edge of the flooded region seeds its vanilla level as it stands, block and sky alike: that is
+// the light arriving from outside, which this pass cannot trace back. (Sky light inside the region is seeded by
+// vs_light_sky_column.comp, which runs before this.)
+//
+// Each thread is the only writer of its cell, and the ship and sky seed passes before it are complete.
+
+layout(local_size_x = 256) in;
+
+#include "vs_light_common.glsl"
+
+uniform int u_ActiveCount;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= uint(u_ActiveCount) * VS_CORE_VOXELS) return;
+    uint si = gid >> 12u;
+    uint v = gid & (VS_CORE_VOXELS - 1u);
+    ivec4 slotPos = vs_slotPos[si];
+    ivec3 block = (slotPos.yzw << 4) + vs_coreCoords(v);
+
+    bool known;
+    uint vanilla = vs_vanillaLightByte(block, known);
+    if (!known || vanilla == 0u) return;
+    uint level = vanilla & 15u;
+    uint sky = vanilla >> 4u;
+
+    const ivec3 steps[6] = ivec3[6](ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0),
+                                    ivec3(0, 0, 1), ivec3(0, 0, -1));
+    uint brightestNeighbour = 0u;
+    bool edge = false;
+    for (int i = 0; i < 6; i++) {
+        ivec3 n = block + steps[i];
+        if (vs_voxelIndexAt(n) < 0) edge = true;
+        bool neighbourKnown;
+        brightestNeighbour = max(brightestNeighbour, vs_vanillaBlockLight(n, neighbourKnown));
+    }
+
+    uint idx = uint(slotPos.x) * VS_CORE_VOXELS + v;
+    uint value = vs_lightSrc[idx];
+    if (level > 0u && (level >= brightestNeighbour || edge)) {
+        value |= (level * VS_LIGHT_SCALE) << VS_WORLD_LANE;
+    }
+    if (edge && sky > 0u) {
+        uint current = (value >> VS_SKY_LANE) & VS_LANE_MASK;
+        value = (value & ~(VS_LANE_MASK << VS_SKY_LANE)) | (max(current, sky * VS_LIGHT_SCALE) << VS_SKY_LANE);
+    }
+    vs_lightSrc[idx] = value;
+}
