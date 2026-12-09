@@ -28,6 +28,7 @@ import java.util.List;
 import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.mod.api.ValkyrienSkies;
 import org.valkyrienskies.mod.common.assembly.ICopyableBlock;
+import org.valkyrienskies.mod.common.assembly.ICopyableEntity;
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet;
 
 @Mixin(value = StructureTemplate.class)
@@ -95,7 +96,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         this.palettes.clear();
         this.palettes.add(PaletteInvoker.invokeInit(finalBlockList));
 
-        this.vs$fillEntities(level, ship, min, max);
+        this.vs$fillEntities(level, ship, min, max, shipsBeingCopied, centerPositions);
     }
 
     @Unique
@@ -103,7 +104,9 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         Level level,
         ServerShip ship,
         BlockPos min,
-        BlockPos max
+        BlockPos max,
+        @NotNull List<ServerShip> shipsBeingCopied,
+        @NotNull Map<Long, Vector3d> centerPositions
     ) {
         this.entityInfoList.clear();
 
@@ -141,6 +144,11 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
 
             CompoundTag entityNbt = new CompoundTag();
             entity.saveWithoutId(entityNbt);
+
+            if (entity instanceof ICopyableEntity copyable) {
+                copyable.onCopy((ServerLevel) level, entityNbt, shipsBeingCopied, centerPositions);
+            }
+
             entityNbt.putString(
                 "id",
                 BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()

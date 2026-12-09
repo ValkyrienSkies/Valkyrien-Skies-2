@@ -8,6 +8,8 @@ import net.minecraft.nbt.NbtIo
 import net.minecraft.network.chat.Component
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.EntityType
 import net.minecraft.world.level.LevelReader
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings
@@ -15,6 +17,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProc
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorType
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate
 import net.minecraft.world.level.storage.LevelResource
+import net.minecraft.world.phys.AABB
 import org.joml.Quaterniond
 import org.joml.Quaterniondc
 import org.joml.Vector3d
@@ -36,6 +39,7 @@ import org.valkyrienskies.core.internal.joints.VSSpringJoint
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.assembly.ICopyableAttachment
 import org.valkyrienskies.mod.common.assembly.ICopyableBlock
+import org.valkyrienskies.mod.common.assembly.ICopyableEntity
 import org.valkyrienskies.mod.common.assembly.MovedBlockEntityTags
 import org.valkyrienskies.mod.common.assembly.ShipAssembler
 import org.valkyrienskies.mod.common.command.commands.SchematicCommand.shipsNeedingAttachmentLoad
@@ -49,6 +53,7 @@ import org.valkyrienskies.mod.common.util.toBlockPos
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.common.yRange
+import org.valkyrienskies.mod.util.EntityStructureProcessor
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -56,6 +61,7 @@ import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
+import java.util.UUID
 
 object VdexWrapper {
     fun getSchematicDirectory(server: MinecraftServer): Path {
@@ -154,6 +160,7 @@ object VdexWrapper {
 
 
         val blocksToProcess: MutableMap<Long, List<StructureTemplate.StructureBlockInfo>> = mutableMapOf()
+        val entitiesToProcess: MutableMap<Long, List<StructureTemplate.StructureEntityInfo>> = mutableMapOf()
         // Place the structures
         schem.metadata.ships.forEach { vdexShipEntry ->
             val ship = oldIdToNewShip[vdexShipEntry.previousId] ?: return@forEach
@@ -175,15 +182,17 @@ object VdexWrapper {
 
             val settings = StructurePlaceSettings()
             val shipBlocksToProcess = mutableListOf<StructureTemplate.StructureBlockInfo>()
+            val shipEntitiesToProcess = mutableListOf<StructureTemplate.StructureEntityInfo>()
 
             settings.isIgnoreEntities = !loadEntities
             additionalProcessors.forEach { processor ->
                 settings.addProcessor(processor)
             }
-            settings.addProcessor(DelayedICopyableProcessor(shipBlocksToProcess))
+            settings.addProcessor(DelayedICopyableProcessor(shipBlocksToProcess, shipEntitiesToProcess))
             settings.rotationPivot = cornerOfShip
             template.placeInWorld(level, cornerOfShip, cornerOfShip, settings, level.random, Block.UPDATE_CLIENTS)
             blocksToProcess[ship.id] = shipBlocksToProcess
+            entitiesToProcess[ship.id] = shipEntitiesToProcess
         }
 
         val gtpa = ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId)
@@ -290,7 +299,20 @@ object VdexWrapper {
                             }
                         }
                     }
-                    listener_.unregister()
+                    val pastedEntities = mutableSetOf<UUID>()
+                    entitiesToProcess.values.forEach { entityInfos ->
+                        entityInfos.forEach { entityInfo ->
+                            val typeId = entityInfo.nbt.getString("id")
+                            val box = AABB(entityInfo.pos, entityInfo.pos).inflate(0.5)
+                            sl.getEntitiesOfClass(Entity::class.java, box).forEach { entity ->
+                                if (entity !is ICopyableEntity) return@forEach
+                                if (EntityType.getKey(entity.type).toString() != typeId) return@forEach
+                                if (!pastedEntities.add(entity.uuid)) return@forEach
+                                entity.onPaste(sl, oldIdToNewId, centerMigrate, oldJointIdsToNewIds)
+                            }
+                        }
+                    }
+                    listener_.unregister()/**/
                 }
                 listener.unregister()
             }
@@ -492,8 +514,9 @@ object VdexWrapper {
     }
 
     class DelayedICopyableProcessor(
-        val blocks: MutableList<StructureTemplate.StructureBlockInfo>
-    ): StructureProcessor() {
+        val blocks: MutableList<StructureTemplate.StructureBlockInfo>,
+        val entities: MutableList<StructureTemplate.StructureEntityInfo>
+    ): StructureProcessor(), EntityStructureProcessor {
         override fun processBlock(
             levelReader: LevelReader, oldBPos: BlockPos, newBPos: BlockPos,
             oldStructureBlockInfo: StructureTemplate.StructureBlockInfo,
@@ -507,6 +530,16 @@ object VdexWrapper {
                 return StructureTemplate.StructureBlockInfo(newStructureBlockInfo.pos, newStructureBlockInfo.state, null)
             }
             return newStructureBlockInfo
+        }
+
+        override fun processEntity(
+            levelReader: LevelReader, seedPos: BlockPos,
+            oldStructureEntityInfo: StructureTemplate.StructureEntityInfo,
+            newStructureEntityInfo: StructureTemplate.StructureEntityInfo,
+            structurePlaceSettings: StructurePlaceSettings, template: StructureTemplate
+        ): StructureTemplate.StructureEntityInfo {
+            entities.add(newStructureEntityInfo)
+            return newStructureEntityInfo
         }
 
         // getType is used for referencing this processor from a datapack, which we don't need
