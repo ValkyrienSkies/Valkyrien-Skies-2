@@ -30,6 +30,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
+import net.minecraft.client.multiplayer.ClientLevel;
+import org.joml.Matrix4f;
+import org.valkyrienskies.core.api.ships.ClientShip;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -123,8 +126,68 @@ public final class VsAutoTestHarness {
             throw new IllegalStateException("autotest script unreadable: " + script, e);
         }
         MinecraftForge.EVENT_BUS.addListener(harness::onClientTick);
+        MinecraftForge.EVENT_BUS.addListener(harness::onRenderLevelStage);
         LOGGER.info("[autotest] installed with {} instructions from {}", harness.instructions.size(), script);
     }
+
+    /**
+     * Draws a pending portrait into the frame the world is rendering, so a following {@code screenshot}
+     * captures it. The world's own camera and projection are used, so the ship appears where the world
+     * would draw it — which is exactly the difference a portrait is meant to show: the geometry sits at
+     * the shipyard position, not wherever the ship has moved to.
+     */
+    private void onRenderLevelStage(final net.minecraftforge.client.event.RenderLevelStageEvent event) {
+        if (this.pendingPortrait == null || this.done) {
+            return;
+        }
+        final String target = this.pendingPortrait;
+        this.pendingPortrait = null;
+        final Minecraft minecraft = Minecraft.getInstance();
+        final ClientLevel level = minecraft.level;
+        if (level == null || minecraft.player == null) {
+            LOGGER.warn("[autotest] portrait: no level or player yet, dropping {}", target);
+            return;
+        }
+        final var ships = org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(level)
+            .getLoadedShips();
+        ClientShip ship = null;
+        if (!"nearest".equals(target)) {
+            final long id = Long.parseLong(target);
+            for (final ClientShip candidate : ships) {
+                if (candidate.getId() == id) {
+                    ship = candidate;
+                    break;
+                }
+            }
+            if (ship == null) {
+                LOGGER.warn("[autotest] portrait: no loaded ship with id {}", target);
+                return;
+            }
+        } else {
+            double best = Double.MAX_VALUE;
+            for (final ClientShip candidate : ships) {
+                final double d = candidate.getRenderTransform().getPosition()
+                    .distanceSquared(minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ());
+                if (d < best) {
+                    best = d;
+                    ship = candidate;
+                }
+            }
+        }
+        if (ship == null) {
+            LOGGER.warn("[autotest] portrait: no loaded ships at all");
+            return;
+        }
+        final var position = minecraft.gameRenderer.getMainCamera().getPosition();
+        final boolean drew = org.valkyrienskies.mod.api.render.ShipPortraits.render(level, ship,
+            com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix(),
+            com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix(),
+            position.x, position.y, position.z, false);
+        LOGGER.info("[autotest] portrait: ship {} drew={}", ship.getId(), drew);
+    }
+
+    /** A pending {@code portrait} instruction, cleared once it has been drawn. */
+    private String pendingPortrait = null;
 
     private void onClientTick(final TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END || this.done) {
@@ -231,6 +294,7 @@ public final class VsAutoTestHarness {
             case "hud" -> minecraft.options.hideGui = !"on".equalsIgnoreCase(inst[1]);
             case "screenshot" -> screenshot(minecraft, inst[1]);
             case "log" -> LOGGER.info("[autotest] MARK: {}", join(inst, 1));
+            case "portrait" -> this.pendingPortrait = inst.length > 1 ? inst[1] : "nearest";
             case "quit" -> this.finish(minecraft, "OK");
             default -> throw new IllegalArgumentException("unknown instruction: " + inst[0]);
         }

@@ -1,0 +1,39 @@
+world portrait_test
+wait-level
+wait 80
+hud off
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd tp @s 0 -60 -6 0 30
+look 0 30
+wait 40
+cmd vs perf-test jenga 20
+wait 3
+# Frozen first: the portrait and the world should agree where the ship sits, so anything drawn is
+# the portrait itself rather than a mismatch between the two.
+cmd vs set-static @v true
+wait 60
+cmd gamemode spectator
+cmd tp @s 1.5 -50 -8 0 15
+look 0 15
+wait 40
+portrait
+screenshot portrait_static
+# Now let them move. A portrait draws the geometry at the shipyard position, so after the ships have
+# drifted the portrait and the world should no longer agree — that gap is the thing being tested.
+cmd vs gravity @v 0
+cmd vs set-static @v false
+cmd vs apply torque @v 6 10 3
+wait 2
+cmd vs apply torque @v -4 8 6
+wait 2
+cmd vs apply force @v 0 3 0
+wait 60
+portrait
+screenshot portrait_moved
+wait 40
+run ships
+quit
