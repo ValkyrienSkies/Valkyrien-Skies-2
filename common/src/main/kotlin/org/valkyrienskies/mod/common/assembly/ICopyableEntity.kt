@@ -10,9 +10,20 @@ import java.util.function.Supplier
 
 @ApiStatus.Experimental
 interface ICopyableEntity {
-    fun onCopy(level: ServerLevel, tag: CompoundTag, shipsBeingCopied: List<ServerShip>, centerPositions: Map<Long, Vector3dc>)
+    fun onCopy(
+        level: ServerLevel,
+        tag: CompoundTag,
+        shipsBeingCopied: List<ServerShip>,
+        centerPositions: Map<Long, Vector3dc>
+    ): CompoundTag?
 
-    fun onPaste(level: ServerLevel, oldShipIdToNewId: Map<Long, Long>, centerPositions: Map<Long, Pair<Vector3dc, Vector3dc>>, oldJointIdToNewId: Map<Int, Int>)
+    fun onPaste(
+        level: ServerLevel,
+        tag: CompoundTag,
+        oldShipIdToNewId: Map<Long, Long>,
+        centerPositions: Map<Long, Pair<Vector3dc, Vector3dc>>,
+        oldJointIdToNewId: Map<Int, Int>
+    )
 
     /**
      * Should return what items are required for pasting in survival. Should be used if cross-ship connection requires additional items. Should be ignored for creative schematics.

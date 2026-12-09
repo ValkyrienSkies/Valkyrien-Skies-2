@@ -312,7 +312,8 @@ object VdexWrapper {
                                 if (entity !is ICopyableEntity) return@forEach
                                 if (EntityType.getKey(entity.type).toString() != typeId) return@forEach
                                 if (!pastedEntities.add(entity.uuid)) return@forEach
-                                entity.onPaste(sl, oldIdToNewId, centerMigrate, oldJointIdsToNewIds)
+
+                                entity.onPaste(sl, entityInfo.nbt,oldIdToNewId, centerMigrate, oldJointIdsToNewIds)
                             }
                         }
                     }
@@ -563,7 +564,9 @@ object VdexWrapper {
             newStructureEntityInfo: StructureTemplate.StructureEntityInfo,
             structurePlaceSettings: StructurePlaceSettings, template: StructureTemplate
         ): StructureTemplate.StructureEntityInfo {
-            entities.add(newStructureEntityInfo)
+            entities.add(StructureTemplate.StructureEntityInfo(
+                newStructureEntityInfo.pos, newStructureEntityInfo.blockPos.immutable(), newStructureEntityInfo.nbt.copy()
+            ))
             return newStructureEntityInfo
         }
 

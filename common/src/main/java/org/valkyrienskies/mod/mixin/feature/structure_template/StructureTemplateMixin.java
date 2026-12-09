@@ -144,23 +144,24 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
 
             CompoundTag entityNbt = new CompoundTag();
             entity.saveWithoutId(entityNbt);
-
-            if (entity instanceof ICopyableEntity copyable) {
-                copyable.onCopy((ServerLevel) level, entityNbt, shipsBeingCopied, centerPositions);
-            }
-
             entityNbt.putString(
                 "id",
                 BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()
             );
 
-            this.entityInfoList.add(
-                new StructureTemplate.StructureEntityInfo(
-                    relativePos,
-                    relativeBlockPos,
-                    entityNbt
-                )
-            );
+            CompoundTag customTag = null;
+            if (entity instanceof ICopyableEntity copyable) {
+                customTag = copyable.onCopy((ServerLevel) level, entityNbt.copy(), shipsBeingCopied, centerPositions);
+            }
+
+            StructureTemplate.StructureEntityInfo entityInfo;
+            if (customTag != null) {
+                entityInfo = new StructureTemplate.StructureEntityInfo(relativePos, relativeBlockPos, customTag);
+            } else {
+                entityInfo = new StructureTemplate.StructureEntityInfo(relativePos, relativeBlockPos, entityNbt);
+            }
+
+            this.entityInfoList.add(entityInfo);
         }
     }
 }
