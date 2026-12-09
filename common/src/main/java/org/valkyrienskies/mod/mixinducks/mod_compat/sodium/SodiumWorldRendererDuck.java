@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.mixinducks.mod_compat.sodium;
 
+import me.jellysquid.mods.sodium.client.render.chunk.RenderSectionManager;
 import me.jellysquid.mods.sodium.client.render.chunk.lists.SortedRenderLists;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.mixinducks.client.render.NestedShipView;
@@ -11,4 +12,7 @@ public interface SodiumWorldRendererDuck extends NestedShipView {
     void vs$invalidateShipSectionCache(ClientShip ship);
 
     SortedRenderLists vs$getShipRenderList(ClientShip ship);
+
+    /** The world's section manager, so code outside the chunk pass can reach the ship render lists. */
+    RenderSectionManager vs$getRenderSectionManager();
 }

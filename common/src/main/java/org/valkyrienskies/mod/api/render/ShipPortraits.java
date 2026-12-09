@@ -22,10 +22,16 @@ public final class ShipPortraits {
      * Draws a ship as seen from a point in its own shipyard coordinates.
      *
      * @param opaqueOnly skip the translucent layers
+     * @param camX camera position in shipyard coordinates; the Sodium backend needs it to keep its
+     *     world-position reconstruction exact, the vanilla backend draws from the chunk origins alone
+     * @param camY as above
+     * @param camZ as above
      * @return whether anything was drawn
      */
     public static boolean render(final ClientLevel level, final ClientShip ship,
-        final Matrix4f modelView, final Matrix4f projection, final boolean opaqueOnly) {
-        return ShipPortraitRenderer.render(level, ship, modelView, projection, opaqueOnly);
+        final Matrix4f modelView, final Matrix4f projection,
+        final double camX, final double camY, final double camZ, final boolean opaqueOnly) {
+        return ShipPortraitRenderer.render(level, ship, modelView, projection,
+            camX, camY, camZ, opaqueOnly);
     }
 }

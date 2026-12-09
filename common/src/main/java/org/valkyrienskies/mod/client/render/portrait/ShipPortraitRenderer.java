@@ -15,6 +15,13 @@ import org.joml.Matrix4f;
 import org.joml.primitives.AABBic;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.mixin.accessors.client.render.LevelRendererAccessor;
+import me.jellysquid.mods.sodium.client.render.SodiumWorldRenderer;
+import me.jellysquid.mods.sodium.client.render.chunk.ChunkRenderMatrices;
+import me.jellysquid.mods.sodium.client.render.chunk.RenderSectionManager;
+import org.valkyrienskies.mod.compat.VSRenderer;
+import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
+import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
+import org.valkyrienskies.mod.mixinducks.mod_compat.sodium.SodiumWorldRendererDuck;
 import org.valkyrienskies.mod.mixinducks.client.render.IVSViewAreaMethods;
 
 /**
@@ -34,14 +41,26 @@ public final class ShipPortraitRenderer {
     /**
      * Draws a ship as seen from a point in its own shipyard coordinates.
      *
+     * <p>Under Sodium the ship's geometry is not in {@link ChunkRenderDispatcher.RenderChunk} buffers at
+     * all — it is in Sodium's render regions — so that backend goes through
+     * {@link org.valkyrienskies.mod.compat.sodium.SodiumCompat#renderShipPortrait} instead, which needs
+     * the camera position to keep its world-position reconstruction exact.
+     *
      * @param opaqueOnly skip the translucent layers
+     * @param camX camera position in shipyard coordinates, used by the Sodium route
+     * @param camY as above
+     * @param camZ as above
      * @return whether anything was drawn
      */
     public static boolean render(final ClientLevel level, final ClientShip ship,
-        final Matrix4f modelView, final Matrix4f projection, final boolean opaqueOnly) {
+        final Matrix4f modelView, final Matrix4f projection,
+        final double camX, final double camY, final double camZ, final boolean opaqueOnly) {
         RenderSystem.assertOnRenderThread();
         if (level == null || ship == null) {
             return false;
+        }
+        if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM) {
+            return renderSodium(ship, modelView, projection, camX, camY, camZ);
         }
         final AABBic bounds = ship.getShipAABB();
         if (bounds == null) {
@@ -99,5 +118,32 @@ public final class ShipPortraitRenderer {
         if (levelRenderer == null) return null;
         final Object area = ((LevelRendererAccessor) levelRenderer).getViewArea();
         return area instanceof IVSViewAreaMethods methods ? methods : null;
+    }
+
+    /**
+     * The Sodium backend: the ship's geometry is in Sodium's render regions, not in RenderChunk
+     * buffers, so the ship pass draws it with the ship transform bypassed.
+     */
+    private static boolean renderSodium(final ClientShip ship, final Matrix4f modelView,
+        final Matrix4f projection, final double camX, final double camY, final double camZ) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        if (!(renderer instanceof SodiumWorldRendererDuck duck)) {
+            return false;
+        }
+        final RenderSectionManager manager = duck.vs$getRenderSectionManager();
+        if (manager == null) {
+            return false;
+        }
+        final float fogStart = RenderSystem.getShaderFogStart();
+        final float fogEnd = RenderSystem.getShaderFogEnd();
+        RenderSystem.setShaderFogStart(Float.MAX_VALUE);
+        RenderSystem.setShaderFogEnd(Float.MAX_VALUE);
+        try {
+            return SodiumCompat.renderShipPortrait(manager,
+                new ChunkRenderMatrices(projection, modelView), camX, camY, camZ, ship);
+        } finally {
+            RenderSystem.setShaderFogStart(fogStart);
+            RenderSystem.setShaderFogEnd(fogEnd);
+        }
     }
 }

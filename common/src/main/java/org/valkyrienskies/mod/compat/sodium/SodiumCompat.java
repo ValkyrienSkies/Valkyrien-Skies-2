@@ -582,25 +582,63 @@ public class SodiumCompat {
             if (stack != null && stack.getBlended()) {
                 for (final var source : DefaultTerrainRenderPasses.ALL) {
                     if (source == pass || !hasRenderableGeometryForPass(list, source)) continue;
-                    drawShipPass(renderSectionManager, matrices, source, x, y, z, commandList, ship, list, stack, storage, biomeStorageLocal);
+                    drawShipPass(renderSectionManager, matrices, source, x, y, z, commandList, ship, list, stack, storage, biomeStorageLocal, false);
                 }
                 if (!hasRenderableGeometryForPass(list, pass)) continue;
             }
-            drawShipPass(renderSectionManager, matrices, pass, x, y, z, commandList, ship, list, stack, storage, biomeStorageLocal);
+            drawShipPass(renderSectionManager, matrices, pass, x, y, z, commandList, ship, list, stack, storage, biomeStorageLocal, false);
         }
     }
 
     private static void drawShipPass(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
         TerrainRenderPass pass, double x, double y, double z, CommandList commandList, ClientShip ship,
         SortedRenderLists renderList, ShipMaterialStack materials, VsShipLightStorage storage,
-        VsShipBiomeColorStorage biomeStorageLocal) {
+        VsShipBiomeColorStorage biomeStorageLocal, boolean portrait) {
         var pieces = NativeShipPieces.pieces(Minecraft.getInstance().level, ship.getId());
         for (int i = 0; i < Math.max(1, pieces.size()); i++) {
             var piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
-            if (piece != null && !ShipRenderViews.isWithinShipRenderDistance(piece.getWorldBounds(), x, y, z)) continue;
+            // A portrait is drawn whatever its distance from the world camera; the cull is about not
+            // drawing ships the world camera cannot see.
+            if (!portrait && piece != null && !ShipRenderViews.isWithinShipRenderDistance(piece.getWorldBounds(), x, y, z)) continue;
             drawShipImage(renderSectionManager, matrices, pass, x, y, z, commandList, ship, renderList, materials,
-                storage, biomeStorageLocal, piece);
+                storage, biomeStorageLocal, piece, portrait);
         }
+    }
+
+    /**
+     * Draw one ship into the framebuffer the caller has bound, in its own shipyard coordinates.
+     *
+     * <p>The ship transform is bypassed, so the caller's model-view is used as-is and the ship appears
+     * where its chunks sit rather than where it has moved to. Materials are not applied.
+     *
+     * @return whether any pass had geometry to draw
+     */
+    public static boolean renderShipPortrait(RenderSectionManager renderSectionManager,
+            ChunkRenderMatrices matrices, double camX, double camY, double camZ, ClientShip ship) {
+        if (renderSectionManager == null || ship == null) return false;
+        final var lists = ((RenderSectionManagerDuck) renderSectionManager).vs_getShipRenderLists();
+        final SortedRenderLists list = lists.get(ship);
+        if (list == null) return false;
+        shipFogValid = false;
+        final VsShipLightStorage storage =
+            VSGameConfig.CLIENT.getDynamicShipLighting() ? getLightStorage() : null;
+        final VsShipBiomeColorStorage biomeStorageLocal =
+            VSGameConfig.CLIENT.getDynamicShipBiomeTinting() ? getBiomeStorage() : null;
+        CommandList commandList = RenderDevice.INSTANCE.createCommandList();
+        boolean drew = false;
+        try {
+            for (final TerrainRenderPass pass : DefaultTerrainRenderPasses.ALL) {
+                if (!hasRenderableGeometryForPass(list, pass)) continue;
+                drawShipPass(renderSectionManager, matrices, pass, camX, camY, camZ, commandList, ship, list,
+                    null, storage, biomeStorageLocal, true);
+                drew = true;
+            }
+        } finally {
+            commandList.close();
+            IS_RENDERING_SHIP.set(false);
+            pushSelfShipIndex(-1);
+        }
+        return drew;
     }
 
     private static final float[] CACHED_SHIP_FOG = new float[2];
@@ -611,7 +649,7 @@ public class SodiumCompat {
     private static void drawShipImage(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
         TerrainRenderPass pass, double x, double y, double z, CommandList commandList, ClientShip ship,
         SortedRenderLists renderList, ShipMaterialStack materials, VsShipLightStorage storage,
-        VsShipBiomeColorStorage biomeStorageLocal, ShipPhysicalPiece piece) {
+        VsShipBiomeColorStorage biomeStorageLocal, ShipPhysicalPiece piece, boolean portrait) {
         if (maskMode == 0) VSGameEvents.INSTANCE.getRenderShipSodium().emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
         final ShipTransform shipTransform = ship.getRenderTransform();
 
@@ -635,8 +673,15 @@ public class SodiumCompat {
             RenderSystem.setShaderFogEnd(targetFogEnd);
         }
 
-        final Vector3dc cameraShipSpace = (piece == null ? shipTransform.getWorldToShip() : piece.getWorldToShip()).transformPosition(new Vector3d(x, y, z));
-        final Matrix4dc s = piece == null ? shipTransform.getShipToWorld() : piece.getShipToWorld();
+        // A portrait draws the ship in its own shipyard coordinates, so the ship transform is identity
+        // and the camera is already in ship space. Everything downstream — newModelView,
+        // localToCameraRel, the render origin — is computed from these two, so it stays consistent:
+        // with s identity and cameraShipSpace == (x, y, z), newModelView collapses to the caller's
+        // modelView and localToCameraRel becomes a pure translation by (camera - origin).
+        final Vector3dc cameraShipSpace = portrait ? new Vector3d(x, y, z)
+            : (piece == null ? shipTransform.getWorldToShip() : piece.getWorldToShip()).transformPosition(new Vector3d(x, y, z));
+        final Matrix4dc s = portrait ? new Matrix4d().identity()
+            : (piece == null ? shipTransform.getShipToWorld() : piece.getShipToWorld());
         final Matrix4d newModelView = new Matrix4d(matrices.modelView())
             .translate(-x, -y, -z)
             .mul(s)
@@ -785,7 +830,7 @@ public class SodiumCompat {
                         maskMode = pass == DefaultTerrainRenderPasses.TRANSLUCENT || (materials != null && materials.getBlended()) ? 2 : 1;
                         drawShipPass(manager, matrices, pass, terrain.getX(), terrain.getY(), terrain.getZ(), commands,
                             ship, list, materials, VSGameConfig.CLIENT.getDynamicShipLighting() ? getLightStorage() : null,
-                            VSGameConfig.CLIENT.getDynamicShipBiomeTinting() ? getBiomeStorage() : null);
+                            VSGameConfig.CLIENT.getDynamicShipBiomeTinting() ? getBiomeStorage() : null, false);
                     }
                 } finally {
                     maskMode = 0;
