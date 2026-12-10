@@ -388,6 +388,7 @@
     "mod_compat.immersive_portals.MixinIpNewChunkTrackingGraph",
     "mod_compat.moonlight.MixinFakeServerLevel",
     "mod_compat.reachentityattributes.MixinReachEntityAttributes",
+    "mod_compat.swinging_lanterns.MixinSwingingLanternRenderer",
     "mod_compat.theatrical.MixinBaseLightBlockEntity",
     "mod_compat.theatrical.MixinLightManager",
     "mod_compat.tis3d.MixinInfraredPacketEntity",
