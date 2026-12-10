@@ -22,11 +22,6 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 
 @Mixin(ChunkMap.class)
 public interface ChunkMapAccessor {
-    @Invoker("updateChunkTracking")
-    void callUpdateChunkTracking(ServerPlayer player, ChunkPos pos,
-        MutableObject<ClientboundLevelChunkWithLightPacket> packets,
-        boolean withinMaxWatchDistance, boolean withinViewDistance);
-
     @Invoker("playerLoadedChunk")
     void callPlayerLoadedChunk(ServerPlayer player,
         MutableObject<ClientboundLevelChunkWithLightPacket> packets,
