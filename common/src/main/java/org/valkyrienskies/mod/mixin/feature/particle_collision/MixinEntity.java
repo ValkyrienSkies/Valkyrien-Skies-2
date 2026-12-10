@@ -9,8 +9,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.valkyrienskies.core.api.ships.Ship;
+import org.valkyrienskies.mod.client.ParticleShipBoxes;
 import org.valkyrienskies.mod.client.ShipParticleCarry;
-import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils;
 
 @Mixin(Entity.class)
 public class MixinEntity {
@@ -38,7 +38,7 @@ public class MixinEntity {
             return movement;
         }
         final Ship carrier = ShipParticleCarry.colliding;
-        return EntityShipCollisionUtils.INSTANCE.adjustEntityMovementForShipCollisions(null, movement, entityBoundingBox, level,
+        return ParticleShipBoxes.adjustParticleMovementForShips(movement, entityBoundingBox, level,
             carrier == null ? null : carrier.getId());
     }
 }

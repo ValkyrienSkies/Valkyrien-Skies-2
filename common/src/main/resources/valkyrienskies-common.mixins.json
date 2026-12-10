@@ -458,6 +458,7 @@
     "feature.hit_outline.MixinLevelRenderer",
     "feature.huge_bounding_box_fix.MixinPlayer",
     "feature.particle_collision.MixinEntity",
+    "feature.particle_collision.MixinParticleEngine",
     "feature.render_blockentity_distance_check.MixinBlockEntityRenderDispatcher",
     "feature.render_leashes.MixinMobRenderer",
     "feature.render_ship_core_shader.MixinRenderChunkRegion",
