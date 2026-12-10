@@ -98,6 +98,8 @@ dependencies {
 
     modCompileOnly("curse.maven:vista-1368607:7929284")
 
+    //modRuntimeOnly "curse.maven:swinging-lanterns-1477733:10187890"
+
     // Create compat
     //modImplementation("com.simibubi.create:create-fabric:${create_fabric_version}") {
     //    exclude group: 'com.github.AlphaMode', module: 'fakeconfigtoml'

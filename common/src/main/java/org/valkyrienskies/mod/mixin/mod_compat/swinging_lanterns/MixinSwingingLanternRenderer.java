@@ -4,7 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.rilith.swinginglanterns.client.render.SwingingLanternRenderer;
-import dev.rilith.swinginglanterns.client.render.VSSwingingLanternsHook;
+import org.valkyrienskies.mod.compat.swinging_lanterns.VSSwingingLanternsHook;
 import dev.rilith.swinginglanterns.client.util.LanternBodyProfile;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
