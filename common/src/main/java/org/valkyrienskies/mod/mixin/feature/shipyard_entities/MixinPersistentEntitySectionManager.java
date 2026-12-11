@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import org.valkyrienskies.core.api.ships.LoadedShip;
+import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
@@ -88,8 +88,8 @@ public abstract class MixinPersistentEntitySectionManager implements OfLevel {
     )
     <T extends EntityAccess> void preAddEntity(T entityAccess, boolean bl, CallbackInfoReturnable<Boolean> cir) {
         if (entityAccess instanceof final Entity entity) {
-            final LoadedShip ship =
-                VSGameUtilsKt.getLoadedShipManagingPos(entity.level(), VectorConversionsMCKt.toJOML(entity.position()));
+            // Assembly can create ships that aren't loaded this tick.
+            final Ship ship = VSGameUtilsKt.getShipManagingPos(entity.level(), VectorConversionsMCKt.toJOML(entity.position()));
             if (ship != null) {
                 VSEntityManager.INSTANCE.getHandler(entity).freshEntityInShipyard(entity, ship);
             }
