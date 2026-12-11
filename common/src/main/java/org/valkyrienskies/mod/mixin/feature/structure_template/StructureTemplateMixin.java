@@ -28,6 +28,7 @@ import java.util.List;
 import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.mod.api.ValkyrienSkies;
 import org.valkyrienskies.mod.common.assembly.ICopyableBlock;
+import org.valkyrienskies.mod.common.assembly.ICopyableEntity;
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet;
 
 @Mixin(value = StructureTemplate.class)
@@ -95,7 +96,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         this.palettes.clear();
         this.palettes.add(PaletteInvoker.invokeInit(finalBlockList));
 
-        this.vs$fillEntities(level, ship, min, max);
+        this.vs$fillEntities(level, ship, min, max, shipsBeingCopied, centerPositions);
     }
 
     @Unique
@@ -103,7 +104,9 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         Level level,
         ServerShip ship,
         BlockPos min,
-        BlockPos max
+        BlockPos max,
+        @NotNull List<ServerShip> shipsBeingCopied,
+        @NotNull Map<Long, Vector3d> centerPositions
     ) {
         this.entityInfoList.clear();
 
@@ -146,13 +149,19 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
                 BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()
             );
 
-            this.entityInfoList.add(
-                new StructureTemplate.StructureEntityInfo(
-                    relativePos,
-                    relativeBlockPos,
-                    entityNbt
-                )
-            );
+            CompoundTag customTag = null;
+            if (entity instanceof ICopyableEntity copyable) {
+                customTag = copyable.onCopy((ServerLevel) level, entityNbt.copy(), shipsBeingCopied, centerPositions);
+            }
+
+            StructureTemplate.StructureEntityInfo entityInfo;
+            if (customTag != null) {
+                entityInfo = new StructureTemplate.StructureEntityInfo(relativePos, relativeBlockPos, customTag);
+            } else {
+                entityInfo = new StructureTemplate.StructureEntityInfo(relativePos, relativeBlockPos, entityNbt);
+            }
+
+            this.entityInfoList.add(entityInfo);
         }
     }
 }
