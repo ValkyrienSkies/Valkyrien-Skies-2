@@ -56,7 +56,7 @@ public class MixinSchematicAndQuillHandler {
         at = @At(
             value = "INVOKE",
             target = "Lcom/simibubi/create/foundation/utility/RaycastHelper;rayTraceUntil(Lnet/minecraft/world/entity/player/Player;DLjava/util/function/Predicate;)Lcom/simibubi/create/foundation/utility/RaycastHelper$PredicateTraceResult;"
-        ),
+        )
     )
     private PredicateTraceResult modifyPredicate(
         Player player, double range, Predicate<BlockPos> predicate, Operation<PredicateTraceResult> original,
