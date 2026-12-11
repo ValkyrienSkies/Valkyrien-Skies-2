@@ -224,6 +224,23 @@ object VSGameConfig {
             var shipShadows = true
         }
 
+        @ConfigCategory(title = "Block placement")
+        val BlockPlacement = BLOCK_PLACEMENT()
+
+        class BLOCK_PLACEMENT {
+            @ConfigEntry(
+                description = "If true, VS2 block placement additionally checks block obstructions across ship/world " +
+                    "spaces so placement is denied when collision shapes intersect."
+            )
+            var enableBlockObstructionChecks = false
+
+            @ConfigEntry(
+                description = "If true, VS2 block placement additionally checks entity obstructions " +
+                    "during cross-space placement so placement is denied when collision shapes intersect."
+            )
+            var enableEntityObstructionChecks = true
+        }
+
         @ConfigCategory(title = "Distant ships")
         val DistantShips = DISTANT_SHIPS()
 
