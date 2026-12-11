@@ -291,7 +291,7 @@ object EntityDragger {
     }
 
     private const val MAX_PATH_SAMPLES = 64
-    private const val TOUCH_MARGIN = 1.0E-3
+    internal const val TOUCH_MARGIN = 1.0E-3
     private const val MOVED_EPSILON = 1.0E-6
     private const val TICKS_PER_SECOND = 20.0
     private val serverCandidates = ArrayList<Entity>()
@@ -317,6 +317,7 @@ object EntityDragger {
             for (part in parts(ship, level)) sweepPart(level, ship, part, candidates)
             level.allShips.getSplitPieces(ship.id).let { if (it.isEmpty()) lastPieces.remove(ship.id) else lastPieces[ship.id] = it }
         }
+        if (!level.isClientSide) ShipCollisionDamage.strike(level)
         lastPieces.keys.removeIf { level.shipObjectWorld.loadedShips.getById(it) == null }
     }
 
@@ -329,6 +330,7 @@ object EntityDragger {
         // Per metre from the turn's centre, the most an arc bows away from the straight way between two points a quarter of it apart
         val bow = 1.0 - cos(turn / 8.0)
         val centre = part.current.transformPosition(part.pivot, Vector3d())
+        val pace = if (level.isClientSide) 0.0 else ShipCollisionDamage.pace(ship, part.piece, shift, turn, centre, part.reach)
         ShipyardEntityQueryContext.runWorldOnlyQuery(area) {
             level.getEntities(anyEntity, area, if (level.isClientSide) sweepableHere else sweepable, candidates)
         }
@@ -352,6 +354,10 @@ object EntityDragger {
             val depthWas = query.penetrationResponse(was.minX, was.minY, was.minZ, was.maxX, was.maxY, was.maxZ).lengthSquared()
             val inside = query.penetrationResponse(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
             val depth = inside.lengthSquared()
+            val struck = !level.isClientSide && entity is LivingEntity
+            val touched = depthWas > 0.0 || (level.isClientSide || struck) &&
+                was.inflate(TOUCH_MARGIN).let { query.penetrationResponse(it.minX, it.minY, it.minZ, it.maxX, it.maxY, it.maxZ).lengthSquared() > 0.0 }
+            val met = struck && ShipCollisionDamage.meet(entity, ship, depth > 0.0 || touched)
             // The way is as long as the hull's shift and turn take it, even where they cancel at its ends
             val way = shift + turn * centre.distance(entity.x, entity.y, entity.z) + if (carried) info.addedMovementLastTick.length() else 0.0
             val reached = if (depthWas == 0.0) shareAfterContact(query, box, way, along) else 1.0
@@ -366,16 +372,22 @@ object EntityDragger {
             info.sweptPiece = part.piece
             info.ticksSinceSwept = 0
             info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()))
-            val contact = contactPoint(entity, (if (depth > 0.0) inside else Vector3d(movement)).normalize())
+            val normal = (if (depth > 0.0) inside else Vector3d(movement)).normalize()
+            val contact = contactPoint(entity, normal)
             // A carried entity's motion is its own on the ship that carries it
-            val velocity = hullVelocity(ship, part.piece, contact).apply {
-                if (carried) info.lastShipStoodOn?.let { level.shipObjectWorld.allShips.getById(it) }?.let { sub(hullVelocity(it, info.supportPiece, contact)) }
+            val carrier = if (carried) info.lastShipStoodOn?.let { level.shipObjectWorld.allShips.getById(it) }?.let { hullVelocity(it, info.supportPiece, contact) } else null
+            val velocity = hullVelocity(ship, part.piece, contact).apply { carrier?.let { sub(it) } }
+            if (struck) {
+                // The face first met, not the shallowest way out; a deck under the entity makes a landing
+                val face = along(reached).let { box.move(it.x(), it.y(), it.z()).inflate(TOUCH_MARGIN) }
+                    .let { query.penetrationResponse(it.minX, it.minY, it.minZ, it.maxX, it.maxY, it.maxZ) }
+                ShipCollisionDamage.contact(entity, ship, part.current.invert(Matrix4d()), pace > 0.0 && depthWas == 0.0 && !touched && !met,
+                    if (face.lengthSquared() > 0.0) face.normalize() else normal, velocity, carrier, contact, pace)
             }
             keepMomentum(entity, info, velocity.let { v -> movement.dot(v).let { if (it < 0.0) v.fma(-it / movement.lengthSquared(), movement) else v } })
             // Drawn in the hull's frame, the entity moves when the drawn hull reaches it; a piece is not drawn by that frame
             if (level.isClientSide && part.piece == null && !carried) {
                 info.presentedDragShip = ship.id
-                val touched = was.inflate(TOUCH_MARGIN).let { query.penetrationResponse(it.minX, it.minY, it.minZ, it.maxX, it.maxY, it.maxZ).lengthSquared() > 0.0 }
                 if (!touched && reached > 0.0 && reached < 1.0) info.sweptContactTime = 1.0 - reached
             }
         }
@@ -446,6 +458,7 @@ object EntityDragger {
         else info.sweptPosition = Vector3d(from).add(step)
         info.sweptPiece = part.piece
         info.ticksSinceSwept = 0
+        if (!level.isClientSide && entity is LivingEntity) ShipCollisionDamage.meet(entity, sweeper, true)
         if (level.isClientSide && part.piece == null) info.presentedDragShip = sweeper.id
     }
 
@@ -495,7 +508,7 @@ object EntityDragger {
      * The velocity per tick of [ship], or its [piece], at the point [at], from the ship's own motion, not from how far
      * its copy moved this tick, which after a stall covers many ticks.
      */
-    private fun hullVelocity(ship: Ship, piece: ShipPhysicalPiece?, at: Vector3dc): Vector3d {
+    internal fun hullVelocity(ship: Ship, piece: ShipPhysicalPiece?, at: Vector3dc): Vector3d {
         // A piece moves as the ship does, turned as the piece is turned from it
         val toShip = piece?.let { Matrix4d(ship.shipToWorld).mul(it.worldToShip) }
         val point = Vector3d(at).also { toShip?.transformPosition(it) }
