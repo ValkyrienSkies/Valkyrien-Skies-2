@@ -71,6 +71,7 @@ import org.valkyrienskies.mod.common.blockentity.TestHingeBlockEntity
 import org.valkyrienskies.mod.common.blockentity.TestThrusterBlockEntity
 import org.valkyrienskies.mod.common.command.VSCommands
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver
+import org.valkyrienskies.mod.common.config.ImpactSoundResolver
 import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.SlugDatapackResolver
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
@@ -91,6 +92,7 @@ import org.valkyrienskies.mod.common.item.ShipCreatorItem
 import org.valkyrienskies.mod.common.item.ShipRemoverItem
 import org.valkyrienskies.mod.common.item.VSBlockItem
 import org.valkyrienskies.mod.common.playerWrapper
+import org.valkyrienskies.mod.common.util.CollisionSoundHandler
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
 import org.valkyrienskies.mod.compat.LoadedMods
 import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat
@@ -148,6 +150,7 @@ class ValkyrienSkiesModForge {
         modBus.addListener(::onConfigReload)
 
         ValkyrienSkiesMod.init()
+        CollisionSoundHandler.soundTypeAt = { state, level, pos -> state.getSoundType(level, pos, null) }
         VSEntityManager.registerContraptionHandler(ContraptionShipyardEntityHandlerForge)
 
         BLOCKS.register(modBus)
@@ -333,6 +336,7 @@ class ValkyrienSkiesModForge {
         event.addListener(MassDatapackResolver.loader)
         event.addListener(VSEntityHandlerDataLoader)
         event.addListener(DimensionParametersResolver)
+        event.addListener(ImpactSoundResolver.loader)
     }
 
     private fun registerKeyBindings(event: RegisterKeyMappingsEvent) {
