@@ -1,6 +1,7 @@
 package org.valkyrienskies.mod.common.assembly
 
 import net.minecraft.core.BlockPos
+import net.minecraft.core.Direction
 import net.minecraft.core.Vec3i
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.server.level.ServerLevel
@@ -12,6 +13,7 @@ import net.minecraft.world.level.LevelReader
 import net.minecraft.world.level.ServerLevelAccessor
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.LevelEvent
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.ChunkStatus
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings
@@ -140,6 +142,47 @@ object ShipAssembler {
     private fun placeWithOneSplitRequest(level: ServerLevel, toShip: ServerShip?, place: Runnable) {
         ValkyrienSkiesMod.splitHandler.withoutQueuingSplits(level, setOfNotNull(toShip?.id), place)
         if (toShip != null && VSCoreConfig.SERVER.sp.enableSplitting) ValkyrienSkiesMod.splitHandler.queueSplit(level, toShip.id)
+    }
+
+    private val DIRECTIONS = Direction.values()
+
+    private fun settleMovedBlocks(level: ServerLevel, sources: Set<BlockPos>, offset: BlockPos, drop: Boolean) {
+        val toCheck = ArrayDeque(sources)
+        while (toCheck.isNotEmpty()) {
+            val source = toCheck.removeFirst()
+            val dest = source.offset(offset)
+            val state = level.getBlockState(dest)
+            if (state.isAir) continue
+            val shaped = Block.updateFromNeighbourShapes(state, level, dest)
+            if (shaped.isAir || !shaped.canSurvive(level, dest)) {
+                if (drop) {
+                    Block.dropResources(state, level, source, level.getBlockEntity(dest))
+                    level.levelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, source, Block.getId(state))
+                }
+                // As a move, so rails and redstone leave their neighbours to this loop
+                level.setBlock(dest, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE or Block.UPDATE_MOVE_BY_PISTON)
+                for (direction in DIRECTIONS) {
+                    val neighbour = source.relative(direction)
+                    if (neighbour in sources) toCheck.addLast(neighbour)
+                }
+            } else if (shaped !== state) {
+                level.setBlock(dest, shaped, Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE)
+            }
+        }
+        for (source in sources) {
+            val dest = source.offset(offset)
+            val state = level.getBlockState(dest)
+            // Vanilla's edge pass, skipping the moved blocks' own shapes, which it would turn into air without drops
+            for (direction in DIRECTIONS) {
+                if (source.relative(direction) in sources) continue
+                val outside = dest.relative(direction)
+                val outsideState = level.getBlockState(outside)
+                if (outsideState.isAir) continue
+                val updated = outsideState.updateShape(direction.opposite, state, level, outside, dest)
+                if (updated !== outsideState) Block.updateOrDestroy(outsideState, updated, level, outside, Block.UPDATE_CLIENTS)
+            }
+            level.blockUpdated(dest, state.block)
+        }
     }
 
     // Waiting for the whole chunk pipeline is slow per wait. We skip this by waiting in parallel.
@@ -376,17 +419,24 @@ object ShipAssembler {
         )
 
         structureSettings.rotationPivot = cornerOfShip
+        // Vanilla's shape pass turns unsupported blocks into air without drops; settleMovedBlocks replaces it
+        structureSettings.knownShape = true
+        val blockOffset = cornerOfShip.subtract(minStructurePos)
 
         // preload target chunks in batch to skip slow single chunk loads
         for (cp in placementChunks) level.getChunk(cp.x, cp.z)
         VSAssemblyEvents.onPasteBeforeBlocksAreLoaded.emit(VSAssemblyEvents.OnPasteBeforeBlocksAreLoaded(level, fromShip, toShip, Pair(fromCenter, centerOfShip), eventData))
+        val toShipWasEmpty = toShip != null && toShip.shipAABB == null
+        var anyBlockLeft = false
         placeWithOneSplitRequest(level, toShip) {
             if (template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, Block.UPDATE_CLIENTS)) {
                 fluidTransfer?.complete()
             }
+            settleMovedBlocks(level, blocks, blockOffset, removeOriginal)
+            anyBlockLeft = blocks.any { !level.getBlockState(it.offset(blockOffset)).isAir }
         }
         // Pending block ticks, such as a pressed button's release, move with their blocks
-        copyBlockTicks(level, blocks, cornerOfShip.subtract(minStructurePos))
+        copyBlockTicks(level, blocks, blockOffset)
 
         if (removeOriginal) {
             transferRetainedWater(level, fromShip, toShip, blocks, minStructurePos, cornerOfShip)
@@ -449,6 +499,10 @@ object ShipAssembler {
                 if (wasSplittingEnabled) {
                     splittingDisabler?.enableSplitting()
                 }
+            }
+
+            if (toShipWasEmpty && !anyBlockLeft && level.shipObjectWorld.allShips.getById(toShip!!.id) != null) {
+                level.shipObjectWorld.deleteShip(toShip)
             }
         }
 
