@@ -101,7 +101,7 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
             for (i in 1 until components.size) {
                 val comp = components[i]
                 if (comp.isEmpty()) continue
-                val newShip = ShipAssembler.assembleToShip(level, comp, 1.0)
+                val newShip = ShipAssembler.assembleToShip(level, comp, 1.0, true)
                 SPLITLOGGER.logger.debug("[split-debug] split off new ship ${newShip.id} (${comp.size} blocks)")
                 after?.accept(newShip)
             }

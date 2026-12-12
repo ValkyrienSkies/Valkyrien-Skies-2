@@ -32,10 +32,13 @@ class ShipAssemblerItem(properties: Properties) : VSItem(properties) {
                     }
                 }
 
-                val shipData = ShipAssembler.assembleToShip(level, set.map { it.toBlockPos() }.toSet(), 1.0)
-                ctx.player?.sendSystemMessage(
-                    Component.translatable("command.valkyrienskies.shipify.success_one", shipData.slug)
-                )
+                val blocks = set.map { it.toBlockPos() }.toSet()
+                if (blocks.any { ShipAssembler.isValidShipBlock(level.getBlockState(it)) }) {
+                    val shipData = ShipAssembler.assembleToShip(level, blocks, 1.0)
+                    ctx.player?.sendSystemMessage(
+                        Component.translatable("command.valkyrienskies.shipify.success_one", shipData.slug)
+                    )
+                }
             }
         }
 

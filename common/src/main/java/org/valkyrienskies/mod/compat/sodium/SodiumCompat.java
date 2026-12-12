@@ -426,6 +426,12 @@ public class SodiumCompat {
         }
     }
 
+    public static boolean isSectionReadyOrOutOfView(final int x, final int y, final int z) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        return renderer != null && (renderer.isSectionReady(x, y, z)
+            || (renderer instanceof SodiumWorldRendererDuck duck && !duck.vs$isShipChunkVisible(x, y, z)));
+    }
+
     public static void onChunkRemoved(final ClientLevel level, final int x, final int z) {
         if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM) {
             ChunkTrackerHolder.get(level).onChunkStatusRemoved(x, z, ChunkStatus.FLAG_HAS_BLOCK_DATA);

@@ -143,23 +143,23 @@ object ChunkManagement {
             val timedOut = server.tickCount - pending.queuedAtTick > PENDING_SEND_TIMEOUT_TICKS
 
             if (pending.requiresTickingChunk) {
-                val ready =
-                    chunkMap.callGetVisibleChunkIfPresent(pending.chunkPos.toLong())?.tickingChunk != null ||
-                        pending.level.chunkSource.getChunkNow(pending.chunkPos.x, pending.chunkPos.z) != null
-                if (!ready && !timedOut) {
+                val chunk = pending.level.chunkSource.getChunkNow(pending.chunkPos.x, pending.chunkPos.z)
+                if (chunk == null && !timedOut) {
                     pendingChunkSends.add(pending)
                     continue
                 }
-                if (!ready) {
+                if (chunk == null) {
                     logger.warn(
                         "Ship chunk send for ${pending.chunkPos} in ${pending.dimensionId} timed out after " +
                             "$PENDING_SEND_TIMEOUT_TICKS ticks — forcing execution"
                     )
+                    continue
                 }
                 sends++
                 val packetCache = MutableObject<ClientboundLevelChunkWithLightPacket>()
                 forEachResolvedPlayer(pending) { serverPlayer ->
-                    chunkMap.callUpdateChunkTracking(serverPlayer, pending.chunkPos, packetCache, false, true)
+                    // Vanilla's tracking update sends nothing until the chunk ticks, which waits on its neighbours
+                    chunkMap.callPlayerLoadedChunk(serverPlayer, packetCache, chunk)
                 }
             } else {
                 val chunk = pending.level.chunkSource.getChunkNow(pending.chunkPos.x, pending.chunkPos.z)
