@@ -154,12 +154,12 @@ object ShipAssembler {
             val state = level.getBlockState(dest)
             if (state.isAir) continue
             val shaped = Block.updateFromNeighbourShapes(state, level, dest)
-            if (shaped.isAir || !shaped.canSurvive(level, dest)) {
+            if (shaped.isAir) {
                 if (drop) {
                     Block.dropResources(state, level, source, level.getBlockEntity(dest))
                     level.levelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, source, Block.getId(state))
                 }
-                // As a move, so rails and redstone leave their neighbours to this loop
+                // As a move, so rails and redstone leave their neighbours to the updates below
                 level.setBlock(dest, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE or Block.UPDATE_MOVE_BY_PISTON)
                 for (direction in DIRECTIONS) {
                     val neighbour = source.relative(direction)
@@ -173,8 +173,9 @@ object ShipAssembler {
             val dest = source.offset(offset)
             val state = level.getBlockState(dest)
             // Vanilla's edge pass, skipping the moved blocks' own shapes, which it would turn into air without drops
+            var hasMovedNeighbour = false
             for (direction in DIRECTIONS) {
-                if (source.relative(direction) in sources) continue
+                if (source.relative(direction) in sources) { hasMovedNeighbour = true; continue }
                 val outside = dest.relative(direction)
                 val outsideState = level.getBlockState(outside)
                 if (outsideState.isAir) continue
@@ -182,6 +183,8 @@ object ShipAssembler {
                 if (updated !== outsideState) Block.updateOrDestroy(outsideState, updated, level, outside, Block.UPDATE_CLIENTS)
             }
             level.blockUpdated(dest, state.block)
+            // A block with no moved neighbour gets no update above; lone rails and wire break only on one
+            if (drop && !hasMovedNeighbour && !state.isAir) level.neighborChanged(dest, state.block, dest)
         }
     }
 
@@ -267,8 +270,16 @@ object ShipAssembler {
             toShip.id, level.server.tickCount.toLong()
         )
 
+        val claimCenter = toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
+        val rotation = fromShip?.transform?.shipToWorldRotation?.let { Quaterniond(image).mul(it) } ?: Quaterniond()
+        val scaling = Vector3d(scale * oldScale, scale * oldScale, scale * oldScale)
+        // Turned into place before the move, so items dropped in the new ship during it land where their blocks stood
+        (toShip as VsiServerShip).unsafeSetKinematics(vsCore.newBodyKinematics(Vector3d(), Vector3d(), vsCore.newBodyTransform(
+            worldOldCenter, rotation, scaling, destinationCorner(claimCenter, offset).toJOMLD().add(offset)
+        )))
+
         val (wasSuccessful, _, toCenter) = ValkyrienSkiesMod.platformUtils.withoutBlockSnapshots(level) {
-            moveBlocksFromTo(level, blocks, fromShip, toShip, minB, maxB, toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i()))
+            moveBlocksFromTo(level, blocks, fromShip, toShip, minB, maxB, claimCenter)
         }
 
         if (!wasSuccessful) {
@@ -283,13 +294,13 @@ object ShipAssembler {
         val posOffset = fromShip?.shipToWorld?.transformDirection(Vector3d(comOffset)) ?: comOffset
         val imagePosOffset = sourceToWorld?.transformDirection(Vector3d(comOffset)) ?: comOffset
 
-        (toShip as VsiServerShip).unsafeSetKinematics(vsCore.newBodyKinematics(
+        toShip.unsafeSetKinematics(vsCore.newBodyKinematics(
             image.transform(splitVelocity(fromShip, fromCenter, posOffset)),
             image.transform(Vector3d(fromShip?.angularVelocity ?: Vector3d())),
             vsCore.newBodyTransform(
                 (sourceToWorld?.transformPosition(Vector3d(fromCenter)) ?: fromCenter).add(imagePosOffset),
-                fromShip?.transform?.shipToWorldRotation?.let { Quaterniond(image).mul(it) } ?: Quaterniond(),
-                Vector3d(scale * oldScale, scale * oldScale, scale * oldScale),
+                rotation,
+                scaling,
                 // The position is the centre of mass in the world, so the origin must be too until physics takes over
                 Vector3d(toShip.inertiaData.centerOfMass)
             )
