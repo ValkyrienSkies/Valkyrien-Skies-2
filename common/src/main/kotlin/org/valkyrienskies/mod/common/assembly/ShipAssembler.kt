@@ -276,8 +276,14 @@ object ShipAssembler {
     }
 
     @JvmStatic
+    fun assembleToShipFull(level: ServerLevel, blocks: Set<BlockPos>, scale: Double = 1.0): AssembleContext =
+        assembleToShipFull(level, blocks, scale, false)
+
+    @JvmStatic
     @OptIn(GameTickOnly::class)
-    fun assembleToShipFull(level: ServerLevel, blocks: Set<BlockPos>, scale: Double = 1.0): AssembleContext {
+    fun assembleToShipFull(
+        level: ServerLevel, blocks: Set<BlockPos>, scale: Double, ignoreBlacklist: Boolean
+    ): AssembleContext {
         if (blocks.isEmpty()) {
             val error = RuntimeException("Assembly function received an empty set of blocks")
             ASSEMBLY_LOGGER.error(error)
@@ -322,7 +328,7 @@ object ShipAssembler {
         )))
 
         val (wasSuccessful, _, toCenter) = ValkyrienSkiesMod.platformUtils.withoutBlockSnapshots(level) {
-            moveBlocksFromTo(level, blocks, fromShip, toShip, minB, maxB, claimCenter)
+            moveBlocksFromTo(level, blocks, fromShip, toShip, minB, maxB, claimCenter, true, ignoreBlacklist)
         }
 
         if (!wasSuccessful) {
@@ -375,7 +381,6 @@ object ShipAssembler {
     private val failedMove = MoveContext(false, Vector3d(), Vector3d())
 
     @JvmStatic
-    @OptIn(GameTickOnly::class)
     fun moveBlocksFromTo(
         level: ServerLevel,
         blocks: Set<BlockPos>,
@@ -383,8 +388,25 @@ object ShipAssembler {
         minStructurePos: BlockPos, maxStructurePos: BlockPos,
         toCenter: Vector3i,
         removeOriginal: Boolean = true)
+    : MoveContext =
+        moveBlocksFromTo(
+            level, blocks, fromShip, toShip, minStructurePos, maxStructurePos, toCenter, removeOriginal, false
+        )
+
+    @JvmStatic
+    @OptIn(GameTickOnly::class)
+    fun moveBlocksFromTo(
+        level: ServerLevel,
+        blocks: Set<BlockPos>,
+        fromShip: ServerShip?, toShip: ServerShip?,
+        minStructurePos: BlockPos, maxStructurePos: BlockPos,
+        toCenter: Vector3i,
+        removeOriginal: Boolean,
+        ignoreBlacklist: Boolean)
     : MoveContext {
-        val blocks = blocks.filter { level.getBlockState(it).let{!it.isAir && !it.inAssemblyBlacklist()} }.toSet()
+        val blocks = blocks.filter {
+            level.getBlockState(it).let { state -> !state.isAir && (ignoreBlacklist || !state.inAssemblyBlacklist()) }
+        }.toSet()
         if (blocks.isEmpty()) return failedMove
 
         val fromId = fromShip?.id ?: -1L
@@ -573,6 +595,11 @@ object ShipAssembler {
     fun assembleToShip(level: ServerLevel, blocks: Set<BlockPos>, scale: Double = 1.0): ServerShip {
         return assembleToShipFull(level, blocks, scale).ship
     }
+
+    @JvmStatic
+    fun assembleToShip(level: ServerLevel, blocks: Set<BlockPos>, scale: Double, ignoreBlacklist: Boolean): ServerShip {
+        return assembleToShipFull(level, blocks, scale, ignoreBlacklist).ship
+    }
     //legacy method to not break shit
     @Deprecated("Old")
     fun assembleToShip(level: Level, blocks: List<BlockPos>, removeOriginal: Boolean, scale: Double = 1.0, shouldDisableSplitting: Boolean = false): ServerShip {
@@ -589,8 +616,15 @@ object ShipAssembler {
      * Each entry in [blockSets] is assembled into its own ship. Returns a list of [AssembleContext].
      */
     @JvmStatic
+    fun batchAssembleToShips(
+        level: ServerLevel, blockSets: List<Set<BlockPos>>, scale: Double = 1.0
+    ): List<AssembleContext> = batchAssembleToShips(level, blockSets, scale, false)
+
+    @JvmStatic
     @OptIn(GameTickOnly::class)
-    fun batchAssembleToShips(level: ServerLevel, blockSets: List<Set<BlockPos>>, scale: Double = 1.0): List<AssembleContext> {
+    fun batchAssembleToShips(
+        level: ServerLevel, blockSets: List<Set<BlockPos>>, scale: Double, ignoreBlacklist: Boolean
+    ): List<AssembleContext> {
         if (blockSets.isEmpty()) return emptyList()
 
         val results = mutableListOf<AssembleContext>()
@@ -737,7 +771,7 @@ object ShipAssembler {
             val filteredBlocksWithState = mutableListOf<Pair<BlockPos, BlockState>>()
             for (pos in pending.blocks) {
                 val state = level.getBlockState(pos)
-                if (!state.isAir && !state.inAssemblyBlacklist()) {
+                if (!state.isAir && (ignoreBlacklist || !state.inAssemblyBlacklist())) {
                     filteredBlocksWithState.add(pos to state)
                 }
             }
@@ -953,7 +987,6 @@ object ShipAssembler {
         return results
     }
 
-    @Suppress("unused")
     fun isValidShipBlock(state: BlockState?) : Boolean {
         if (state == null) return false
         if (state.isAir) return false

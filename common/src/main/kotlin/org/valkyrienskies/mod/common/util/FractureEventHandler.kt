@@ -103,7 +103,7 @@ object FractureEventHandler {
         if (blockSets.isEmpty()) return
 
         try {
-            val ships = ShipAssembler.batchAssembleToShips(level, blockSets, 1.0)
+            val ships = ShipAssembler.batchAssembleToShips(level, blockSets, 1.0, true)
             logger.info(
                 "Fracture: materialised ${ships.size} fragment ship(s) from ${pending.size} fracture event(s) " +
                     "in ${level.dimensionId}"
