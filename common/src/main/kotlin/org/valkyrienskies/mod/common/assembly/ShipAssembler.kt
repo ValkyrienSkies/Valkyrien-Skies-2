@@ -20,7 +20,9 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlac
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessor
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorType
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate
+import net.minecraft.world.level.material.Fluid
 import net.minecraft.world.ticks.LevelChunkTicks
+import net.minecraft.world.ticks.LevelTicks
 import net.minecraft.world.ticks.ScheduledTick
 import org.joml.Matrix4dc
 import org.joml.Quaterniond
@@ -146,14 +148,35 @@ object ShipAssembler {
 
     private val DIRECTIONS = Direction.values()
 
+    // Only faces whose neighbour changed in the move are updated
+    private fun updateShapeAtNewNeighbours(
+        level: ServerLevel, sources: Set<BlockPos>, changedSources: Set<BlockPos>,
+        source: BlockPos, dest: BlockPos, state: BlockState
+    ): BlockState {
+        var shaped = state
+        for (direction in DIRECTIONS) {
+            val neighbourSource = source.relative(direction)
+            if (neighbourSource in sources && neighbourSource !in changedSources) continue
+            val neighbourDest = dest.relative(direction)
+            shaped = shaped.updateShape(direction, level.getBlockState(neighbourDest), level, dest, neighbourDest)
+        }
+        return shaped
+    }
+
     private fun settleMovedBlocks(level: ServerLevel, sources: Set<BlockPos>, offset: BlockPos, drop: Boolean) {
         val toCheck = ArrayDeque(sources)
+        val changedSources = HashSet<BlockPos>()
+        // Chained updates stop at the server's limit as vanilla's do
+        val maxRechecks = level.server.maxChainedNeighborUpdates
+        var rechecks = 0
         while (toCheck.isNotEmpty()) {
             val source = toCheck.removeFirst()
             val dest = source.offset(offset)
             val state = level.getBlockState(dest)
             if (state.isAir) continue
-            val shaped = Block.updateFromNeighbourShapes(state, level, dest)
+            val shaped = updateShapeAtNewNeighbours(level, sources, changedSources, source, dest, state)
+            if (shaped === state) continue
+            changedSources.add(source)
             if (shaped.isAir) {
                 if (drop) {
                     Block.dropResources(state, level, source, level.getBlockEntity(dest))
@@ -161,12 +184,21 @@ object ShipAssembler {
                 }
                 // As a move, so rails and redstone leave their neighbours to the updates below
                 level.setBlock(dest, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE or Block.UPDATE_MOVE_BY_PISTON)
-                for (direction in DIRECTIONS) {
-                    val neighbour = source.relative(direction)
-                    if (neighbour in sources) toCheck.addLast(neighbour)
-                }
-            } else if (shaped !== state) {
+            } else {
                 level.setBlock(dest, shaped, Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE)
+            }
+            for (direction in DIRECTIONS) {
+                val neighbour = source.relative(direction)
+                if (neighbour !in sources) continue
+                if (maxRechecks < 0 || rechecks < maxRechecks) {
+                    toCheck.addLast(neighbour)
+                } else if (rechecks == maxRechecks) {
+                    val skipped = neighbour.offset(offset).toShortString()
+                    ASSEMBLY_LOGGER.error(
+                        "Too many chained neighbor updates. Skipping the rest. First skipped position: $skipped"
+                    )
+                }
+                rechecks++
             }
         }
         for (source in sources) {
@@ -196,14 +228,25 @@ object ShipAssembler {
         (chunkSource as ServerChunkCacheAccessor).callRunDistanceManagerUpdates()
     }
 
-    private fun copyBlockTicks(level: ServerLevel, blocks: Set<BlockPos>, offset: BlockPos) {
+    private fun copyScheduledTicks(level: ServerLevel, blocks: Set<BlockPos>, offset: BlockPos) {
         for (chunkPos in blocks.mapTo(HashSet()) { ChunkPos(it) }) {
-            val ticks = level.getChunk(chunkPos.x, chunkPos.z).blockTicks as? LevelChunkTicks<Block> ?: continue
-            for (tick in ticks.all.filter { it.pos() in blocks }.toList()) {
-                level.blockTicks.schedule(
-                    ScheduledTick(tick.type(), tick.pos().offset(offset), tick.triggerTick(), tick.priority(), level.nextSubTickCount())
-                )
+            val chunk = level.getChunk(chunkPos.x, chunkPos.z)
+            (chunk.blockTicks as? LevelChunkTicks<Block>)?.let {
+                copyTicks(level, it, level.blockTicks, blocks, offset)
             }
+            (chunk.fluidTicks as? LevelChunkTicks<Fluid>)?.let {
+                copyTicks(level, it, level.fluidTicks, blocks, offset)
+            }
+        }
+    }
+
+    private fun <BlockOrFluid> copyTicks(
+        level: ServerLevel, from: LevelChunkTicks<BlockOrFluid>, to: LevelTicks<BlockOrFluid>,
+        blocks: Set<BlockPos>, offset: BlockPos
+    ) {
+        for (tick in from.all.filter { it.pos() in blocks }.toList()) {
+            val pos = tick.pos().offset(offset)
+            to.schedule(ScheduledTick(tick.type(), pos, tick.triggerTick(), tick.priority(), level.nextSubTickCount()))
         }
     }
 
@@ -443,15 +486,15 @@ object ShipAssembler {
         VSAssemblyEvents.onPasteBeforeBlocksAreLoaded.emit(VSAssemblyEvents.OnPasteBeforeBlocksAreLoaded(level, fromShip, toShip, Pair(fromCenter, centerOfShip), eventData))
         val toShipWasEmpty = toShip != null && toShip.shipAABB == null
         var anyBlockLeft = false
+        copyScheduledTicks(level, blocks, blockOffset)
         placeWithOneSplitRequest(level, toShip) {
-            if (template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, Block.UPDATE_CLIENTS)) {
+            val placeFlags = Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE
+            if (template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, placeFlags)) {
                 fluidTransfer?.complete()
             }
             settleMovedBlocks(level, blocks, blockOffset, removeOriginal)
             anyBlockLeft = blocks.any { !level.getBlockState(it.offset(blockOffset)).isAir }
         }
-        // Pending block ticks, such as a pressed button's release, move with their blocks
-        copyBlockTicks(level, blocks, blockOffset)
 
         if (removeOriginal) {
             transferRetainedWater(level, fromShip, toShip, blocks, minStructurePos, cornerOfShip)
@@ -699,13 +742,17 @@ object ShipAssembler {
                 }
             }
 
-            if (filteredBlocksWithState.isEmpty()) {
+            fun discardShip() {
                 level.shipObjectWorld.deleteShip(pending.toShip)
                 for (cp in pending.destChunks) {
                     level.chunkSource.removeRegionTicket(
                         VSTicketType.SHIP_CHUNK, cp, 0, cp
                     )
                 }
+            }
+
+            if (filteredBlocksWithState.isEmpty()) {
+                discardShip()
                 continue
             }
 
@@ -734,6 +781,9 @@ object ShipAssembler {
 
                 val removeFlags = Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE or Block.UPDATE_SUPPRESS_DROPS or Block.UPDATE_MOVE_BY_PISTON
 
+                val blockOffset = cornerOfShip.subtract(pending.minB)
+                copyScheduledTicks(level, filteredBlocks, blockOffset)
+
                 FractionalFluidLifecycle.beginMove(level, filteredBlocks, pending.fromShip, pending.toShip,
                     pending.minB, cornerOfShip, false).use { fluidTransfer ->
                 if (filteredBlocksWithState.size <= 8) {
@@ -760,13 +810,13 @@ object ShipAssembler {
                             tag.putInt("x", destPos.x)
                             tag.putInt("y", destPos.y)
                             tag.putInt("z", destPos.z)
-                            val blockOffset = cornerOfShip.subtract(pending.minB)
                             MovedBlockEntityTags.relocate(state, tag) { it.offset(blockOffset) }
                             level.getBlockEntity(destPos)?.load(tag)
                         }
 
                         updateBlock(level, srcPos, destPos, state)
                     }
+                    settleMovedBlocks(level, filteredBlocks, blockOffset, true)
 
                     initSkyLightForShip(level, destPositions)
                     StructureMetadataRelocator.relocateStructureMetadata(level, filteredBlocks, pending.minB, pending.maxB, cornerOfShip)
@@ -800,12 +850,17 @@ object ShipAssembler {
                         )
                     )
                     structureSettings.rotationPivot = cornerOfShip
+                    structureSettings.knownShape = true
 
                     VSAssemblyEvents.onPasteBeforeBlocksAreLoaded.emit(
                         VSAssemblyEvents.OnPasteBeforeBlocksAreLoaded(level, pending.fromShip, pending.toShip, Pair(fromCenter, centerOfShip), eventData)
                     )
                     placeWithOneSplitRequest(level, pending.toShip) {
-                        template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, Block.UPDATE_CLIENTS)
+                        val placeFlags = Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE
+                        template.placeInWorld(
+                            level, cornerOfShip, cornerOfShip, structureSettings, level.random, placeFlags
+                        )
+                        settleMovedBlocks(level, filteredBlocks, blockOffset, true)
                     }
 
                     StructureMetadataRelocator.relocateStructureMetadata(level, filteredBlocks, pending.minB, pending.maxB, cornerOfShip)
@@ -824,7 +879,11 @@ object ShipAssembler {
                 fluidTransfer?.complete()
                 transferRetainedWater(level, pending.fromShip, pending.toShip,
                     filteredBlocks, pending.minB, cornerOfShip)
-                copyBlockTicks(level, filteredBlocks, cornerOfShip.subtract(pending.minB))
+                }
+
+                if (filteredBlocks.all { level.getBlockState(it.offset(blockOffset)).isAir }) {
+                    discardShip()
+                    continue
                 }
 
                 // Set kinematics
