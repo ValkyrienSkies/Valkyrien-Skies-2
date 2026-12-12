@@ -327,7 +327,7 @@ object ShipAssembler {
 
         if (!wasSuccessful) {
             level.shipObjectWorld.deleteShip(toShip)
-            val error = AssertionError("Couldn't move blocks")
+            val error = IllegalStateException("Couldn't move blocks")
             ASSEMBLY_LOGGER.error(error)
             throw error
         }
