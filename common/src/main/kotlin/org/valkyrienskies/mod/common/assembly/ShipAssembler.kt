@@ -630,6 +630,7 @@ object ShipAssembler {
         val results = mutableListOf<AssembleContext>()
         val allDestChunkPoses = linkedSetOf<ChunkPos>()
         val allSourceChunkPoses = linkedSetOf<ChunkPos>()
+        val allEdgeChunkPoses = linkedSetOf<ChunkPos>()
 
         // Phase 1: Create all ships and compute chunk positions (no packets sent yet)
         data class PendingAssembly(
@@ -679,6 +680,7 @@ object ShipAssembler {
 
             allSourceChunkPoses.addAll(sourceChunks)
             allDestChunkPoses.addAll(destChunks)
+            allEdgeChunkPoses.addAll(edgeNeighbourChunks(blockSet, minB, destinationCorner))
 
             pendingAssemblies.add(PendingAssembly(
                 blockSet, fromShip, toShip, minB, maxB, fromCenter, destinationCorner, offset, destChunks
@@ -701,23 +703,27 @@ object ShipAssembler {
             }
         }
 
-        // Pre-load all destination chunks.
+        // Pre-load all destination and edge-neighbour chunks.
         val preloadStart = System.currentTimeMillis()
         val chunkSource = level.chunkSource
 
-        BatchAssemblyFastPath.registerAll(allDestChunkPoses)
+        val edgeChunks = allEdgeChunkPoses - allDestChunkPoses
+        val preloadChunks = allDestChunkPoses + edgeChunks
+        BatchAssemblyFastPath.registerAll(preloadChunks)
         try {
             for (cp in allDestChunkPoses) {
                 chunkSource.addRegionTicket(
                     VSTicketType.SHIP_CHUNK, cp, 0, cp
                 )
             }
+            // Only for this assembly, so empty neighbour chunks are not kept ticking like ship chunks
+            requestChunks(level, edgeChunks)
 
             val chunkSourceAccessor = chunkSource as
                 ServerChunkCacheAccessor
             chunkSourceAccessor.callRunDistanceManagerUpdates()
 
-            val preloadFutures = allDestChunkPoses.map { cp ->
+            val preloadFutures = preloadChunks.map { cp ->
                 chunkSourceAccessor.callGetChunkFutureMainThread(
                     cp.x, cp.z, ChunkStatus.FULL, false
                 )
@@ -732,7 +738,7 @@ object ShipAssembler {
                         ASSEMBLY_LOGGER.error(
                             "Batch assembly preload timed out after 60s with " +
                                 "${preloadFutures.count { !it.isDone }}/${preloadFutures.size}" +
-                                " dest chunks not FULL! Proceeding to the verification pass."
+                                " chunks not FULL! Proceeding to the verification pass."
                         )
                         break
                     }
@@ -740,7 +746,7 @@ object ShipAssembler {
                 }
             }
         } finally {
-            BatchAssemblyFastPath.unregisterAll(allDestChunkPoses)
+            BatchAssemblyFastPath.unregisterAll(preloadChunks)
         }
 
         for (cp in allDestChunkPoses) {
