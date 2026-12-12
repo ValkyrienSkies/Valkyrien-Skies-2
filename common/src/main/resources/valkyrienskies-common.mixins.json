@@ -149,6 +149,7 @@
     "feature.ai.zombie.MixinMobSunBurn",
     "feature.ai.zombie_villager.MixinZombieVillagerConversionProgress",
     "feature.assembly.MixinWelderBlockInteraction",
+    "feature.assembly_drops.MixinBlock",
     "feature.batch_assembly_fast_path.MixinChunkMap",
     "feature.bed_fix.MixinPlayer",
     "feature.bed_fix.MixinServerPlayer",

@@ -395,6 +395,7 @@ object ShipAssembler {
 
         // ========== Removing Old Blocks
         if (removeOriginal) {
+            // All emptied first, so a block broken by a neighbour's removal spills nothing
             for (pos in blocks) {
                 level.getBlockEntity(pos)?.let {
                     if (it is Clearable) {
@@ -405,11 +406,14 @@ object ShipAssembler {
                     // Without this, copycats still drop their items
                     level.removeBlockEntity(pos)
                 }
-
-                val state = level.getBlockState(pos)
-                level.setBlock(pos, Blocks.BARRIER.defaultBlockState(), Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE)
-                // The flag also skips redstone wire's diagonal updates
-                state.updateIndirectNeighbourShapes(level, pos, Block.UPDATE_CLIENTS, 511)
+            }
+            AssemblyDropBlocker.withoutDropsAt(level, blocks) {
+                for (pos in blocks) {
+                    val state = level.getBlockState(pos)
+                    level.setBlock(pos, Blocks.BARRIER.defaultBlockState(), Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE)
+                    // The flag also skips redstone wire's diagonal updates
+                    state.updateIndirectNeighbourShapes(level, pos, Block.UPDATE_CLIENTS, 511)
+                }
             }
             for (pos in blocks) {
                 level.removeBlock(pos, false)
