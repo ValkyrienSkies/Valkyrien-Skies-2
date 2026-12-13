@@ -41,7 +41,7 @@ public abstract class MixinBehaviorUtilsFindVillage {
         int min = level.sectionsToVillage(section);
         if (min == 0) return 0;  // already a village section in world; can't get closer
         final BlockPos center = section.center();
-        final double cx = center.getX(), cy = center.getY(), cz = center.getZ();
+        final double cx = center.getX() + 0.5, cy = center.getY() + 0.5, cz = center.getZ() + 0.5;
         // 16 (one section) is enough slop for projection rounding at the section seam.
         final int[] result = new int[]{min};
         VSGameUtilsKt.transformToNearbyShipsAndWorld(level, cx, cy, cz, 16.0, (x, y, z) -> {

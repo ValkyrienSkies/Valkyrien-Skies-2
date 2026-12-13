@@ -68,7 +68,7 @@ final class ShipBiomeTintCache {
     private int color(final ClientLevel level, final ClientShip ship, final Sample sample) {
         final BlockPos position = sample.position();
         ship.getRenderTransform().getShipToWorld().transformPosition(
-            world.set(position.getX(), position.getY(), position.getZ()));
+            world.set(position.getX() + 0.5, position.getY() + 0.5, position.getZ() + 0.5));
         return level.getBlockTint(BlockPos.containing(world.x, world.y, world.z), sample.resolver());
     }
 }

@@ -13,6 +13,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.pathfinder.NodeEvaluator;
 import net.minecraft.world.level.pathfinder.PathFinder;
 import net.minecraft.world.level.pathfinder.Target;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -47,7 +48,7 @@ public class MixinPathFinder {
                 return this.nodeEvaluator.getGoal(blockPos.getX(), blockPos.getY(), blockPos.getZ());
             }
             final BlockPos transformedPos = BlockPos.containing(
-                VSGameUtilsKt.toWorldCoordinates(mob.level(), blockPos)
+                VSGameUtilsKt.toWorldCoordinates(mob.level(), Vec3.atCenterOf(blockPos))
             );
             return this.nodeEvaluator.getGoal(
                 transformedPos.getX(), transformedPos.getY(), transformedPos.getZ()

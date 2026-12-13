@@ -1,13 +1,12 @@
 package org.valkyrienskies.mod.mixin.mod_compat.create_big_cannons;
 
-import static org.valkyrienskies.mod.common.util.VectorConversionsMCKt.toMinecraft;
-
 import java.util.concurrent.Executor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.network.PacketListener;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -40,7 +39,7 @@ public abstract class MixinSSFCMVP {
             BlockPos newInstance = instance;
             final Ship ship = VSGameUtilsKt.getShipManagingPos(level, instance);
             if (ship != null) {
-                newInstance = BlockPos.containing(toMinecraft(VSGameUtilsKt.toWorldCoordinates(ship, instance)));
+                newInstance = BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(ship, Vec3.atCenterOf(instance)));
             }
             return newInstance.closerThan(arg, d);
         }

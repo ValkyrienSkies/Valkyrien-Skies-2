@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Position;
 import net.minecraft.world.entity.ai.behavior.AssignProfessionFromJobSite;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
@@ -19,6 +20,6 @@ public class MixinAssignProfessionFromJobSite {
     private static boolean onCloserToCenterThan(BlockPos instance, Position position, double v,
         Operation<Boolean> original, @Local
         Villager villager) {
-        return original.call(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(villager.level(), instance)), position, v);
+        return original.call(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(villager.level(), Vec3.atCenterOf(instance))), position, v);
     }
 }

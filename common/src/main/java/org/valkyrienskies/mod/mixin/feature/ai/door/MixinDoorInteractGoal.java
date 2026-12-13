@@ -16,8 +16,10 @@ import org.joml.Vector3d;
 import org.joml.primitives.AABBd;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
@@ -39,6 +41,9 @@ public abstract class MixinDoorInteractGoal {
     @Shadow protected Mob mob;
     @Shadow protected BlockPos doorPos;
     @Shadow protected boolean hasDoor;
+    @Shadow private boolean passed;
+    @Shadow private float doorOpenDirX;
+    @Shadow private float doorOpenDirZ;
 
     @WrapOperation(
         method = "canUse",
@@ -55,10 +60,11 @@ public abstract class MixinDoorInteractGoal {
         final Ship ship = VSGameUtilsKt.getShipManagingPos(instance.level(), this.doorPos);
         if (ship == null) return original.call(instance, x, y, z);
         final Vector3d worldPos = ship.getTransform().getShipToWorld().transformPosition(
-            new Vector3d(this.doorPos.getX() + 0.5, this.doorPos.getY() + 0.5, this.doorPos.getZ() + 0.5),
+            new Vector3d(this.doorPos.getX(), this.doorPos.getY(), this.doorPos.getZ()),
             new Vector3d()
         );
-        return original.call(instance, worldPos.x, y, worldPos.z);
+        final double scale = ship.getTransform().getShipToWorldScaling().x();
+        return original.call(instance, worldPos.x, y, worldPos.z) / (scale * scale);
     }
 
     @Inject(method = "canUse", at = @At("RETURN"), cancellable = true)
@@ -90,14 +96,43 @@ public abstract class MixinDoorInteractGoal {
                 final BlockState state = level.getBlockState(shipLocal);
                 if (!DoorBlock.isWoodenDoor(state)) continue;
                 // Mirror vanilla's 1.5-block (sqrt(2.25)) horizontal radius from the mob.
-                final double dx = cx - this.mob.getX();
-                final double dz = cz - this.mob.getZ();
-                if (dx * dx + dz * dz > 2.25) continue;
+                final Vector3d corner = ship.getTransform().getShipToWorld().transformPosition(
+                    new Vector3d(shipLocal.getX(), shipLocal.getY(), shipLocal.getZ()));
+                final double dx = corner.x - this.mob.getX();
+                final double dz = corner.z - this.mob.getZ();
+                final double scale = ship.getTransform().getShipToWorldScaling().x();
+                if (dx * dx + dz * dz > 2.25 * scale * scale) continue;
                 this.doorPos = shipLocal;
                 this.hasDoor = true;
                 cir.setReturnValue(true);
                 return;
             }
         }
+    }
+
+    @Inject(method = "start", at = @At("TAIL"))
+    private void vs$startFromShipDoor(final CallbackInfo ci) {
+        final Vector3d door = vs$shipDoorCentre();
+        if (door == null) return;
+        this.doorOpenDirX = (float) (door.x - this.mob.getX());
+        this.doorOpenDirZ = (float) (door.z - this.mob.getZ());
+    }
+
+    @Inject(method = "tick", at = @At("TAIL"))
+    private void vs$tickFromShipDoor(final CallbackInfo ci) {
+        final Vector3d door = vs$shipDoorCentre();
+        if (door == null) return;
+        final float f = (float) (door.x - this.mob.getX());
+        final float g = (float) (door.z - this.mob.getZ());
+        if (this.doorOpenDirX * f + this.doorOpenDirZ * g < 0.0F) this.passed = true;
+    }
+
+    @Unique
+    private Vector3d vs$shipDoorCentre() {
+        if (!VSGameConfig.SERVER.getAiOnShips()) return null;
+        final Ship ship = VSGameUtilsKt.getShipManagingPos(this.mob.level(), this.doorPos);
+        if (ship == null) return null;
+        return ship.getTransform().getShipToWorld().transformPosition(
+            new Vector3d(this.doorPos.getX() + 0.5, this.doorPos.getY() + 0.5, this.doorPos.getZ() + 0.5));
     }
 }
