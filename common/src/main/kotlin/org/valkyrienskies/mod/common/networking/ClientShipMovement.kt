@@ -70,8 +70,9 @@ object ClientShipMovement {
         val packet = reconnect ?: return
         val player = Minecraft.getInstance().player ?: return
         // A respawn or dimension change makes a new player, who did not reconnect on the ship
-        if (player !== reconnectPlayer || player.tickCount > 200 ||
-            ((player as IEntityDraggingInformationProvider).draggingInformation.lastShipStoodOn == packet.shipID && player.onGround())) {
+        val info = (player as IEntityDraggingInformationProvider).draggingInformation
+        if (player !== reconnectPlayer || player.tickCount > 200 || (info.lastShipStoodOn == packet.shipID && player.onGround())) {
+            if (player === reconnectPlayer && info.lastShipStoodOn == packet.shipID) info.shouldImpulseMovement = false
             reconnect = null
             reconnectPlayer = null
             return
