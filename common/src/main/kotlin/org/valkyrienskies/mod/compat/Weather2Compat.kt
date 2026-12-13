@@ -30,9 +30,9 @@ object Weather2Compat {
 
             val com = ship.inertiaData.centerOfMassInShip
 
+            ship.shipToWorld.transformPosition(com, vec)
             val pos = vec.toMinecraft()
 
-            ship.shipToWorld.transformPosition(com, vec)
             ship.dragController?.setWindDirection(Vector3d(0.0, 0.0, -1.0).rotateY(Math.toRadians(
                 mgr.windManager.getWindAngle(pos).toDouble()
             )), "WEATHER2")
