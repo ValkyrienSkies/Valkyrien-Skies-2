@@ -69,6 +69,9 @@ dependencies {
 
     modCompileOnly("curse.maven:vista-1368607:7929284")
 
+    // Swinging lanterns
+    modCompileOnly "curse.maven:swinging-lanterns-1477733:10187890"
+
     // Weather2 1.20.1
     modCompileOnly("curse.maven:weather-storms-tornadoes-237746:5244118")
 
