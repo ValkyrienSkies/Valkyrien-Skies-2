@@ -23,7 +23,8 @@ public class MixinSwingingLanternRenderer {
                 + "client/render/LanternCollisionPhysics$State;)V",
             ordinal = 1,
             remap = false
-        )
+        ),
+        require = 0
     )
     private void vs$applyShipMovingFrame(
         @Coerce final Object state, //LanternCollisionPhysics.State is private
