@@ -21,6 +21,7 @@ import org.valkyrienskies.mod.common.toWorldCoordinates
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
+import org.valkyrienskies.mod.mixinducks.feature.thrown_velocity.ProjectileShipVelocityDuck
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
@@ -78,6 +79,7 @@ object WorldEntityHandler : VSEntityHandler {
         entity.deltaMovement = entityVelocity.toMinecraft()
         if (entity is Projectile) {
             entity.applyShipVelocity(ship)
+            (entity as ProjectileShipVelocityDuck).`vs$markShipVelocityApplied`()
         } else {
             (entity as IEntityDraggingInformationProvider).`vs$dragImmediately`(ship)
         }

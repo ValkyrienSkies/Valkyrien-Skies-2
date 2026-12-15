@@ -12,6 +12,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -22,12 +23,21 @@ import org.valkyrienskies.mod.common.entity.ShipMountedToData;
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
+import org.valkyrienskies.mod.mixinducks.feature.thrown_velocity.ProjectileShipVelocityDuck;
 
 @Mixin(Projectile.class)
-public abstract class MixinProjectile extends Entity implements TraceableEntity {
+public abstract class MixinProjectile extends Entity implements TraceableEntity, ProjectileShipVelocityDuck {
 
     @Shadow
     public abstract @Nullable Entity getOwner();
+
+    @Unique
+    private boolean vs$shipVelocityApplied;
+
+    @Override
+    public void vs$markShipVelocityApplied() {
+        vs$shipVelocityApplied = true;
+    }
 
     public MixinProjectile(EntityType<?> entityType, Level level) {
         super(entityType, level);
@@ -62,7 +72,8 @@ public abstract class MixinProjectile extends Entity implements TraceableEntity 
     )
     private void preFirstTick(CallbackInfo ci) {
         final Entity owner = getOwner();
-        if(!firstTick || owner == null) return;
+        // WorldEntityHandler already added the ship's velocity when it moved this out of the shipyard
+        if(!firstTick || owner == null || vs$shipVelocityApplied) return;
         Ship ship = VSGameUtilsKt.getShipMountedTo(owner);
         EntityDraggingInformation info = ((IEntityDraggingInformationProvider)owner).getDraggingInformation();
         if (ship == null && info.isEntityBeingDraggedByAShip()) {
