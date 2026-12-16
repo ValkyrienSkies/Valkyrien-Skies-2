@@ -144,6 +144,10 @@ object VSConfigApi {
         return loaded.map { listElement(it, elementType) ?: return null }
     }
 
+    // Each entry of [model] by its path in the spec built from it (category titles then the entry's name).
+    internal fun entriesByPath(model: VsiConfigModel): Map<List<String>, VsiConfigModelEntry<*>> =
+        buildMap { model.root.forEachEntry { category, entry -> put(category + entry.name, entry) } }
+
     private fun VsiConfigModelCategory.forEachEntry(category: List<String> = emptyList(), callback: (List<String>, VsiConfigModelEntry<*>) -> Unit) {
         for (node in children) {
             val value = node.value

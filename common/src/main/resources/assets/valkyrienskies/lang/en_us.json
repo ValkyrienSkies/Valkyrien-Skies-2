@@ -96,6 +96,7 @@
   "command.valkyrienskies.config.not_found": "No such %s config entry: %s",
   "command.valkyrienskies.config.result": "%s is currently set to %s",
   "command.valkyrienskies.config.set": "Set %s value: %s -> %s",
+  "command.valkyrienskies.config.invalid": "%s is not a valid value for %s",
   "command.valkyrienskies.backend.set": "Backend set to %s",
   "command.valkyrienskies.backend.eol": "Sorry! The %s backend is no longer supported. Please use a different backend.",
   "command.valkyrienskies.lod.current": "Level of detail is currently %s",

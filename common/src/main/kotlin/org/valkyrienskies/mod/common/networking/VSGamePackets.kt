@@ -5,12 +5,15 @@ import net.minecraft.client.Minecraft
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerPlayer
+import net.minecraftforge.fml.config.ModConfig
 import org.valkyrienskies.core.api.attachment.getAttachment
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.mod.api.SeatedControllingPlayer
+import org.valkyrienskies.mod.api.config.VSConfigScreens
 import org.valkyrienskies.mod.api.shipWorld
 import org.valkyrienskies.mod.client.ClientBlockStateInfo
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager
+import org.valkyrienskies.mod.common.config.VSConfigEdits
 import org.valkyrienskies.mod.common.distant.DistantShipServer
 import org.valkyrienskies.mod.common.render.batched.DistantShips
 import org.valkyrienskies.mod.common.entity.ShipMountingEntity
@@ -52,6 +55,14 @@ object VSGamePackets {
             val player = (iPlayer as MinecraftPlayer).player as ServerPlayer
             if (packet.hand == net.minecraft.world.InteractionHand.MAIN_HAND) {
                 org.valkyrienskies.mod.common.item.DebugGravitron.freeze(player)
+            }
+        }
+        VsMessages.CONFIG_SYNC.onReceiveFromServer { packet ->
+            if (!Minecraft.getInstance().hasSingleplayerServer()) {
+                for (edit in packet.edits) {
+                    val file = VSConfigScreens.file(edit.file)?.takeIf { it.type == ModConfig.Type.SERVER } ?: continue
+                    VSConfigEdits.applyText(file, edit.key, edit.value, save = false)
+                }
             }
         }
         VsMessages.PHYSICS_DEBUG.onReceiveFromServer { packet ->

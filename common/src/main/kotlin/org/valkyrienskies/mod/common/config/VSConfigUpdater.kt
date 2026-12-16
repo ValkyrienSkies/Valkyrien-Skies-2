@@ -9,6 +9,9 @@ import org.valkyrienskies.core.internal.config.VsiConfigModelEntry
 import org.valkyrienskies.mod.api.config.VSConfigApi
 import org.valkyrienskies.mod.api.config.VSConfigApi.buildForgeConfigSpec
 import org.valkyrienskies.mod.api.config.VSConfigApi.updateFrom
+import org.valkyrienskies.mod.api.config.VSConfigFile
+import org.valkyrienskies.mod.api.config.VSConfigMod
+import org.valkyrienskies.mod.api.config.VSConfigScreens
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
 import org.valkyrienskies.mod.common.hooks.VSGameEvents.ConfigUpdateEntry
@@ -97,6 +100,18 @@ object VSConfigUpdater {
         ConfigModel(COMMON_SPEC, common_config, ConfigType.COMMON),
         ConfigModel(CLIENT_SPEC, client_config, ConfigType.CLIENT),
     )
+
+    val vsFiles: Map<ConfigType, VSConfigFile> = mapOf(
+        ConfigType.SERVER to VSConfigFile("server", ModConfig.Type.SERVER, SERVER_SPEC, server_config),
+        ConfigType.CLIENT to VSConfigFile("client", ModConfig.Type.CLIENT, CLIENT_SPEC, client_config),
+        ConfigType.COMMON to VSConfigFile("common", ModConfig.Type.COMMON, COMMON_SPEC, common_config),
+        ConfigType.CORE_SERVER to VSConfigFile("core_server", ModConfig.Type.SERVER, CORE_SERVER_SPEC, core_server_config),
+        ConfigType.CORE_CLIENT to VSConfigFile("core_client", ModConfig.Type.CLIENT, CORE_CLIENT_SPEC, core_client_config),
+    )
+
+    init {
+        VSConfigScreens.register(VSConfigMod(ValkyrienSkiesMod.MOD_ID, vsFiles.values.toList()))
+    }
 
     /**
      * Call this from platform events when config is loaded or updated
