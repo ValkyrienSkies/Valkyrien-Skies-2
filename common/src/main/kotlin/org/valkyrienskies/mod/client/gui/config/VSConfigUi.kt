@@ -2,6 +2,8 @@ package org.valkyrienskies.mod.client.gui.config
 
 import com.mojang.blaze3d.platform.InputConstants
 import com.mojang.blaze3d.systems.RenderSystem
+import com.mojang.math.Axis
+import net.minecraft.Util
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphics
@@ -248,6 +250,7 @@ internal object Style {
     val ICON_SEARCH = tex("search")
     val ICON_CARET = tex("caret")
     val ICON_CHECK = tex("check")
+    val ICON_CHEVRON = tex("chevron")
 
     // [text] cut to [width] with an ellipsis.
     fun fit(font: Font, text: String, width: Int): String =
@@ -392,6 +395,28 @@ internal class ControlButton(x: Int, y: Int, w: Int, h: Int, message: Component,
     }
 
     override fun onClick(mouseX: Double, mouseY: Double) = onPress()
+}
+
+internal class SectionToggle(
+    x: Int, y: Int, message: Component, private val open: () -> Boolean, private val onPress: () -> Unit
+) : VsWidget(x, y, 14 + Minecraft.getInstance().font.width(message), 12, message) {
+
+    private var toggledAt = 0L
+
+    override fun draw(g: GuiGraphics, mouseX: Int, mouseY: Int) {
+        val turn = Intro.ease(((Util.getMillis() - toggledAt) / 120f).coerceIn(0f, 1f))
+        val upright = if (open()) turn else 1 - turn
+        g.pose().pushPose()
+        g.pose().rotateAround(Axis.ZP.rotationDegrees(180f * upright), x + 6f, y + 6f, 0f)
+        Style.icon(g, Style.ICON_CHEVRON, x, y, Style.MUTED)
+        g.pose().popPose()
+        g.drawString(font, message, x + 14, y + 2, Style.lit(Style.MUTED), false)
+    }
+
+    override fun onClick(mouseX: Double, mouseY: Double) {
+        toggledAt = Util.getMillis()
+        onPress()
+    }
 }
 
 // A switch that is blue with a dark thumb on the right when on and hollow grey when off

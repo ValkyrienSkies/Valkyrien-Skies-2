@@ -68,10 +68,13 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
     private lateinit var resetAll: WoodButton
     private lateinit var save: WoodButton
     private val categoryButtons = mutableListOf<WoodButton>()
-    private val rows = mutableListOf<RowView>()
+    private val rows = mutableListOf<ListItem>()
     private var menu: Menu? = null
 
     private val expanded = HashSet<RowId>()
+    private val folded = HashSet<String>()
+    // Kept across rebuilds so a heading keeps keyboard focus after it folds
+    private val sectionToggles = HashMap<String, SectionToggle>()
 
     // Outside a world server configs are read from and written to the files of specific world or the defaults.
     private val noWorld get() = minecraft!!.level == null
@@ -213,12 +216,19 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
         viewH = maxOf(0, railH - headerH)
 
         val q = query.trim().lowercase()
-        val shown = if (q.isNotEmpty()) {
+        if (q.isNotEmpty()) {
             tabs.flatMap { t -> t.categories.flatMap { it.second } }.filter {
                 it.label.lowercase().contains(q) || it.description.lowercase().contains(q) || it.key.lowercase().contains(q)
+            }.forEach { rows += RowView(it, true) }
+        } else {
+            var lastSection: String? = null
+            for (row in tab.categories.getOrNull(categoryIndex)?.second.orEmpty()) {
+                val foldId = "${row.file.reference}.${row.where}"
+                if (row.section != null && row.section != lastSection) rows += SectionView(foldId, row.section)
+                lastSection = row.section
+                if (row.section == null || foldId !in folded) rows += RowView(row, false)
             }
-        } else tab.categories.getOrNull(categoryIndex)?.second ?: emptyList()
-        shown.forEach { rows += RowView(it, q.isNotEmpty()) }
+        }
         rows.forEach { r -> r.widgets.forEach { addWidget(it) } }
 
         worldButton?.active = target != null
@@ -465,7 +475,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
             return true
         }
         if (super.clicked(mouseX, mouseY, button)) return true
-        val row = rows.firstOrNull { it.contains(mouseX, mouseY) } ?: return false
+        val row = rows.filterIsInstance<RowView>().firstOrNull { it.contains(mouseX, mouseY) } ?: return false
         // A click just beside a small control (a switch, a field's frame) is meant for it and lands on its nearest edge
         row.controlNear(mouseX, mouseY)?.let { widget ->
             val x = mouseX.coerceIn(widget.x.toDouble(), widget.x + widget.width - 1.0)
@@ -594,14 +604,14 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
     private fun layoutSettings() {
         val rowW = mainW - 24 - BAR_W - 24
         rows.forEach { it.measure(rowW) }
-        val rowsH = rows.sumOf { it.height } + maxOf(0, rows.size - 1) * 6
+        val rowsH = rows.sumOf { it.height + it.gapAfter } - (rows.lastOrNull()?.gapAfter ?: 0)
         val emptyH = if (rows.isEmpty()) 20 else 0
         contentH = 12 + headerHeight() + rowsH + emptyH + 12 + 14
         scroll = scroll.coerceIn(0.0, maxScroll().toDouble())
         var y = viewY - scroll.toInt() + 12 + headerHeight()
         for (row in rows) {
             row.place(mainX + 24, y)
-            y += row.height + 6
+            y += row.height + row.gapAfter
         }
     }
 
@@ -639,7 +649,44 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
 
     // ---- one setting ----
 
-    private inner class RowView(val row: ConfigRow, private val showWhere: Boolean) {
+    private interface ListItem {
+        val widgets: List<AbstractWidget>
+        val height: Int
+        // Where the item starts in the scrolled content.
+        val offset: Int
+        val gapAfter get() = 6
+        fun measure(rowW: Int)
+        fun place(x: Int, y: Int)
+        fun draw(g: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float)
+    }
+
+    private inner class SectionView(foldId: String, name: String) : ListItem {
+        private val toggle = sectionToggles.getOrPut(foldId) {
+            SectionToggle(0, 0, Component.literal(name).withStyle(ChatFormatting.BOLD), { foldId !in folded }) {
+                if (!folded.remove(foldId)) folded.add(foldId)
+                rebuild()
+            }
+        }
+        override val widgets = listOf(toggle)
+        override val height = 12
+        override val gapAfter = 4
+        override var offset = 0; private set
+
+        override fun measure(rowW: Int) {}
+
+        override fun place(x: Int, y: Int) {
+            offset = y - (viewY - scroll.toInt())
+            toggle.x = x
+            toggle.y = y
+        }
+
+        override fun draw(g: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
+            if (toggle.y + toggle.height <= viewY || toggle.y >= viewY + viewH) return
+            toggle.render(g, mouseX, mouseY, partialTick)
+        }
+    }
+
+    private inner class RowView(val row: ConfigRow, private val showWhere: Boolean) : ListItem {
         private val name = Component.literal(row.label)
         // Wide enough for the longest option with 6 px before the text, the caret's 19 px after it and 4 px spare.
         private val selectW = row.options.maxOfOrNull { font.width(it) + 29 } ?: 0
@@ -668,8 +715,8 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
             value = current(row)
             setResponder { if (it != current(row)) set(row, it) }
         } else null
-        val widgets: List<AbstractWidget> = listOfNotNull(toggle, control, textBox, reset)
-        var height = 0; private set
+        override val widgets: List<AbstractWidget> = listOfNotNull(toggle, control, textBox, reset)
+        override var height = 0; private set
         private var desc: List<FormattedCharSequence> = emptyList()
         private var copyW = 0
 
@@ -683,7 +730,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
         // Shows the description and range; otherwise the name alone (and the invalid mark, which always shows).
         private val open get() = row.id in expanded
 
-        fun measure(rowW: Int) {
+        override fun measure(rowW: Int) {
             val left = if (toggle != null) 21 + 10 else 0
             copyW = rowW - 2 * PAD - left - 12 - controlWidth() - 8 - reset.width
             desc = if (open) font.split(Component.literal(row.description), maxOf(20, copyW)) else emptyList()
@@ -705,8 +752,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
             }.uppercase()
         }
 
-        // Where the row starts in the scrolled content.
-        var offset = 0; private set
+        override var offset = 0; private set
         private var bounds = IntArray(4) // x, y, width, height on screen
 
         fun contains(mx: Double, my: Double) = mx >= bounds[0] && mx < bounds[0] + bounds[2] && my >= bounds[1] && my < bounds[1] + bounds[3]
@@ -719,7 +765,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
          * Places the row's widgets even when it is scrolled out of view so keyboard focus can reach them there.
          * Off-view widgets lie outside the view where clicks don't reach them.
          */
-        fun place(x: Int, y: Int) {
+        override fun place(x: Int, y: Int) {
             offset = y - (viewY - scroll.toInt())
             val w = copyW + 2 * PAD + (if (toggle != null) 31 else 0) + 12 + controlWidth() + 8 + reset.width
             bounds = intArrayOf(x, y, w, height)
@@ -738,7 +784,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
             }
         }
 
-        fun draw(g: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
+        override fun draw(g: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
             val (x, y, w) = bounds
             if (y + height <= viewY || y >= viewY + viewH) return
             val value = current(row)
@@ -754,7 +800,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
             // Text: where (search only), name with badges, description, status
             var ty = y + PAD
             if (showWhere) {
-                g.drawString(font, "${tabOf(row.file).label.string} › ${row.category}".uppercase(), tx, ty, Style.lit(Style.MUTED), false)
+                g.drawString(font, "${tabOf(row.file).label.string} › ${row.where}".uppercase(), tx, ty, Style.lit(Style.MUTED), false)
                 ty += 9 + 4
             }
             val title = Style.fit(font, row.label, copyW)

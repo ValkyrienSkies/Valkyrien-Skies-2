@@ -11,11 +11,13 @@ internal data class RowId(val file: VSConfigFile, val key: String)
 
 internal class ConfigRow(
     val file: VSConfigFile, val key: String, val label: String, val description: String, val category: String,
-    val kind: RowKind, val options: List<String>, val min: Double?, val max: Double?, val default: String,
-    val integral: Boolean
+    val section: String?, val kind: RowKind, val options: List<String>, val min: Double?, val max: Double?,
+    val default: String, val integral: Boolean
 ) {
-    // Entries their description or category calls experimental carry the badge.
-    val experimental = description.contains("experimental", true) || category.contains("experimental", true)
+    val where = if (section == null) category else "$category › $section"
+
+    // Entries their description, category or subcategory calls experimental carry the badge.
+    val experimental = description.contains("experimental", true) || where.contains("experimental", true)
 
     val id = RowId(file, key)
 
@@ -43,13 +45,21 @@ internal object ConfigRows {
         categories[general] = mutableListOf()
         for ((key, entry) in entries) {
             val path = entry.configValue.path
-            val category = if (path.size == 1) general else path.dropLast(1).joinToString(" › ")
-            categories.getOrPut(category) { mutableListOf() }.add(row(file, key, path.last(), entry, category))
+            val category = if (path.size == 1) general else path.first()
+            val section = if (path.size > 2) path.subList(1, path.size - 1).joinToString(" › ") else null
+            categories.getOrPut(category) { mutableListOf() }.add(row(file, key, path.last(), entry, category, section))
         }
-        return ConfigTab(file, file.spec.isLoaded, categories.filterValues { it.isNotEmpty() }.toList())
+        // A category's own entries come before its subcategories'
+        return ConfigTab(file, file.spec.isLoaded, categories.filterValues { it.isNotEmpty() }
+            .mapValues { (_, rows) ->
+                rows.groupBy { it.section }.values.sortedBy { it.first().section != null }.flatten()
+            }
+            .toList())
     }
 
-    private fun row(file: VSConfigFile, key: String, name: String, entry: VSConfigEdits.Entry, category: String): ConfigRow {
+    private fun row(
+        file: VSConfigFile, key: String, name: String, entry: VSConfigEdits.Entry, category: String, section: String?
+    ): ConfigRow {
         val default = entry.spec.default
         val (min, max) = range(entry)
         val kind = when (default) {
@@ -60,8 +70,8 @@ internal object ConfigRows {
             else -> RowKind.TEXT
         }
         val options = (default as? Enum<*>)?.declaringJavaClass?.enumConstants?.map { it.name } ?: emptyList()
-        return ConfigRow(file, key, humanize(entry.model?.name ?: name), description(entry), category, kind, options, min, max,
-            ConfigCommand.formatValue(default), default is Int || default is Long)
+        return ConfigRow(file, key, humanize(entry.model?.name ?: name), description(entry), category, section, kind,
+            options, min, max, ConfigCommand.formatValue(default), default is Int || default is Long)
     }
 
     // The model's bounds or those in the "Range: min ~ max" line Forge adds to a ranged entry's comment.
