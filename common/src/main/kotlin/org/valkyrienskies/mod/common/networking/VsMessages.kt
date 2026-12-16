@@ -52,6 +52,8 @@ object VsMessages {
     lateinit var DISTANT_SHIP_TRANSFORMS: VsNetworkMessageType<PacketDistantShipTransforms>; private set
     lateinit var REMOVE_DISTANT_SHIPS: VsNetworkMessageType<PacketRemoveDistantShips>; private set
     lateinit var CONFIG_SYNC: VsNetworkMessageType<PacketConfigEdits>; private set
+    lateinit var CONFIG_EDITS: VsNetworkMessageType<PacketConfigEdits>; private set
+    lateinit var CONFIG_EDIT_RESULT: VsNetworkMessageType<PacketConfigEditResult>; private set
 
     fun register(vsApi: VsiCore) {
         val fields = VsMessageCodecs(vsApi)
@@ -155,9 +157,21 @@ object VsMessages {
             vsApi.newStringCodec(32767), ConfigEditEntry::value,
             ::ConfigEditEntry
         ), 4096)
+        // Sent at once so it reaches the editor before CONFIG_EDIT_RESULT
         CONFIG_SYNC = ch.message("config_sync",
             vsApi.newCompositeCodec(configEdits, PacketConfigEdits::edits, ::PacketConfigEdits),
-            VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread)
+            VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread, flushImmediately = true)
+        CONFIG_EDITS = ch.message("config_edits",
+            vsApi.newCompositeCodec(configEdits, PacketConfigEdits::edits, ::PacketConfigEdits),
+            VsNetworkDirection.TO_SERVER, vsApi.reliableDelivery, vsApi.gameHandlerThread)
+        // Sent at once because the config screen pauses a singleplayer server whose end-of-tick flush would never come
+        CONFIG_EDIT_RESULT = ch.message("config_edit_result",
+            vsApi.newCompositeCodec(
+                configEdits, PacketConfigEditResult::applied,
+                vsApi.varIntCodec, PacketConfigEditResult::rejected,
+                ::PacketConfigEditResult
+            ),
+            VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread, flushImmediately = true)
     }
 }
 

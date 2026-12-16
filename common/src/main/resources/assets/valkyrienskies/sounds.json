@@ -1,0 +1,9 @@
+{
+  "ui.config.hover": { "sounds": ["valkyrienskies:ui/config/hover"] },
+  "ui.config.header": { "sounds": ["valkyrienskies:ui/config/header"] },
+  "ui.config.option": { "sounds": ["valkyrienskies:ui/config/option"] },
+  "ui.config.fail": { "sounds": ["valkyrienskies:ui/config/fail"] },
+  "ui.config.intro": { "sounds": ["valkyrienskies:ui/config/intro"] },
+  "ui.config.select": { "sounds": ["valkyrienskies:ui/config/select_1", "valkyrienskies:ui/config/select_2"] },
+  "ui.config.submit": { "sounds": ["valkyrienskies:ui/config/submit"] }
+}

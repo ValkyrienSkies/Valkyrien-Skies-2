@@ -12,8 +12,11 @@ import org.valkyrienskies.mod.api.SeatedControllingPlayer
 import org.valkyrienskies.mod.api.config.VSConfigScreens
 import org.valkyrienskies.mod.api.shipWorld
 import org.valkyrienskies.mod.client.ClientBlockStateInfo
+import org.valkyrienskies.mod.client.gui.config.ConfirmDialog
+import org.valkyrienskies.mod.client.gui.config.VSConfigScreen
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager
 import org.valkyrienskies.mod.common.config.VSConfigEdits
+import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.distant.DistantShipServer
 import org.valkyrienskies.mod.common.render.batched.DistantShips
 import org.valkyrienskies.mod.common.entity.ShipMountingEntity
@@ -57,6 +60,18 @@ object VSGamePackets {
                 org.valkyrienskies.mod.common.item.DebugGravitron.freeze(player)
             }
         }
+        VsMessages.CONFIG_EDITS.onReceiveFromClient { packet, iPlayer ->
+            val player = (iPlayer as MinecraftPlayer).player as ServerPlayer
+            val allowed = player.server.isSingleplayerOwner(player.gameProfile) ||
+                player.hasPermissions(VSGameConfig.SERVER.Commands.configCommandPerms)
+            val applied = if (!allowed) emptyList()
+            else packet.edits.mapNotNull { edit ->
+                val file = VSConfigScreens.file(edit.file)?.takeIf { it.type == ModConfig.Type.SERVER } ?: return@mapNotNull null
+                VSConfigEdits.applyText(file, edit.key, edit.value, save = true)?.let { edit.copy(value = it) }
+            }
+            VSConfigEdits.broadcast(player.server, applied)
+            VsMessages.CONFIG_EDIT_RESULT.sendToClient(iPlayer, PacketConfigEditResult(applied, packet.edits.size - applied.size))
+        }
         VsMessages.CONFIG_SYNC.onReceiveFromServer { packet ->
             if (!Minecraft.getInstance().hasSingleplayerServer()) {
                 for (edit in packet.edits) {
@@ -64,6 +79,10 @@ object VSGamePackets {
                     VSConfigEdits.applyText(file, edit.key, edit.value, save = false)
                 }
             }
+        }
+        VsMessages.CONFIG_EDIT_RESULT.onReceiveFromServer { result ->
+            val screen = Minecraft.getInstance().screen
+            (screen as? VSConfigScreen ?: (screen as? ConfirmDialog)?.parent)?.onServerResult(result)
         }
         VsMessages.PHYSICS_DEBUG.onReceiveFromServer { packet ->
             Minecraft.getInstance().connection?.let {

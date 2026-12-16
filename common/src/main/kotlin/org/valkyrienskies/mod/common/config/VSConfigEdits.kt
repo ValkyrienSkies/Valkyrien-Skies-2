@@ -3,26 +3,51 @@ package org.valkyrienskies.mod.common.config
 import com.electronwill.nightconfig.core.UnmodifiableConfig
 import net.minecraft.server.MinecraftServer
 import net.minecraftforge.common.ForgeConfigSpec
+import net.minecraftforge.fml.config.ModConfig
 import org.valkyrienskies.core.internal.config.VsiConfigModelEntry
 import org.valkyrienskies.mod.api.config.VSConfigApi
 import org.valkyrienskies.mod.api.config.VSConfigFile
+import org.valkyrienskies.mod.api.config.VSConfigScreens
 import org.valkyrienskies.mod.common.command.commands.ConfigCommand
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
 import org.valkyrienskies.mod.common.networking.ConfigEditEntry
 import org.valkyrienskies.mod.common.networking.PacketConfigEdits
 import org.valkyrienskies.mod.common.networking.VsMessages
 import org.valkyrienskies.mod.common.playerWrapper
+import java.io.InputStream
+import java.nio.file.Path
 import java.util.IdentityHashMap
 
 object VSConfigEdits {
 
-    private class Entry(
+    // Where each Valkyrien Skies server config lives under a world's `serverconfig` or the global config folder.
+    fun serverFileName(type: ConfigType): String = when (type) {
+        ConfigType.SERVER -> "valkyrienskies/valkyrienskies-server.toml"
+        ConfigType.CORE_SERVER -> "valkyrienskies/vs-core-server.toml"
+        else -> throw IllegalArgumentException("$type is not a server config")
+    }
+
+    // Where server config files live outside a world as the loader's config handling sees it. Set by each loader.
+    interface ServerConfigFolders {
+        // The one folder every world's server configs come from or null where each world keeps its own.
+        val shared: Path?
+        // The defaults Forge copies into a world that lacks a server config.
+        val defaults: Path
+    }
+
+    lateinit var folders: ServerConfigFolders
+
+    // Opens a mod's own icon (its `logoFile` or `icon`) for the config screen's logo. Set by each loader.
+    var modIcons: (modId: String) -> InputStream? = { null }
+
+    class Entry(
         val spec: ForgeConfigSpec.ValueSpec, val configValue: ForgeConfigSpec.ConfigValue<*>, val model: VsiConfigModelEntry<*>?
     )
 
     private val entriesByFile = IdentityHashMap<VSConfigFile, Map<String, Entry>>()
 
-    private fun entries(file: VSConfigFile): Map<String, Entry> = entriesByFile.getOrPut(file) {
+    @Synchronized
+    fun entries(file: VSConfigFile): Map<String, Entry> = entriesByFile.getOrPut(file) {
         val models = file.model?.let(VSConfigApi::entriesByPath).orEmpty()
         val out = LinkedHashMap<String, Entry>()
         fun walk(config: UnmodifiableConfig) {
@@ -36,9 +61,14 @@ object VSConfigEdits {
         out
     }
 
+    fun serverFiles(): List<VSConfigFile> = VSConfigScreens.mods.flatMap { it.files }.filter { it.type == ModConfig.Type.SERVER && it.fileName != null }
+
+    fun parse(file: VSConfigFile, key: String, text: String): Any? = entries(file)[key]?.let { parse(file, it, text) }
+
     // Unlike the command's parsing, nothing invalid falls back to another value.
-    private fun parse(entry: Entry, text: String): Any? {
-        val current = entry.configValue.get() ?: return null
+    private fun parse(file: VSConfigFile, entry: Entry, text: String): Any? {
+        // Outside a world server specs aren't loaded, and the default stands in for the live value's type
+        val current = (if (file.spec.isLoaded) entry.configValue.get() else entry.spec.default) ?: return null
         val trimmed = text.trim()
         val parsed: Any? = try {
             when (current) {
@@ -60,7 +90,7 @@ object VSConfigEdits {
     // Returns the applied value as text or null if [text] is not a valid value for [key].
     fun applyText(file: VSConfigFile, key: String, text: String, save: Boolean): String? {
         val entry = entries(file)[key] ?: return null
-        val value = parse(entry, text) ?: return null
+        val value = parse(file, entry, text) ?: return null
         setValue(entry.configValue, value, save)
         entry.model?.let { updateModel(file, it, entry.configValue, value) }
         return ConfigCommand.formatValue(value)
