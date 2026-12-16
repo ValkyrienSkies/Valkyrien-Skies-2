@@ -31,7 +31,7 @@ class DelayedICopyableProcessorTest {
     private abstract class CopyableBlock : Block(Properties.of()), ICopyableBlock
 
     private val pending = mutableListOf<StructureTemplate.StructureBlockInfo>()
-    private val processor = VdexWrapper.DelayedICopyableProcessor(pending)
+    private val processor = VdexWrapper.DelayedICopyableProcessor(pending, mutableListOf())
     private val level = mockk<LevelReader>()
 
     private fun copyableState(): BlockState {

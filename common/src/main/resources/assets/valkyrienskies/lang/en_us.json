@@ -106,6 +106,7 @@
   "command.valkyrienskies.air_values.temperature": "At y: %s, temperature is %s",
   "command.valkyrienskies.air_values.pressure": "At y: %s, pressure is %s",
   "command.valkyrienskies.get_gravity": "The gravity in %s is %s",
+  "command.valkyrienskies.collision": "%s collisions between %s -> %s",
   "command.valkyrienskies.set_splitting": "Set splitting to %s on %s ships",
   "command.valkyrienskies.set_gravity": "Set gravity override of %s ships to %s",
   "command.valkyrienskies.set_gravity.default": "none",
