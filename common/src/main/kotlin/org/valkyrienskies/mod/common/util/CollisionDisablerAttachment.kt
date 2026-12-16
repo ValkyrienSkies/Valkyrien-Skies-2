@@ -41,6 +41,10 @@ class CollisionDisablerAttachment : ShipPhysicsListener, ICopyableAttachment {
         }
     }
 
+    fun markDirty(id: ShipId) {
+        dirty.add(id to state.getOrDefault(id, false))
+    }
+
     @PhysTickOnly
     override fun physTick(
         physShip: PhysShip, physLevel: PhysLevel
