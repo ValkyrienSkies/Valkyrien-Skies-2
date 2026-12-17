@@ -260,6 +260,7 @@
     "feature.thrown_velocity.MixinPlayer",
     "feature.thrown_velocity.MixinProjectile",
     "feature.tick_ship_chunks.MixinChunkMap",
+    "feature.tick_ship_chunks.MixinEntityCallbacks",
     "feature.wave_spawning.MixinRaid",
     "feature.wave_spawning.MixinRaids",
     "feature.wave_spawning.MixinVillageSiege",
