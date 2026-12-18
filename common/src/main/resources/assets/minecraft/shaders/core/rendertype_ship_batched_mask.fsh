@@ -1,5 +1,7 @@
 #version 330 core
 
+#moj_import <vs_ship_shader_precision.glsl>
+
 #moj_import <vs_batched_ship_color.glsl>
 
 uniform int vs_MaskCutout;

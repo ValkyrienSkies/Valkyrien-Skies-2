@@ -7,8 +7,7 @@ import org.lwjgl.opengl.GL20;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.fluid.FluidOcclusionTextureState;
-import org.valkyrienskies.mod.compat.LoadedMods;
-import org.valkyrienskies.mod.compat.iris.IrisCompat;
+import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 
 public final class SodiumFluidOcclusion {
     private static FluidOcclusionTextureState textures;
@@ -30,7 +29,7 @@ public final class SodiumFluidOcclusion {
             FluidOcclusionRenderer.disableAndCleanup(program, level);
             return;
         }
-        final boolean irisActive = LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
+        final boolean irisActive = ShipRenderConfig.shaderPackActive();
         final int active = irisActive ? GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE) : GlStateManager._getActiveTexture();
         textures = new FluidOcclusionTextureState();
         final var camera = ShipRenderViews.getCameraPosition();

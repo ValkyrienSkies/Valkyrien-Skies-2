@@ -66,6 +66,8 @@ object ShipRenderViews {
 
     @JvmStatic fun hasHiddenShips(): Boolean = active.get()?.hidden?.isNotEmpty() == true
 
+    @JvmStatic fun hasActiveMaterials(): Boolean = active.get()?.materials?.isNotEmpty() == true
+
     @JvmStatic fun isNestedView(): Boolean = active.get()?.outer != null
 
     fun register(predicate: ShipRenderPredicate): RegisteredListener {
@@ -115,9 +117,7 @@ object ShipRenderViews {
 
     @JvmStatic
     fun isWithinShipRenderDistance(aabb: AABBdc, camX: Double, camY: Double, camZ: Double): Boolean {
-        val chunks = VSGameConfig.CLIENT.DistantShips.shipRenderDistance
-        if (chunks <= 0) return true
-        val limit = chunks * 16.0
+        val limit = shipRenderDistanceLimitBlocks()?.toDouble() ?: return true
         return VSClientGameUtils.distanceToAabbSq(aabb, camX, camY, camZ) <= limit * limit
     }
 

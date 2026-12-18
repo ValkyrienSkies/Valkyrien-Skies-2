@@ -184,7 +184,7 @@ object VSGameConfig {
         @ConfigEntry(description = "Increase shadow filter width per block between the surface and the shadow caster. Zero keeps a fixed width. A softness of zero keeps hard shadows.", min = 0.0, max = 0.5)
         var shipShadowBlurGrowth = 0.08
 
-        @ConfigEntry(description = "Directional shade strength for ship faces. 0 gives all faces the same shade. 1 uses the full Minecraft face shade.", min = 0.0, max = 1.0)
+        @ConfigEntry(description = "Directional shade strength for ship faces when betterVanillaShipShading is on. Without it, ships use the normal Minecraft face shade. 0 gives all faces the same shade. 1 uses the full Minecraft face shade.", min = 0.0, max = 1.0)
         var shipShadeStrength = 0.6
 
         @ConfigEntry(description = "Enable searching by block physical properties in JEI")

@@ -36,6 +36,7 @@ import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.distant.DistantShipServer;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.networking.ServerShipMovement;
 import org.valkyrienskies.mod.common.util.EntityDragger;
@@ -202,6 +203,7 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
     )
     void onDisconnect(final Component reason, final CallbackInfo ci) {
         org.valkyrienskies.mod.common.networking.VsNetworkPlatform.detachServer(this.player);
+        DistantShipServer.onPlayerDisconnect(this.player);
         final VsiServerShipWorld world = VSGameUtilsKt.getShipObjectWorld(this.server);
         if (world != null) {
             world.onDisconnect(VSGameUtilsKt.getPlayerWrapper(this.player));

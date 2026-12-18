@@ -19,9 +19,9 @@ import net.minecraft.world.level.material.FluidState;
 import org.valkyrienskies.mod.common.distant.DistantShipSnapshots;
 
 /**
- * The blocks of a distant ship, for meshing. The client has no light data for these ships, so every block gets full
- * sky light plus its own light emission: seen from far away, a ship's outside is what shows. Tints use the biome
- * below the ship.
+ * The blocks of a distant ship, for meshing. Light comes from the light data the server sent with the blocks; a
+ * section without it gets full sky light (in dimensions with sky light) and no block light. Tints use the biome below
+ * the ship.
  */
 final class DistantShipBlockView implements BlockAndTintGetter {
 
@@ -56,10 +56,11 @@ final class DistantShipBlockView implements BlockAndTintGetter {
 
     @Override
     public int getBrightness(final LightLayer layer, final BlockPos pos) {
-        final long section = SectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
-        final DataLayer data = (layer == LightLayer.SKY ? snapshot.skyLight : snapshot.blockLight).get(section);
+        final DataLayer data = (layer == LightLayer.SKY ? snapshot.skyLight : snapshot.blockLight)
+            .get(SectionPos.asLong(pos));
         if (data != null) {
-            return data.get(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
+            return data.get(SectionPos.sectionRelative(pos.getX()), SectionPos.sectionRelative(pos.getY()),
+                SectionPos.sectionRelative(pos.getZ()));
         }
         return layer == LightLayer.SKY && level.dimensionType().hasSkyLight() ? 15 : 0;
     }
@@ -81,9 +82,9 @@ final class DistantShipBlockView implements BlockAndTintGetter {
 
     @Override
     public BlockState getBlockState(final BlockPos pos) {
-        final LevelChunkSection section =
-            snapshot.blocks.get(SectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4));
-        return section == null ? AIR : section.getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
+        final LevelChunkSection section = snapshot.blocks.get(SectionPos.asLong(pos));
+        return section == null ? AIR : section.getBlockState(SectionPos.sectionRelative(pos.getX()),
+            SectionPos.sectionRelative(pos.getY()), SectionPos.sectionRelative(pos.getZ()));
     }
 
     @Override
