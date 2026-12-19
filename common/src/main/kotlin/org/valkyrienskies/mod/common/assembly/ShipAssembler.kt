@@ -43,6 +43,8 @@ import org.valkyrienskies.mod.common.assembly.ShipAssembler.assembleToShipFull
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.allShips
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
+import org.valkyrienskies.mod.common.entity.handling.WorldEntityHandler
 import org.valkyrienskies.mod.common.executeIf
 import org.valkyrienskies.mod.common.fluid.FractionalFluidLifecycle
 import org.valkyrienskies.mod.common.forEach
@@ -66,6 +68,7 @@ import org.valkyrienskies.mod.mixin.accessors.server.level.ServerChunkCacheAcces
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet
 import org.valkyrienskies.mod.util.logger
 import org.valkyrienskies.mod.util.updateBlock
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.locks.LockSupport
 
@@ -389,12 +392,28 @@ object ShipAssembler {
     }
 
     // Call before removing the source blocks, or Create controllers will disassemble their contraptions
-    private fun discardCapturedEntities(template: StructureTemplateFillFromVoxelSet) {
+    private fun discardCapturedEntities(template: StructureTemplateFillFromVoxelSet): Map<Player, UUID> {
+        val playerVehicles = template.`vs$getCapturedEntities`().flatMap { it.indirectPassengers }
+            .filterIsInstance<Player>().associateWith { it.vehicle!!.uuid }
         for (entity in template.`vs$getCapturedEntities`()) {
             for (passenger in entity.indirectPassengers) {
-                if (passenger !is Player && passenger.type.canSerialize()) passenger.discard()
+                if (passenger !is Player && passenger.type.canSerialize()) {
+                    Clearable.tryClear(passenger)
+                    passenger.discard()
+                }
             }
+            // Its copy holds the contents, which discarding would drop
+            Clearable.tryClear(entity)
             entity.discard()
+        }
+        return playerVehicles
+    }
+
+    private fun remountPlayers(template: StructureTemplateFillFromVoxelSet, playerVehicles: Map<Player, UUID>) {
+        // The level cannot find these by UUID until their chunks are visible
+        val placed = template.`vs$takePlacedVehicles`().flatMap { listOf(it) + it.indirectPassengers }.associateBy { it.uuid }
+        for ((player, vehicle) in playerVehicles) {
+            placed[vehicle]?.let { player.startRiding(it, true) }
         }
     }
 
@@ -404,7 +423,9 @@ object ShipAssembler {
             min.x.toDouble(), min.y.toDouble(), min.z.toDouble(),
             max.x + 1.0, max.y + 1.0, max.z + 1.0
         ).inflate(1.0)
-        return level.getEntitiesOfClass(Entity::class.java, bounds) { !it.isPassenger && it !is Player }.isNotEmpty()
+        return level.getEntitiesOfClass(Entity::class.java, bounds) {
+            !it.isPassenger && VSEntityManager.getHandler(it) != WorldEntityHandler
+        }.isNotEmpty()
     }
 
     data class MoveContext(val wasSuccessful: Boolean, val fromCenter: Vector3d, val toCenter: Vector3d)
@@ -474,7 +495,7 @@ object ShipAssembler {
             fromShip, fromShip?.let { listOf(it) } ?: emptyList(),
             SingleItemMap(fromId, fromCenter, Vector3d()),
             minStructurePos, maxStructurePos,
-            removeOriginal
+            if (removeOriginal) blocks else null
         )
 
         // ========== Pause Chunk Updates
@@ -490,8 +511,8 @@ object ShipAssembler {
         }
 
         // ========== Removing Old Blocks
+        val playerVehicles = if (removeOriginal) discardCapturedEntities(template) else emptyMap()
         if (removeOriginal) {
-            discardCapturedEntities(template)
             // All emptied first, so a block broken by a neighbour's removal spills nothing
             for (pos in blocks) {
                 level.getBlockEntity(pos)?.let {
@@ -549,6 +570,7 @@ object ShipAssembler {
             settleMovedBlocks(level, blocks, blockOffset, removeOriginal)
             anyBlockLeft = blocks.any { !level.getBlockState(it.offset(blockOffset)).isAir }
         }
+        remountPlayers(template, playerVehicles)
 
         if (removeOriginal) {
             transferRetainedWater(level, fromShip, toShip, blocks, minStructurePos, cornerOfShip)
@@ -893,9 +915,9 @@ object ShipAssembler {
                         pending.fromShip,pending.fromShip?.let { listOf(it) } ?: emptyList(),
                         SingleItemMap(fromId, fromCenter, Vector3d()),
                         pending.minB, pending.maxB,
-                        true
+                        filteredBlocks
                     )
-                    discardCapturedEntities(template)
+                    val playerVehicles = discardCapturedEntities(template)
 
                     for (pos in filteredBlocks) {
                         level.getBlockEntity(pos)?.let {
@@ -928,6 +950,7 @@ object ShipAssembler {
                         )
                         settleMovedBlocks(level, filteredBlocks, blockOffset, true)
                     }
+                    remountPlayers(template, playerVehicles)
 
                     StructureMetadataRelocator.relocateStructureMetadata(level, filteredBlocks, pending.minB, pending.maxB, cornerOfShip)
 

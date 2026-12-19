@@ -69,9 +69,13 @@ open class ShipMountingEntity(type: EntityType<ShipMountingEntity>, level: Level
         return super.getDismountLocationForPassenger(livingEntity)
     }
 
-    override fun readAdditionalSaveData(compound: CompoundTag) {}
+    override fun readAdditionalSaveData(compound: CompoundTag) {
+        isController = compound.getBoolean("isController")
+    }
 
-    override fun addAdditionalSaveData(compound: CompoundTag) {}
+    override fun addAdditionalSaveData(compound: CompoundTag) {
+        compound.putBoolean("isController", isController)
+    }
 
     override fun defineSynchedData() {}
 

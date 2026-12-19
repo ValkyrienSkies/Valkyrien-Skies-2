@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.mod.api.ValkyrienSkies;
 import org.valkyrienskies.mod.common.assembly.ICopyableBlock;
@@ -71,11 +72,18 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     @Unique
     private final List<Entity> vs$capturedEntities = new ArrayList<>();
 
+    // Static because vanilla creates them in a static method
+    @Unique
+    private static final List<Entity> vs$placedVehicles = new ArrayList<>();
+
     @Unique
     private static final String VS_RELOCATE_TILE = "valkyrienskies$relocateHangingTile";
 
     @Unique
-    private static final String VS_LOAD_PASSENGERS = "valkyrienskies$loadPassengers";
+    private static final String VS_VEHICLE_UUID = "valkyrienskies$vehicleUUID";
+
+    @Unique
+    private static final double VS_TOUCH_MARGIN = 1.0E-5;
 
     // Hanging entities ignore a TileX/Y/Z more than 16 blocks from their Pos
     @ModifyVariable(method = "createEntityIgnoreException", at = @At("HEAD"), argsOnly = true)
@@ -96,11 +104,14 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/EntityType;create(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/world/level/Level;)Ljava/util/Optional;")
     )
     private static Optional<Entity> vs$createWithPassengers(CompoundTag tag, Level level, Operation<Optional<Entity>> original) {
-        if (!tag.contains(VS_LOAD_PASSENGERS)) return original.call(tag, level);
-        tag.remove(VS_LOAD_PASSENGERS);
+        if (!tag.hasUUID(VS_VEHICLE_UUID)) return original.call(tag, level);
+        tag.putUUID(Entity.UUID_TAG, tag.getUUID(VS_VEHICLE_UUID));
+        tag.remove(VS_VEHICLE_UUID);
         ListTag pos = tag.getList("Pos", Tag.TAG_DOUBLE);
         if (tag.contains(Entity.PASSENGERS_TAG, Tag.TAG_LIST)) vs$preparePassengers(tag, pos);
-        return Optional.ofNullable(EntityType.loadEntityRecursive(tag, level, e -> e));
+        Optional<Entity> vehicle = Optional.ofNullable(EntityType.loadEntityRecursive(tag, level, e -> e));
+        vehicle.ifPresent(vs$placedVehicles::add);
+        return vehicle;
     }
 
     @Unique
@@ -121,17 +132,22 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     }
 
     @Override
+    public @NotNull List<Entity> vs$takePlacedVehicles() {
+        List<Entity> vehicles = List.copyOf(vs$placedVehicles);
+        vs$placedVehicles.clear();
+        return vehicles;
+    }
+
+    @Override
     public void vs$fillFromVoxelSet(@NotNull Level level, @NotNull Iterable<BlockPos> voxels,
         @Nullable ServerShip ship, @NotNull List<ServerShip> shipsBeingCopied, @NotNull Map<Long, Vector3d> centerPositions,
-        @NotNull BlockPos min, @NotNull BlockPos max, boolean onlyOwnedEntities) {
-        Set<BlockPos> ownedVoxels = onlyOwnedEntities ? new HashSet<>() : null;
+        @NotNull BlockPos min, @NotNull BlockPos max, @Nullable Set<BlockPos> ownedVoxels) {
 
         List<StructureTemplate.StructureBlockInfo> basicBlocks = Lists.newArrayList();
         List<StructureTemplate.StructureBlockInfo> blocksWithEntities = Lists.newArrayList();
         List<StructureTemplate.StructureBlockInfo> specialBlocks = Lists.newArrayList();
 
         for (BlockPos currentWorldPos : voxels) {
-            if (ownedVoxels != null) ownedVoxels.add(currentWorldPos.immutable());
             BlockPos relativePos = currentWorldPos.subtract(min);
             BlockState blockState = level.getBlockState(currentWorldPos);
 
@@ -231,8 +247,8 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
             CompoundTag entityNbt = new CompoundTag();
             entity.saveWithoutId(entityNbt);
             if (entity instanceof HangingEntity) entityNbt.putBoolean(VS_RELOCATE_TILE, true);
-            // Only when the originals are discarded, as passengers keep their UUIDs
-            if (ownedVoxels != null) entityNbt.putBoolean(VS_LOAD_PASSENGERS, true);
+            // Only when the originals are discarded, as vehicles and passengers keep their UUIDs
+            if (ownedVoxels != null && entity.isVehicle()) entityNbt.putUUID(VS_VEHICLE_UUID, entity.getUUID());
             entityNbt.putString(
                 "id",
                 BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()
@@ -245,23 +261,24 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
                     entityNbt
                 )
             );
-            this.vs$capturedEntities.add(entity);
+            // Glue across a split stays on both ships
+            if (ownedVoxels == null || !LoadedMods.getCreate() || !CreateContraptionCapture.gluesUnmovedBlocks(entity, ownedVoxels)) {
+                this.vs$capturedEntities.add(entity);
+            }
         }
     }
 
     @Unique
     private static boolean vs$isOwnedBy(Entity entity, Set<BlockPos> voxels) {
         if (LoadedMods.getCreate()) {
-            Boolean controlled = CreateContraptionCapture.isControlledBy(entity, voxels);
-            if (controlled != null) return controlled;
+            Boolean owned = CreateContraptionCapture.isOwnedBy(entity, voxels);
+            if (owned != null) return owned;
         }
         if (entity instanceof HangingEntity hanging) {
             BlockPos pos = hanging.getPos();
-            if (voxels.contains(pos) || voxels.contains(pos.relative(hanging.getDirection().getOpposite()))) {
-                return true;
-            }
+            return voxels.contains(pos) || voxels.contains(pos.relative(hanging.getDirection().getOpposite()));
         }
-        BlockPos pos = entity.blockPosition();
-        return voxels.contains(pos) || voxels.contains(pos.below());
+        Stream<BlockPos> touchedBlocks = BlockPos.betweenClosedStream(entity.getBoundingBox().inflate(VS_TOUCH_MARGIN));
+        return touchedBlocks.anyMatch(voxels::contains);
     }
 }
