@@ -35,7 +35,7 @@ object ParticleShipBoxes {
 
     @JvmStatic
     fun startEngineTick(level: Level?) {
-        // Listing costs one pass over the ships, so it is only done when the last tick checked at least as many particles
+        // Building the box list costs a pass over the loaded ships, so it is only built when last tick ran at least that many particle checks
         if (level != null && checksLastTick >= level.shipObjectWorld.loadedShips.size) listShipBoxes(level)
     }
 

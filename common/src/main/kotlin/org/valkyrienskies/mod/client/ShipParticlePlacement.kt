@@ -45,7 +45,7 @@ object ShipParticlePlacement {
         return pieces.minByOrNull { it.shipToWorld.transformPosition(hullPoint.set(onShip)).distanceSquared(x, y, z) }
     }
 
-    /** The ship's velocity at ship point [local], in blocks per tick: v + ω × r, turned to [piece]'s orientation if relevant. */
+    /** The ship's velocity at ship point [local], in blocks per tick: v + ω × r. With a [piece] (a part of the ship moving on its own transform), it is turned to that piece's orientation. */
     @JvmStatic
     fun velocity(ship: ClientShip, piece: ShipPhysicalPiece?, local: Vector3dc, dest: Vector3d): Vector3d {
         ship.shipToWorld.transformPosition(dest.set(local)).sub(ship.transform.positionInWorld)

@@ -33,8 +33,8 @@ object ShipParticleCarry {
     fun active(level: Any?): Boolean = level === this.level && colliding == null && Thread.currentThread() === thread
 
     /**
-     * Runs [collide] at the particle's real position: carried reads are off, ship collision skips the carrying ship,
-     * and with [inYard] it is skipped altogether.
+     * Runs [collide] at the particle's real position. Block reads are not redirected to the carrying ship, ship collision
+     * skips that ship, and with [inYard] it skips every ship.
      */
     @JvmStatic
     fun <T> collideAtRealPosition(inYard: Boolean, collide: Supplier<T>): T {
@@ -65,7 +65,7 @@ object ShipParticleCarry {
         return box.move(offset.x(), offset.y(), offset.z())
     }
 
-    /** Whether [box] overlaps the ship's AABB grown by one block on every side. */
+    /** Whether [box] overlaps the ship's AABB (grown by one block on every side). */
     @JvmStatic
     fun nearHull(box: AABB): Boolean {
         val hull = ship!!.shipAABB ?: return false
@@ -85,10 +85,7 @@ object ShipParticleCarry {
         val world = level!!
         val p = point.set(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5).add(state!!.offset)
         val onHull = toShip!!.transformPosition(p, local).let { BlockPos.containing(it.x, it.y, it.z) }
-        val hull = ship!!.shipAABB
-        val onShip = if (hull != null && onHull.x >= hull.minX() - 1 && onHull.x <= hull.maxX() &&
-            onHull.y >= hull.minY() - 1 && onHull.y <= hull.maxY() && onHull.z >= hull.minZ() - 1 && onHull.z <= hull.maxZ()
-        ) get(world, onHull) else null
+        val onShip = if (nearHull(AABB(onHull))) get(world, onHull) else null
         return if (onShip == null || empty(onShip)) get(world, BlockPos.containing(p.x, p.y, p.z)) else onShip
     }
 

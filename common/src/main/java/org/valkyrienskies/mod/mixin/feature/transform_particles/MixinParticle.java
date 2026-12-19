@@ -315,7 +315,8 @@ public abstract class MixinParticle implements ParticleDuck {
             onShip = ShipParticleCarry.collideAtRealPosition(true, () -> original.call(entity, toCollide, onHull, world, hits));
         }
         final Vector3d back = ShipParticleCarry.toWorld.transformDirection(new Vector3d(onShip.x, onShip.y, onShip.z));
-        // Vanilla stops any velocity whose movement came back changed
+        // Particle.move zeroes velocity on any axis whose movement came back changed, as from a collision.
+        // The ship round trip changes the movement slightly by rounding, so those tiny changes are undone first.
         final Vec3 asked = new Vec3(vs$unchanged(back.x, movement.x), vs$unchanged(back.y, movement.y),
             vs$unchanged(back.z, movement.z));
         final Vec3 moved = ShipParticleCarry.collideAtRealPosition(false, () -> original.call(entity, asked, placed, world, hits));
