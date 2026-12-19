@@ -330,7 +330,7 @@ object ShipAssembler {
         val rotation = fromShip?.transform?.shipToWorldRotation?.let { Quaterniond(image).mul(it) } ?: Quaterniond()
         val scaling = Vector3d(scale * oldScale, scale * oldScale, scale * oldScale)
         // Sets the new ship's pose to where the blocks stand now, before they are moved into the shipyard.
-        // Items dropped in the new ship's shipyard during the move then appear in the world where their blocks stood.
+        // Items dropped in the new ship's shipyard during the move, like from blocks losing support, then appear in the world where their blocks stood.
         (toShip as VsiServerShip).unsafeSetKinematics(vsCore.newBodyKinematics(Vector3d(), Vector3d(), vsCore.newBodyTransform(
             worldOldCenter, rotation, scaling, destinationCorner(claimCenter, offset).toJOMLD().add(offset)
         )))
