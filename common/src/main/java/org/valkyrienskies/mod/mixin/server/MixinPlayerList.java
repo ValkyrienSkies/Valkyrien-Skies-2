@@ -9,6 +9,7 @@ import com.llamalad7.mixinextras.sugar.Local;
 import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.network.protocol.game.ClientboundBlockEventPacket;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.valkyrienskies.mod.common.ShipEffectLocations;
@@ -22,6 +23,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -63,6 +65,11 @@ public abstract class MixinPlayerList {
                     .withStyle(ChatFormatting.RED, ChatFormatting.BOLD));
         }
         VSEntityManager.INSTANCE.syncHandlers(wrapped);
+    }
+
+    @WrapOperation(method = "respawn", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;atBottomCenterOf(Lnet/minecraft/core/Vec3i;)Lnet/minecraft/world/phys/Vec3;"))
+    private Vec3 vs$faceShipBed(final Vec3i bed, final Operation<Vec3> original, @Local(argsOnly = true) final ServerPlayer player) {
+        return VSGameUtilsKt.toWorldCoordinates(server.getLevel(player.getRespawnDimension()), original.call(bed));
     }
 
     @WrapMethod(method = "broadcast")

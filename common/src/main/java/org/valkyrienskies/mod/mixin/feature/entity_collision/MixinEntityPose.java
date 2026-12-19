@@ -2,7 +2,9 @@ package org.valkyrienskies.mod.mixin.feature.entity_collision;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -20,8 +22,8 @@ abstract class MixinEntityPose {
         at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/level/Level;noCollision(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Z")
     )
-    private boolean noCollisionWithShip(Level level, Entity entity, AABB aabb, Operation<Boolean> original){
+    private boolean noCollisionWithShip(Level level, Entity entity, AABB aabb, Operation<Boolean> original, @Local(argsOnly = true) Pose pose){
         if(!original.call(level, entity, aabb)) return false;
-        return EntityShipCollisionUtils.INSTANCE.getShipPolygonsCollidingWithEntity(null, Vec3.ZERO, aabb.deflate(0.2), level).isEmpty();
+        return pose == Pose.SLEEPING || EntityShipCollisionUtils.INSTANCE.getShipPolygonsCollidingWithEntity(null, Vec3.ZERO, aabb.deflate(0.2), level).isEmpty();
     }
 }

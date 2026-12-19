@@ -16,6 +16,7 @@ import net.minecraft.world.level.LevelAccessor;
 import org.joml.Matrix4dc;
 import org.joml.Quaterniondc;
 import org.joml.Vector3d;
+import org.joml.primitives.AABBdc;
 import org.joml.primitives.AABBic;
 
 import org.valkyrienskies.core.api.ships.ClientShip;
@@ -44,26 +45,48 @@ public class VsShipEmitterList {
     private static final int BYTES_PER_EMITTER = 32; // 8 floats: vec4(worldX, worldY, worldZ, lightLevel) + vec4(qx, qy, qz, qw)
     private static final int CAPACITY_BYTES = MAX_EMITTERS * BYTES_PER_EMITTER + ShipEmitterBounds.HEADER_BYTES;
 
+    private static final int RING_SLOTS = 3;
     private static final double[] NO_EMITTERS = new double[0];
 
-    private final long arenaPtr;
+    private long arenaPtr;
+    private long lastUploadedPtr;
     private int count = 0;
+    private int lastUploadedCount = -1;
 
-    private int buffer = 0;
-    private int texture = 0;
-    private int currentByteSize = 0;
+    private final int[] buffers = new int[RING_SLOTS];
+    private final int[] textures = new int[RING_SLOTS];
+    private final int[] currentByteSizes = new int[RING_SLOTS];
+    private int ringSlot = 0;
 
     private final Vector3d scratch = new Vector3d();
 
     public VsShipEmitterList() {
         arenaPtr = MemoryUtil.nmemAlloc(CAPACITY_BYTES);
+        lastUploadedPtr = MemoryUtil.nmemAlloc(CAPACITY_BYTES);
     }
 
     public void delete() {
-        if (arenaPtr != 0L) MemoryUtil.nmemFree(arenaPtr);
-        if (buffer != 0) { GL15.glDeleteBuffers(buffer); buffer = 0; }
-        if (texture != 0) { GL11.glDeleteTextures(texture); texture = 0; }
-        currentByteSize = 0;
+        if (arenaPtr != 0L) {
+            MemoryUtil.nmemFree(arenaPtr);
+            arenaPtr = 0L;
+        }
+        if (lastUploadedPtr != 0L) {
+            MemoryUtil.nmemFree(lastUploadedPtr);
+            lastUploadedPtr = 0L;
+        }
+        for (int i = 0; i < RING_SLOTS; i++) {
+            if (buffers[i] != 0) {
+                GL15.glDeleteBuffers(buffers[i]);
+                buffers[i] = 0;
+            }
+            if (textures[i] != 0) {
+                GL11.glDeleteTextures(textures[i]);
+                textures[i] = 0;
+            }
+            currentByteSizes[i] = 0;
+        }
+        lastUploadedCount = -1;
+        ringSlot = 0;
     }
 
     public void beginFrame() {
@@ -169,14 +192,42 @@ public class VsShipEmitterList {
         count++;
     }
 
+    public boolean intersectsGlobalBounds(final AABBdc worldAABB) {
+        if (count <= 0 || worldAABB == null || arenaPtr == 0L) {
+            return false;
+        }
+        final long global = arenaPtr + ShipEmitterBounds.GLOBAL_OFFSET;
+        final float mode = MemoryUtil.memGetFloat(global + 12);
+        if (mode == 0.0f) {
+            return true;
+        }
+        final float minX = MemoryUtil.memGetFloat(global);
+        final float minY = MemoryUtil.memGetFloat(global + 4);
+        final float minZ = MemoryUtil.memGetFloat(global + 8);
+        final float maxX = MemoryUtil.memGetFloat(global + 16);
+        final float maxY = MemoryUtil.memGetFloat(global + 20);
+        final float maxZ = MemoryUtil.memGetFloat(global + 24);
+        return worldAABB.maxX() >= minX && worldAABB.minX() <= maxX
+            && worldAABB.maxY() >= minY && worldAABB.minY() <= maxY
+            && worldAABB.maxZ() >= minZ && worldAABB.minZ() <= maxZ;
+    }
+
     public void upload() {
         ShipEmitterBounds.write(arenaPtr, count);
-        ensureGlObjects();
-        GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, buffer);
-        final boolean respec = currentByteSize != CAPACITY_BYTES;
+        if (lastUploadedCount == count
+            && (count == 0 || (memEquals(arenaPtr, lastUploadedPtr, count * BYTES_PER_EMITTER)
+                && memEquals(arenaPtr + ShipEmitterBounds.HEADER_OFFSET,
+                    lastUploadedPtr + ShipEmitterBounds.HEADER_OFFSET, ShipEmitterBounds.HEADER_BYTES)))) {
+            return;
+        }
+        ringSlot = (ringSlot + 1) % RING_SLOTS;
+        final int slot = ringSlot;
+        ensureGlObjects(slot);
+        GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, buffers[slot]);
+        final boolean respec = currentByteSizes[slot] != CAPACITY_BYTES;
         if (respec) {
             GL15.nglBufferData(GL31.GL_TEXTURE_BUFFER, CAPACITY_BYTES, MemoryUtil.NULL, GL15.GL_DYNAMIC_DRAW);
-            currentByteSize = CAPACITY_BYTES;
+            currentByteSizes[slot] = CAPACITY_BYTES;
         }
         if (count > 0) {
             GL15.nglBufferSubData(GL31.GL_TEXTURE_BUFFER, 0L, (long) count * BYTES_PER_EMITTER, arenaPtr);
@@ -188,29 +239,51 @@ public class VsShipEmitterList {
             // Some drivers cache the buffer-data-store reference at glTexBuffer
             // time; re-associate after (re)allocation so the texture sees the new
             // store.
-            GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, texture);
-            GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, GL30.GL_RGBA32F, buffer);
+            GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, textures[slot]);
+            GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, GL30.GL_RGBA32F, buffers[slot]);
             GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, 0);
         }
+        if (count > 0) {
+            MemoryUtil.memCopy(arenaPtr, lastUploadedPtr, (long) count * BYTES_PER_EMITTER);
+            MemoryUtil.memCopy(arenaPtr + ShipEmitterBounds.HEADER_OFFSET,
+                lastUploadedPtr + ShipEmitterBounds.HEADER_OFFSET, ShipEmitterBounds.HEADER_BYTES);
+        }
+        lastUploadedCount = count;
     }
 
-    public void bind(int textureUnit) {
-        ensureGlObjects();
+    private static boolean memEquals(final long ptrA, final long ptrB, final int bytes) {
+        int i = 0;
+        for (; i + 8 <= bytes; i += 8) {
+            if (MemoryUtil.memGetLong(ptrA + i) != MemoryUtil.memGetLong(ptrB + i)) {
+                return false;
+            }
+        }
+        for (; i < bytes; i++) {
+            if (MemoryUtil.memGetByte(ptrA + i) != MemoryUtil.memGetByte(ptrB + i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public void bind(final int textureUnit) {
+        final int slot = ringSlot;
+        ensureGlObjects(slot);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0 + textureUnit);
-        GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, texture);
+        GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, textures[slot]);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
     }
 
-    private void ensureGlObjects() {
-        if (buffer == 0) {
-            buffer = GL15.glGenBuffers();
-            GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, buffer);
+    private void ensureGlObjects(final int slot) {
+        if (buffers[slot] == 0) {
+            buffers[slot] = GL15.glGenBuffers();
+            GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, buffers[slot]);
             GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
         }
-        if (texture == 0) {
-            texture = GL11.glGenTextures();
-            GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, texture);
-            GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, GL30.GL_RGBA32F, buffer);
+        if (textures[slot] == 0) {
+            textures[slot] = GL11.glGenTextures();
+            GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, textures[slot]);
+            GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, GL30.GL_RGBA32F, buffers[slot]);
             GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, 0);
         }
     }

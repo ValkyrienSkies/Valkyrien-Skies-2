@@ -30,6 +30,7 @@ out vec4 normal;
 out vec3 valkyrienair_CamRelPos;
 out vec2 v_VsLightCoordRaw;
 out vec3 v_VsWorldNormal;
+out vec3 v_VsViewPos;
 
 void main() {
     vs_ShipPos = Position + vs_MaterialOrigin;
@@ -37,6 +38,7 @@ void main() {
     vs_PiecePos = pos;
     vec4 viewPos = ModelViewMat * vec4(pos, 1.0);
     gl_Position = ProjMat * viewPos;
+    v_VsViewPos = viewPos.xyz;
 
     vertexDistance = fog_distance(ModelViewMat, pos, FogShape);
     texCoord0 = UV0;

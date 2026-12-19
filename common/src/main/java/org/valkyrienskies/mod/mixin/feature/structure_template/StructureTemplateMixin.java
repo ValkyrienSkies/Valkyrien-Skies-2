@@ -40,6 +40,8 @@ import java.util.Set;
 import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.mod.api.ValkyrienSkies;
 import org.valkyrienskies.mod.common.assembly.ICopyableBlock;
+import org.valkyrienskies.mod.common.entity.handling.VSEntityManager;
+import org.valkyrienskies.mod.common.entity.handling.WorldEntityHandler;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.create.CreateContraptionCapture;
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet;
@@ -191,6 +193,8 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
                 return
                     !e.isPassenger()
                     && !(e instanceof Player)
+                    // Entities that live in the world stay there
+                    && VSEntityManager.INSTANCE.getHandler(e) != WorldEntityHandler.INSTANCE
                     && (
                         (ship == null && entityShip == null)
                         || (ship != null && entityShip != null && ship.getId() == entityShip.getId())

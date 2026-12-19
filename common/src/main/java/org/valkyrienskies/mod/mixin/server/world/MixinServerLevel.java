@@ -7,7 +7,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -22,6 +22,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
@@ -32,8 +33,10 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.joml.Vector3i;
 import org.joml.Vector3ic;
+import org.joml.primitives.AABBdc;
 import org.joml.primitives.AABBic;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -67,8 +70,10 @@ import org.valkyrienskies.mod.common.util.FractureEventHandler;
 import org.valkyrienskies.mod.common.util.ImpactFractureHandler;
 import org.valkyrienskies.mod.common.util.VSServerLevel;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
+import org.valkyrienskies.mod.common.world.TerrainIngestionPlanner;
 import org.valkyrienskies.mod.mixin.accessors.server.level.ChunkMapAccessor;
 import org.valkyrienskies.mod.mixin.accessors.server.level.DistanceManagerAccessor;
+import org.valkyrienskies.mod.mixinducks.server.TerrainCandidateSource;
 import org.valkyrienskies.mod.mixinducks.world.OfLevel;
 import org.valkyrienskies.mod.mixinducks.world.level.NoVSLevelDuck;
 import org.valkyrienskies.mod.util.McMathUtilKt;
@@ -377,52 +382,35 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
             Math.max(1, Math.min(4096, VSGameConfig.SERVER.getPerformance().getShipTerrainChunkLoadsPerTick()));
         final long terrainChunkLoadNanosBudget = 1_000_000L
             * Math.max(0, Math.min(100, VSGameConfig.SERVER.getPerformance().getShipTerrainChunkLoadMillisPerTick()));
-        final long terrainChunkLoadStartNanos = System.nanoTime();
         final int maxTerrainChunkUnloads =
             Math.max(1, Math.min(4096, VSGameConfig.SERVER.getPerformance().getShipTerrainChunkUnloadsPerTick()));
 
-        int loadedChunksThisTick = 0;
-        final LongIterator pendingForcedChunkIterator = vs$pendingForcedChunks.iterator();
-        while (pendingForcedChunkIterator.hasNext() && vs$hasTerrainIngestionBudget(
-            loadedChunksThisTick, terrainChunkLoadsFloor, terrainChunkLoadStartNanos, terrainChunkLoadNanosBudget)) {
-            final long chunkPosLong = pendingForcedChunkIterator.nextLong();
-            if (vs$knownChunks.containsKey(chunkPosLong)) {
-                pendingForcedChunkIterator.remove();
-                continue;
-            }
-            if (!distanceManagerAccessor.getTickets().containsKey(chunkPosLong)) {
-                pendingForcedChunkIterator.remove();
-                continue;
-            }
-            final ChunkHolder chunkHolder = chunkMapAccessor.callGetVisibleChunkIfPresent(chunkPosLong);
-            if (chunkHolder == null) {
-                continue;
-            }
-            final Optional<LevelChunk> worldChunkOptional = vs$getLoadedChunkFromHolder(chunkHolder);
-            if (worldChunkOptional.isPresent()) {
-                vs$loadChunk(worldChunkOptional.get(), voxelShapeUpdates);
-                pendingForcedChunkIterator.remove();
-                loadedChunksThisTick++;
-            }
+        final long start = System.nanoTime();
+        vs$collectTerrainCandidates(chunkMapAccessor, distanceManagerAccessor);
+        if (!vs$terrainCandidates.isEmpty()) {
+            vs$addTerrainFocus(self, shipObjectWorld);
+            vs$terrainPlanner.plan(vs$terrainCandidates, pos -> {
+                if (!vs$knownChunks.containsKey(pos) && distanceManagerAccessor.getTickets().containsKey(pos)) return true;
+                vs$pendingForcedChunks.remove(pos);
+                return false;
+            }, pos -> {
+                final ChunkHolder holder = chunkMapAccessor.callGetVisibleChunkIfPresent(pos);
+                return holder == null ? null : vs$getLoadedChunkFromHolder(holder).orElse(null);
+            }, pos -> vs$pendingForcedChunks.contains(pos)
+                || VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(ChunkPos.getX(pos), ChunkPos.getZ(pos)),
+                self.getGameTime(), terrainChunkLoadsFloor, terrainChunkLoadNanosBudget, () -> System.nanoTime() - start);
         }
-
-        for (final ChunkHolder chunkHolder : chunkMapAccessor.callGetChunks()) {
-            if (!vs$hasTerrainIngestionBudget(
-                loadedChunksThisTick, terrainChunkLoadsFloor, terrainChunkLoadStartNanos, terrainChunkLoadNanosBudget)) {
-                break;
-            }
-            // Only load chunks that haven't been loaded before, and have a ticket
-            final long chunkPosLong = chunkHolder.getPos().toLong();
-            if (!vs$knownChunks.containsKey(chunkPosLong) && distanceManagerAccessor.getTickets().containsKey(chunkPosLong)) {
-                Optional<LevelChunk> worldChunkOptional = vs$getLoadedChunkFromHolder(chunkHolder);
-                if (worldChunkOptional.isPresent()) {
-                    final LevelChunk worldChunk = worldChunkOptional.get();
-                    vs$loadChunk(worldChunk, voxelShapeUpdates);
-                    vs$pendingForcedChunks.remove(chunkPosLong);
-                    loadedChunksThisTick++;
-                }
-            }
+        int ordinaryLoaded = 0;
+        for (int loaded = 0; ; loaded++) {
+            final var ready = vs$terrainPlanner.next(loaded, ordinaryLoaded, terrainChunkLoadsFloor,
+                System.nanoTime() - start, terrainChunkLoadNanosBudget);
+            if (ready == null) break;
+            if (ready.priority() != 0) ordinaryLoaded++;
+            vs$loadChunk(ready.payload(), voxelShapeUpdates);
+            vs$terrainCandidates.remove(ready.position());
+            vs$pendingForcedChunks.remove(ready.position());
         }
+        vs$terrainPlanner.clear();
 
         int unloadedChunksThisTick = 0;
         final Iterator<Long2ObjectMap.Entry<List<Vector3ic>>> knownChunkPosIterator =
@@ -435,7 +423,7 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
                 final long ticksWaitingToUnload = vs$chunksToUnload.getOrDefault(chunkPos, 0L);
                 if (ticksWaitingToUnload > VS$CHUNK_UNLOAD_THRESHOLD) {
                     if (unloadedChunksThisTick >= maxTerrainChunkUnloads) {
-                        break;
+                        continue;
                     }
                     // Unload this chunk
                     for (final Vector3ic unloadedChunk : knownChunkPosEntry.getValue()) {
@@ -445,10 +433,13 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
                     }
                     knownChunkPosIterator.remove();
                     vs$chunksToUnload.remove(chunkPos);
+                    vs$terrainCandidates.add(chunkPos);
                     unloadedChunksThisTick++;
                 } else {
                     vs$chunksToUnload.put(chunkPos, ticksWaitingToUnload + 1);
                 }
+            } else {
+                vs$chunksToUnload.remove(chunkPos);
             }
         }
 
@@ -473,33 +464,76 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
             if (ImpactFractureHandler.INSTANCE.getEnabled()) {
                 ImpactFractureHandler.INSTANCE.tick(ServerLevel.class.cast(this));
             }
-            if (FractureEventHandler.INSTANCE.getEnabled()) {
-                FractureEventHandler.INSTANCE.tick(ServerLevel.class.cast(this));
-            }
         }
+        FractureEventHandler.tick(ServerLevel.class.cast(this));
 
         DragInfoReporter.INSTANCE.tick((ServerLevel) (Object) this);
 
     }
 
     @Unique
-    private static final int VS$TERRAIN_INGESTION_HARD_CAP = 4096;
+    private static final int VS$TERRAIN_RESCAN_INTERVAL_TICKS = 40;
 
     @Unique
-    private static boolean vs$hasTerrainIngestionBudget(final int loadedChunksThisTick, final int countFloor,
-        final long startNanos, final long nanosBudget) {
-        if (loadedChunksThisTick < countFloor) {
-            return true;
+    private final LongLinkedOpenHashSet vs$terrainCandidates = new LongLinkedOpenHashSet();
+
+    @Unique
+    private final TerrainIngestionPlanner<LevelChunk> vs$terrainPlanner = new TerrainIngestionPlanner<>();
+
+    @Unique
+    private int vs$ticksUntilTerrainRescan;
+
+    @Unique
+    private void vs$collectTerrainCandidates(final ChunkMapAccessor chunkMapAccessor,
+        final DistanceManagerAccessor distanceManagerAccessor) {
+        boolean rescan = --vs$ticksUntilTerrainRescan <= 0;
+        rescan |= ((TerrainCandidateSource) chunkSource.chunkMap).vs$getTerrainCandidateQueue()
+            .drainTo(vs$terrainCandidates);
+        rescan |= ((TerrainCandidateSource) distanceManagerAccessor).vs$getTerrainCandidateQueue()
+            .drainTo(vs$terrainCandidates);
+        if (!rescan) {
+            return;
         }
-        if (loadedChunksThisTick >= VS$TERRAIN_INGESTION_HARD_CAP) {
-            return false;
+        vs$ticksUntilTerrainRescan = VS$TERRAIN_RESCAN_INTERVAL_TICKS;
+        vs$terrainCandidates.addAll(vs$pendingForcedChunks);
+        for (final ChunkHolder chunkHolder : chunkMapAccessor.callGetChunks()) {
+            final long chunkPosLong = chunkHolder.getPos().toLong();
+            if (!vs$knownChunks.containsKey(chunkPosLong) && distanceManagerAccessor.getTickets().containsKey(chunkPosLong)) {
+                vs$terrainCandidates.add(chunkPosLong);
+            }
         }
-        return System.nanoTime() - startNanos < nanosBudget;
+    }
+
+    @Unique
+    private void vs$addTerrainFocus(final ServerLevel self, final VsiServerShipWorld shipObjectWorld) {
+        final String dimensionId = VSGameUtilsKt.getDimensionId(self);
+        for (final LoadedServerShip ship : shipObjectWorld.getLoadedShips()) {
+            final var pieces = shipObjectWorld.getAllShips().getSplitPieces(ship.getId());
+            if (!pieces.isEmpty()) {
+                for (final var piece : pieces) {
+                    if (dimensionId.equals(piece.getDimensionId())) {
+                        vs$terrainPlanner.addPiece(piece, ship.getWorldToShip(), ship.getVelocity(), !ship.isStatic());
+                    }
+                }
+                continue;
+            }
+            if (!dimensionId.equals(ship.getChunkClaimDimension())) {
+                continue;
+            }
+            final AABBdc worldAABB = ship.getWorldAABB();
+            final Vector3dc velocity = ship.getVelocity();
+            vs$terrainPlanner.addShip(worldAABB.minX(), worldAABB.minZ(), worldAABB.maxX(), worldAABB.maxZ(),
+                velocity.x(), velocity.z(), !ship.isStatic());
+        }
+        for (final ServerPlayer player : self.players()) {
+            vs$terrainPlanner.addPlayer(player.getX(), player.getZ());
+        }
     }
 
     @Override
     public void removeChunk(final int chunkX, final int chunkZ) {
         vs$knownChunks.remove(ChunkPos.asLong(chunkX, chunkZ));
+        vs$terrainCandidates.add(ChunkPos.asLong(chunkX, chunkZ));
     }
 
     @Unique
@@ -507,7 +541,9 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
 
     @Override
     public void addPendingForcedChunk(final int chunkX, final int chunkZ) {
-        vs$pendingForcedChunks.add(ChunkPos.asLong(chunkX, chunkZ));
+        final long pos = ChunkPos.asLong(chunkX, chunkZ);
+        vs$pendingForcedChunks.add(pos);
+        vs$terrainCandidates.add(pos);
     }
 
     @NotNull

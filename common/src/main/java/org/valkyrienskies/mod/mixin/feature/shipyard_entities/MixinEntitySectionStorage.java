@@ -91,7 +91,8 @@ public abstract class MixinEntitySectionStorage implements OfLevel {
     void shipSections(final AABB aABB, final AbortableIterationConsumer<EntitySection<?>> abortableIterationConsumer,
         final CallbackInfo ci) {
 
-        if (level != null && !loopingShips && !ShipyardEntityQueryContext.isShipSpaceQuery(aABB)) {
+        if (level != null && !loopingShips && !ShipyardEntityQueryContext.isShipSpaceQuery(aABB)
+            && !ShipyardEntityQueryContext.isWorldOnlyQuery(aABB)) {
             loopingShips = true;
             try {
                 VSGameUtilsKt.getShipsIntersecting(level, aABB).forEach(ship -> {

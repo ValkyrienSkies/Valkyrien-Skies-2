@@ -71,6 +71,11 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider,
     @Shadow
     public abstract BlockPos getOnPos();
 
+    @Inject(method = "baseTick", at = @At("HEAD"))
+    private void recordNoPhysics(final CallbackInfo ci) {
+        getDraggingInformation().setTicksThroughBlocks(Entity.class.cast(this).noPhysics);
+    }
+
     /**
      * Cancel movement of entities that are colliding with unloaded ships
      */

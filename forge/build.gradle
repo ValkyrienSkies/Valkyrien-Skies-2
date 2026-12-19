@@ -32,6 +32,10 @@ sourceSets {
     }
 }
 
+// IntelliJ run configs only build `classes`, so refresh the Architectury transformer config here too. It names the
+// common dev jar by git hash; without this, IDE launches after a commit silently load an old jar.
+tasks.named("classes") { dependsOn("prepareArchitecturyTransformer") }
+
 loom {
     accessWidenerPath = project(":common").loom.accessWidenerPath
 
@@ -206,16 +210,6 @@ dependencies {
     }
 
     forgeRuntimeLibrary include("org.valkyrienskies.core:util:${rootProject.vs_core_version}") {
-        exclude group: 'org.joml', module: 'joml'
-        transitive = false
-    }
-
-    forgeRuntimeLibrary shadowCommon("org.valkyrienskies:physics_api_krunch:${rootProject.krunch_version}") {
-        exclude group: 'org.joml', module: 'joml'
-        transitive = false
-    }
-
-    forgeRuntimeLibrary shadowCommon("org.valkyrienskies:physics_api:${rootProject.krunch_api_version}") {
         exclude group: 'org.joml', module: 'joml'
         transitive = false
     }

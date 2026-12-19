@@ -11,5 +11,6 @@ data class PacketPlayerShipMotion(
     val xRot: Float,
     val onGround: Boolean,
     val ticksSinceContact: Int,
-    val vehicleID: Int
+    val vehicleID: Int,
+    val swept: Boolean = false
 ): SimplePacket

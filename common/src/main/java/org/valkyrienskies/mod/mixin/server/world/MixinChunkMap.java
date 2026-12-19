@@ -12,6 +12,7 @@ import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ChunkMap.DistanceManager;
+import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -22,18 +23,22 @@ import net.minecraft.world.level.storage.DimensionDataStorage;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.core.internal.world.VsiPlayer;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.util.MinecraftPlayer;
+import org.valkyrienskies.mod.common.world.TerrainCandidateQueue;
+import org.valkyrienskies.mod.mixinducks.server.TerrainCandidateSource;
 
 //This should trump Very Many Players, which is set to 1050
 @Mixin(value = ChunkMap.class, priority = 1100)
-public abstract class MixinChunkMap {
+public abstract class MixinChunkMap implements TerrainCandidateSource {
 
     @Shadow
     @Final
@@ -180,5 +185,21 @@ public abstract class MixinChunkMap {
 
         chunkAccess.setUnsaved(false);
         cir.setReturnValue(false);
+    }
+
+    @Unique
+    private final TerrainCandidateQueue vs$terrainCandidateQueue = new TerrainCandidateQueue(65536);
+
+    @Inject(method = "onFullChunkStatusChange(Lnet/minecraft/world/level/ChunkPos;Lnet/minecraft/server/level/FullChunkStatus;)V", at = @At("HEAD"))
+    private void vs$queueTerrainCandidate(final ChunkPos chunkPos, final FullChunkStatus status,
+        final CallbackInfo ci) {
+        if (status.isOrAfter(FullChunkStatus.FULL)) {
+            vs$terrainCandidateQueue.offer(chunkPos.toLong());
+        }
+    }
+
+    @Override
+    public TerrainCandidateQueue vs$getTerrainCandidateQueue() {
+        return vs$terrainCandidateQueue;
     }
 }

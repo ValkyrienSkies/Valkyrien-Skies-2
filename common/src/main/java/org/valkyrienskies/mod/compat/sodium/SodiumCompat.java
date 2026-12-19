@@ -75,9 +75,9 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents.ShipRenderEventSodium;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
-import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
+import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipBiomeColorStorage;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
 import org.valkyrienskies.mod.compat.sodium.light.VsShipOccluderList;
@@ -202,6 +202,7 @@ public class SodiumCompat {
         cachedPrograms.clear();
         cachedWorldPrograms.values().forEach(GlProgram::delete);
         cachedWorldPrograms.clear();
+        cachedBlockAtlasTextures = null;
         if (biomeStorage != null) {
             biomeStorage.delete();
             biomeStorage = null;
@@ -346,9 +347,8 @@ public class SodiumCompat {
     }
 
     public static void setupShipShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices, Matrix4fc transformMatrix) {
-        ShipShadowRenderer.bind(
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
         ShipThing shipInterface = (ShipThing) program.getInterface();
+        ShipShadowRenderer.bind(shipInterface.shadowUniforms(program.handle()));
         shipInterface.setupState();
         if (currentPiece != null) previousPlaneTexture = NativeShipPieces.bind(program.handle(), currentPiece, pieceCamera.x, pieceCamera.y, pieceCamera.z);
         if (maskMode != 0) GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "vs_MaskMode"), maskMode);
@@ -418,7 +418,7 @@ public class SodiumCompat {
             ChunkTrackerHolder.get(level).onChunkStatusAdded(x, z, ChunkStatus.FLAG_HAS_BLOCK_DATA);
             markShipSectionCacheDirty(level, x, z);
             if (VSGameUtilsKt.getShipManagingPos(level, x, z) instanceof final ClientShip ship
-                    && ShipBatchRenderer.usesMesh(level, ship)) {
+                    && ShipBatchRenderer.meshesShip(level, ship)) {
                 for (int sy = level.getMinSection(); sy < level.getMaxSection(); sy++) {
                     ShipBatchRenderer.INSTANCE.markSectionDirty(ship.getId(), x, sy, z);
                 }
@@ -426,11 +426,34 @@ public class SodiumCompat {
         }
     }
 
+    public static boolean isSectionReadyOrOutOfView(final int x, final int y, final int z) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        return renderer != null && (renderer.isSectionReady(x, y, z)
+            || (renderer instanceof SodiumWorldRendererDuck duck && !duck.vs$isShipChunkVisible(x, y, z)));
+    }
+
     public static void onChunkRemoved(final ClientLevel level, final int x, final int z) {
         if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM) {
             ChunkTrackerHolder.get(level).onChunkStatusRemoved(x, z, ChunkStatus.FLAG_HAS_BLOCK_DATA);
             markShipSectionCacheDirty(level, x, z);
         }
+    }
+
+    public static boolean hasCompiledShipGeometry(final ClientShip ship) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        if (!(renderer instanceof final SodiumWorldRendererDuck duck)) {
+            return false;
+        }
+        final SortedRenderLists list = duck.vs$getShipRenderList(ship);
+        if (list == null) {
+            return false;
+        }
+        for (final TerrainRenderPass pass : DefaultTerrainRenderPasses.ALL) {
+            if (hasRenderableGeometryForPass(list, pass)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static void markShipRenderListsDirty() {
@@ -466,13 +489,14 @@ public class SodiumCompat {
         final VsShipLightStorage storage = dynamicLight ? getLightStorage() : null;
         final VsShipBiomeColorStorage biomeStorageLocal = dynamicBiome ? getBiomeStorage() : null;
         final var lists = ((RenderSectionManagerDuck) renderSectionManager).vs_getShipRenderLists();
-        final boolean materialsEnabled = ShipRenderViews.getMaterialTable() != null &&
-            !(LoadedMods.getIris() && IrisCompat.isIrisShaderActive());
+        final boolean materialsEnabled = ShipRenderViews.getMaterialTable() != null
+            && !ShipRenderConfig.shaderPackActive();
         final var renderableShips = new ArrayList<ClientShip>();
         boolean sort = false;
         for (final var entry : lists.entrySet()) {
             final var ship = entry.getKey();
             if (!ShipRenderViews.shouldRenderShip(ship)) continue;
+            if (ShipBatchRenderer.INSTANCE.drawsFarTerrainShip(ship.getId())) continue;
             final var stack = materialsEnabled ? ShipRenderViews.materialsFor(ship) : null;
             if (stack != null && stack.getBlended()) {
                 if (pass != DefaultTerrainRenderPasses.TRANSLUCENT) continue;
@@ -504,10 +528,16 @@ public class SodiumCompat {
         var pieces = NativeShipPieces.pieces(Minecraft.getInstance().level, ship.getId());
         for (int i = 0; i < Math.max(1, pieces.size()); i++) {
             var piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
+            if (piece != null && !ShipRenderViews.isWithinShipRenderDistance(piece.getWorldBounds(), x, y, z)) continue;
             drawShipImage(renderSectionManager, matrices, pass, x, y, z, commandList, ship, renderList, materials,
                 storage, biomeStorageLocal, piece);
         }
     }
+
+    private static final float[] CACHED_SHIP_FOG = new float[2];
+    private static boolean shipFogValid;
+    private static float shipFogInputStart = Float.NaN;
+    private static float shipFogInputEnd = Float.NaN;
 
     private static void drawShipImage(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
         TerrainRenderPass pass, double x, double y, double z, CommandList commandList, ClientShip ship,
@@ -519,10 +549,21 @@ public class SodiumCompat {
         final float distanceScaling = 1 / (float) shipTransform.getShipToWorldScaling().x();
         final float initialFogStart = RenderSystem.getShaderFogStart();
         final float initialFogEnd = RenderSystem.getShaderFogEnd();
+        if (!shipFogValid || initialFogStart != shipFogInputStart || initialFogEnd != shipFogInputEnd) {
+            shipFogInputStart = initialFogStart;
+            shipFogInputEnd = initialFogEnd;
+            CACHED_SHIP_FOG[0] = initialFogStart;
+            CACHED_SHIP_FOG[1] = initialFogEnd;
+            LodCompat.adjustShipFog(CACHED_SHIP_FOG);
+            shipFogValid = true;
+        }
+        final float targetFogStart = CACHED_SHIP_FOG[0] * distanceScaling;
+        final float targetFogEnd = CACHED_SHIP_FOG[1] * distanceScaling;
+        final boolean fogAdjusted = targetFogStart != initialFogStart || targetFogEnd != initialFogEnd;
 
-        if (distanceScaling != 1f) {
-            RenderSystem.setShaderFogStart(initialFogStart * distanceScaling);
-            RenderSystem.setShaderFogEnd(initialFogEnd * distanceScaling);
+        if (fogAdjusted) {
+            RenderSystem.setShaderFogStart(targetFogStart);
+            RenderSystem.setShaderFogEnd(targetFogEnd);
         }
 
         final Vector3dc cameraShipSpace = (piece == null ? shipTransform.getWorldToShip() : piece.getWorldToShip()).transformPosition(new Vector3d(x, y, z));
@@ -594,7 +635,7 @@ public class SodiumCompat {
             currentMaterials = null;
             IS_RENDERING_SHIP.set(false);
             if (blended) RenderSystem.depthMask(depthWrite);
-            if (distanceScaling != 1f) {
+            if (fogAdjusted) {
                 RenderSystem.setShaderFogStart(initialFogStart);
                 RenderSystem.setShaderFogEnd(initialFogEnd);
             }
@@ -644,7 +685,7 @@ public class SodiumCompat {
         }
         renderBatchedShips(renderLayer, matrices, x, y, z);
         if (renderLayer == RenderType.solid() && ShipRenderViews.hasOverlayListeners()
-            && !(LoadedMods.getIris() && IrisCompat.isIrisShaderActive())) {
+            && !ShipRenderConfig.shaderPackActive()) {
             final PoseStack pose = new PoseStack();
             pose.last().pose().set(matrices.modelView());
             ShipRenderViews.recordNativeTerrain(pose, new Matrix4f(matrices.projection()), x, y, z,
@@ -654,6 +695,7 @@ public class SodiumCompat {
 
     private static ShipGeometryMask geometryMask(final RenderSectionManager manager, final ShipMaskTarget target,
         final ClientShip ship, final ShipMaskTerrain terrain) {
+        shipFogValid = false;
         final var list = ((RenderSectionManagerDuck) manager).vs_getShipRenderLists().get(ship);
         if (list == null) return null;
         final var matrices = new ChunkRenderMatrices(terrain.getProjection(), terrain.getModelView());
@@ -684,58 +726,83 @@ public class SodiumCompat {
         });
     }
 
+    private static final PoseStack BATCHED_POSE_STACK = new PoseStack();
+    private static final Matrix4f BATCHED_PROJECTION = new Matrix4f();
+
     public static void renderBatchedShips(RenderType renderLayer, ChunkRenderMatrices matrices,
             double x, double y, double z) {
-        if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) {
+        if (ShipRenderConfig.shaderPackActive() && IrisCompat.isRenderingShadowPass()) {
             return;
         }
-        final PoseStack poseStack = new PoseStack();
-        poseStack.last().pose().set(matrices.modelView());
-        final Matrix4f projection = new Matrix4f(matrices.projection());
-        final Frustum frustum = ShipRenderFrustum.create(poseStack.last().pose(), projection, x, y, z);
-
         if (renderLayer == RenderType.solid()) {
+            syncBatchedAnimatedSpriteIndex();
             final var view = ShipRenderViews.getCurrent();
             ShipBatchRenderer.INSTANCE.beginFrame(view == null ? Minecraft.getInstance().level : view.getLevel());
-            if (ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
-                markBatchedShipAnimatedSpritesActive();
+            final boolean hasShips = ShipBatchRenderer.INSTANCE.hasRenderableShips();
+            if (!hasShips && !ShipBatchRenderer.INSTANCE.hasPendingDistantMeshes()) {
+                return;
             }
-            for (final RenderType layer : ShipSectionMesh.CHUNK_LAYERS) {
-                if (layer == RenderType.translucent()) {
-                    continue;
-                }
-                ShipBatchRenderer.INSTANCE.drawLayer(layer, poseStack, x, y, z, projection, frustum);
+            BATCHED_POSE_STACK.last().pose().set(matrices.modelView());
+            BATCHED_PROJECTION.set(matrices.projection());
+            final Frustum frustum = view != null
+                ? view.getFrustum()
+                : ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
+            if (!hasShips) {
+                ShipBatchRenderer.INSTANCE.buildPendingDistantMeshes(x, y, z, frustum);
+                return;
             }
+            drawBatchedLayers(false, BATCHED_POSE_STACK, x, y, z, BATCHED_PROJECTION, frustum);
+            ShipBatchRenderer.INSTANCE.markVisibleAnimatedSprites(SpriteUtil::markSpriteActive);
         } else if (renderLayer == RenderType.translucent()) {
-            ShipBatchRenderer.INSTANCE.drawLayer(RenderType.translucent(), poseStack, x, y, z, projection, frustum);
+            if (!ShipBatchRenderer.INSTANCE.hasRenderableShips()) {
+                return;
+            }
+            BATCHED_POSE_STACK.last().pose().set(matrices.modelView());
+            BATCHED_PROJECTION.set(matrices.projection());
+            final var view = ShipRenderViews.getCurrent();
+            final Frustum frustum = view != null
+                ? view.getFrustum()
+                : ShipRenderFrustum.create(BATCHED_POSE_STACK.last().pose(), BATCHED_PROJECTION, x, y, z);
+            // Sorted layers (translucent, tripwire) draw after the terrain they blend over.
+            drawBatchedLayers(true, BATCHED_POSE_STACK, x, y, z, BATCHED_PROJECTION, frustum);
         }
     }
 
-    private static TextureAtlas cachedBlockAtlas = null;
-    private static List<TextureAtlasSprite> cachedAnimatedBlockSprites = null;
+    private static void drawBatchedLayers(final boolean sorted, final PoseStack poseStack, final double x,
+        final double y, final double z, final Matrix4f projection, final Frustum frustum) {
+        for (int i = 0; i < ShipSectionMesh.CHUNK_LAYERS.length; i++) {
+            if (ShipSectionMesh.isSorted(i) == sorted) {
+                ShipBatchRenderer.INSTANCE.drawLayer(ShipSectionMesh.CHUNK_LAYERS[i], poseStack, x, y, z,
+                    projection, frustum);
+            }
+        }
+    }
 
-    public static void markBatchedShipAnimatedSpritesActive() {
+    private static Object cachedBlockAtlasTextures = null;
+
+    private static void syncBatchedAnimatedSpriteIndex() {
         final TextureAtlas atlas = Minecraft.getInstance().getModelManager()
             .getAtlas(TextureAtlas.LOCATION_BLOCKS);
         if (atlas == null) {
             return;
         }
-        if (atlas != cachedBlockAtlas || cachedAnimatedBlockSprites == null) {
-            cachedBlockAtlas = atlas;
-            cachedAnimatedBlockSprites = new ArrayList<>();
-            for (final TextureAtlasSprite sprite : ((TextureAtlasAccessor) atlas).vs$getTexturesByName().values()) {
-                if (SpriteUtil.hasAnimation(sprite)) {
-                    cachedAnimatedBlockSprites.add(sprite);
-                }
+        final var texturesByName = ((TextureAtlasAccessor) atlas).vs$getTexturesByName();
+        if (texturesByName == cachedBlockAtlasTextures) {
+            return;
+        }
+        cachedBlockAtlasTextures = texturesByName;
+        final List<TextureAtlasSprite> animated = new ArrayList<>();
+        for (final TextureAtlasSprite sprite : texturesByName.values()) {
+            if (SpriteUtil.hasAnimation(sprite)) {
+                animated.add(sprite);
             }
         }
-        for (int i = 0; i < cachedAnimatedBlockSprites.size(); i++) {
-            SpriteUtil.markSpriteActive(cachedAnimatedBlockSprites.get(i));
-        }
+        ShipBatchRenderer.INSTANCE.setAnimatedSpriteIndex(texturesByName, animated);
     }
 
     private static void renderShipsForPass(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
             TerrainRenderPass pass, double x, double y, double z) {
+        shipFogValid = false;
         CommandList commandList = RenderDevice.INSTANCE.createCommandList();
         try {
             vsRenderLayer(renderSectionManager, matrices, pass, x, y, z, commandList);
@@ -755,9 +822,8 @@ public class SodiumCompat {
     }
 
     public static void setupWorldShaderState(GlProgram<ChunkShaderInterface> program, ChunkRenderMatrices matrices) {
-        ShipShadowRenderer.bind(
-            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
         WorldThing wt = (WorldThing) program.getInterface();
+        ShipShadowRenderer.bind(wt.shadowUniforms(program.handle()));
         wt.setupState();
         wt.setProjectionMatrix(matrices.projection());
         wt.setModelViewMatrix(matrices.modelView());

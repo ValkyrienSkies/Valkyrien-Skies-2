@@ -3,6 +3,7 @@ package org.valkyrienskies.mod.common.fluid;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import net.minecraft.client.Minecraft;
@@ -32,9 +33,39 @@ public final class ExteriorFluidFog {
     private static int vertexArray;
     private static boolean framePending;
     private static boolean distanceOnly;
+    private static final IntBuffer VIEWPORT_BUFFER = BufferUtils.createIntBuffer(4);
+    private static final ByteBuffer COLOR_MASK_BUFFER = BufferUtils.createByteBuffer(4);
+    private static final Int2ObjectOpenHashMap<WaterFieldUniforms> WATER_FIELD_UNIFORMS = new Int2ObjectOpenHashMap<>();
+    private static int cachedWorldWaterProgram = -1;
+    private static int cachedWorldWaterLocation = -1;
+    private record WaterFieldUniforms(int worldWater, int waterCamera, int waterOffset) { }
+
     private static boolean distanceWritten;
 
     private ExteriorFluidFog() { }
+
+    public static void clearUniformCache() {
+        WATER_FIELD_UNIFORMS.clear();
+        cachedWorldWaterProgram = -1;
+        cachedWorldWaterLocation = -1;
+    }
+
+    public static boolean needsRenderForCamera() {
+        if (!framePending || shader == null || !VSGameConfig.CLIENT.getRenderFloodedFluidFog()
+            || !VSGameConfig.CLIENT.getRenderFluidOcclusion()) return false;
+        final var minecraft = Minecraft.getInstance();
+        final var level = minecraft.level;
+        if (level == null) { clear(); return false; }
+        final var camera = minecraft.gameRenderer.getMainCamera().getPosition();
+        final var position = BlockPos.containing(camera);
+        final var ambient = level.getFluidState(position);
+        if (!ambient.is(FluidTags.WATER) || camera.y - position.getY() >= ambient.getHeight(level, position)
+            || !CameraFluidState.sample(level, camera, ambient, true).dryDomain()) {
+            framePending = false;
+            return false;
+        }
+        return true;
+    }
 
     public static void setShader(final ShaderInstance value) { clear(); shader = value; }
 
@@ -46,14 +77,14 @@ public final class ExteriorFluidFog {
     public static void dirtySection(final int x, final int y, final int z) { FIELD.dirty(x, y, z); }
 
     public static void beforeTranslucency() {
-        if (!framePending || shader == null || !VSGameConfig.CLIENT.getRenderFloodedFluidFog()
-            || !VSGameConfig.CLIENT.getRenderFluidOcclusion()) return;
         if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) return;
+        if (!needsRenderForCamera()) return;
         final int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        if (draw != 0) { render(); return; }
+        final var target = Minecraft.getInstance().getMainRenderTarget();
+        if (draw != 0) { renderWithKnownDraw(target.frameBufferId, target.width, target.height, draw); return; }
         final int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, Minecraft.getInstance().getMainRenderTarget().frameBufferId);
-        try { render(); }
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, target.frameBufferId);
+        try { renderWithKnownDraw(target.frameBufferId, target.width, target.height, target.frameBufferId); }
         finally {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
@@ -62,6 +93,7 @@ public final class ExteriorFluidFog {
 
     public static void clear() {
         if (LoadedMods.getIris()) ShaderFluidFog.clear();
+        clearUniformCache();
         FIELD.close();
         if (depthTexture != 0) GlStateManager._deleteTexture(depthTexture);
         if (vertexArray != 0) GL30.glDeleteVertexArrays(vertexArray);
@@ -71,11 +103,12 @@ public final class ExteriorFluidFog {
     }
 
     public static void renderToShaderTarget(final int framebuffer, final int width, final int height) {
+        if (!needsRenderForCamera()) return;
         final int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         final int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
         try {
-            render(framebuffer, width, height);
+            renderWithKnownDraw(framebuffer, width, height, framebuffer);
         } finally {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
@@ -90,19 +123,27 @@ public final class ExteriorFluidFog {
     }
 
     public static void bindWaterField(final int program, final int unit) {
+        final WaterFieldUniforms uniforms = WATER_FIELD_UNIFORMS.computeIfAbsent(program, p -> new WaterFieldUniforms(
+            GL20.glGetUniformLocation(p, "vs_ExteriorWorldWater"),
+            GL20.glGetUniformLocation(p, "vs_WaterCamera"),
+            GL20.glGetUniformLocation(p, "vs_WaterOffset")));
         final var minimum = FIELD.minimum();
         final var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
         GL33.glBindSampler(unit, 0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, FIELD.texture());
-        GL20.glUniform1i(GL20.glGetUniformLocation(program, "vs_ExteriorWorldWater"), unit);
-        GL20.glUniform3f(GL20.glGetUniformLocation(program, "vs_WaterCamera"),
-            (float) (camera.x - minimum.getX() * 16.0), (float) (camera.y - minimum.getY() * 16.0),
-            (float) (camera.z - minimum.getZ() * 16.0));
-        GL20.glUniform3f(GL20.glGetUniformLocation(program, "vs_WaterOffset"),
-            Math.floorMod(minimum.getX() * 16, ExteriorFluidField.SIZE),
-            Math.floorMod(minimum.getY() * 16, ExteriorFluidField.SIZE),
-            Math.floorMod(minimum.getZ() * 16, ExteriorFluidField.SIZE));
+        if (uniforms.worldWater >= 0) GL20.glUniform1i(uniforms.worldWater, unit);
+        if (uniforms.waterCamera >= 0) {
+            GL20.glUniform3f(uniforms.waterCamera,
+                (float) (camera.x - minimum.getX() * 16.0), (float) (camera.y - minimum.getY() * 16.0),
+                (float) (camera.z - minimum.getZ() * 16.0));
+        }
+        if (uniforms.waterOffset >= 0) {
+            GL20.glUniform3f(uniforms.waterOffset,
+                Math.floorMod(minimum.getX() * 16, ExteriorFluidField.SIZE),
+                Math.floorMod(minimum.getY() * 16, ExteriorFluidField.SIZE),
+                Math.floorMod(minimum.getZ() * 16, ExteriorFluidField.SIZE));
+        }
     }
 
     private static void copyDepth(final RenderTarget target) {
@@ -122,18 +163,23 @@ public final class ExteriorFluidFog {
 
     public static void render() {
         if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) return;
+        if (!needsRenderForCamera()) return;
         final var target = Minecraft.getInstance().getMainRenderTarget();
-        render(target.frameBufferId, target.width, target.height);
+        renderWithKnownDraw(target.frameBufferId, target.width, target.height, -1);
     }
 
-    private static void render(final int framebuffer, final int width, final int height) {
+    private static void renderWithKnownDraw(final int framebuffer, final int width, final int height,
+        final int knownDrawFramebuffer) {
         if (!framePending || shader == null || !VSGameConfig.CLIENT.getRenderFloodedFluidFog()
             || !VSGameConfig.CLIENT.getRenderFluidOcclusion()) return;
         final var minecraft = Minecraft.getInstance();
         final var level = minecraft.level;
         if (level == null) { clear(); return; }
         final var target = minecraft.getMainRenderTarget();
-        if (GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING) != framebuffer) return;
+        final int currentDraw = knownDrawFramebuffer >= 0
+            ? knownDrawFramebuffer
+            : GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        if (currentDraw != framebuffer) return;
         framePending = false;
         final var camera = minecraft.gameRenderer.getMainCamera().getPosition();
         final var position = BlockPos.containing(camera);
@@ -144,9 +190,11 @@ public final class ExteriorFluidFog {
         final int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         final int previousArray = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         final int readFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        final IntBuffer viewport = BufferUtils.createIntBuffer(4);
+        final IntBuffer viewport = VIEWPORT_BUFFER;
+        viewport.clear();
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
-        final ByteBuffer colorMask = BufferUtils.createByteBuffer(4);
+        final ByteBuffer colorMask = COLOR_MASK_BUFFER;
+        colorMask.clear();
         GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, colorMask);
         final boolean blend = GL11.glIsEnabled(GL11.GL_BLEND), depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
         final boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE), depthWrite = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
@@ -179,7 +227,12 @@ public final class ExteriorFluidFog {
             if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) IrisCompat.unlockDepthColor();
             GlStateManager._activeTexture(GL13.GL_TEXTURE1);
             GL11.glBindTexture(GL12.GL_TEXTURE_3D, FIELD.texture());
-            GL20.glUniform1i(GL20.glGetUniformLocation(shader.getId(), "WorldWater"), 1);
+            final int shaderId = shader.getId();
+            if (cachedWorldWaterProgram != shaderId) {
+                cachedWorldWaterProgram = shaderId;
+                cachedWorldWaterLocation = GL20.glGetUniformLocation(shaderId, "WorldWater");
+            }
+            if (cachedWorldWaterLocation >= 0) GL20.glUniform1i(cachedWorldWaterLocation, 1);
             FluidOcclusionRenderer.setupForProgram(shader.getId(), level, camera.x, camera.y, camera.z);
             RenderSystem.enableBlend();
             if (distanceOnly) RenderSystem.disableBlend();

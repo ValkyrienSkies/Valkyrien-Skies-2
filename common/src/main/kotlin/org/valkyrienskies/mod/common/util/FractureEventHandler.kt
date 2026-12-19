@@ -53,7 +53,9 @@ object FractureEventHandler {
 
     @JvmStatic
     fun tick(level: ServerLevel) {
-        if (!isFracturingActive()) {
+        val active = isFracturingActive()
+        ImpactCrackOverlay.tick(level, active)
+        if (!active) {
             if (queues.isNotEmpty()) queues.clear()
             return
         }

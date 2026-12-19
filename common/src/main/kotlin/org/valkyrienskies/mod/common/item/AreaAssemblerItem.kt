@@ -61,10 +61,20 @@ class AreaAssemblerItem(
                             createNewShipWithBlocks(BlockPos.containing(center.toMinecraft()), denseSet, level)
                         }
                         else {
-                            ShipAssembler.assembleToShip(level, BlockPos.betweenClosed(lowerCorner, upperCorner).map{ it.mutable() }.toSet(), 1.0)
+                            val blocks = BlockPos.betweenClosed(lowerCorner, upperCorner).map{ it.mutable() }.toSet()
+                            if (blocks.none { ShipAssembler.isValidShipBlock(level.getBlockState(it)) }) {
+                                ctx.player?.sendSystemMessage(Component.translatable("item.valkyrienskies.area_assembler.no_valid_blocks"))
+                                null
+                            } else {
+                                ShipAssembler.assembleToShip(level, blocks, 1.0, true)
+                            }
                         }
 
-                        ctx.player?.sendSystemMessage(Component.translatable("command.valkyrienskies.shipify.success_one", ship.slug))
+                        if (ship != null) {
+                            ctx.player?.sendSystemMessage(
+                                Component.translatable("command.valkyrienskies.shipify.success_one", ship.slug)
+                            )
+                        }
 
                     }
                     item.tag!!.remove("firstPosX")

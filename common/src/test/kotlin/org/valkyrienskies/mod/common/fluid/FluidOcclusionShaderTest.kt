@@ -868,7 +868,7 @@ class FluidOcclusionShaderTest {
     private fun verifyShadingSamplerIsolation() {
         val sources = listOf(
             "rendertype_translucent" to "rendertype_translucent",
-            "rendertype_ship_translucent" to "rendertype_translucent",
+            "rendertype_ship_translucent" to "rendertype_ship_translucent",
             "vs_retained_fluid" to "vs_retained_fluid",
             "rendertype_ship_batched_translucent" to "rendertype_ship_batched_solid",
         )

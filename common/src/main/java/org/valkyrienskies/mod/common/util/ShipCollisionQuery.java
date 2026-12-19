@@ -55,6 +55,11 @@ public final class ShipCollisionQuery {
         ships.add(shape);
     }
 
+    public boolean isEmpty() {
+        for (final ShipShapes ship : ships) if (!ship.boxes.isEmpty()) return false;
+        return true;
+    }
+
     public boolean hasSupport(final double minX, final double minY, final double minZ,
         final double maxX, final double maxY, final double maxZ) {
         return !Double.isNaN(supportHeight(minX, minY, minZ, maxX, maxY, maxZ, false));

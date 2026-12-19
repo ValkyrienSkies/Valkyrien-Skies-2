@@ -6,6 +6,7 @@ import me.jellysquid.mods.sodium.client.render.chunk.shader.ChunkShaderInterface
 import me.jellysquid.mods.sodium.client.render.chunk.shader.ChunkShaderOptions;
 import me.jellysquid.mods.sodium.client.render.chunk.shader.ShaderBindingContext;
 
+import org.valkyrienskies.mod.common.render.light.ShipShadowUniforms;
 import org.valkyrienskies.mod.compat.sodium.light.GlUniformInt3v;
 
 /**
@@ -21,6 +22,7 @@ public class WorldThing extends ChunkShaderInterface {
     private final GlUniformInt uniformShipEmitterCount;
     private final GlUniformInt uniformShipOccluders;
     private final GlUniformInt uniformShipOccluderCount;
+    private ShipShadowUniforms shadowUniforms;
 
     public WorldThing(ShaderBindingContext context, ChunkShaderOptions options) {
         super(context, options);
@@ -30,6 +32,11 @@ public class WorldThing extends ChunkShaderInterface {
         this.uniformShipEmitterCount = context.bindUniform("u_VsShipEmitterCount", GlUniformInt::new);
         this.uniformShipOccluders = context.bindUniform("u_VsShipOccluders", GlUniformInt::new);
         this.uniformShipOccluderCount = context.bindUniform("u_VsShipOccluderCount", GlUniformInt::new);
+    }
+
+    public ShipShadowUniforms shadowUniforms(int programId) {
+        if (this.shadowUniforms == null) this.shadowUniforms = ShipShadowUniforms.lookup(programId);
+        return this.shadowUniforms;
     }
 
     public void setRenderOrigin(int x, int y, int z) {

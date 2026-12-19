@@ -22,6 +22,7 @@ import org.joml.primitives.AABBdc
 import org.joml.primitives.AABBi
 import org.valkyrienskies.core.api.bodies.VsBody
 import org.valkyrienskies.core.api.bodies.shape.BodyShapeData
+import org.valkyrienskies.core.api.ships.LoadedShip
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.core.internal.collision.VsiConvexPolygonc
@@ -103,6 +104,11 @@ object EntityShipCollisionUtils {
     }
 
     private const val PARTICLE_COLLISION_BOX_EXPANSION = 0.00390625 //1.0 / 256.0
+    private const val COLLISION_SEARCH_MARGIN = 0.1
+
+    /** The box [adjustEntityMovementForShipCollisions] searches for ships, for a particle. */
+    fun shipSearchBox(particleBox: AABB, movement: Vec3): AABB =
+        particleBox.inflate(COLLISION_SEARCH_MARGIN).expandTowards(movement)
 
     private val collider = vsCore.entityPolygonCollider
 
@@ -207,17 +213,29 @@ object EntityShipCollisionUtils {
             val pieces = level.allShips.getSplitPieces(ship.id)
             fun overlaps(toShip: Matrix4dc, piece: ShipPhysicalPiece?): Boolean {
                 val local = worldBox.transform(toShip, AABBd()).toMinecraft()
+                var query: ShipCollisionQuery? = null
+                var shapes: ShipCollisionQuery.ShipShapes? = null
                 for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
                     Mth.floor(local.maxX), Mth.floor(local.maxY), Mth.floor(local.maxZ))) {
                     val state = level.getBlockState(pos)
                     if (!state.isSuffocating(level, pos)) continue
                     for (box in state.getCollisionShape(level, pos).toAabbs()) {
                         val block = box.move(pos)
-                        if (block.intersects(local) && (piece == null ||
-                            ClippedShipBox.clip(block.toJOML(), piece)?.intersects(worldBox) == true)) return true
+                        if (!block.intersects(local)) continue
+                        if (piece != null) {
+                            if (ClippedShipBox.clip(block.toJOML(), piece)?.intersects(worldBox) == true) return true
+                            continue
+                        }
+                        // The local box grows on a rotated ship, so test these blocks against the world box exactly
+                        if (shapes == null) {
+                            query = ShipCollisionQuery()
+                            shapes = query.addShip(ship.shipToWorld)
+                        }
+                        shapes.addBox(block.minX, block.minY, block.minZ, block.maxX, block.maxY, block.maxZ)
                     }
                 }
-                return false
+                return query != null && query.penetrationResponse(bounds.minX, bounds.minY, bounds.minZ,
+                    bounds.maxX, bounds.maxY, bounds.maxZ).lengthSquared() > 0.0
             }
             if (pieces.isEmpty()) {
                 if (overlaps(ship.worldToShip, null)) return true
@@ -268,27 +286,30 @@ object EntityShipCollisionUtils {
     }
 
     /**
-     * @return [movement] modified such that the entity collides with ships.
+     * @return [movement] modified such that the entity collides with ships: with [shipsToTest], or with those the ship index finds when it is null.
      */
+    @JvmOverloads
     fun adjustEntityMovementForShipCollisions(
         entity: Entity?,
         movement: Vec3,
         entityBoundingBox: AABB,
-        world: Level
+        world: Level,
+        excludedShip: ShipId? = null,
+        shipsToTest: Iterable<LoadedShip>? = null
     ): Vec3 {
         // Inflate the bounding box more for players than other entities, to give players a better collision result.
         // Note that this increases the cost of doing collision, so we only do it for the players
-        val inflation = if (entity is Player) 0.5 else 0.1
+        val inflation = if (entity is Player) 0.5 else COLLISION_SEARCH_MARGIN
         val stepHeight: Double = entity?.maxUpStep()?.toDouble() ?: 0.0
         // Add [max(stepHeight - inflation, 0.0)] to search for polygons we might collide with while stepping
 
         // This part was slightly changed to inflate the bounding box in y-axis and adjust the center point. - Bunting_chj
         val collidingShipPolygons =
-            getShipPolygonsCollidingWithEntity(
+            shipPolygons(
                 entity, movement,
                 entityBoundingBox.inflate(inflation, inflation + stepHeight / 2, inflation)
                     .move(0.0, stepHeight / 2, 0.0),
-                world
+                world, excludedShip, null, shipsToTest
             )
 
         if (collidingShipPolygons.isEmpty()) {
@@ -412,7 +433,7 @@ object EntityShipCollisionUtils {
         radialSegments: Int = 12,
         sphereRings: Int = 6
     ): Vec3 {
-        val inflation = if (entity is Player) 0.5 else 0.1
+        val inflation = if (entity is Player) 0.5 else COLLISION_SEARCH_MARGIN
         val stepHeight = entity?.maxUpStep()?.toDouble() ?: 0.0
         val queryBox = entityBoundingBox.inflate(inflation, inflation + stepHeight / 2.0, inflation)
             .move(0.0, stepHeight / 2.0, 0.0)
@@ -556,7 +577,8 @@ object EntityShipCollisionUtils {
     }
 
     @JvmOverloads
-    fun createShipCollisionQuery(entity: Entity, worldBounds: AABB, world: Level, onlyShip: ShipId? = null): ShipCollisionQuery {
+    fun createShipCollisionQuery(entity: Entity, worldBounds: AABB, world: Level, onlyShip: ShipId? = null,
+        onlyPiece: ShipPhysicalPiece? = null): ShipCollisionQuery {
         val query = ShipCollisionQuery()
         val worldBox = worldBounds.toJOML()
         val localBox = AABBd()
@@ -564,7 +586,7 @@ object EntityShipCollisionUtils {
             if (onlyShip != null && ship.id != onlyShip) continue
             val pieces = world.allShips.getSplitPieces(ship.id)
             if (pieces.isNotEmpty()) {
-                for (piece in pieces) addPieceToQuery(query, entity, world, worldBox, piece)
+                for (piece in pieces) if (onlyPiece == null || piece === onlyPiece) addPieceToQuery(query, entity, world, worldBox, piece)
                 continue
             }
             val transform = ship.transform
@@ -592,7 +614,7 @@ object EntityShipCollisionUtils {
 
     private fun shipPolygons(
         entity: Entity?, movement: Vec3, entityBoundingBox: AABB, world: Level,
-        excludedShip: ShipId?, excludedPiece: ShipPhysicalPiece?
+        excludedShip: ShipId?, excludedPiece: ShipPhysicalPiece?, shipsToTest: Iterable<LoadedShip>? = null
     ): List<VsiConvexPolygonc> {
         if (world.shipObjectWorld.loadedShips.isEmpty()) {
             return emptyList()
@@ -603,7 +625,7 @@ object EntityShipCollisionUtils {
         val entityBoundingBoxExtended = entityBoundingBox.toJOML().extend(movement.toJOML())
         val entityBoxWithMovementJoml = entityBoxWithMovement.toJOML()
         val entityBoundingBoxInShipCoordinates = AABBd()
-        for (shipObject in world.shipObjectWorld.loadedShips.getIntersecting(entityBoundingBoxExtended, world.dimensionId)) {
+        for (shipObject in shipsToTest ?: world.shipObjectWorld.loadedShips.getIntersecting(entityBoundingBoxExtended, world.dimensionId)) {
             if (shipObject.id == excludedShip && excludedPiece == null) continue
             val pieces = world.allShips.getSplitPieces(shipObject.id)
             if (pieces.isNotEmpty()) {

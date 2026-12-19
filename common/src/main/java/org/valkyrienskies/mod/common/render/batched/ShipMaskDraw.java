@@ -79,17 +79,16 @@ final class ShipMaskDraw {
         if (hasMaterial) uniforms.origin(mesh.refX - claimX, mesh.refY, mesh.refZ - claimZ);
         for (int i = 0; i < ShipSectionMesh.CHUNK_LAYERS.length; i++) {
             final var layer = ShipSectionMesh.CHUNK_LAYERS[i];
-            final var buffer = mesh.getOpaque(i);
-            if (buffer == null || layer == RenderType.tripwire() || layer == RenderType.translucent()) continue;
+            if (mesh.arenas[i] == null || layer == RenderType.tripwire() || layer == RenderType.translucent()) continue;
             glUniform1i(cutout, layer == RenderType.cutout() ? 1 : layer == RenderType.cutoutMipped() ? 2 : 0);
-            buffer.bind();
-            buffer.draw();
+            ShipBatchRenderer.INSTANCE.drawMaskLayer(mesh, i);
         }
         glUniform1i(alpha, 1);
         glUniform1i(cutout, 0);
         final int translucent = ShipSectionMesh.layerIndex(RenderType.translucent());
-        for (final var section : mesh.translucentSections.values()) {
-            final var buffer = section.getBuffer(translucent);
+        for (final var section : mesh.sections) {
+            if (section.sortedMesh == null) continue;
+            final var buffer = section.sortedMesh.getBuffer(translucent);
             if (buffer == null) continue;
             glUniform3f(offset, (float) (section.originX - camera.x), (float) (section.originY - camera.y),
                 (float) (section.originZ - camera.z));

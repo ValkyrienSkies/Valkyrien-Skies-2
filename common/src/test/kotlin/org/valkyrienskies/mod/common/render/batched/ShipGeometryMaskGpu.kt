@@ -4,7 +4,6 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.*
 import io.mockk.every
 import io.mockk.mockk
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import net.minecraft.client.renderer.RenderType
 import net.minecraft.client.renderer.ShaderInstance
 import org.joml.*
@@ -35,14 +34,30 @@ internal object ShipGeometryMaskGpu {
         val comparisonSampler = glGenSamplers()
         val outer = ShipMaskTarget.acquire()
         val inner = ShipMaskTarget.acquire()
-        val opaque = arrayOfNulls<VertexBuffer>(ShipSectionMesh.CHUNK_LAYERS.size)
-        opaque[ShipSectionMesh.layerIndex(RenderType.solid())] = strip(0, 0.375f, 0.375f)
-        opaque[ShipSectionMesh.layerIndex(RenderType.cutoutMipped())] = strip(1, 0.375f, 0.625f)
-        opaque[ShipSectionMesh.layerIndex(RenderType.cutout())] = strip(2, 0.125f, 0.375f)
-        val section = ShipSectionMesh(claim, 0, 0)
-        section.setBuffer(ShipSectionMesh.layerIndex(RenderType.translucent()), strip(3, 0.875f, 0.875f))
-        val sections = Long2ObjectOpenHashMap<ShipSectionMesh>().apply { put(0L, section) }
-        val mesh = ShipMesh(opaque, sections, claim, 0, 0)
+        val mesh = ShipMesh(claim, 0, 0)
+        val record = ShipMesh.SectionRecord(0L, claim, 0, 0)
+        mesh.sections.add(record)
+        fun addOpaque(layer: RenderType, y: Int, left: Float, right: Float) {
+            val index = ShipSectionMesh.layerIndex(layer)
+            val arena = ShipLayerArena()
+            mesh.arenas[index] = arena
+            val vertices = stripVertices(y, left, right)
+            try {
+                QuadBucketer().use { bucketer ->
+                    val result = QuadBucketer.Result()
+                    bucketer.bucket(vertices.vertexBuffer(), null, null, result)
+                    record.slices[index] = arena.uploadSection(null, result.output, result)
+                }
+            } finally {
+                vertices.release()
+            }
+        }
+        addOpaque(RenderType.solid(), 0, 0.375f, 0.375f)
+        addOpaque(RenderType.cutoutMipped(), 1, 0.375f, 0.625f)
+        addOpaque(RenderType.cutout(), 2, 0.125f, 0.375f)
+        record.sortedMesh = ShipSectionMesh(claim, 0, 0).apply {
+            setBuffer(ShipSectionMesh.layerIndex(RenderType.translucent()), strip(3, 0.875f, 0.875f))
+        }
         try {
             glBindFramebuffer(GL_FRAMEBUFFER, scene)
             glBindRenderbuffer(GL_RENDERBUFFER, depth)
@@ -160,6 +175,7 @@ internal object ShipGeometryMaskGpu {
             inner.release()
             ShipMaskTarget.clearPool()
             mesh.close()
+            ShipLayerArena.deleteSharedIndexBuffer()
             VsDynamicLight.deleteStorages()
             glDisable(GL_STENCIL_TEST)
             glDisable(GL_SCISSOR_TEST)
@@ -176,7 +192,13 @@ internal object ShipGeometryMaskGpu {
         }
     }
 
-    fun strip(y: Int, leftUv: Float, rightUv: Float): VertexBuffer {
+    fun strip(y: Int, leftUv: Float, rightUv: Float): VertexBuffer =
+        VertexBuffer(VertexBuffer.Usage.STATIC).apply {
+            bind()
+            upload(stripVertices(y, leftUv, rightUv))
+        }
+
+    private fun stripVertices(y: Int, leftUv: Float, rightUv: Float): BufferBuilder.RenderedBuffer {
         val builder = BufferBuilder(256)
         builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK)
         fun vertex(x: Int, dy: Int, uv: Float) {
@@ -189,7 +211,7 @@ internal object ShipGeometryMaskGpu {
             vertex(start + 4, 1, uv)
             vertex(start, 1, uv)
         }
-        return VertexBuffer(VertexBuffer.Usage.STATIC).apply { bind(); upload(builder.end()) }
+        return builder.end()
     }
 
     private fun pixels(mask: ShipGeometryMask): List<Int> {

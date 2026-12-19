@@ -30,7 +30,7 @@ import java.util.UUID
  * Bump [CHANNEL_VERSION] whenever any codec here changes.
  */
 object VsMessages {
-    const val CHANNEL_VERSION = 1
+    const val CHANNEL_VERSION = 4
 
     lateinit var PLAYER_DRIVING: VsNetworkMessageType<PacketPlayerDriving>; private set
     lateinit var STOP_CHUNK_UPDATES: VsNetworkMessageType<PacketStopChunkUpdates>; private set
@@ -40,11 +40,17 @@ object VsMessages {
     lateinit var ENTITY_SHIP_MOTION: VsiNetworkMessageType<PacketEntityShipMotion>; private set
     lateinit var MOB_SHIP_ROTATION: VsNetworkMessageType<PacketMobShipRotation>; private set
     lateinit var PLAYER_SHIP_MOTION: VsNetworkMessageType<PacketPlayerShipMotion>; private set
+    lateinit var SHIP_CORRECTION: VsNetworkMessageType<PacketShipCorrection>; private set
     lateinit var CHANGE_KNOWN_SHIPS: VsNetworkMessageType<PacketChangeKnownShips>; private set
     lateinit var PHYSICS_DEBUG: VsNetworkMessageType<PacketPhysicsDebug>; private set
     lateinit var FLUID_PARCEL: VsNetworkMessageType<PacketFluidParcel>; private set
     lateinit var FLUID_PARCEL_BATCH: VsNetworkMessageType<PacketFluidParcelBatch>; private set
     lateinit var GRAVITRON_FREEZE: VsNetworkMessageType<PacketGravitronFreeze>; private set
+    lateinit var SHIP_RENDER_DISTANCE: VsNetworkMessageType<PacketShipRenderDistance>; private set
+    lateinit var DISTANT_SHIP: VsNetworkMessageType<PacketDistantShip>; private set
+    lateinit var DISTANT_SHIP_SECTIONS: VsNetworkMessageType<PacketDistantShipSections>; private set
+    lateinit var DISTANT_SHIP_TRANSFORMS: VsNetworkMessageType<PacketDistantShipTransforms>; private set
+    lateinit var REMOVE_DISTANT_SHIPS: VsNetworkMessageType<PacketRemoveDistantShips>; private set
 
     fun register(vsApi: VsiCore) {
         val fields = VsMessageCodecs(vsApi)
@@ -98,6 +104,10 @@ object VsMessages {
             VsNetworkDirection.TO_SERVER, vsApi.latestDelivery, vsApi.gameHandlerThread, latestKey = { it.vehicleID },
             boundClass = PacketPlayerShipMotion::class.java)
 
+        SHIP_CORRECTION = ch.message("ship_correction", fields.SHIP_CORRECTION_CODEC,
+            VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread,
+            boundClass = PacketShipCorrection::class.java)
+
         CHANGE_KNOWN_SHIPS = ch.message("change_known_ships",
             vsApi.newCompositeCodec(
                 vsApi.booleanCodec, PacketChangeKnownShips::add,
@@ -125,6 +135,18 @@ object VsMessages {
         GRAVITRON_FREEZE = ch.message("gravitron_freeze",
             vsApi.newCompositeCodec(vsApi.newEnumCodec<InteractionHand>(), PacketGravitronFreeze::hand, ::PacketGravitronFreeze),
             VsNetworkDirection.TO_SERVER, boundClass = PacketGravitronFreeze::class.java)
+
+        val distant = DistantShipCodecs(vsApi)
+        SHIP_RENDER_DISTANCE = ch.message("ship_render_distance", distant.SHIP_RENDER_DISTANCE,
+            VsNetworkDirection.TO_SERVER, boundClass = PacketShipRenderDistance::class.java)
+        DISTANT_SHIP = ch.message("distant_ship", distant.DISTANT_SHIP,
+            VsNetworkDirection.TO_CLIENT, boundClass = PacketDistantShip::class.java)
+        DISTANT_SHIP_SECTIONS = ch.message("distant_ship_sections", distant.DISTANT_SHIP_SECTIONS,
+            VsNetworkDirection.TO_CLIENT, boundClass = PacketDistantShipSections::class.java)
+        DISTANT_SHIP_TRANSFORMS = ch.message("distant_ship_transforms", distant.DISTANT_SHIP_TRANSFORMS,
+            VsNetworkDirection.TO_CLIENT, boundClass = PacketDistantShipTransforms::class.java)
+        REMOVE_DISTANT_SHIPS = ch.message("remove_distant_ships", distant.REMOVE_DISTANT_SHIPS,
+            VsNetworkDirection.TO_CLIENT, boundClass = PacketRemoveDistantShips::class.java)
     }
 }
 
@@ -192,12 +214,25 @@ internal class VsMessageCodecs(vsApi: VsCoreApi) {
             writer.writeBoolean(onGround)
             writer.writeVarInt(ticksSinceContact)
             writer.writeVarInt(vehicleID + 1)
+            writer.writeBoolean(swept)
         }
 
         override fun decode(reader: VsReader) = PacketPlayerShipMotion(
             reader.readVarLong(), reader.readDouble(), reader.readDouble(), reader.readDouble(), reader.readDouble(),
-            reader.readFloat(), reader.readBoolean(), reader.readVarInt(), reader.readVarInt() - 1
+            reader.readFloat(), reader.readBoolean(), reader.readVarInt(), reader.readVarInt() - 1, reader.readBoolean()
         )
+    }
+
+    internal val SHIP_CORRECTION_CODEC: VsCodec<PacketShipCorrection> = object : VsCodec<PacketShipCorrection> {
+        override fun encode(writer: VsWriter, value: PacketShipCorrection) = with(value) {
+            writer.writeVarLong(shipID)
+            writer.writeDouble(x); writer.writeDouble(y); writer.writeDouble(z)
+            writer.writeVarInt(vehicleID + 1)
+            writer.writeDouble(worldX); writer.writeDouble(worldY); writer.writeDouble(worldZ)
+        }
+
+        override fun decode(reader: VsReader) = PacketShipCorrection(reader.readVarLong(), reader.readDouble(), reader.readDouble(),
+            reader.readDouble(), reader.readVarInt() - 1, reader.readDouble(), reader.readDouble(), reader.readDouble())
     }
 
     private val FLUID_PARCEL_STATE: VsCodec<FluidParcelState> = object : VsCodec<FluidParcelState> {

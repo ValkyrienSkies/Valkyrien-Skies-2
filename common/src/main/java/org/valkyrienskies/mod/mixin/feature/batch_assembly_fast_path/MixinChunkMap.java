@@ -26,6 +26,9 @@ public abstract class MixinChunkMap {
     @Final
     ServerLevel level;
 
+    @Shadow
+    protected abstract void markPositionReplaceable(ChunkPos pos);
+
     @Inject(method = "scheduleChunkLoad", at = @At("HEAD"), cancellable = true)
     private void vs$skipDiskReadForBatchAssembly(
         final ChunkPos pos,
@@ -34,6 +37,8 @@ public abstract class MixinChunkMap {
         if (!BatchAssemblyFastPath.isActive()) return; // cheap static check, hot path
         if (!BatchAssemblyFastPath.isRegistered(pos.toLong())) return;
 
+        // As vanilla does for a chunk with nothing on disk, so saving it later needs no disk read
+        markPositionReplaceable(pos);
         cir.setReturnValue(CompletableFuture.completedFuture(Either.left(new ProtoChunk(
             pos, UpgradeData.EMPTY, this.level,
             this.level.registryAccess().registryOrThrow(Registries.BIOME), null

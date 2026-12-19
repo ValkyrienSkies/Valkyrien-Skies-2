@@ -23,6 +23,7 @@ import org.valkyrienskies.mod.api.render.ShipMaterialPass
 import org.valkyrienskies.mod.api.render.ShipMaterialSelection
 import org.valkyrienskies.mod.api.render.ShipRenderView
 import org.valkyrienskies.mod.api_impl.events.VsApiImpl
+import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.util.DimensionIdProvider
 
 class ShipRenderViewsTest {
@@ -146,6 +147,48 @@ class ShipRenderViewsTest {
         }
         ShipRenderViews.render(main, { error("no visibility filters registered") }) {
             assertTrue(ShipRenderViews.shouldRenderShip(ship))
+        }
+    }
+
+    @Test
+    fun `shipRenderDistance override caps loaded ships without hiding large nearby ships`() {
+        val view = mockk<ShipRenderView> {
+            every { camera.position } returns Vec3(0.0, 64.0, 0.0)
+        }
+        val within = mockk<ClientShip> {
+            every { id } returns 1L
+            every { renderAABB } returns AABBd(45.0, 60.0, -5.0, 55.0, 70.0, 5.0)
+        }
+        val beyond = mockk<ClientShip> {
+            every { id } returns 2L
+            every { renderAABB } returns AABBd(95.0, 60.0, -5.0, 105.0, 70.0, 5.0)
+        }
+        val largeNearby = mockk<ClientShip> {
+            every { id } returns 3L
+            every { renderAABB } returns AABBd(10.0, 60.0, -5.0, 390.0, 70.0, 5.0)
+        }
+
+        val previous = VSGameConfig.CLIENT.DistantShips.shipRenderDistance
+        try {
+            VSGameConfig.CLIENT.DistantShips.shipRenderDistance = 4 // 64 blocks
+            assertEquals(64, ShipRenderViews.shipRenderDistanceLimitBlocks())
+            assertTrue(ShipRenderViews.isWithinShipRenderDistance(within.renderAABB, 0.0, 64.0, 0.0))
+            assertFalse(ShipRenderViews.isWithinShipRenderDistance(beyond.renderAABB, 0.0, 64.0, 0.0))
+            assertTrue(ShipRenderViews.isWithinShipRenderDistance(largeNearby.renderAABB, 0.0, 64.0, 0.0))
+
+            ShipRenderViews.render(view, { listOf(within, beyond, largeNearby) }) {
+                assertTrue(ShipRenderViews.shouldRenderShip(within))
+                assertFalse(ShipRenderViews.shouldRenderShip(beyond))
+                assertTrue(ShipRenderViews.shouldRenderShip(largeNearby))
+            }
+
+            VSGameConfig.CLIENT.DistantShips.shipRenderDistance = 0
+            assertNull(ShipRenderViews.shipRenderDistanceLimitBlocks())
+            ShipRenderViews.render(view, { error("should not query ships when limit is off and no predicates exist") }) {
+                assertTrue(ShipRenderViews.shouldRenderShip(beyond))
+            }
+        } finally {
+            VSGameConfig.CLIENT.DistantShips.shipRenderDistance = previous
         }
     }
 }
