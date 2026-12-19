@@ -285,9 +285,7 @@ def run(github, manifest, output, timeout):
     core_jars = wait_for(github, 'core', core_sha, ('gradle_build', 'publish_to_maven'), core_artifacts, timeout)
     record('core', core_sha, core_version, jar_sha256=verify_bundled_native(core_jars['impl'], native))
 
-    vs2_sha = pin(github, 'vs2', source['vs2']['sha'],
-                  {'vs_core_version': core_version, 'krunch_version': bridge_version,
-                   'krunch_api_version': api_version}, native_sha)
+    vs2_sha = pin(github, 'vs2', source['vs2']['sha'], {'vs_core_version': core_version}, native_sha)
     vs2_version = property_value(github.properties('vs2', vs2_sha), 'mod_version') + '+' + vs2_sha[:10]
 
     def vs2_artifacts():
