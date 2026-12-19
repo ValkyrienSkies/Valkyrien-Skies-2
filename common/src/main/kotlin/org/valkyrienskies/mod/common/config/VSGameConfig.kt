@@ -222,6 +222,9 @@ object VSGameConfig {
         class SHIP_INTERACTIONS {
             @ConfigEntry(description = "Let ships block sky light in mob spawn and mob light checks.")
             var shipShadows = true
+
+            @ConfigEntry(description = "Random-tick falling blocks on ships so they fall if unsupported in world")
+            var shipFallingBlockTicks = true
         }
 
         @ConfigCategory(title = "Block placement")
