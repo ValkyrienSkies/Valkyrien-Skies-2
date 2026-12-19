@@ -44,7 +44,7 @@ public abstract class MixinPollinateGoal {
         final BlockPos beePos = field_20377.blockPosition();
         try {
             final Optional<BlockPos> res = VSGameUtilsKt.transformToNearbyShipsAndWorld(
-                this.field_20377.level(), beePos.getX(), beePos.getY(), beePos.getZ(), 5.0
+                this.field_20377.level(), beePos.getX() + 0.5, beePos.getY() + 0.5, beePos.getZ() + 0.5, 5.0
             ).stream().flatMap(pos -> {
                 vs$searchCenterOverride.set(BlockPos.containing(pos.x, pos.y, pos.z));
                 return findNearestBlock(VALID_POLLINATION_BLOCKS, 5.0).stream();

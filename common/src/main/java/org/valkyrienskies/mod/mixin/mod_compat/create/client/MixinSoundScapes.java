@@ -35,7 +35,7 @@ public abstract class MixinSoundScapes {
         final Ship ship = VSGameUtilsKt.getShipManagingPos(world, value);
         if (ship != null) {
             Vector3d tempVec = new Vector3d();
-            ship.getTransform().getShipToWorld().transformPosition(value.getX(), value.getY(), value.getZ(), tempVec);
+            ship.getTransform().getShipToWorld().transformPosition(value.getX() + 0.5, value.getY() + 0.5, value.getZ() + 0.5, tempVec);
             result = BlockPos.containing(tempVec.x, tempVec.y, tempVec.z);
         }
         return result;

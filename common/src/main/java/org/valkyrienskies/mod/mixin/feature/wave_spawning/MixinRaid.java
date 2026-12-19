@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.raid.Raid;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -26,7 +27,7 @@ public abstract class MixinRaid {
     @WrapOperation(method = "getValidSpawnPos", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/raid/Raid;findRandomSpawnPos(II)Lnet/minecraft/core/BlockPos;"))
     private BlockPos onFindRandomSpawnPos(Raid instance, int i, int j, Operation<BlockPos> original) {
         BlockPos originalCenter = this.getCenter();
-        this.setCenter(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(this.level, originalCenter)));
+        this.setCenter(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(this.level, Vec3.atCenterOf(originalCenter))));
         BlockPos result = original.call(instance, i, j);
         this.setCenter(originalCenter);
         if (result != null) {
@@ -39,7 +40,7 @@ public abstract class MixinRaid {
     @WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/raid/Raid;findRandomSpawnPos(II)Lnet/minecraft/core/BlockPos;"))
     private BlockPos onFindRandomSpawnPos2(Raid instance, int i, int j, Operation<BlockPos> original) {
         BlockPos originalCenter = this.getCenter();
-        this.setCenter(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(this.level, originalCenter)));
+        this.setCenter(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(this.level, Vec3.atCenterOf(originalCenter))));
         BlockPos result = original.call(instance, i, j);
         this.setCenter(originalCenter);
         if (result != null) {
