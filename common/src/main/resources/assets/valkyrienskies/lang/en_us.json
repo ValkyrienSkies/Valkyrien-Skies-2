@@ -70,6 +70,9 @@
   "argument.valkyrienskies.ship.options.velocity": "Velocity (length)",
   "argument.valkyrienskies.ship.options.slug": "Ship name",
 
+  "commands.data.ship.query": "%s has the following ship data: %s",
+  "commands.data.ship.not_allowed": "Setting ship data is not allowed",
+
   "command.valkyrienskies.delete.success_one": "Deleted %s!",
   "command.valkyrienskies.delete.success": "Deleted %d ships!",
   "command.valkyrienskies.remass.success_one": "Recalculated mass for %s!",
