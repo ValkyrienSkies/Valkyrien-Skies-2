@@ -23,6 +23,7 @@
     "accessors.world.level.block.StairBlockAccessor",
     "accessors.world.level.pathfinder.PathAccessor",
     "accessors.world.level.pathfinder.WalkNodeEvaluatorInvoker",
+    "commands.MixinDataCommands",
     "commands.argument.selector.MixinEntitySelectorParser",
     "config.MixinForgeConfigSpec",
     "entity.MixinEntity",
