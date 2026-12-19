@@ -45,6 +45,8 @@ public final class ShipRenderObject implements BatchedShipDrawable {
     private final LongOpenHashSet knownActiveChunks = new LongOpenHashSet();
     private final LongOpenHashSet dirtySections = new LongOpenHashSet();
     private final LongOpenHashSet pendingRelightSections = new LongOpenHashSet();
+    // Sections built at least once; the mesh keeps drawing them while a rebuild is pending
+    private final LongOpenHashSet compiledSections = new LongOpenHashSet();
     private final LongOpenHashSet biomeDirtyScratch = new LongOpenHashSet();
     private final LongOpenHashSet currentChunksScratch = new LongOpenHashSet();
 
@@ -83,6 +85,10 @@ public final class ShipRenderObject implements BatchedShipDrawable {
     @Override
     public ShipMesh getMesh() {
         return mesh;
+    }
+
+    public boolean isSectionCompiled(final long section) {
+        return built && compiledSections.contains(section);
     }
 
     @Override
@@ -319,6 +325,7 @@ public final class ShipRenderObject implements BatchedShipDrawable {
         biomeTints.clear();
         knownActiveChunks.clear();
         pendingRelightSections.clear();
+        compiledSections.clear();
 
         final LongList sectionPositions = new LongArrayList();
         final int[] minChunk = {Integer.MAX_VALUE, Integer.MAX_VALUE};
@@ -345,6 +352,7 @@ public final class ShipRenderObject implements BatchedShipDrawable {
             if (!sectionPositions.isEmpty()) {
                 compiler.compileSectionsIntoMesh(level, dispatcher, ship, biomeTints, sectionPositions,
                     mesh, spriteIndex);
+                compiledSections.addAll(sectionPositions);
             }
         } else {
             refInitialized = false;
@@ -369,6 +377,7 @@ public final class ShipRenderObject implements BatchedShipDrawable {
             biomeTints.clear();
             knownActiveChunks.clear();
             pendingRelightSections.clear();
+            compiledSections.clear();
             synchronized (dirtySections) {
                 dirtySections.clear();
             }
@@ -405,6 +414,7 @@ public final class ShipRenderObject implements BatchedShipDrawable {
                 mesh.removeSection(secPos);
                 biomeTints.clearSection(secPos);
                 pendingRelightSections.remove(secPos);
+                compiledSections.remove(secPos);
                 markNeighborIfPresent(cx - 1, sy, cz);
                 markNeighborIfPresent(cx + 1, sy, cz);
                 markNeighborIfPresent(cx, sy, cz - 1);
@@ -492,6 +502,7 @@ public final class ShipRenderObject implements BatchedShipDrawable {
         }
         compiler.compileSectionsIntoMesh(level, dispatcher, ship, biomeTints, sectionPositions,
             mesh, spriteIndex);
+        compiledSections.addAll(sectionPositions);
         meshEmpty = mesh.isEmpty();
     }
 
@@ -500,6 +511,7 @@ public final class ShipRenderObject implements BatchedShipDrawable {
         biomeTints.clear();
         knownActiveChunks.clear();
         pendingRelightSections.clear();
+        compiledSections.clear();
         if (mesh != null) {
             mesh.close();
             mesh = null;

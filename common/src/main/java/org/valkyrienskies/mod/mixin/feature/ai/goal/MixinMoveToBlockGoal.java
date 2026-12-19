@@ -7,6 +7,7 @@ import net.minecraft.core.Position;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.goal.MoveToBlockGoal;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -29,7 +30,7 @@ public class MixinMoveToBlockGoal {
 
     @WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;closerToCenterThan(Lnet/minecraft/core/Position;D)Z"))
     private boolean onCloserToCenterThan(BlockPos instance, Position position, double v, Operation<Boolean> original) {
-        return original.call(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(this.mob.level(), instance)), position, v);
+        return original.call(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(this.mob.level(), Vec3.atCenterOf(instance))), position, v);
     }
 
     @Redirect(

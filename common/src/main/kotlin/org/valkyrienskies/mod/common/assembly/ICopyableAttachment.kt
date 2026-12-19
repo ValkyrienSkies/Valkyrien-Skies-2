@@ -7,7 +7,6 @@ import org.joml.Vector3dc
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
-import java.util.function.Supplier
 //TODO refine docs
 //TODO finish
 //TODO move to .api?
@@ -21,32 +20,21 @@ interface ICopyableAttachment {
      * Should be called before jackson serialization
      */
     fun onCopy(
-        level: Supplier<ServerLevel>,
+        level: ServerLevel,
         shipOn: LoadedServerShip,
         shipsToBeSaved: List<ServerShip>,
         centerPositions: Map<ShipId, Vector3dc>
-    )
-
-    fun onAfterCopy(
-        level: Supplier<ServerLevel>,
-        shipOn: LoadedServerShip,
-        shipsToBeSaved: List<ServerShip>,
-        centerPositions: Map<ShipId, Vector3dc>
-    ) {}
+    ): CompoundTag
 
     /**
      * Should be called after jackson deserialization
      */
     fun onPaste(
-        level: Supplier<ServerLevel>,
+        level: ServerLevel,
         shipOn: LoadedServerShip,
-        loadedShips: Map<Long, ServerShip>,
-        centerPositions: Map<ShipId, Pair<Vector3dc, Vector3dc>>
+        oldIdToNewShip: Map<Long, ServerShip>,
+        centerPositions: Map<Long, Pair<Vector3dc, Vector3dc>>,
+        oldJointIdToNewId: Map<Int, Int>,
+        tag: CompoundTag
     )
-
-    fun saveToTag(): CompoundTag
-}
-
-interface ICopyableAttachmentFactory<T : ICopyableAttachment> {
-    fun create(tag: CompoundTag): T
 }

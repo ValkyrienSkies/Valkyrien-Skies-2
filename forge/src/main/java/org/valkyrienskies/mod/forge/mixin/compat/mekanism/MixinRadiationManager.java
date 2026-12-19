@@ -6,13 +6,13 @@ import mekanism.common.lib.radiation.RadiationManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
-import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 
 @Mixin(RadiationManager.class)
 public class MixinRadiationManager  {
@@ -25,7 +25,7 @@ public class MixinRadiationManager  {
             return coord4D;
         }else{
             return new Coord4D(BlockPos.containing(
-                VectorConversionsMCKt.toMinecraft(VSGameUtilsKt.toWorldCoordinates(ship, coord4D.getPos()))), coord4D.dimension);
+                VSGameUtilsKt.toWorldCoordinates(ship, Vec3.atCenterOf(coord4D.getPos()))), coord4D.dimension);
         }
     }
 }
