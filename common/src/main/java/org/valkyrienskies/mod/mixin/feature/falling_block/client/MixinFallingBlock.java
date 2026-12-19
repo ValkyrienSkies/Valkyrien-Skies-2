@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.common.util.FallingBlockSupport;
 
-// On a ship an unsupported falling block makes dust from its underside
+// On a ship, dust shows when the tilt leaves the block unsupported, and falls from its face toward world down
 @Mixin(FallingBlock.class)
 public abstract class MixinFallingBlock {
     @WrapOperation(

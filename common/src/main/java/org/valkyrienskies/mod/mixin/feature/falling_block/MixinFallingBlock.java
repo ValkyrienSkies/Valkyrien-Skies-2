@@ -14,7 +14,8 @@ import org.valkyrienskies.mod.common.util.FallingBlockSupport;
 
 @Mixin({FallingBlock.class, BrushableBlock.class})
 public abstract class MixinFallingBlock {
-    // On a ship a falling block falls unless its neighbours together hold it within 45° of world down
+    // On a ship a falling block falls unless its solid neighbours hold it within 45° of world down.
+    // They count together, so two or more can hold a block tipped onto a corner when none can alone.
     @WrapOperation(
         method = "tick",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/block/FallingBlock;isFree(Lnet/minecraft/world/level/block/state/BlockState;)Z")

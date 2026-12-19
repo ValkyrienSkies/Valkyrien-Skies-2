@@ -13,9 +13,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.util.FallingBlockSupport;
 
-// Ship chunks random-tick falling blocks so a block a turning ship makes blocks fall
+// A turning ship tilts its blocks without a block update, so ship chunks random-tick falling blocks to let unsupported ones fall
 // Not a perfect parity solution, but a perfect parity solution would be expensive for little gain
 @Mixin(ServerLevel.class)
 public abstract class MixinServerLevel {
@@ -25,8 +26,8 @@ public abstract class MixinServerLevel {
     )
     private boolean vs$shipSectionTicks(final LevelChunkSection section, final Operation<Boolean> original,
         @Local(argsOnly = true) final LevelChunk chunk, @Share("isShipChunk") final LocalRef<Boolean> isShipChunk) {
-        return original.call(section) ||
-            (vs$isShipChunk(chunk, isShipChunk) && section.maybeHas(state -> FallingBlockSupport.INSTANCE.fallsOnShip(state.getBlock())));
+        return original.call(section) || (VSGameConfig.SERVER.getShipInteractions().getShipFallingBlockTicks() &&
+            vs$isShipChunk(chunk, isShipChunk) && section.maybeHas(state -> FallingBlockSupport.INSTANCE.fallsOnShip(state.getBlock())));
     }
 
     @WrapOperation(
@@ -35,7 +36,8 @@ public abstract class MixinServerLevel {
     )
     private boolean vs$shipBlockTicks(final BlockState state, final Operation<Boolean> original,
         @Local(argsOnly = true) final LevelChunk chunk, @Share("isShipChunk") final LocalRef<Boolean> isShipChunk) {
-        return original.call(state) || (vs$isShipChunk(chunk, isShipChunk) && FallingBlockSupport.INSTANCE.fallsOnShip(state.getBlock()));
+        return original.call(state) || (VSGameConfig.SERVER.getShipInteractions().getShipFallingBlockTicks() &&
+            vs$isShipChunk(chunk, isShipChunk) && FallingBlockSupport.INSTANCE.fallsOnShip(state.getBlock()));
     }
 
     @Unique
