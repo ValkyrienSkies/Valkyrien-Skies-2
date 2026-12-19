@@ -37,7 +37,7 @@ public class MixinMoveControl {
             return originalShape;
         }
         if (originalShape.isEmpty()) {
-            Iterable<Vector3d> alternates = ValkyrienSkies.positionToNearbyShips(this.mob.level(), blockPos.getX(), blockPos.getY(), blockPos.getZ());
+            Iterable<Vector3d> alternates = ValkyrienSkies.positionToNearbyShips(this.mob.level(), blockPos.getX() + 0.5, blockPos.getY() + 0.5, blockPos.getZ() + 0.5);
             for (Vector3d alternate : alternates) {
                 BlockPos alternatePos = BlockPos.containing(ValkyrienSkies.toMinecraft(alternate));
                 BlockState alternateState = this.mob.level().getBlockState(alternatePos);

@@ -41,6 +41,7 @@ object VsMessages {
     lateinit var MOB_SHIP_ROTATION: VsNetworkMessageType<PacketMobShipRotation>; private set
     lateinit var PLAYER_SHIP_MOTION: VsNetworkMessageType<PacketPlayerShipMotion>; private set
     lateinit var SHIP_CORRECTION: VsNetworkMessageType<PacketShipCorrection>; private set
+    lateinit var RECONNECT_SHIP: VsNetworkMessageType<PacketReconnectShip>; private set
     lateinit var CHANGE_KNOWN_SHIPS: VsNetworkMessageType<PacketChangeKnownShips>; private set
     lateinit var PHYSICS_DEBUG: VsNetworkMessageType<PacketPhysicsDebug>; private set
     lateinit var FLUID_PARCEL: VsNetworkMessageType<PacketFluidParcel>; private set
@@ -107,6 +108,10 @@ object VsMessages {
         SHIP_CORRECTION = ch.message("ship_correction", fields.SHIP_CORRECTION_CODEC,
             VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread,
             boundClass = PacketShipCorrection::class.java)
+
+        RECONNECT_SHIP = ch.message("reconnect_ship", fields.RECONNECT_SHIP_CODEC,
+            VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread,
+            boundClass = PacketReconnectShip::class.java)
 
         CHANGE_KNOWN_SHIPS = ch.message("change_known_ships",
             vsApi.newCompositeCodec(
@@ -233,6 +238,16 @@ internal class VsMessageCodecs(vsApi: VsCoreApi) {
 
         override fun decode(reader: VsReader) = PacketShipCorrection(reader.readVarLong(), reader.readDouble(), reader.readDouble(),
             reader.readDouble(), reader.readVarInt() - 1, reader.readDouble(), reader.readDouble(), reader.readDouble())
+    }
+
+    internal val RECONNECT_SHIP_CODEC: VsCodec<PacketReconnectShip> = object : VsCodec<PacketReconnectShip> {
+        override fun encode(writer: VsWriter, value: PacketReconnectShip) = with(value) {
+            writer.writeVarLong(shipID)
+            writer.writeDouble(x); writer.writeDouble(y); writer.writeDouble(z)
+        }
+
+        override fun decode(reader: VsReader) =
+            PacketReconnectShip(reader.readVarLong(), reader.readDouble(), reader.readDouble(), reader.readDouble())
     }
 
     private val FLUID_PARCEL_STATE: VsCodec<FluidParcelState> = object : VsCodec<FluidParcelState> {

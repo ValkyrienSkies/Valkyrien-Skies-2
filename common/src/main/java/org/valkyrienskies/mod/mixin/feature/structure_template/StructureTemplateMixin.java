@@ -41,6 +41,7 @@ import java.util.stream.Stream;
 import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.mod.api.ValkyrienSkies;
 import org.valkyrienskies.mod.common.assembly.ICopyableBlock;
+import org.valkyrienskies.mod.common.assembly.ICopyableEntity;
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager;
 import org.valkyrienskies.mod.common.entity.handling.WorldEntityHandler;
 import org.valkyrienskies.mod.compat.LoadedMods;
@@ -181,7 +182,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         this.palettes.clear();
         this.palettes.add(PaletteInvoker.invokeInit(finalBlockList));
 
-        this.vs$fillEntities(level, ship, min, max, ownedVoxels);
+        this.vs$fillEntities(level, ship, min, max, shipsBeingCopied, centerPositions, ownedVoxels);
     }
 
     @Unique
@@ -190,6 +191,8 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
         ServerShip ship,
         BlockPos min,
         BlockPos max,
+        @NotNull List<ServerShip> shipsBeingCopied,
+        @NotNull Map<Long, Vector3d> centerPositions,
         @Nullable Set<BlockPos> ownedVoxels
     ) {
         this.entityInfoList.clear();
@@ -254,13 +257,19 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
                 BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()
             );
 
-            this.entityInfoList.add(
-                new StructureTemplate.StructureEntityInfo(
-                    relativePos,
-                    relativeBlockPos,
-                    entityNbt
-                )
-            );
+            CompoundTag customTag = null;
+            if (entity instanceof ICopyableEntity copyable) {
+                customTag = copyable.onCopy((ServerLevel) level, entityNbt.copy(), shipsBeingCopied, centerPositions);
+            }
+
+            StructureTemplate.StructureEntityInfo entityInfo;
+            if (customTag != null) {
+                entityInfo = new StructureTemplate.StructureEntityInfo(relativePos, relativeBlockPos, customTag);
+            } else {
+                entityInfo = new StructureTemplate.StructureEntityInfo(relativePos, relativeBlockPos, entityNbt);
+            }
+
+            this.entityInfoList.add(entityInfo);
             // Glue across a split stays on both ships
             if (ownedVoxels == null || !LoadedMods.getCreate() || !CreateContraptionCapture.gluesUnmovedBlocks(entity, ownedVoxels)) {
                 this.vs$capturedEntities.add(entity);

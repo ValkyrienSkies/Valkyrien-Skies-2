@@ -20,6 +20,7 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getLevelFromDimensionId
 import org.valkyrienskies.mod.common.mcPlayer
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
 import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext
 import org.valkyrienskies.mod.common.util.VSServerLevel
@@ -54,7 +55,15 @@ object ChunkManagement {
         val executedUnwatchTasks =
             ArrayList<VsiChunkUnwatchTask>(minOf(chunkUnwatchTasks.size, maxUnwatchTasks))
 
-        for (chunkWatchTask in chunkWatchTasks.asSequence().take(maxWatchTasks)) {
+        // Send the chunks of the ship each reconnecting player logged out on before other ships' chunks
+        val reconnectShips = if (chunkWatchTasks.size <= maxWatchTasks) emptyList() else
+            server.playerList.players.mapNotNull { (it as IEntityDraggingInformationProvider).draggingInformation.reconnectShip }
+        val orderedWatchTasks = if (reconnectShips.isEmpty()) chunkWatchTasks else {
+            val (first, rest) = chunkWatchTasks.partition { it.ship.id in reconnectShips }
+            first + rest
+        }
+
+        for (chunkWatchTask in orderedWatchTasks.asSequence().take(maxWatchTasks)) {
             logger.debug(
                 "Watch task for dimension " + chunkWatchTask.dimensionId + ": " +
                     chunkWatchTask.chunkX + " : " + chunkWatchTask.chunkZ
