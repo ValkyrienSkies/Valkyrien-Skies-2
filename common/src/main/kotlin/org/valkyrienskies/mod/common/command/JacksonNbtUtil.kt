@@ -54,13 +54,26 @@ object JacksonNbtUtil {
         if (node.isArray) {
             val tag = ListTag()
             for (value in node) {
-                tag.add(convertToTag(value))
+                val tempTag = CompoundTag()
+                // We have to store as "": value because nbt lists can't hold values of different types.
+                // Although java lists are usually single types, they aren't when there's null involved.
+                // E.g. [1, 2, null] -> [1, 2, {}] -> error
+                // So it becomes instead [{"": 1}, {"": 2}, {"": {}}]
+                tempTag.put("", convertToTag(value))
+                tag.add(tempTag)
             }
             return tag
         }
 
         if (node.isBoolean) {
             return ByteTag.valueOf(node.asBoolean())
+        }
+
+        if (node.isBinary) {
+            val bytes = node.binaryValue().map { b -> ByteTag.valueOf(b) }
+            val list = ListTag()
+            list.addAll(bytes)
+            return list
         }
 
         if (node is NumericNode) {
