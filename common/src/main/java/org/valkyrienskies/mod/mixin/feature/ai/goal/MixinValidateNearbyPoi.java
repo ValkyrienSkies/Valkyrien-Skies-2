@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Position;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.behavior.ValidateNearbyPoi;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
@@ -17,6 +18,6 @@ public class MixinValidateNearbyPoi {
     private static boolean onCloserToCenterThan(BlockPos instance, Position position, double v,
         Operation<Boolean> original, @Local
         LivingEntity livingEntity) {
-        return original.call(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(livingEntity.level(), instance)), position, v);
+        return original.call(BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(livingEntity.level(), Vec3.atCenterOf(instance))), position, v);
     }
 }

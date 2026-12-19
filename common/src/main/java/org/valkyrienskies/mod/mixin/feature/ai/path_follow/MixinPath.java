@@ -41,7 +41,7 @@ public abstract class MixinPath {
         if (!(frame instanceof PathfindingFrame.InShip inShip)) return;
 
         try {
-            cir.setReturnValue(vs$shipLocalNodeToWorld(inShip, node));
+            cir.setReturnValue(vs$shipLocalNodeToWorld(inShip, node, entity));
         } catch (final Throwable t) {
             // fall through to vanilla
         }
@@ -58,7 +58,7 @@ public abstract class MixinPath {
         if (!(frame instanceof PathfindingFrame.InShip inShip)) return;
 
         try {
-            cir.setReturnValue(vs$shipLocalNodeToWorld(inShip, node));
+            cir.setReturnValue(vs$shipLocalNodeToWorld(inShip, node, entity));
         } catch (final Throwable t) {
             // fall through to vanilla
         }
@@ -146,9 +146,10 @@ public abstract class MixinPath {
         return BlockPos.containing(scratch.x, scratch.y, scratch.z);
     }
 
-    private static Vec3 vs$shipLocalNodeToWorld(final PathfindingFrame.InShip inShip, final Node node) {
+    private static Vec3 vs$shipLocalNodeToWorld(final PathfindingFrame.InShip inShip, final Node node, final Entity entity) {
         final Matrix4dc shipToWorld = vs$projectionFor(inShip, node);
-        final Vector3d scratch = VS$SCRATCH.get().set(node.x + 0.5, node.y, node.z + 0.5);
+        final double offset = (int) (entity.getBbWidth() + 1.0F) * 0.5;
+        final Vector3d scratch = VS$SCRATCH.get().set(node.x + offset, node.y, node.z + offset);
         shipToWorld.transformPosition(scratch);
         return new Vec3(scratch.x, scratch.y, scratch.z);
     }
