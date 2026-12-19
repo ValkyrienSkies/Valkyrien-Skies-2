@@ -1,0 +1,8 @@
+[
+  {
+    "comment": "Sound types have no registry. In order to maintain mod compatibility, sound_family is a reference to any block that uses a given sound_type.",
+    "sound_family": "minecraft:grass_block", "small": "fall", "large": "hit"
+  },
+  { "sound_family": "minecraft:gravel", "small": "hit", "large": "hit" },
+  { "sound_family": "minecraft:iron_block", "small": "fall", "large": "fall" }
+]

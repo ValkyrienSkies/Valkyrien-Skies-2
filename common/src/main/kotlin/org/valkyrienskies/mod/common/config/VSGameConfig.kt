@@ -82,6 +82,12 @@ object VSGameConfig {
 
             @ConfigEntry(description = "Doppler effect scaler. 1.0 for realistic; smaller value results in weaker doppler effect")
             var dopplerEffectScale = 1.0 / 20
+
+            @ConfigEntry(description = "Play ship collision sounds")
+            var collisionSounds = true
+
+            @ConfigEntry(description = "Volume of ship collision sounds", min = 0.0)
+            var collisionSoundVolume = 1.0
         }
         class CONNECTIVITY {
             @Deprecated("Legacy dynamic connectivity is disabled.")
@@ -214,6 +220,14 @@ object VSGameConfig {
 
             @ConfigEntry(description = "Water volume per block below which new spill deposits can dissipate, in full water blocks. Deposits reaching this volume remain finite puddles. Zero disables timed dissipation of landed puddles.", min = 0.0, max = 1.0)
             var splashVolumeThreshold = 0.25
+        }
+
+        @ConfigCategory(title = "Ship collision sounds")
+        val ShipCollisionSounds = SHIP_COLLISION_SOUNDS()
+
+        class SHIP_COLLISION_SOUNDS {
+            @ConfigEntry(description = "Play ship collision sounds. Disabling overrides client setting.")
+            var enabled = true
         }
 
         @ConfigCategory(title = "Ship interactions")
