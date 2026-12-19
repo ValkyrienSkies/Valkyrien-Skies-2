@@ -137,16 +137,15 @@ class ShipDataAccessor(private val storage: ShipDataAccessorStorage) : DataAcces
      * CompoundTags can't handle null values very well.
      * The jackson-serialized `null` just crashes,
      * while the GSON-serialized JsonNull causes the entire tag to end early.
-     * So we just remove null values altogether.
+     * So we just replace null values with {}
      */
-    fun stripNulls(e: JsonElement?): JsonElement? {
-        if (e == null || e.isJsonNull) return null
+    fun stripNulls(e: JsonElement?): JsonElement {
+        if (e == null || e.isJsonNull) return JsonObject()
 
         if (e.isJsonObject) {
             val out = JsonObject()
             for (en in e.asJsonObject.entrySet()) {
-                val v: JsonElement? = stripNulls(en.value)
-                if (v != null) out.add(en.key, v)
+                out.add(en.key, stripNulls(en.value))
             }
             return out
         }
@@ -154,8 +153,7 @@ class ShipDataAccessor(private val storage: ShipDataAccessorStorage) : DataAcces
         if (e.isJsonArray) {
             val out = JsonArray()
             for (el in e.asJsonArray) {
-                val v: JsonElement? = stripNulls(el)
-                if (v != null) out.add(v)
+                out.add(stripNulls(el))
             }
             return out
         }
