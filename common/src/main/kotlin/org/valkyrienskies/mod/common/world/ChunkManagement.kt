@@ -6,7 +6,9 @@ import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
+import net.minecraft.world.entity.Entity
 import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.phys.AABB
 import org.apache.commons.lang3.mutable.MutableObject
 import org.joml.primitives.AABBic
 import org.valkyrienskies.core.internal.world.VsiPlayer
@@ -14,10 +16,12 @@ import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.core.internal.world.chunks.VsiChunkUnwatchTask
 import org.valkyrienskies.core.internal.world.chunks.VsiChunkWatchTask
 import org.valkyrienskies.mod.common.VS2ChunkAllocator
+import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getLevelFromDimensionId
 import org.valkyrienskies.mod.common.mcPlayer
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
+import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext
 import org.valkyrienskies.mod.common.util.VSServerLevel
 import org.valkyrienskies.mod.mixin.accessors.server.level.ChunkMapAccessor
 import org.valkyrienskies.mod.util.logger
@@ -73,6 +77,17 @@ object ChunkManagement {
                 shipChunkOnlyColumns
                     .getOrPut(chunkWatchTask.dimensionId) { Long2LongOpenHashMap() }
                     .put(chunkPos.toLong(), chunkWatchTask.ship.id)
+                val column = AABB(
+                    chunkPos.minBlockX.toDouble(), level.minBuildHeight.toDouble(), chunkPos.minBlockZ.toDouble(),
+                    chunkPos.maxBlockX + 1.0, level.maxBuildHeight.toDouble(), chunkPos.maxBlockZ + 1.0
+                )
+                ShipyardEntityQueryContext.pushShipSpaceQuery(column, chunkWatchTask.ship.id)
+                try {
+                    level.getEntities(null as Entity?, column) { it.chunkPosition() == chunkPos }.firstOrNull()
+                        ?.let(::forceShipChunkOnlyColumnHolding)
+                } finally {
+                    ShipyardEntityQueryContext.popShipSpaceQuery()
+                }
             }
             (level as? VSServerLevel)?.addPendingForcedChunk(chunkPos.x, chunkPos.z)
 
@@ -225,6 +240,17 @@ object ChunkManagement {
                 dimensionIterator.remove()
             }
         }
+    }
+
+    fun forceShipChunkOnlyColumnHolding(entity: Entity) {
+        val level = entity.level() as? ServerLevel ?: return
+        val columns = shipChunkOnlyColumns[level.dimensionId] ?: return
+        val chunkPos = entity.chunkPosition()
+        val key = chunkPos.toLong()
+        if (!columns.containsKey(key)) return
+        columns.remove(key)
+        level.chunkSource.updateChunkForced(chunkPos, true)
+        level.chunkSource.removeRegionTicket(VSTicketType.SHIP_CHUNK, chunkPos, 0, chunkPos)
     }
 
     private fun columnOverlapsShipAABB(chunkX: Int, chunkZ: Int, shipAABB: AABBic): Boolean {
