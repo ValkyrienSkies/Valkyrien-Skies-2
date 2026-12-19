@@ -105,6 +105,7 @@ class DistantShipsTest {
         }
         val biomes = mockk<Registry<Biome>>(relaxed = true)
         every { biomes.getHolder(Biomes.PLAINS) } returns Optional.of(plainsHolder)
+        every { biomes.getHolderOrThrow(Biomes.PLAINS) } returns plainsHolder
         every { biomes.asHolderIdMap() } returns idMap
         every { biomes.holders() } answers { Stream.of(plainsHolder) }
         return biomes
@@ -115,11 +116,8 @@ class DistantShipsTest {
             Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES
         )
         states.set(1, 2, 3, block.defaultBlockState())
-        val biomeContainer = PalettedContainer(
-            biomes.asHolderIdMap(), biomes.getHolder(Biomes.PLAINS).get(), PalettedContainer.Strategy.SECTION_BIOMES
-        )
-        val section = LevelChunkSection(states, biomeContainer)
-        return DistantShipSnapshots.encode(listOf(DistantShipSnapshots.Section(sectionX, 4, 0, section, null, null)))
+        val section = DistantShipSnapshots.Section(sectionX, 4, 0, states, null, null)
+        return DistantShipSnapshots.assemble(listOf(DistantShipSnapshots.encodeSection(section)))
     }
 
     private fun fakeLevel(): ClientLevel {
@@ -678,7 +676,7 @@ class DistantShipsTest {
     }
 
     @Test
-    fun `tick sends updated shipRenderDistance without markViewDistanceDirty`() {
+    fun `tick sends updated shipRenderDistance once marked dirty`() {
         val level = fakeLevel()
         val mc = fakeMinecraft(level, 12)
         mockkStatic(LodCompat::class)
@@ -696,12 +694,16 @@ class DistantShipsTest {
 
         VSGameConfig.CLIENT.DistantShips.shipRenderDistance = 32
         DistantShips.tick(mc)
+        assertEquals(1, sent.size) // Nothing reported the change yet.
+
+        DistantShips.markViewDistanceDirty() // What the config update event does.
+        DistantShips.tick(mc)
         assertEquals(2, sent.size)
         assertEquals(512, sent[1].viewDistance)
     }
 
     @Test
-    fun `tick detects LodCompat distance change when DH is enabled without render distance change`() {
+    fun `tick sends LOD distance change once marked dirty`() {
         val level = fakeLevel()
         val mc = fakeMinecraft(level, 12)
         var lodDistance = 0
@@ -716,6 +718,7 @@ class DistantShipsTest {
         assertEquals(192, sent[0].viewDistance)
 
         lodDistance = 2048
+        DistantShips.markViewDistanceDirty() // What the LOD mod's config listener does.
         DistantShips.tick(mc)
         assertEquals(2, sent.size)
         assertEquals(2048, sent[1].viewDistance)

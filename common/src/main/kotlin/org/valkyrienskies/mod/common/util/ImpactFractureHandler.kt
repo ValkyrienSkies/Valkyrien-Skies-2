@@ -137,7 +137,7 @@ object ImpactFractureHandler {
             return
         }
         try {
-            val newShip = ShipAssembler.assembleToShip(level, blocks, 1.0)
+            val newShip = ShipAssembler.assembleToShip(level, blocks, 1.0, true)
             logger.info("Impact fracture: gouged ${blocks.size} world blocks into debris ship ${newShip.id} at ($cx,$cy,$cz)")
         } catch (e: Throwable) {
             logger.error("Impact fracture: failed to assemble world debris at ($cx,$cy,$cz)", e)

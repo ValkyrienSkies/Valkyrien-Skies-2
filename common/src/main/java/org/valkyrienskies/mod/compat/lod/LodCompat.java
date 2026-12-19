@@ -20,6 +20,7 @@ import org.lwjgl.opengl.GL20;
 import org.valkyrienskies.mod.api.render.ShipRenderView;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.common.render.batched.DistantShips;
 import org.valkyrienskies.mod.compat.LoadedMods;
 
@@ -62,7 +63,7 @@ public final class LodCompat {
         backends();
     }
 
-    static long currentFrame() {
+    public static long currentFrame() {
         return frame;
     }
 
@@ -150,7 +151,9 @@ public final class LodCompat {
         }
         final Minecraft minecraft = Minecraft.getInstance();
         // With Fabulous graphics the late hook draws into the weather target, so do not defer. DH turns it off.
-        if (Minecraft.useShaderTransparency() || ShipRenderViews.isNestedView()) {
+        // DH also skips its fade while a shader pack is in use.
+        if (Minecraft.useShaderTransparency() || ShipRenderViews.isNestedView()
+            || ShipRenderConfig.shaderPackActive()) {
             return Float.POSITIVE_INFINITY;
         }
         float distance = Float.POSITIVE_INFINITY;
@@ -194,7 +197,7 @@ public final class LodCompat {
             }
             return false;
         }
-        if (ShipRenderViews.isNestedView()) {
+        if (ShipRenderViews.isNestedView() || ShipRenderConfig.shaderPackActive()) {
             return false;
         }
         if (depthFrame != frame) {
@@ -335,40 +338,29 @@ public final class LodCompat {
      * @param fog {@code fog[0]} fog start and {@code fog[1]} fog end, in blocks; changed in place
      */
     public static void adjustShipFog(final float[] fog) {
+        if (!isTerrainFog()) return;
         final int blocks = renderDistanceBlocks();
         final LodRenderBackend backend = distanceBackend;
-        final boolean hasLod = blocks > 0 && backend != null;
-        final boolean renderDistant = VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips();
-        if (!hasLod) {
-            if (!renderDistant || fog[1] <= 0.0f) return;
-            final float shipBlocks = DistantShips.viewDistanceBlocks(Minecraft.getInstance());
-            if (shipBlocks <= fog[1]) return;
-            if (!isTerrainFog()) return;
-            final float scale = shipBlocks / fog[1];
-            fog[0] *= scale;
-            fog[1] = shipBlocks;
-            return;
+        if (blocks > 0 && backend != null) {
+            boolean lodFog;
+            try {
+                lodFog = backend.fogFractions(FOG);
+            } catch (final Throwable t) {
+                disable(backend, t);
+                lodFog = false;
+            }
+            if (lodFog) {
+                fog[0] = blocks * FOG[0];
+                fog[1] = blocks * FOG[1];
+            } else {
+                fog[0] = Math.max(fog[0], blocks * 4.0f);
+                fog[1] = Math.max(fog[1], blocks * 4.0f + 1.0f);
+            }
         }
-        if (!isTerrainFog()) return;
-        boolean lodFog;
-        try {
-            lodFog = backend.fogFractions(FOG);
-        } catch (final Throwable t) {
-            disable(backend, t);
-            lodFog = false;
-        }
-        if (lodFog) {
-            fog[0] = blocks * FOG[0];
-            fog[1] = blocks * FOG[1];
-        } else {
-            fog[0] = Math.max(fog[0], blocks * 4.0f);
-            fog[1] = Math.max(fog[1], blocks * 4.0f + 1.0f);
-        }
-        if (!renderDistant) return;
+        if (!VSGameConfig.CLIENT.getDistantShips().getRenderDistantShips()) return;
         final float shipBlocks = DistantShips.viewDistanceBlocks(Minecraft.getInstance());
         if (fog[1] > 0.0f && shipBlocks > fog[1]) {
-            final float scale = shipBlocks / fog[1];
-            fog[0] *= scale;
+            fog[0] *= shipBlocks / fog[1];
             fog[1] = shipBlocks;
         }
     }

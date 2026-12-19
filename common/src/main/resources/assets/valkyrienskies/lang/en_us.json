@@ -52,6 +52,7 @@
   "item.valkyrienskies.ship_welder.failed": "Welding failed. The original blocks have been restored; see the server log.",
   "item.valkyrienskies.ship_welder.success": "Ships aligned and welded into one ship.",
   "item.valkyrienskies.area_assembler": "Area Assembler",
+  "item.valkyrienskies.area_assembler.no_valid_blocks": "No valid blocks to assemble",
   "item.valkyrienskies.classic_area_assembler": "Classic Area Assembler",
   "item.valkyrienskies.connection_checker": "Connection Checker",
   "item.valkyrienskies.physics_entity_creator": "Physics Entity Creator",

@@ -448,7 +448,7 @@ class DistantShipServerTest {
     }
 
     @Test
-    fun `emptying player list clears cached snapshots so returning players do not get stale revision 0`() {
+    fun `last player leaving clears cached snapshots so returning players do not get stale revision 0`() {
         val h = Harness()
         h.registerPlayer(viewDistance = 512)
         h.tickN(10)
@@ -457,6 +457,7 @@ class DistantShipServerTest {
         val firstPayload = first[0].snapshot
 
         h.activePlayers.clear()
+        DistantShipServer.onPlayerDisconnect(h.player)
         h.tickN(1)
 
         h.sectionPayloadBytes = 512

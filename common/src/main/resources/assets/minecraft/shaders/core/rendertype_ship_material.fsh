@@ -1,5 +1,7 @@
 #version 330 core
 
+#moj_import <vs_ship_shader_precision.glsl>
+
 #define VS_MATERIAL_TERRAIN
 #define VS_NATIVE_PIECE
 #define VS_SHIP_LOD_OCCLUSION

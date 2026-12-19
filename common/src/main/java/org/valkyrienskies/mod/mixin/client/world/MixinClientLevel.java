@@ -58,6 +58,7 @@ import org.valkyrienskies.core.internal.world.VsiClientShipWorld;
 import org.valkyrienskies.core.util.AABBdUtilKt;
 import org.valkyrienskies.core.util.VectorConversionsKt;
 import org.valkyrienskies.mod.client.audio.SimpleSoundInstanceOnShip;
+import org.valkyrienskies.mod.client.ShipParticleShelter;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientProvider;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.ShipEffectLocations;
@@ -114,7 +115,12 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
         if (oldState == newState) return;
         VsDynamicLight.invalidateLightingRevision();
         final Ship ship = VSGameUtilsKt.getShipManagingPos((ClientLevel) (Object) this, pos);
-        if (ship != null) VsDynamicLight.invalidateShipEmitters(ship.getId());
+        if (ship != null) {
+            VsDynamicLight.invalidateShipEmitters(ship.getId());
+            if (oldState.blocksMotion() != newState.blocksMotion()) {
+                ShipParticleShelter.invalidate(ship.getId());
+            }
+        }
     }
 
     @Inject(method = "<init>", at = @At("TAIL"))
