@@ -283,6 +283,7 @@ public abstract class MixinBlockItem {
         return false;
     }
 
+    // TODO: Move to ValkyrienSkies.kt as an AABBd helper
     @Unique
     private static AABBd vs$deflateAabb(final AABBd source, final double amount) {
         final double minX = source.minX() + amount;
