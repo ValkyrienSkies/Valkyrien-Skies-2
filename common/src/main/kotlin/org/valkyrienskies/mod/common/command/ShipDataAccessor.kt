@@ -71,14 +71,7 @@ class ShipDataAccessor(private val storage: ShipDataAccessorStorage) : DataAcces
 
         tag.put("transform", transform)
 
-        var jsonNode = this.storage.nbt
-        if (jsonNode == NullNode.getInstance()) {
-            jsonNode = ObjectNode(JsonNodeFactory(false))
-        }
-
-        val json = JsonParser.parseString(jsonNode.toString())
-
-        val jsonAsTag = JsonOps.INSTANCE.convertTo(NbtOps.INSTANCE, stripNulls(json))
+        val jsonAsTag = JacksonNbtUtil.convertToTag(this.storage.nbt)
         tag.put("attachmentData", jsonAsTag)
 
         return tag
@@ -134,33 +127,6 @@ class ShipDataAccessor(private val storage: ShipDataAccessorStorage) : DataAcces
         tag.putDouble("maxZ", box.maxZ())
 
         return tag
-    }
-
-    /**
-     * CompoundTags can't handle null values very well.
-     * The jackson-serialized `null` just crashes,
-     * while the GSON-serialized JsonNull causes the entire tag to end early.
-     * So we just replace null values with {}
-     */
-    fun stripNulls(e: JsonElement?): JsonElement {
-        if (e == null || e.isJsonNull) return JsonObject()
-
-        if (e.isJsonObject) {
-            val out = JsonObject()
-            for (en in e.asJsonObject.entrySet()) {
-                out.add(en.key, stripNulls(en.value))
-            }
-            return out
-        }
-
-        if (e.isJsonArray) {
-            val out = JsonArray()
-            for (el in e.asJsonArray) {
-                out.add(stripNulls(el))
-            }
-            return out
-        }
-        return e
     }
 
     override fun getModifiedSuccess(): Component {
