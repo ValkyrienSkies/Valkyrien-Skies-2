@@ -48,7 +48,7 @@ public abstract class MixinFallingBlockEntity {
     )
     private BlockPos vs$landingPos(final FallingBlockEntity self, final Operation<BlockPos> original) {
         // vanilla asks for the landing cell before it asks whether the block is on the ground
-        final Ship ship = self.onGround() ? FallingBlockSupport.INSTANCE.holdingShip(self) : null;
+        final Ship ship = self.onGround() ? FallingBlockSupport.INSTANCE.landingShip(self) : null;
         return ship != null ? FallingBlockSupport.INSTANCE.landingCell(self, ship) : original.call(self);
     }
 }

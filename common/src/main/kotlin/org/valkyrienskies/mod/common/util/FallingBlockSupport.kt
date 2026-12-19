@@ -52,18 +52,25 @@ object FallingBlockSupport {
         entity.setPos(start.x, start.y, start.z)
     }
 
-    fun holdingShip(entity: FallingBlockEntity): Ship? {
+    fun landingShip(entity: FallingBlockEntity): Ship? {
         val level = entity.level()
         val probe = entity.boundingBox.expandTowards(0.0, -SHIP_PROBE_DEPTH, 0.0).toJOML()
-        return level.shipObjectWorld.loadedShips.getIntersecting(probe, level.dimensionId)
-            .firstOrNull { isHeld(level, it, landingCell(entity, it)) }
+        var under: Ship? = null
+        for (ship in level.shipObjectWorld.loadedShips.getIntersecting(probe, level.dimensionId)) {
+            if (isHeld(level, ship, landingCell(entity, ship))) return ship
+            if (under == null) under = ship
+        }
+        // Vanilla drops the block as an item on a ship that cannot hold it.
+        return under?.takeIf { !onWorld(entity) }
     }
+
+    private fun onWorld(entity: Entity): Boolean =
+        !entity.level().noCollision(entity, entity.boundingBox.move(0.0, -LANDING_LIFT, 0.0))
 
     fun landingCell(entity: Entity, ship: Ship): BlockPos = shipCell(entity, ship, LANDING_LIFT)
 
     fun landed(entity: FallingBlockEntity): Boolean {
-        val ship = holdingShip(entity)
-            ?: return !entity.level().noCollision(entity, entity.boundingBox.move(0.0, -LANDING_LIFT, 0.0))
+        val ship = landingShip(entity) ?: return onWorld(entity)
         // VS2's dragging already carries an entity standing on a ship so its own motion is relative to the ship
         val drag = (entity as IEntityDraggingInformationProvider).draggingInformation
         val dragged = drag.isEntityBeingDraggedByAShip() && drag.lastShipStoodOn == ship.id
@@ -72,6 +79,8 @@ object FallingBlockSupport {
         val relative = entity.deltaMovement.toJOML().sub(shipMotion)
         val still = LivingEntity.MIN_MOVEMENT_DISTANCE
         if (abs(relative.x) < still && abs(relative.y) < still && abs(relative.z) < still) return true
+        // Only a ship that holds the block applies friction
+        if (!isHeld(entity.level(), ship, landingCell(entity, ship))) return false
         val friction = entity.level().getBlockState(shipCell(entity, ship, -FRICTION_PROBE_DEPTH)).block.friction * 0.98
         entity.setDeltaMovement(shipMotion.x + relative.x * friction, shipMotion.y + relative.y, shipMotion.z + relative.z * friction)
         return false
