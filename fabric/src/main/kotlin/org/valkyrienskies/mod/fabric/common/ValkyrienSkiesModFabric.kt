@@ -4,6 +4,7 @@ import org.valkyrienskies.mod.common.fluid.ExteriorFluidFog
 import org.valkyrienskies.mod.common.fluid.RetainedFluidRenderer
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererCallback
+import fuzs.forgeconfigapiport.api.config.v2.ForgeConfigPaths
 import fuzs.forgeconfigapiport.api.config.v2.ForgeConfigRegistry
 import fuzs.forgeconfigapiport.api.config.v2.ModConfigEvents
 import net.fabricmc.api.EnvType
@@ -72,9 +73,11 @@ import org.valkyrienskies.mod.common.blockentity.TestAntigravBlockEntity
 import org.valkyrienskies.mod.common.blockentity.TestHingeBlockEntity
 import org.valkyrienskies.mod.common.blockentity.TestThrusterBlockEntity
 import org.valkyrienskies.mod.common.command.VSCommands
+import org.valkyrienskies.mod.common.config.ConfigType
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver
 import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.SlugDatapackResolver
+import org.valkyrienskies.mod.common.config.VSConfigEdits
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
 import org.valkyrienskies.mod.common.config.VSEntityHandlerDataLoader
 import org.valkyrienskies.mod.common.config.VSGameConfig
@@ -101,6 +104,8 @@ import org.valkyrienskies.mod.compat.hexcasting.HexcastingCompat
 import org.valkyrienskies.mod.fabric.compat.dynmap.FabricDynmapHandler
 import org.valkyrienskies.mod.fabric.compat.hexcasting.FabricShipAmbit
 import org.valkyrienskies.mod.util.ClientConnectivityUpdateQueue
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -119,11 +124,20 @@ class ValkyrienSkiesModFabric : ModInitializer {
         ModConfigEvents.loading(ValkyrienSkiesMod.MOD_ID).register (VSConfigUpdater::update)
 
         ForgeConfigRegistry.INSTANCE.apply {
-            register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.SERVER, VSConfigUpdater.SERVER_SPEC, "valkyrienskies/valkyrienskies-server.toml")
-            register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.SERVER, VSConfigUpdater.CORE_SERVER_SPEC, "valkyrienskies/vs-core-server.toml")
+            register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.SERVER, VSConfigUpdater.SERVER_SPEC, VSConfigEdits.serverFileName(ConfigType.SERVER))
+            register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.SERVER, VSConfigUpdater.CORE_SERVER_SPEC, VSConfigEdits.serverFileName(ConfigType.CORE_SERVER))
             register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.COMMON, VSConfigUpdater.COMMON_SPEC, "valkyrienskies/valkyrienskies-common.toml")
             register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.CLIENT, VSConfigUpdater.CLIENT_SPEC, "valkyrienskies/valkyrienskies-client.toml")
             register(ValkyrienSkiesMod.MOD_ID, ModConfig.Type.CLIENT, VSConfigUpdater.CORE_CLIENT_SPEC, "valkyrienskies/vs-core-client.toml")
+        }
+        VSConfigEdits.folders = object : VSConfigEdits.ServerConfigFolders {
+            override val shared get() = ForgeConfigPaths.INSTANCE.takeIf { it.forceGlobalServerConfigs() }?.commonConfigDirectory
+            override val defaults: Path get() = ForgeConfigPaths.INSTANCE.defaultConfigsDirectory
+        }
+        VSConfigEdits.modIcons = { modId ->
+            FabricLoader.getInstance().getModContainer(modId).flatMap { mod ->
+                mod.metadata.getIconPath(256).flatMap { mod.findPath(it) }
+            }.map { Files.newInputStream(it) }.orElse(null)
         }
 
         ValkyrienSkiesMod.TEST_CHAIR = TestChairBlock
