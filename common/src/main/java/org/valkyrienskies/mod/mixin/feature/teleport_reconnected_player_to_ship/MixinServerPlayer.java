@@ -10,6 +10,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -33,7 +34,7 @@ public abstract class MixinServerPlayer extends Player {
     public abstract ServerLevel serverLevel();
 
     @Unique
-    private Vector3d vs$reconnectPosition;
+    private Vector3dc vs$reconnectPosition;
 
     public MixinServerPlayer(final Level level, final BlockPos blockPos, final float f,
         final GameProfile gameProfile) {
@@ -61,7 +62,7 @@ public abstract class MixinServerPlayer extends Player {
         final double y = compoundTag.getDouble("RelativeShipY");
         final double z = compoundTag.getDouble("RelativeShipZ");
 
-        final Vector3d playerShipPosition = new Vector3d(x, y, z);
+        final Vector3dc playerShipPosition = new Vector3d(x, y, z);
         final Vector3d playerWorldPosition = ship.getShipToWorld().transformPosition(playerShipPosition, new Vector3d());
 
         setPos(playerWorldPosition.x, playerWorldPosition.y, playerWorldPosition.z);
@@ -81,7 +82,7 @@ public abstract class MixinServerPlayer extends Player {
             return;
         }
         if (tickCount == 1) VsMessages.INSTANCE.getRECONNECT_SHIP().sendToClient(VSGameUtilsKt.getPlayerWrapper(this),
-            new PacketReconnectShip(reconnectShip, vs$reconnectPosition.x, vs$reconnectPosition.y, vs$reconnectPosition.z));
+            new PacketReconnectShip(reconnectShip, vs$reconnectPosition.x(), vs$reconnectPosition.y(), vs$reconnectPosition.z()));
         if (!((PlayerKnownShipsDuck) this).vs_isKnownShip(reconnectShip)) return;
         final Vector3d position = ship.getShipToWorld().transformPosition(vs$reconnectPosition, new Vector3d());
         ServerShipMovement.INSTANCE.correct((ServerPlayer) (Object) this, this, reconnectShip, new Vec3(position.x, position.y, position.z));

@@ -65,7 +65,7 @@ object ClientShipMovement {
 
     fun isReconnecting() = reconnect != null
 
-    // The client's copy of a moving ship can jump ahead of the player while it catches up
+    // The client's copy of a moving ship lags behind the server's at first, which would leave the player behind
     private fun keepOnReconnectedShip() {
         val packet = reconnect ?: return
         val player = Minecraft.getInstance().player ?: return

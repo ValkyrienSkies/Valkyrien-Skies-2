@@ -78,7 +78,8 @@ object EntityShipCollisionUtils {
             return true
         }
         val info = (entity as IEntityDraggingInformationProvider).draggingInformation
-        // First and last blocked tick. Entries are only cleared while the player overlaps the ship, so for the local player an old one starts over
+        // When this ship started holding the player, and when it last did. The hold ends after the timeout.
+        // A record is removed only once the ship loads around the player, so on the client an old unused record starts a new hold.
         val blocked = (info.unloadedShipHolds ?: HashMap<ShipId, LongArray>().also { info.unloadedShipHolds = it }).compute(ship.id) { _, old ->
             if (old == null || entity.isLocalPlayer && currentTick - old[1] > PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS) longArrayOf(currentTick, currentTick)
             else old.also { it[1] = currentTick }
@@ -134,13 +135,13 @@ object EntityShipCollisionUtils {
         val level = entity.level()
 
         if (level is ServerLevel || (level.isClientSide && level is ClientLevel)) {
+            // The player's own tick count: a new client level's game time jumps when the server's time arrives
+            val currentTick = entity.tickCount.toLong()
             if (level.isClientSide && level is ClientLevel && !level.shipObjectWorld.isSyncedWithServer) {
-                // The player's own tick count: a new client level's game time jumps when the server's time arrives
-                return shouldBlockPlayerForClientShipSync(entity, entity.tickCount.toLong())
+                return shouldBlockPlayerForClientShipSync(entity, currentTick)
             }
 
             val aabb = (if (entity !is Player || entity.onGround()) entity.boundingBox else entity.boundingBox.expandTowards(entity.deltaMovement)).toJOML()
-            val currentTick = entity.tickCount.toLong()
             val info = (entity as IEntityDraggingInformationProvider).draggingInformation
             return getAllShipsIntersectingEvenIfNotYetFullyLoaded(level, aabb)
                 .all { ship ->
@@ -153,7 +154,7 @@ object EntityShipCollisionUtils {
                     if (isInSpawnGracePeriod(ship.id)) {
                         return@all true // pretend it's loaded → don't block movement
                     }
-                    // A held entity is not dragged, so a player this ship already drags is not held by it
+                    // A player this ship already drags is not frozen waiting for it to load
                     if (entity is Player && info.isEntityBeingDraggedByAShip() && info.lastShipStoodOn == ship.id) return@all true
                     if (entity is PlayerKnownShipsDuck && !entity.vs_isKnownShip(ship.id)) {
                         return@all !shouldBlockPlayerForUnloadedShip(entity, ship, currentTick)

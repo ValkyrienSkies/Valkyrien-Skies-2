@@ -54,8 +54,10 @@ object ChunkManagement {
         // A joining player's own ship sent first, so it reaches the player in their first tick
         val reconnectShips = if (chunkWatchTasks.size <= maxWatchTasks) emptyList() else
             server.playerList.players.mapNotNull { (it as IEntityDraggingInformationProvider).draggingInformation.reconnectShip }
-        val orderedWatchTasks = if (reconnectShips.isEmpty()) chunkWatchTasks else
-            chunkWatchTasks.partition { it.ship.id in reconnectShips }.let { it.first + it.second }
+        val orderedWatchTasks = if (reconnectShips.isEmpty()) chunkWatchTasks else {
+            val (first, rest) = chunkWatchTasks.partition { it.ship.id in reconnectShips }
+            first + rest
+        }
 
         for (chunkWatchTask in orderedWatchTasks.asSequence().take(maxWatchTasks)) {
             logger.debug(
