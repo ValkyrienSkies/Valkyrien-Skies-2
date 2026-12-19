@@ -34,7 +34,7 @@ class ShipAssemblerItem(properties: Properties) : VSItem(properties) {
 
                 val blocks = set.map { it.toBlockPos() }.toSet()
                 if (blocks.any { ShipAssembler.isValidShipBlock(level.getBlockState(it)) }) {
-                    val shipData = ShipAssembler.assembleToShip(level, blocks, 1.0)
+                    val shipData = ShipAssembler.assembleToShip(level, blocks, 1.0, true)
                     ctx.player?.sendSystemMessage(
                         Component.translatable("command.valkyrienskies.shipify.success_one", shipData.slug)
                     )

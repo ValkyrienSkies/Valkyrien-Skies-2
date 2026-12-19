@@ -204,7 +204,8 @@ object ShipAssembler {
         for (source in sources) {
             val dest = source.offset(offset)
             val state = level.getBlockState(dest)
-            // Vanilla's edge pass, skipping the moved blocks' own shapes, which it would turn into air without drops
+            // Updates the shape of each unmoved block touching a moved block, breaking it with drops if unsupported.
+            // Moved blocks are skipped, as the loop above already updated them.
             var hasMovedNeighbour = false
             for (direction in DIRECTIONS) {
                 if (source.relative(direction) in sources) { hasMovedNeighbour = true; continue }
@@ -215,9 +216,15 @@ object ShipAssembler {
                 if (updated !== outsideState) Block.updateOrDestroy(outsideState, updated, level, outside, Block.UPDATE_CLIENTS)
             }
             level.blockUpdated(dest, state.block)
-            // A block with no moved neighbour gets no update above; lone rails and wire break only on one
+            // blockUpdated notifies only neighbours, so a block with no moved neighbour is notified here.
+            // Rails, wire, and repeaters check support only when notified. Torches and signs and such check it in updateShape.
             if (drop && !hasMovedNeighbour && !state.isAir) level.neighborChanged(dest, state.block, dest)
         }
+    }
+
+    private fun discardShip(level: ServerLevel, ship: ServerShip, chunks: Set<ChunkPos>) {
+        level.shipObjectWorld.deleteShip(ship)
+        for (cp in chunks) level.chunkSource.removeRegionTicket(VSTicketType.SHIP_CHUNK, cp, 0, cp)
     }
 
     // Waiting for the whole chunk pipeline is slow per wait. We skip this by waiting in parallel.
@@ -282,10 +289,10 @@ object ShipAssembler {
     @JvmStatic
     @OptIn(GameTickOnly::class)
     fun assembleToShipFull(
-        level: ServerLevel, blocks: Set<BlockPos>, scale: Double, ignoreBlacklist: Boolean
+        level: ServerLevel, blocks: Set<BlockPos>, scale: Double, useVSBlacklist: Boolean
     ): AssembleContext {
         if (blocks.isEmpty()) {
-            val error = RuntimeException("Assembly function received an empty set of blocks")
+            val error = AssemblyException("Assembly function received an empty set of blocks")
             ASSEMBLY_LOGGER.error(error)
             throw error
         }
@@ -322,18 +329,19 @@ object ShipAssembler {
         val claimCenter = toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
         val rotation = fromShip?.transform?.shipToWorldRotation?.let { Quaterniond(image).mul(it) } ?: Quaterniond()
         val scaling = Vector3d(scale * oldScale, scale * oldScale, scale * oldScale)
-        // Turned into place before the move, so items dropped in the new ship during it land where their blocks stood
+        // Sets the new ship's pose to where the blocks stand now, before they are moved into the shipyard.
+        // Items dropped in the new ship's shipyard during the move then appear in the world where their blocks stood.
         (toShip as VsiServerShip).unsafeSetKinematics(vsCore.newBodyKinematics(Vector3d(), Vector3d(), vsCore.newBodyTransform(
             worldOldCenter, rotation, scaling, destinationCorner(claimCenter, offset).toJOMLD().add(offset)
         )))
 
         val (wasSuccessful, _, toCenter) = ValkyrienSkiesMod.platformUtils.withoutBlockSnapshots(level) {
-            moveBlocksFromTo(level, blocks, fromShip, toShip, minB, maxB, claimCenter, true, ignoreBlacklist)
+            moveBlocksFromTo(level, blocks, fromShip, toShip, minB, maxB, claimCenter, true, useVSBlacklist)
         }
 
         if (!wasSuccessful) {
             level.shipObjectWorld.deleteShip(toShip)
-            val error = IllegalStateException("Couldn't move blocks")
+            val error = AssemblyException("Every block to assemble is air or blacklisted")
             ASSEMBLY_LOGGER.error(error)
             throw error
         }
@@ -402,10 +410,10 @@ object ShipAssembler {
         minStructurePos: BlockPos, maxStructurePos: BlockPos,
         toCenter: Vector3i,
         removeOriginal: Boolean,
-        ignoreBlacklist: Boolean)
+        useVSBlacklist: Boolean)
     : MoveContext {
         val blocks = blocks.filter {
-            level.getBlockState(it).let { state -> !state.isAir && (ignoreBlacklist || !state.inAssemblyBlacklist()) }
+            level.getBlockState(it).let { state -> !state.isAir && (!useVSBlacklist || !state.inAssemblyBlacklist()) }
         }.toSet()
         if (blocks.isEmpty()) return failedMove
 
@@ -499,7 +507,7 @@ object ShipAssembler {
         )
 
         structureSettings.rotationPivot = cornerOfShip
-        // Vanilla's shape pass turns unsupported blocks into air without drops; settleMovedBlocks replaces it
+        // Skips StructureTemplate's last pass, which removes unsupported blocks without drops. settleMovedBlocks then drops them as appropriate
         structureSettings.knownShape = true
         val blockOffset = cornerOfShip.subtract(minStructurePos)
 
@@ -597,8 +605,8 @@ object ShipAssembler {
     }
 
     @JvmStatic
-    fun assembleToShip(level: ServerLevel, blocks: Set<BlockPos>, scale: Double, ignoreBlacklist: Boolean): ServerShip {
-        return assembleToShipFull(level, blocks, scale, ignoreBlacklist).ship
+    fun assembleToShip(level: ServerLevel, blocks: Set<BlockPos>, scale: Double, useVSBlacklist: Boolean): ServerShip {
+        return assembleToShipFull(level, blocks, scale, useVSBlacklist).ship
     }
     //legacy method to not break shit
     @Deprecated("Old")
@@ -623,7 +631,7 @@ object ShipAssembler {
     @JvmStatic
     @OptIn(GameTickOnly::class)
     fun batchAssembleToShips(
-        level: ServerLevel, blockSets: List<Set<BlockPos>>, scale: Double, ignoreBlacklist: Boolean
+        level: ServerLevel, blockSets: List<Set<BlockPos>>, scale: Double, useVSBlacklist: Boolean
     ): List<AssembleContext> {
         if (blockSets.isEmpty()) return emptyList()
 
@@ -707,8 +715,7 @@ object ShipAssembler {
         val preloadStart = System.currentTimeMillis()
         val chunkSource = level.chunkSource
 
-        val edgeChunks = allEdgeChunkPoses - allDestChunkPoses
-        val preloadChunks = allDestChunkPoses + edgeChunks
+        val preloadChunks = allDestChunkPoses + allEdgeChunkPoses
         BatchAssemblyFastPath.registerAll(preloadChunks)
         try {
             for (cp in allDestChunkPoses) {
@@ -716,8 +723,8 @@ object ShipAssembler {
                     VSTicketType.SHIP_CHUNK, cp, 0, cp
                 )
             }
-            // Only for this assembly, so empty neighbour chunks are not kept ticking like ship chunks
-            requestChunks(level, edgeChunks)
+            // UNKNOWN tickets expire on their own, so neighbour chunks are not kept ticking like ship chunks
+            requestChunks(level, allEdgeChunkPoses)
 
             val chunkSourceAccessor = chunkSource as
                 ServerChunkCacheAccessor
@@ -777,22 +784,13 @@ object ShipAssembler {
             val filteredBlocksWithState = mutableListOf<Pair<BlockPos, BlockState>>()
             for (pos in pending.blocks) {
                 val state = level.getBlockState(pos)
-                if (!state.isAir && (ignoreBlacklist || !state.inAssemblyBlacklist())) {
+                if (!state.isAir && (!useVSBlacklist || !state.inAssemblyBlacklist())) {
                     filteredBlocksWithState.add(pos to state)
                 }
             }
 
-            fun discardShip() {
-                level.shipObjectWorld.deleteShip(pending.toShip)
-                for (cp in pending.destChunks) {
-                    level.chunkSource.removeRegionTicket(
-                        VSTicketType.SHIP_CHUNK, cp, 0, cp
-                    )
-                }
-            }
-
             if (filteredBlocksWithState.isEmpty()) {
-                discardShip()
+                discardShip(level, pending.toShip, pending.destChunks)
                 continue
             }
 
@@ -922,7 +920,7 @@ object ShipAssembler {
                 }
 
                 if (filteredBlocks.all { level.getBlockState(it.offset(blockOffset)).isAir }) {
-                    discardShip()
+                    discardShip(level, pending.toShip, pending.destChunks)
                     continue
                 }
 

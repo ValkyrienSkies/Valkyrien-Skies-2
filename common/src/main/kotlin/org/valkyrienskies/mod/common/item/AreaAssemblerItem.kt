@@ -63,10 +63,10 @@ class AreaAssemblerItem(
                         else {
                             val blocks = BlockPos.betweenClosed(lowerCorner, upperCorner).map{ it.mutable() }.toSet()
                             if (blocks.none { ShipAssembler.isValidShipBlock(level.getBlockState(it)) }) {
-                                ctx.player?.sendSystemMessage(Component.literal("No valid blocks to assemble"))
+                                ctx.player?.sendSystemMessage(Component.translatable("item.valkyrienskies.area_assembler.no_valid_blocks"))
                                 null
                             } else {
-                                ShipAssembler.assembleToShip(level, blocks, 1.0)
+                                ShipAssembler.assembleToShip(level, blocks, 1.0, true)
                             }
                         }
 

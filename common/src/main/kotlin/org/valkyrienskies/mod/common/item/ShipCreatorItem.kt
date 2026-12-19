@@ -31,10 +31,10 @@ class ShipCreatorItem(
 
                 org.slf4j.LoggerFactory.getLogger("VS2").info(" ShipCreatorItem: creating ship at $blockPos (block=$blockState, dim=$dimensionId, scale=$scale)")
 
-                // Assembly multiplies this by the parent's scale; the product must not go below minScaling
+                // A ship made on another ship is also scaled by that ship's scale, so the result must stay at least minScaling
                 val shipScale = if (parentShip == null) scale
                     else max(scale, minScaling / parentShip.transform.scaling.x())
-                val serverShip = ShipAssembler.assembleToShip(level, setOf(blockPos), shipScale, true)
+                val serverShip = ShipAssembler.assembleToShip(level, setOf(blockPos), shipScale)
 
                 ctx.player?.sendSystemMessage(Component.translatable("command.valkyrienskies.shipify.success_one", serverShip.slug))
             }
