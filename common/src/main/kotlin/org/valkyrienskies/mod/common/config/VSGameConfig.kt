@@ -128,6 +128,14 @@ object VSGameConfig {
                 max = 256.0
             )
             var maxParticleShipCollisionDistance = 48
+
+            @ConfigEntry(
+                description = "How far a moving ship's blocks shelter the particles it carries from the " +
+                    "passing air. Set to 0 to disable sheltering.",
+                min = 0.0,
+                max = 8.0
+            )
+            var particleShelterReach = 4
         }
 
         class DISTANT_SHIPS {
