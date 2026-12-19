@@ -64,6 +64,9 @@ class EntityDraggingInformation {
     // Share of the tick before the hull reached the entity; NaN if none
     var sweptContactTime = Double.NaN
     var mountedToEntity: Boolean = false
+    internal var unloadedShipHolds: HashMap<ShipId, LongArray>? = null
+    internal var shipSyncHoldStart: Long? = null
+    var reconnectShip: ShipId? = null
     var ticksThroughBlocks = false
 
     var lerpPositionOnShip: Vector3dc? = null

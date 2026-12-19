@@ -50,9 +50,6 @@ object EntityShipCollisionUtils {
      */
     private val recentlySpawnedShips = ConcurrentHashMap<ShipId, Long>()
     private const val SPAWN_GRACE_PERIOD_TICKS = 100L // ~5 seconds
-    private val playerUnloadedShipBlockStartTicks = ConcurrentHashMap<Long, Long>()
-    private val clientPlayerUnloadedShipBlockStartTicks = ConcurrentHashMap<Long, Long>()
-    private val playerClientSyncBlockStartTicks = ConcurrentHashMap<Int, Long>()
     private const val PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS = 200L // ~10 seconds
 
     @JvmStatic
@@ -77,29 +74,26 @@ object EntityShipCollisionUtils {
         return recentlySpawnedShips.containsKey(shipId)
     }
 
-    private fun playerShipBlockKey(entity: Entity, shipId: ShipId): Long {
-        val uuid = entity.uuid
-        return uuid.leastSignificantBits xor java.lang.Long.rotateLeft(uuid.mostSignificantBits, 1) xor shipId
-    }
-
-    // Separate per side: in singleplayer the other thread would otherwise reset this side's timeout every tick
-    private fun unloadedShipBlockStartTicks(entity: Entity) =
-        if (entity.level().isClientSide) clientPlayerUnloadedShipBlockStartTicks else playerUnloadedShipBlockStartTicks
-
     private fun shouldBlockPlayerForUnloadedShip(entity: Entity, ship: Ship, currentTick: Long): Boolean {
         if (entity !is Player) {
             return true
         }
-        val key = playerShipBlockKey(entity, ship.id)
-        val firstBlockedTick = unloadedShipBlockStartTicks(entity).putIfAbsent(key, currentTick) ?: currentTick
-        return currentTick - firstBlockedTick <= PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS
+        val info = (entity as IEntityDraggingInformationProvider).draggingInformation
+        // When this ship started holding the player, and when it last did. The hold ends after the timeout.
+        // A record is removed only once the ship loads around the player, so on the client an old unused record starts a new hold.
+        val blocked = (info.unloadedShipHolds ?: HashMap<ShipId, LongArray>().also { info.unloadedShipHolds = it }).compute(ship.id) { _, old ->
+            if (old == null || entity.isLocalPlayer && currentTick - old[1] > PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS) longArrayOf(currentTick, currentTick)
+            else old.also { it[1] = currentTick }
+        }!!
+        return currentTick - blocked[0] <= PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS
     }
 
     private fun shouldBlockPlayerForClientShipSync(entity: Entity, currentTick: Long): Boolean {
         if (entity !is Player) {
             return true
         }
-        val firstBlockedTick = playerClientSyncBlockStartTicks.putIfAbsent(entity.id, currentTick) ?: currentTick
+        val info = (entity as IEntityDraggingInformationProvider).draggingInformation
+        val firstBlockedTick = info.shipSyncHoldStart ?: currentTick.also { info.shipSyncHoldStart = it }
         return currentTick - firstBlockedTick <= PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS
     }
 
@@ -147,14 +141,14 @@ object EntityShipCollisionUtils {
         val level = entity.level()
 
         if (level is ServerLevel || (level.isClientSide && level is ClientLevel)) {
+            // The player's own tick count: a new client level's game time jumps when the server's time arrives
+            val currentTick = entity.tickCount.toLong()
             if (level.isClientSide && level is ClientLevel && !level.shipObjectWorld.isSyncedWithServer) {
-                return shouldBlockPlayerForClientShipSync(entity, level.gameTime)
-            } else if (entity is Player) {
-                playerClientSyncBlockStartTicks.remove(entity.id)
+                return shouldBlockPlayerForClientShipSync(entity, currentTick)
             }
 
-            val aabb = entity.boundingBox.toJOML()
-            val currentTick = level.gameTime
+            val aabb = (if (entity !is Player || entity.onGround()) entity.boundingBox else entity.boundingBox.expandTowards(entity.deltaMovement)).toJOML()
+            val info = (entity as IEntityDraggingInformationProvider).draggingInformation
             return getAllShipsIntersectingEvenIfNotYetFullyLoaded(level, aabb)
                 .all { ship ->
                     // Skip collision check for recently-spawned ships whose chunks are still
@@ -166,6 +160,8 @@ object EntityShipCollisionUtils {
                     if (isInSpawnGracePeriod(ship.id)) {
                         return@all true // pretend it's loaded → don't block movement
                     }
+                    // A player this ship already drags is not frozen waiting for it to load
+                    if (entity is Player && info.isEntityBeingDraggedByAShip() && info.lastShipStoodOn == ship.id) return@all true
                     if (entity is PlayerKnownShipsDuck && !entity.vs_isKnownShip(ship.id)) {
                         return@all !shouldBlockPlayerForUnloadedShip(entity, ship, currentTick)
                     }
@@ -173,7 +169,7 @@ object EntityShipCollisionUtils {
                     val chunksLoaded = if (pieces.isEmpty()) areAllChunksLoaded(ship, AABBd(aabb).transform(ship.worldToShip), level)
                         else pieces.all { !it.worldBounds.intersectsAABB(aabb) || areAllChunksLoaded(ship, AABBd(aabb).transform(it.worldToShip), level) }
                     if (chunksLoaded) {
-                        unloadedShipBlockStartTicks(entity).remove(playerShipBlockKey(entity, ship.id))
+                        info.unloadedShipHolds?.remove(ship.id)
                         return@all true
                     }
                     !shouldBlockPlayerForUnloadedShip(entity, ship, currentTick)
