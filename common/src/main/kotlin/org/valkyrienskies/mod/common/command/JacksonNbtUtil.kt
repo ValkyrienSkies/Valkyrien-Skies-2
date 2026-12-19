@@ -18,6 +18,7 @@ import net.minecraft.nbt.IntTag
 import net.minecraft.nbt.ListTag
 import net.minecraft.nbt.LongTag
 import net.minecraft.nbt.ShortTag
+import net.minecraft.nbt.StringTag
 import net.minecraft.nbt.Tag
 
 /**
@@ -64,6 +65,10 @@ object JacksonNbtUtil {
 
         if (node is NumericNode) {
             return convertToNumberTag(node)
+        }
+
+        if (node.isTextual) {
+            return StringTag.valueOf(node.textValue())
         }
 
         // Should only be MissingNode and NullNode left
