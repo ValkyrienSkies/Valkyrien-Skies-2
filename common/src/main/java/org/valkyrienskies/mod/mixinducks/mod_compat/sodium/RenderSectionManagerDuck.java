@@ -11,6 +11,8 @@ public interface RenderSectionManagerDuck extends NestedShipView {
 
     WeakHashMap<ClientShip, SortedRenderLists> vs_getShipRenderLists();
 
+    boolean vs$isShipChunkVisible(int x, int y, int z);
+
     void vs$markShipRenderListsDirty();
 
     void vs$invalidateShipSectionCache(ClientShip ship);

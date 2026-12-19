@@ -9,12 +9,13 @@ import com.seibel.distanthorizons.api.interfaces.config.client.IDhApiFogConfig;
 import com.seibel.distanthorizons.api.interfaces.config.client.IDhApiGraphicsConfig;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderProxy;
 import com.seibel.distanthorizons.api.methods.events.DhApiEventRegister;
+import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiAfterDhInitEvent;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeRenderEvent;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiCancelableEventParam;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiEventParam;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.DhApiResult;
 import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
-import org.valkyrienskies.mod.common.render.batched.DistantShips;
 
 /**
  * Distant Horizons. DH draws its LODs into its own framebuffer before Minecraft draws terrain (Forge: at the start of
@@ -24,6 +25,7 @@ final class DhLodBackend implements LodRenderBackend {
 
     private final LodDepth projection = new LodDepth();
     private final DhApiBeforeRenderEvent beforeListener;
+    private DhApiAfterDhInitEvent initListener;
     private boolean projectionValid;
     private long renderedFrame = Long.MIN_VALUE;
 
@@ -44,6 +46,25 @@ final class DhLodBackend implements LodRenderBackend {
             throw new IllegalStateException("Distant Horizons refused the render event listener: "
                 + (before == null ? "null" : before.message));
         }
+        if (DhApi.Delayed.configs != null) {
+            listenForDistanceChanges(DhApi.Delayed.configs);
+        } else {
+            initListener = new DhApiAfterDhInitEvent() {
+                @Override
+                public void afterDistantHorizonsInit(final DhApiEventParam<Void> event) {
+                    listenForDistanceChanges(DhApi.Delayed.configs);
+                }
+            };
+            DhApiEventRegister.on(DhApiAfterDhInitEvent.class, initListener);
+        }
+    }
+
+    /** Report DH render distance changes, so the server is told the new view distance. */
+    private static void listenForDistanceChanges(final IDhApiConfig configs) {
+        final IDhApiGraphicsConfig graphics = configs.graphics();
+        graphics.chunkRenderDistance().addChangeListener(value -> LodCompat.onRenderDistanceChanged());
+        graphics.renderingEnabled().addChangeListener(value -> LodCompat.onRenderDistanceChanged());
+        LodCompat.onRenderDistanceChanged();
     }
 
     @Override
@@ -51,6 +72,9 @@ final class DhLodBackend implements LodRenderBackend {
     public void close() {
         try {
             DhApiEventRegister.off(DhApiBeforeRenderEvent.class, (Class) beforeListener.getClass());
+            if (initListener != null) {
+                DhApiEventRegister.off(DhApiAfterDhInitEvent.class, (Class) initListener.getClass());
+            }
         } catch (final Throwable ignored) {
         }
     }
@@ -60,8 +84,6 @@ final class DhLodBackend implements LodRenderBackend {
         return "Distant Horizons";
     }
 
-    private boolean distanceListenersAdded;
-
     @Override
     public int renderDistanceBlocks() {
         final IDhApiConfig configs = DhApi.Delayed.configs;
@@ -69,17 +91,11 @@ final class DhLodBackend implements LodRenderBackend {
             return 0;
         }
         final IDhApiGraphicsConfig graphics = configs.graphics();
-        if (!distanceListenersAdded) {
-            distanceListenersAdded = true;
-            graphics.chunkRenderDistance().addChangeListener(value -> LodCompat.onRenderDistanceChanged());
-            graphics.renderingEnabled().addChangeListener(value -> LodCompat.onRenderDistanceChanged());
-            DistantShips.markViewDistanceDirty();
-        }
         if (!Boolean.TRUE.equals(graphics.renderingEnabled().getValue())) {
             return 0;
         }
         final Integer chunks = graphics.chunkRenderDistance().getValue();
-        return chunks == null ? 0 : Math.max(0, chunks) * 16;
+        return chunks == null ? 0 : chunks * 16;
     }
 
     private String lastFailure = "";

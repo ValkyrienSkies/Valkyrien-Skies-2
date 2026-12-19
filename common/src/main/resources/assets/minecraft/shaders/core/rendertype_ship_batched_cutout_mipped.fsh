@@ -1,5 +1,7 @@
 #version 330 core
 
+#moj_import <vs_ship_shader_precision.glsl>
+
 #ifndef VS_BATCHED_SPECIALIZED
 #define VS_LOD_OCCLUSION
 #define VS_DYNAMIC_LIGHT

@@ -7,7 +7,10 @@ import io.mockk.unmockkAll
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import it.unimi.dsi.fastutil.longs.LongList
 import net.minecraft.SharedConstants
+import net.minecraft.client.Minecraft
+import net.minecraft.client.Options
 import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.client.multiplayer.ClientPacketListener
 import net.minecraft.client.renderer.RenderType
 import net.minecraft.core.Holder
 import net.minecraft.core.IdMap
@@ -36,6 +39,7 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.ships.ClientShip
+import org.valkyrienskies.core.internal.ships.VsiQueryableShipData
 import org.valkyrienskies.core.internal.world.VsiClientShipWorld
 import org.valkyrienskies.mod.api.render.ShipRenderView
 import org.valkyrienskies.mod.client.render.ShipRenderViews
@@ -47,8 +51,10 @@ import org.valkyrienskies.mod.common.networking.DistantShipTransforms
 import org.valkyrienskies.mod.common.networking.PacketDistantShip
 import org.valkyrienskies.mod.common.networking.PacketDistantShipSections
 import org.valkyrienskies.mod.common.networking.PacketRemoveDistantShips
+import org.valkyrienskies.mod.common.networking.PacketShipRenderDistance
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.DimensionIdProvider
+import org.valkyrienskies.mod.compat.lod.LodCompat
 import java.util.Optional
 import java.util.function.LongSupplier
 import java.util.function.Predicate
@@ -75,13 +81,13 @@ class DistantShipsTest {
         prevShipRenderDistance = VSGameConfig.CLIENT.DistantShips.shipRenderDistance
         VSGameConfig.CLIENT.DistantShips.renderDistantShips = true
         VSGameConfig.CLIENT.DistantShips.shipRenderDistance = 0
-        DistantShips.clear()
+        DistantShips.resetForTest()
         mockkStatic("org.valkyrienskies.mod.common.VSGameUtilsKt")
     }
 
     @AfterEach
     fun tearDown() {
-        DistantShips.clear()
+        DistantShips.resetForTest()
         VSGameConfig.CLIENT.DistantShips.renderDistantShips = prevRenderDistantShips
         VSGameConfig.CLIENT.DistantShips.shipRenderDistance = prevShipRenderDistance
         unmockkAll()
@@ -99,6 +105,7 @@ class DistantShipsTest {
         }
         val biomes = mockk<Registry<Biome>>(relaxed = true)
         every { biomes.getHolder(Biomes.PLAINS) } returns Optional.of(plainsHolder)
+        every { biomes.getHolderOrThrow(Biomes.PLAINS) } returns plainsHolder
         every { biomes.asHolderIdMap() } returns idMap
         every { biomes.holders() } answers { Stream.of(plainsHolder) }
         return biomes
@@ -109,11 +116,8 @@ class DistantShipsTest {
             Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES
         )
         states.set(1, 2, 3, block.defaultBlockState())
-        val biomeContainer = PalettedContainer(
-            biomes.asHolderIdMap(), biomes.getHolder(Biomes.PLAINS).get(), PalettedContainer.Strategy.SECTION_BIOMES
-        )
-        val section = LevelChunkSection(states, biomeContainer)
-        return DistantShipSnapshots.encode(listOf(DistantShipSnapshots.Section(sectionX, 4, 0, section, null, null)))
+        val section = DistantShipSnapshots.Section(sectionX, 4, 0, states, null, null)
+        return DistantShipSnapshots.assemble(listOf(DistantShipSnapshots.encodeSection(section)))
     }
 
     private fun fakeLevel(): ClientLevel {
@@ -599,5 +603,198 @@ class DistantShipsTest {
         ShipRenderViews.render(view, { emptyList() }) {
             assertEquals(0.0, DistantShips.farthestCornerDistanceSq(Vec3(0.0, 64.0, 0.0)))
         }
+    }
+
+    @Test
+    fun `preloaded suppressed ship compiles in background with lower priority than visible ships`() {
+        val level = fakeLevel()
+        val visible = makeShip(1L, 4, posX = 100.0)
+        val preloaded = makeShip(2L, 3, posX = 200.0)
+        val blendedTransform = DoubleArray(DistantShipTransforms.SIZE).apply {
+            this[DistantShipTransforms.POSITION] = 240.0
+            this[DistantShipTransforms.ROTATION + 3] = 1.0
+            this[DistantShipTransforms.SCALING] = 1.0
+            this[DistantShipTransforms.SCALING + 1] = 1.0
+            this[DistantShipTransforms.SCALING + 2] = 1.0
+        }
+        preloaded.blendTo(blendedTransform, 0, 0L, 0L)
+
+        DistantShips.putForTest(level, preloaded)
+        DistantShips.putForTest(level, visible)
+
+        val loadedShip = mockk<ClientShip>(relaxed = true)
+        val loadedObj = mockk<ShipRenderObject> {
+            every { isEmpty() } returns false
+        }
+        val loadedShips = mockk<VsiQueryableShipData<ClientShip>>(relaxed = true)
+        every { loadedShips.getById(any()) } returns null
+        every { loadedShips.getById(2L) } returns loadedShip
+        every { level.shipObjectWorld.loadedShips } returns loadedShips
+        val loaded = Long2ObjectOpenHashMap<ShipRenderObject>()
+        loaded.put(2L, loadedObj)
+
+        val out = ArrayList<BatchedShipDrawable>()
+        DistantShips.collect(level, loaded, out)
+        assertTrue(preloaded.suppressed)
+        assertEquals(240.0, preloaded.renderPosition().x(), 1e-9)
+        assertEquals(listOf(visible), out)
+        assertTrue(DistantShips.hasPendingMeshes(level))
+
+        val buildOrder = mutableListOf<Long>()
+        val clock = FakeClock()
+        val compiler = fakeStepCompiler(clock, 10_000L) { id, _ -> buildOrder.add(id) }
+        DistantShips.buildPendingMeshes(level, Predicate { true }, clock, compiler, 0.0, 64.0, 0.0, 1)
+
+        assertNotNull(visible.getMesh())
+        assertNotNull(preloaded.getMesh())
+        assertEquals(listOf(1L, 1L, 1L, 1L, 2L, 2L, 2L), buildOrder)
+
+        val removing = makeShip(3L, 2, posX = 300.0).apply {
+            suppressed = true
+        }
+        DistantShips.putForTest(level, removing)
+        DistantShips.onRemove(PacketRemoveDistantShips(longArrayOf(3L)))
+        buildOrder.clear()
+        DistantShips.buildPendingMeshes(level, Predicate { true }, clock, compiler, 0.0, 64.0, 0.0, 2)
+        assertNull(removing.getMesh())
+        assertTrue(buildOrder.isEmpty())
+    }
+
+    private fun fakeMinecraft(level: ClientLevel, renderDistance: Int): Minecraft {
+        val options = mockk<Options>(relaxed = true) {
+            every { effectiveRenderDistance } returns renderDistance
+        }
+        val mc = mockk<Minecraft>(relaxed = true) {
+            every { connection } returns mockk<ClientPacketListener>(relaxed = true)
+        }
+        mc.level = level
+        Minecraft::class.java.getDeclaredField("options").apply {
+            isAccessible = true
+            set(mc, options)
+        }
+        return mc
+    }
+
+    @Test
+    fun `tick sends updated shipRenderDistance once marked dirty`() {
+        val level = fakeLevel()
+        val mc = fakeMinecraft(level, 12)
+        mockkStatic(LodCompat::class)
+        every { LodCompat.renderDistanceBlocks() } returns 0
+
+        val sent = mutableListOf<PacketShipRenderDistance>()
+        DistantShips.setRenderDistanceSenderForTest { sent.add(it) }
+
+        DistantShips.tick(mc)
+        assertEquals(1, sent.size)
+        assertEquals(192, sent[0].viewDistance)
+
+        DistantShips.tick(mc)
+        assertEquals(1, sent.size)
+
+        VSGameConfig.CLIENT.DistantShips.shipRenderDistance = 32
+        DistantShips.tick(mc)
+        assertEquals(1, sent.size) // Nothing reported the change yet.
+
+        DistantShips.markViewDistanceDirty() // What the config update event does.
+        DistantShips.tick(mc)
+        assertEquals(2, sent.size)
+        assertEquals(512, sent[1].viewDistance)
+    }
+
+    @Test
+    fun `tick sends LOD distance change once marked dirty`() {
+        val level = fakeLevel()
+        val mc = fakeMinecraft(level, 12)
+        var lodDistance = 0
+        mockkStatic(LodCompat::class)
+        every { LodCompat.renderDistanceBlocks() } answers { lodDistance }
+
+        val sent = mutableListOf<PacketShipRenderDistance>()
+        DistantShips.setRenderDistanceSenderForTest { sent.add(it) }
+
+        DistantShips.tick(mc)
+        assertEquals(1, sent.size)
+        assertEquals(192, sent[0].viewDistance)
+
+        lodDistance = 2048
+        DistantShips.markViewDistanceDirty() // What the LOD mod's config listener does.
+        DistantShips.tick(mc)
+        assertEquals(2, sent.size)
+        assertEquals(2048, sent[1].viewDistance)
+    }
+
+    @Test
+    fun `updatePose settles at end of blend and recomputes after blendTo, setTransform, and setSnapshot`() {
+        val ship = DistantShipRenderObject(55L)
+        fun transformArray(x: Double) = DoubleArray(DistantShipTransforms.SIZE).apply {
+            this[DistantShipTransforms.POSITION] = x
+            this[DistantShipTransforms.ROTATION + 3] = 1.0
+            this[DistantShipTransforms.SCALING] = 1.0
+            this[DistantShipTransforms.SCALING + 1] = 1.0
+            this[DistantShipTransforms.SCALING + 2] = 1.0
+        }
+
+        ship.setTransform(transformArray(10.0), 0)
+        ship.updatePose(1L, 0L) // blendNanos == 0 -> t == 1.0 -> settled
+        assertEquals(10.0, ship.renderPosition().x(), 1e-9)
+
+        ship.blendTo(transformArray(20.0), 0, 1000L, 0L)
+        ship.updatePose(2L, 500L) // mid-blend: must not be stuck settled
+        assertEquals(15.0, ship.renderPosition().x(), 1e-9)
+        ship.updatePose(3L, 1000L) // reaches t == 1.0 -> settles
+        assertEquals(20.0, ship.renderPosition().x(), 1e-9)
+
+        ship.setTransform(transformArray(30.0), 0)
+        ship.updatePose(4L, 1000L)
+        assertEquals(30.0, ship.renderPosition().x(), 1e-9)
+
+        val blocks = Long2ObjectOpenHashMap<LevelChunkSection>()
+        val decoded = DistantShipSnapshots.Decoded(blocks, Long2ObjectOpenHashMap(), Long2ObjectOpenHashMap())
+        ship.setSnapshot(2, intArrayOf(0, 64, 0, 31, 79, 15), decoded)
+        ship.updatePose(5L, 1000L)
+        assertEquals(62.0, ship.renderWorldAABB().maxX(), 1e-9)
+    }
+
+    @Test
+    fun `hasPendingMeshes clears once built and wakes on applySections and freeMeshes`() {
+        val level = fakeLevel()
+        val ship = makeShip(56L, 2)
+        DistantShips.putForTest(level, ship)
+        assertTrue(DistantShips.hasPendingMeshes(level))
+
+        DistantShips.buildPendingMeshes(level, Predicate { true }, FakeClock(), fakeStepCompiler(), 0.0, 64.0, 0.0, 1)
+        assertFalse(DistantShips.hasPendingMeshes(level))
+
+        val changed = Long2ObjectOpenHashMap<LevelChunkSection>()
+        val key = SectionPos.asLong(0, 4, 0)
+        changed.put(key, mockk(relaxed = true))
+        val decoded = DistantShipSnapshots.Decoded(changed, Long2ObjectOpenHashMap(), Long2ObjectOpenHashMap())
+        decoded.sections.add(key)
+        ship.applySections(2, intArrayOf(0, 64, 0, 15, 79, 15), decoded, LongArray(0))
+        assertTrue(DistantShips.hasPendingMeshes(level))
+
+        DistantShips.buildPendingMeshes(level, Predicate { true }, FakeClock(), fakeStepCompiler(), 0.0, 64.0, 0.0, 2)
+        assertFalse(DistantShips.hasPendingMeshes(level))
+
+        DistantShips.freeMeshes()
+        assertTrue(DistantShips.hasPendingMeshes(level))
+    }
+
+    @Test
+    fun `suppressed preloaded ships stop after one heavy section under suppressed budget`() {
+        val level = fakeLevel()
+        val preloaded = makeShip(57L, 4, posX = 200.0)
+        preloaded.suppressed = true
+        DistantShips.putForTest(level, preloaded)
+
+        val clock = FakeClock()
+        var compiled = 0
+        val compiler = fakeStepCompiler(clock, 600_000L) { _, _ -> compiled++ }
+        DistantShips.buildPendingMeshes(level, Predicate { true }, clock, compiler, 0.0, 64.0, 0.0, 1)
+
+        assertEquals(1, compiled)
+        assertTrue(preloaded.isBuildInProgress)
+        assertNull(preloaded.getMesh())
     }
 }

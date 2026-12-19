@@ -99,7 +99,6 @@ abstract class AbstractShipyardEntityHandler : VSEntityHandler {
 
         entity.yRot = (yaw * (180 / Math.PI)).toFloat()
         entity.xRot = (pitch * (180 / Math.PI)).toFloat()
-        LogUtils.getLogger().info("Yaw {}, Pitch {}", entity.yRot, entity.xRot)
         entity.yRotO = entity.yRot
         entity.xRotO = entity.xRot
 
