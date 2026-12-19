@@ -79,7 +79,7 @@ public abstract class MixinBlockItem {
         final Ship ship = VSGameUtilsKt.getShipManagingPos(level, blockPos);
         final Player player = blockPlaceContext.getPlayer();
         final List<ShipPhysicalPiece> pieces = ship == null ? List.of() : VSGameUtilsKt.getAllShips(level).getSplitPieces(ship.getId());
-        if (ship != null && vs_obstructsPlayer(ship, pieces, player, voxelShape, blockPos)) {
+        if (ship != null && vs$obstructsPlayer(ship, pieces, player, voxelShape, blockPos)) {
             return false;
         }
         final boolean checkBlockObstructions = VSGameConfig.SERVER.getBlockPlacement().getEnableBlockObstructionChecks();
@@ -92,18 +92,18 @@ public abstract class MixinBlockItem {
             return true;
         }
 
-        final List<AABBd> placementBoxes = vs_getCollisionBoxes(voxelShape, blockPos);
+        final List<AABBd> placementBoxes = vs$getCollisionBoxes(voxelShape, blockPos);
         if (placementBoxes.isEmpty()) {
             return true;
         }
 
         if (ship != null) {
             final Matrix4dc shipToWorld = ship.getShipToWorld();
-            if (checkBlockObstructions && (pieces.isEmpty() ? vs_hasObstructionWithWorldBlocks(level, placementBoxes, shipToWorld)
-                : vs_hasPieceObstructionWithWorldBlocks(level, placementBoxes, pieces))) {
+            if (checkBlockObstructions && (pieces.isEmpty() ? vs$hasObstructionWithWorldBlocks(level, placementBoxes, shipToWorld)
+                : vs$hasPieceObstructionWithWorldBlocks(level, placementBoxes, pieces))) {
                 return false;
             }
-            if (checkEntityObstructions && vs_hasObstructionWithEntities(level, placementBoxes, shipToWorld,
+            if (checkEntityObstructions && vs$hasObstructionWithEntities(level, placementBoxes, shipToWorld,
                 pieces, voxelShape, blockPos, player)) {
                 return false;
             }
@@ -111,7 +111,7 @@ public abstract class MixinBlockItem {
         }
 
         final AABBd worldBounds = VectorConversionsMCKt.toJOML(voxelShape.bounds().move(blockPos));
-        if (checkBlockObstructions && vs_hasWorldPlacementObstructionWithShips(level, placementBoxes, worldBounds)) {
+        if (checkBlockObstructions && vs$hasWorldPlacementObstructionWithShips(level, placementBoxes, worldBounds)) {
             return false;
         }
 
@@ -119,7 +119,7 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static boolean vs_obstructsPlayer(final Ship ship, final List<ShipPhysicalPiece> pieces, final Player player,
+    private static boolean vs$obstructsPlayer(final Ship ship, final List<ShipPhysicalPiece> pieces, final Player player,
         final VoxelShape voxelShape, final BlockPos blockPos) {
         if (player == null || player.isRemoved() || !player.blocksBuilding || voxelShape.isEmpty()) {
             return false;
@@ -129,7 +129,7 @@ public abstract class MixinBlockItem {
             return ClippedShipBox.Companion.intersectsPlacement(pieces, voxelShape, blockPos, bounds);
         }
         for (final AABB box : voxelShape.toAabbs()) {
-            if (vs_testObAab(VectorConversionsMCKt.toJOML(box.move(blockPos)), ship.getShipToWorld(), bounds)) {
+            if (vs$testObAab(VectorConversionsMCKt.toJOML(box.move(blockPos)), ship.getShipToWorld(), bounds)) {
                 return true;
             }
         }
@@ -137,11 +137,11 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static boolean vs_hasObstructionWithWorldBlocks(
+    private static boolean vs$hasObstructionWithWorldBlocks(
         final Level level, final List<AABBd> placementBoxes, final Matrix4dc shipToWorld
     ) {
         for (final AABBd placementBox : placementBoxes) {
-            if (vs_hasObstructionWithBlockCollisionShapes(level, placementBox, shipToWorld)) {
+            if (vs$hasObstructionWithBlockCollisionShapes(level, placementBox, shipToWorld)) {
                 return true;
             }
         }
@@ -149,7 +149,7 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static boolean vs_hasObstructionWithEntities(
+    private static boolean vs$hasObstructionWithEntities(
         final Level level, final List<AABBd> placementBoxes, final Matrix4dc shipToWorld,
         final List<ShipPhysicalPiece> pieces, final VoxelShape voxelShape, final BlockPos blockPos, final Player player
     ) {
@@ -175,7 +175,7 @@ public abstract class MixinBlockItem {
                 continue;
             }
             for (final AABBd placementBox : placementBoxes) {
-                if (vs_testObAab(placementBox, shipToWorld, entityAABB)) {
+                if (vs$testObAab(placementBox, shipToWorld, entityAABB)) {
                     return true;
                 }
             }
@@ -184,15 +184,15 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static boolean vs_hasWorldPlacementObstructionWithShips(
+    private static boolean vs$hasWorldPlacementObstructionWithShips(
         final Level level, final List<AABBd> placementBoxes, final AABBd worldBounds
     ) {
         for (final Ship ship : VSGameUtilsKt.getShipsIntersecting(level, worldBounds)) {
             final Matrix4dc worldToShip = ship.getWorldToShip();
             final List<ShipPhysicalPiece> pieces = VSGameUtilsKt.getAllShips(level).getSplitPieces(ship.getId());
             for (final AABBd placementBox : placementBoxes) {
-                if (pieces.isEmpty() ? vs_hasObstructionWithBlockCollisionShapes(level, placementBox, worldToShip)
-                    : vs_hasPieceObstructionWithShipBlocks(level, placementBox, pieces)) {
+                if (pieces.isEmpty() ? vs$hasObstructionWithBlockCollisionShapes(level, placementBox, worldToShip)
+                    : vs$hasPieceObstructionWithShipBlocks(level, placementBox, pieces)) {
                     return true;
                 }
             }
@@ -201,23 +201,23 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static boolean vs_hasObstructionWithBlockCollisionShapes(
+    private static boolean vs$hasObstructionWithBlockCollisionShapes(
         final Level level, final AABBd placementBox, final Matrix4dc placementToBlockSpace
     ) {
-        final AABBd shrunkenPlacementBox = vs_deflateAabb(placementBox, VS_OBSTRUCTION_SHRINK);
+        final AABBd shrunkenPlacementBox = vs$deflateAabb(placementBox, VS_OBSTRUCTION_SHRINK);
         if (shrunkenPlacementBox == null) {
             return false;
         }
-        return vs_anyBlockBox(level, shrunkenPlacementBox.transform(placementToBlockSpace, new AABBd()),
-            blockBox -> vs_testObAab(shrunkenPlacementBox, placementToBlockSpace, blockBox));
+        return vs$anyBlockBox(level, shrunkenPlacementBox.transform(placementToBlockSpace, new AABBd()),
+            blockBox -> vs$testObAab(shrunkenPlacementBox, placementToBlockSpace, blockBox));
     }
 
     @Unique
-    private static boolean vs_hasPieceObstructionWithWorldBlocks(
+    private static boolean vs$hasPieceObstructionWithWorldBlocks(
         final Level level, final List<AABBd> placementBoxes, final List<ShipPhysicalPiece> pieces
     ) {
         for (final AABBd placementBox : placementBoxes) {
-            final AABBd shrunkenPlacementBox = vs_deflateAabb(placementBox, VS_OBSTRUCTION_SHRINK);
+            final AABBd shrunkenPlacementBox = vs$deflateAabb(placementBox, VS_OBSTRUCTION_SHRINK);
             if (shrunkenPlacementBox == null) {
                 continue;
             }
@@ -230,7 +230,7 @@ public abstract class MixinBlockItem {
                 for (final Vector3d vertex : clipped.getVertices()) {
                     bounds.union(vertex);
                 }
-                if (vs_anyBlockBox(level, bounds, clipped::intersects)) {
+                if (vs$anyBlockBox(level, bounds, clipped::intersects)) {
                     return true;
                 }
             }
@@ -239,15 +239,15 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static boolean vs_hasPieceObstructionWithShipBlocks(
+    private static boolean vs$hasPieceObstructionWithShipBlocks(
         final Level level, final AABBd placementBox, final List<ShipPhysicalPiece> pieces
     ) {
-        final AABBd shrunkenPlacementBox = vs_deflateAabb(placementBox, VS_OBSTRUCTION_SHRINK);
+        final AABBd shrunkenPlacementBox = vs$deflateAabb(placementBox, VS_OBSTRUCTION_SHRINK);
         if (shrunkenPlacementBox == null) {
             return false;
         }
         for (final ShipPhysicalPiece piece : pieces) {
-            if (vs_anyBlockBox(level, shrunkenPlacementBox.transform(piece.getWorldToShip(), new AABBd()), blockBox -> {
+            if (vs$anyBlockBox(level, shrunkenPlacementBox.transform(piece.getWorldToShip(), new AABBd()), blockBox -> {
                 final ClippedShipBox clipped = ClippedShipBox.Companion.clip(blockBox, piece);
                 return clipped != null && clipped.intersects(shrunkenPlacementBox);
             })) {
@@ -258,7 +258,7 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static boolean vs_anyBlockBox(final Level level, final AABBd region, final Predicate<AABBd> test) {
+    private static boolean vs$anyBlockBox(final Level level, final AABBd region, final Predicate<AABBd> test) {
         final MutableBlockPos mutablePos = new MutableBlockPos();
         final int minX = Mth.floor(region.minX()), minY = Mth.floor(region.minY()), minZ = Mth.floor(region.minZ());
         final int maxX = Mth.floor(region.maxX()), maxY = Mth.floor(region.maxY()), maxZ = Mth.floor(region.maxZ());
@@ -284,7 +284,7 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static AABBd vs_deflateAabb(final AABBd source, final double amount) {
+    private static AABBd vs$deflateAabb(final AABBd source, final double amount) {
         final double minX = source.minX() + amount;
         final double minY = source.minY() + amount;
         final double minZ = source.minZ() + amount;
@@ -300,7 +300,7 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static List<AABBd> vs_getCollisionBoxes(final VoxelShape voxelShape, final BlockPos blockPos) {
+    private static List<AABBd> vs$getCollisionBoxes(final VoxelShape voxelShape, final BlockPos blockPos) {
         final List<AABBd> boxes = new ArrayList<>();
         for (final AABB box : voxelShape.toAabbs()) {
             boxes.add(VectorConversionsMCKt.toJOML(box.move(blockPos)));
@@ -309,7 +309,7 @@ public abstract class MixinBlockItem {
     }
 
     @Unique
-    private static boolean vs_testObAab(AABBd aabb, Matrix4dc transform, AABBd other) {
+    private static boolean vs$testObAab(AABBd aabb, Matrix4dc transform, AABBd other) {
         // Unit axes of the OBB; the transform's scale goes into its half-extents
         Vector3d tX = new Vector3d(transform.m00(), transform.m01(), transform.m02());
         Vector3d tY = new Vector3d(transform.m10(), transform.m11(), transform.m12());
