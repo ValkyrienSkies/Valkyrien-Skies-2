@@ -18,6 +18,7 @@ import org.valkyrienskies.mod.common.command.commands.DeleteCommand
 import org.valkyrienskies.mod.common.command.commands.DebugCommand
 import org.valkyrienskies.mod.common.command.commands.DryCommand
 import org.valkyrienskies.mod.common.command.commands.ApplyCommand
+import org.valkyrienskies.mod.common.command.commands.CollisionCommand
 import org.valkyrienskies.mod.common.command.commands.BackendCommand
 import org.valkyrienskies.mod.common.command.commands.GetAirCommand
 import org.valkyrienskies.mod.common.command.commands.GetGravityCommand
@@ -45,6 +46,7 @@ object VSCommands {
         val vs = literal("vs")
 
         BackendCommand.register(vs)
+        CollisionCommand.register(vs)
         ConfigCommand.register(vs)
         DeleteCommand.register(vs)
         DebugCommand.register(vs)
