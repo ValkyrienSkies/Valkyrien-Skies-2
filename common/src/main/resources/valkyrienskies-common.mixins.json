@@ -491,6 +491,7 @@
     "feature.sound.client.MixinListener",
     "feature.sound.client.MixinSimpleSoundInstance",
     "feature.sound.client.MixinSoundEngine",
+    "feature.spawn_player_on_ship.MixinReceivingLevelScreen",
     "feature.transform_particles.MixinClientLevel",
     "feature.transform_particles.MixinLevel",
     "feature.transform_particles.MixinLevelRenderer",
