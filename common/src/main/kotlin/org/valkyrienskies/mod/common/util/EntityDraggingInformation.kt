@@ -65,6 +65,8 @@ class EntityDraggingInformation {
     var sweptContactTime = Double.NaN
     var mountedToEntity: Boolean = false
     var ticksThroughBlocks = false
+    val strikes get() = strikeState ?: ShipCollisionDamage.State().also { strikeState = it }
+    private var strikeState: ShipCollisionDamage.State? = null
 
     var lerpPositionOnShip: Vector3dc? = null
     var relativeVelocityOnShip: Vector3dc? = null
