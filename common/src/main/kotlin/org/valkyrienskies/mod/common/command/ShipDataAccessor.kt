@@ -11,6 +11,7 @@ import com.google.gson.JsonParser
 import com.mojang.brigadier.builder.ArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import com.mojang.brigadier.exceptions.CommandSyntaxException
+import com.mojang.brigadier.exceptions.SimpleCommandExceptionType
 import com.mojang.serialization.JsonOps
 import net.minecraft.ChatFormatting
 import net.minecraft.commands.CommandSourceStack
@@ -41,7 +42,9 @@ class ShipDataAccessor(private val storage: ShipDataAccessorStorage) : DataAcces
     data class ShipDataAccessorStorage(val ship: ServerShip, val nbt: JsonNode)
 
     @Throws(CommandSyntaxException::class)
-    override fun setData(arg: CompoundTag) {}
+    override fun setData(arg: CompoundTag) {
+        throw SimpleCommandExceptionType(Component.translatable("commands.data.ship.not_allowed")).create()
+    }
 
     override fun getData(): CompoundTag {
         val ship = this.storage.ship
