@@ -222,6 +222,26 @@ object VSGameConfig {
         class SHIP_INTERACTIONS {
             @ConfigEntry(description = "Let ships block sky light in mob spawn and mob light checks.")
             var shipShadows = true
+
+            @ConfigEntry(description = "Random-tick falling blocks on ships so they fall if unsupported in world")
+            var shipFallingBlockTicks = true
+        }
+
+        @ConfigCategory(title = "Block placement")
+        val BlockPlacement = BLOCK_PLACEMENT()
+
+        class BLOCK_PLACEMENT {
+            @ConfigEntry(
+                description = "If true, VS2 block placement additionally checks block obstructions across ship/world " +
+                    "spaces so placement is denied when collision shapes intersect."
+            )
+            var enableBlockObstructionChecks = false
+
+            @ConfigEntry(
+                description = "If true, VS2 block placement additionally checks entity obstructions " +
+                    "during cross-space placement so placement is denied when collision shapes intersect."
+            )
+            var enableEntityObstructionChecks = true
         }
 
         @ConfigCategory(title = "Distant ships")

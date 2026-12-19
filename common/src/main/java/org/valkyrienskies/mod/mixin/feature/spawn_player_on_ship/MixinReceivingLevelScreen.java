@@ -6,6 +6,7 @@ import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4dc;
@@ -55,8 +56,13 @@ public class MixinReceivingLevelScreen {
             final Vector3d inShip = toShip.transformPosition(below.x, below.y, below.z, new Vector3d());
             final BlockPos pos = BlockPos.containing(inShip.x, inShip.y, inShip.z);
             if (!ship.getActiveChunksSet().contains(pos.getX() >> 4, pos.getZ() >> 4)) continue;
-            if (level.getChunkSource() instanceof final ClientChunkCacheDuck cache && !cache.vs$getShipChunks().containsKey(ChunkPos.asLong(pos))) return false;
-            if (ShipBatchRenderer.usesMesh(level, (ClientShip) ship) && !ShipBatchRenderer.INSTANCE.isSectionReady(ship.getId(), pos)) return false;
+            if (level.getChunkSource() instanceof final ClientChunkCacheDuck cache) {
+                final LevelChunk chunk = cache.vs$getShipChunks().get(ChunkPos.asLong(pos));
+                if (chunk == null) return false;
+                // An all-air section is never compiled
+                if (level.isOutsideBuildHeight(pos) || chunk.getSection(chunk.getSectionIndex(pos.getY())).hasOnlyAir()) continue;
+            }
+            if (ShipBatchRenderer.usesMesh(level, (ClientShip) ship) && !ShipBatchRenderer.INSTANCE.isSectionCompiled(ship.getId(), pos)) return false;
         }
         return true;
     }
