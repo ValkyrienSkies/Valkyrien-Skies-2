@@ -8,7 +8,6 @@ import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.packs.resources.ResourceManager
 import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener
-import net.minecraft.sounds.SoundEvent
 import net.minecraft.tags.TagKey
 import net.minecraft.util.profiling.ProfilerFiller
 import net.minecraft.world.level.block.Block
@@ -16,29 +15,45 @@ import net.minecraft.world.level.block.SoundType
 import net.minecraft.world.level.block.state.BlockState
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
 import org.valkyrienskies.mod.util.logger
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The sounds of ships' hard impacts on each block, from `vs_impact` datapack entries:
  * `{"block", "tag", or "sound_family", "priority", "small", "large", "loudness"}`.
  * `sound_family` names a block and matches every block with the same sound type.
  * `small` and `large` are a slot of the block's own sounds (`fall`, `place`, `step`, `hit`, `break`) or a sound event id.
- * Without entries a block uses its fall for small, and place for large.
+ * Either can also be `{"sound", "pitch", "attenuation"}`.
+ * `sound_id` in place of `sound` allows a sound that only a resource pack adds, as in vanilla biomes.
+ * `pitch` is the `[lowest, highest]` pitch it plays at, from the heaviest impact to the lightest.
+ * `attenuation` is the `[nearest, farthest]` distance in blocks it fades out at, from the faintest impact to one at full volume.
+ * `loudness` multiplies the energy the block sounds with, so 4 doubles its volume.
+ * A note block that hits another block plays its note instead of `small` and `large`.
+ * Without entries a block uses its fall sound for small and its place sound for large.
  */
 object ImpactSoundResolver {
-    class Sounds(val small: String, val large: String, val loudness: Double)
+    private const val MIN_PITCH = 0.5
+    private const val MAX_PITCH = 2.0
+    private const val MIN_ATTENUATION = 1.0
+    private const val MAX_ATTENUATION = 4096.0
+
+    data class Sound(val name: String, val pitch: ClosedFloatingPointRange<Double>? = null,
+        val attenuation: ClosedFloatingPointRange<Double>? = null)
+
+    class Sounds(val small: Sound, val large: Sound, val loudness: Double)
 
     private class Entry(val block: ResourceLocation?, val tag: TagKey<Block>?, val family: SoundType?, val priority: Int,
-        val small: String?, val large: String?, val loudness: Double?) {
+        val small: Sound?, val large: Sound?, val loudness: Double?) {
         val specificity = if (block != null) 2 else if (tag != null) 1 else 0
     }
 
     private var entries = listOf<Entry>()
-    private val resolved = java.util.concurrent.ConcurrentHashMap<Pair<BlockState, SoundType>, Sounds>()
+    private val resolved = ConcurrentHashMap<Pair<BlockState, SoundType>, Sounds>()
 
     /** The largest loudness any entry gives, and at least 1. */
     @Volatile
     var loudest = 1.0
         private set
+
     private val logger by logger()
 
     init {
@@ -47,25 +62,24 @@ object ImpactSoundResolver {
 
     val loader get() = Loader()
 
-    /** The sounds of [state], whose sound type where it stands is [type]. */
     fun sounds(state: BlockState, type: SoundType): Sounds = resolved.getOrPut(state to type) {
         val id = BuiltInRegistries.BLOCK.getKey(state.block)
         val matching = entries.filter { it.block == id || it.tag != null && state.`is`(it.tag) || it.family === type }
             .sortedWith(compareByDescending<Entry> { it.priority }.thenByDescending { it.specificity })
-        Sounds(matching.firstNotNullOfOrNull { it.small } ?: "fall", matching.firstNotNullOfOrNull { it.large } ?: "place",
+        Sounds(matching.firstNotNullOfOrNull { it.small } ?: Sound("fall"),
+            matching.firstNotNullOfOrNull { it.large } ?: Sound("place"),
             matching.firstNotNullOfOrNull { it.loudness } ?: 1.0)
     }
 
     private val SLOTS = setOf("fall", "place", "step", "hit", "break")
 
-    /** The sound [name] means for a block of [type]: one of its slots, or the sound event of that id. */
-    fun event(type: SoundType, name: String): SoundEvent = when (name) {
-        "fall" -> type.fallSound
-        "place" -> type.placeSound
-        "step" -> type.stepSound
-        "hit" -> type.hitSound
-        "break" -> type.breakSound
-        else -> BuiltInRegistries.SOUND_EVENT.get(ResourceLocation(name)) ?: type.fallSound
+    fun event(type: SoundType, name: String): ResourceLocation = when (name) {
+        "fall" -> type.fallSound.location
+        "place" -> type.placeSound.location
+        "step" -> type.stepSound.location
+        "hit" -> type.hitSound.location
+        "break" -> type.breakSound.location
+        else -> ResourceLocation(name)
     }
 
     class Loader : SimpleJsonResourceReloadListener(Gson(), "vs_impact") {
@@ -92,11 +106,30 @@ object ImpactSoundResolver {
                     .defaultBlockState().soundType
             }
             require(tag != null || block != null || family != null) { "No block, tag or sound family" }
-            for (key in listOf("small", "large")) json[key]?.asString?.let {
-                require(it in SLOTS || BuiltInRegistries.SOUND_EVENT.containsKey(ResourceLocation(it))) { "No sound $it" }
-            }
             return Entry(block, tag, family, json["priority"]?.asInt ?: MassDatapackResolver.decideDefaultPriority(origin),
-                json["small"]?.asString, json["large"]?.asString, json["loudness"]?.asDouble)
+                json["small"]?.let(::sound), json["large"]?.let(::sound), json["loudness"]?.asDouble)
+        }
+
+        private fun sound(json: JsonElement): Sound {
+            if (json !is JsonObject) return Sound(known(json.asString))
+            val name = json["sound_id"]?.let { ResourceLocation(it.asString).toString() } ?: known(json["sound"].asString)
+            return Sound(name, range(json, "pitch", MIN_PITCH, MAX_PITCH),
+                range(json, "attenuation", MIN_ATTENUATION, MAX_ATTENUATION))
+        }
+
+        private fun known(name: String): String {
+            require(name in SLOTS || BuiltInRegistries.SOUND_EVENT.containsKey(ResourceLocation(name))) { "No sound $name" }
+            return name
+        }
+
+        private fun range(
+            json: JsonObject, key: String, lowest: Double, highest: Double
+        ): ClosedFloatingPointRange<Double>? {
+            val ends = json[key]?.asJsonArray?.map { it.asDouble } ?: return null
+            require(ends.size == 2 && lowest <= ends[0] && ends[0] <= ends[1] && ends[1] <= highest) {
+                "$key is not two rising numbers from $lowest to $highest"
+            }
+            return ends[0]..ends[1]
         }
     }
 }

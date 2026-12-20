@@ -145,15 +145,15 @@ object VsMessages {
         COLLISION_SOUND = ch.message("collision_sound",
             vsApi.newCompositeCodec(
                 vsApi.newStringCodec(256), PacketCollisionSound::sound,
-                vsApi.doubleCodec, PacketCollisionSound::x,
-                vsApi.doubleCodec, PacketCollisionSound::y,
-                vsApi.doubleCodec, PacketCollisionSound::z,
+                vsApi.vector3dCodec, PacketCollisionSound::position,
                 vsApi.floatCodec, PacketCollisionSound::volume,
                 vsApi.floatCodec, PacketCollisionSound::pitch,
+                vsApi.varIntCodec, PacketCollisionSound::distance,
                 ::PacketCollisionSound
             ),
             VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread,
             boundClass = PacketCollisionSound::class.java)
+
         val distant = DistantShipCodecs(vsApi)
         SHIP_RENDER_DISTANCE = ch.message("ship_render_distance", distant.SHIP_RENDER_DISTANCE,
             VsNetworkDirection.TO_SERVER, boundClass = PacketShipRenderDistance::class.java)

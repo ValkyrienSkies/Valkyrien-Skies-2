@@ -65,6 +65,7 @@ import org.valkyrienskies.mod.common.assembly.ShipWelder;
 import org.valkyrienskies.mod.common.block.WingBlock;
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.util.CollisionSoundHandler;
 import org.valkyrienskies.mod.common.util.DragInfoReporter;
 import org.valkyrienskies.mod.common.util.FractureEventHandler;
 import org.valkyrienskies.mod.common.util.ImpactFractureHandler;
@@ -457,7 +458,7 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
         ShipWelder.tick(ServerLevel.class.cast(this));
         org.valkyrienskies.mod.common.item.DebugGravitron.tick(ServerLevel.class.cast(this));
         org.valkyrienskies.mod.common.hooks.VSGameEvents.INSTANCE.getLevelShipTickEnd().emit((ServerLevel) (Object) this);
-        org.valkyrienskies.mod.common.util.CollisionSoundHandler.INSTANCE.tick(ServerLevel.class.cast(this));
+        CollisionSoundHandler.INSTANCE.tick(ServerLevel.class.cast(this));
         final ConfigPhysicsBackendType backend = VSCoreConfig.SERVER.getPhysics().getPhysicsBackend();
         final boolean isFracturingBackend = backend == ConfigPhysicsBackendType.KRUNCH_KONSTANT
             || backend == ConfigPhysicsBackendType.KRUNCH_VOX3D;
