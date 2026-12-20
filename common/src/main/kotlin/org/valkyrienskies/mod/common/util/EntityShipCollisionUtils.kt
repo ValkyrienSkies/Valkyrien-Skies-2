@@ -22,6 +22,7 @@ import org.joml.primitives.AABBdc
 import org.joml.primitives.AABBi
 import org.valkyrienskies.core.api.bodies.VsBody
 import org.valkyrienskies.core.api.bodies.shape.BodyShapeData
+import org.valkyrienskies.core.api.ships.LoadedShip
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.core.internal.collision.VsiConvexPolygonc
@@ -49,9 +50,6 @@ object EntityShipCollisionUtils {
      */
     private val recentlySpawnedShips = ConcurrentHashMap<ShipId, Long>()
     private const val SPAWN_GRACE_PERIOD_TICKS = 100L // ~5 seconds
-    private val playerUnloadedShipBlockStartTicks = ConcurrentHashMap<Long, Long>()
-    private val clientPlayerUnloadedShipBlockStartTicks = ConcurrentHashMap<Long, Long>()
-    private val playerClientSyncBlockStartTicks = ConcurrentHashMap<Int, Long>()
     private const val PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS = 200L // ~10 seconds
 
     @JvmStatic
@@ -76,33 +74,35 @@ object EntityShipCollisionUtils {
         return recentlySpawnedShips.containsKey(shipId)
     }
 
-    private fun playerShipBlockKey(entity: Entity, shipId: ShipId): Long {
-        val uuid = entity.uuid
-        return uuid.leastSignificantBits xor java.lang.Long.rotateLeft(uuid.mostSignificantBits, 1) xor shipId
-    }
-
-    // Separate per side: in singleplayer the other thread would otherwise reset this side's timeout every tick
-    private fun unloadedShipBlockStartTicks(entity: Entity) =
-        if (entity.level().isClientSide) clientPlayerUnloadedShipBlockStartTicks else playerUnloadedShipBlockStartTicks
-
     private fun shouldBlockPlayerForUnloadedShip(entity: Entity, ship: Ship, currentTick: Long): Boolean {
         if (entity !is Player) {
             return true
         }
-        val key = playerShipBlockKey(entity, ship.id)
-        val firstBlockedTick = unloadedShipBlockStartTicks(entity).putIfAbsent(key, currentTick) ?: currentTick
-        return currentTick - firstBlockedTick <= PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS
+        val info = (entity as IEntityDraggingInformationProvider).draggingInformation
+        // When this ship started holding the player, and when it last did. The hold ends after the timeout.
+        // A record is removed only once the ship loads around the player, so on the client an old unused record starts a new hold.
+        val blocked = (info.unloadedShipHolds ?: HashMap<ShipId, LongArray>().also { info.unloadedShipHolds = it }).compute(ship.id) { _, old ->
+            if (old == null || entity.isLocalPlayer && currentTick - old[1] > PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS) longArrayOf(currentTick, currentTick)
+            else old.also { it[1] = currentTick }
+        }!!
+        return currentTick - blocked[0] <= PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS
     }
 
     private fun shouldBlockPlayerForClientShipSync(entity: Entity, currentTick: Long): Boolean {
         if (entity !is Player) {
             return true
         }
-        val firstBlockedTick = playerClientSyncBlockStartTicks.putIfAbsent(entity.id, currentTick) ?: currentTick
+        val info = (entity as IEntityDraggingInformationProvider).draggingInformation
+        val firstBlockedTick = info.shipSyncHoldStart ?: currentTick.also { info.shipSyncHoldStart = it }
         return currentTick - firstBlockedTick <= PLAYER_UNLOADED_SHIP_BLOCK_TIMEOUT_TICKS
     }
 
     private const val PARTICLE_COLLISION_BOX_EXPANSION = 0.00390625 //1.0 / 256.0
+    private const val COLLISION_SEARCH_MARGIN = 0.1
+
+    /** The box [adjustEntityMovementForShipCollisions] searches for ships, for a particle. */
+    fun shipSearchBox(particleBox: AABB, movement: Vec3): AABB =
+        particleBox.inflate(COLLISION_SEARCH_MARGIN).expandTowards(movement)
 
     private val collider = vsCore.entityPolygonCollider
 
@@ -141,14 +141,14 @@ object EntityShipCollisionUtils {
         val level = entity.level()
 
         if (level is ServerLevel || (level.isClientSide && level is ClientLevel)) {
+            // The player's own tick count: a new client level's game time jumps when the server's time arrives
+            val currentTick = entity.tickCount.toLong()
             if (level.isClientSide && level is ClientLevel && !level.shipObjectWorld.isSyncedWithServer) {
-                return shouldBlockPlayerForClientShipSync(entity, level.gameTime)
-            } else if (entity is Player) {
-                playerClientSyncBlockStartTicks.remove(entity.id)
+                return shouldBlockPlayerForClientShipSync(entity, currentTick)
             }
 
-            val aabb = entity.boundingBox.toJOML()
-            val currentTick = level.gameTime
+            val aabb = (if (entity !is Player || entity.onGround()) entity.boundingBox else entity.boundingBox.expandTowards(entity.deltaMovement)).toJOML()
+            val info = (entity as IEntityDraggingInformationProvider).draggingInformation
             return getAllShipsIntersectingEvenIfNotYetFullyLoaded(level, aabb)
                 .all { ship ->
                     // Skip collision check for recently-spawned ships whose chunks are still
@@ -160,6 +160,8 @@ object EntityShipCollisionUtils {
                     if (isInSpawnGracePeriod(ship.id)) {
                         return@all true // pretend it's loaded → don't block movement
                     }
+                    // A player this ship already drags is not frozen waiting for it to load
+                    if (entity is Player && info.isEntityBeingDraggedByAShip() && info.lastShipStoodOn == ship.id) return@all true
                     if (entity is PlayerKnownShipsDuck && !entity.vs_isKnownShip(ship.id)) {
                         return@all !shouldBlockPlayerForUnloadedShip(entity, ship, currentTick)
                     }
@@ -167,7 +169,7 @@ object EntityShipCollisionUtils {
                     val chunksLoaded = if (pieces.isEmpty()) areAllChunksLoaded(ship, AABBd(aabb).transform(ship.worldToShip), level)
                         else pieces.all { !it.worldBounds.intersectsAABB(aabb) || areAllChunksLoaded(ship, AABBd(aabb).transform(it.worldToShip), level) }
                     if (chunksLoaded) {
-                        unloadedShipBlockStartTicks(entity).remove(playerShipBlockKey(entity, ship.id))
+                        info.unloadedShipHolds?.remove(ship.id)
                         return@all true
                     }
                     !shouldBlockPlayerForUnloadedShip(entity, ship, currentTick)
@@ -280,27 +282,30 @@ object EntityShipCollisionUtils {
     }
 
     /**
-     * @return [movement] modified such that the entity collides with ships.
+     * @return [movement] modified such that the entity collides with ships: with [shipsToTest], or with those the ship index finds when it is null.
      */
+    @JvmOverloads
     fun adjustEntityMovementForShipCollisions(
         entity: Entity?,
         movement: Vec3,
         entityBoundingBox: AABB,
-        world: Level
+        world: Level,
+        excludedShip: ShipId? = null,
+        shipsToTest: Iterable<LoadedShip>? = null
     ): Vec3 {
         // Inflate the bounding box more for players than other entities, to give players a better collision result.
         // Note that this increases the cost of doing collision, so we only do it for the players
-        val inflation = if (entity is Player) 0.5 else 0.1
+        val inflation = if (entity is Player) 0.5 else COLLISION_SEARCH_MARGIN
         val stepHeight: Double = entity?.maxUpStep()?.toDouble() ?: 0.0
         // Add [max(stepHeight - inflation, 0.0)] to search for polygons we might collide with while stepping
 
         // This part was slightly changed to inflate the bounding box in y-axis and adjust the center point. - Bunting_chj
         val collidingShipPolygons =
-            getShipPolygonsCollidingWithEntity(
+            shipPolygons(
                 entity, movement,
                 entityBoundingBox.inflate(inflation, inflation + stepHeight / 2, inflation)
                     .move(0.0, stepHeight / 2, 0.0),
-                world
+                world, excludedShip, null, shipsToTest
             )
 
         if (collidingShipPolygons.isEmpty()) {
@@ -424,7 +429,7 @@ object EntityShipCollisionUtils {
         radialSegments: Int = 12,
         sphereRings: Int = 6
     ): Vec3 {
-        val inflation = if (entity is Player) 0.5 else 0.1
+        val inflation = if (entity is Player) 0.5 else COLLISION_SEARCH_MARGIN
         val stepHeight = entity?.maxUpStep()?.toDouble() ?: 0.0
         val queryBox = entityBoundingBox.inflate(inflation, inflation + stepHeight / 2.0, inflation)
             .move(0.0, stepHeight / 2.0, 0.0)
@@ -605,7 +610,7 @@ object EntityShipCollisionUtils {
 
     private fun shipPolygons(
         entity: Entity?, movement: Vec3, entityBoundingBox: AABB, world: Level,
-        excludedShip: ShipId?, excludedPiece: ShipPhysicalPiece?
+        excludedShip: ShipId?, excludedPiece: ShipPhysicalPiece?, shipsToTest: Iterable<LoadedShip>? = null
     ): List<VsiConvexPolygonc> {
         if (world.shipObjectWorld.loadedShips.isEmpty()) {
             return emptyList()
@@ -616,7 +621,7 @@ object EntityShipCollisionUtils {
         val entityBoundingBoxExtended = entityBoundingBox.toJOML().extend(movement.toJOML())
         val entityBoxWithMovementJoml = entityBoxWithMovement.toJOML()
         val entityBoundingBoxInShipCoordinates = AABBd()
-        for (shipObject in world.shipObjectWorld.loadedShips.getIntersecting(entityBoundingBoxExtended, world.dimensionId)) {
+        for (shipObject in shipsToTest ?: world.shipObjectWorld.loadedShips.getIntersecting(entityBoundingBoxExtended, world.dimensionId)) {
             if (shipObject.id == excludedShip && excludedPiece == null) continue
             val pieces = world.allShips.getSplitPieces(shipObject.id)
             if (pieces.isNotEmpty()) {

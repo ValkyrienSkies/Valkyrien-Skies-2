@@ -134,6 +134,14 @@ object VSGameConfig {
                 max = 256.0
             )
             var maxParticleShipCollisionDistance = 48
+
+            @ConfigEntry(
+                description = "How far a moving ship's blocks shelter the particles it carries from the " +
+                    "passing air. Set to 0 to disable sheltering.",
+                min = 0.0,
+                max = 8.0
+            )
+            var particleShelterReach = 4
         }
 
         class DISTANT_SHIPS {
@@ -190,7 +198,7 @@ object VSGameConfig {
         @ConfigEntry(description = "Increase shadow filter width per block between the surface and the shadow caster. Zero keeps a fixed width. A softness of zero keeps hard shadows.", min = 0.0, max = 0.5)
         var shipShadowBlurGrowth = 0.08
 
-        @ConfigEntry(description = "Directional shade strength for ship faces. 0 gives all faces the same shade. 1 uses the full Minecraft face shade.", min = 0.0, max = 1.0)
+        @ConfigEntry(description = "Directional shade strength for ship faces when betterVanillaShipShading is on. Without it, ships use the normal Minecraft face shade. 0 gives all faces the same shade. 1 uses the full Minecraft face shade.", min = 0.0, max = 1.0)
         var shipShadeStrength = 0.6
 
         @ConfigEntry(description = "Enable searching by block physical properties in JEI")
@@ -236,6 +244,26 @@ object VSGameConfig {
         class SHIP_INTERACTIONS {
             @ConfigEntry(description = "Let ships block sky light in mob spawn and mob light checks.")
             var shipShadows = true
+
+            @ConfigEntry(description = "Random-tick falling blocks on ships so they fall if unsupported in world")
+            var shipFallingBlockTicks = true
+        }
+
+        @ConfigCategory(title = "Block placement")
+        val BlockPlacement = BLOCK_PLACEMENT()
+
+        class BLOCK_PLACEMENT {
+            @ConfigEntry(
+                description = "If true, VS2 block placement additionally checks block obstructions across ship/world " +
+                    "spaces so placement is denied when collision shapes intersect."
+            )
+            var enableBlockObstructionChecks = false
+
+            @ConfigEntry(
+                description = "If true, VS2 block placement additionally checks entity obstructions " +
+                    "during cross-space placement so placement is denied when collision shapes intersect."
+            )
+            var enableEntityObstructionChecks = true
         }
 
         @ConfigCategory(title = "Distant ships")
@@ -713,6 +741,13 @@ object VSGameConfig {
                 max = 4.0
             )
             var setSplittingCommandPerms = 2
+
+            @ConfigEntry(
+                description = "The permission level required to use the /vs collision command",
+                min = 0.0,
+                max = 4.0
+            )
+            var collisionCommandPerms = 2
         }
     }
 

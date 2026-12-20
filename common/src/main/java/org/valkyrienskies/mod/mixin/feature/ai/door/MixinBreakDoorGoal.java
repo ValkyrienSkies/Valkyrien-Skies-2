@@ -56,8 +56,7 @@ public abstract class MixinBreakDoorGoal extends DoorInteractGoal {
             VS$IN.get().set(instance.getX() + 0.5, instance.getY() + 0.5, instance.getZ() + 0.5),
             VS$OUT.get()
         );
-        return original.call(
-            BlockPos.containing(worldCenter.x, worldCenter.y, worldCenter.z), position, dist
-        );
+        final double scale = ship.getTransform().getShipToWorldScaling().x();
+        return worldCenter.distanceSquared(position.x(), position.y(), position.z()) < dist * dist * scale * scale;
     }
 }

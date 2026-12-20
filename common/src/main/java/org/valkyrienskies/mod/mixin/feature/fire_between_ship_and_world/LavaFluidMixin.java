@@ -27,9 +27,9 @@ public abstract class LavaFluidMixin extends FlowingFluid {
 
         isModifyingFireTick = true;
 
-        final double origX = pos.getX();
-        final double origY = pos.getY();
-        final double origZ = pos.getZ();
+        final double origX = pos.getX() + 0.5;
+        final double origY = pos.getY() + 0.5;
+        final double origZ = pos.getZ() + 0.5;
 
         VSGameUtilsKt.transformToNearbyShipsAndWorld(level, origX, origY, origZ, 3, (x, y, z) -> {
             randomTick(level, BlockPos.containing(x, y, z), state, random);

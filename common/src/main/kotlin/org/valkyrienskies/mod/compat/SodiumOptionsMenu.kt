@@ -13,8 +13,10 @@ import net.minecraftforge.common.ForgeConfigSpec
 import org.valkyrienskies.core.internal.config.VsiConfigModelCategory
 import org.valkyrienskies.core.internal.config.VsiConfigModelEntry
 import org.valkyrienskies.mod.api.config.VSConfigApi
+import org.valkyrienskies.mod.common.config.ConfigType
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.hooks.VSGameEvents
 
 object SodiumOptionsMenu {
     // We ignore this storage, but we have to pass _something_
@@ -114,10 +116,21 @@ object SodiumOptionsMenu {
     @Suppress("UNCHECKED_CAST")
     fun <T> setConfigOption(entry: VsiConfigModelEntry<*>, value: T) {
         // Write to the forge config
-        (VSConfigUpdater.forgeConfigValuesMap.get(entry.name) as ForgeConfigSpec.ConfigValue<T>).set(value)
+        val configValue = VSConfigUpdater.forgeConfigValuesMap.get(entry.name) as ForgeConfigSpec.ConfigValue<T>
+        configValue.set(value)
+        try {
+            configValue.save()
+        } catch (_: Exception) {
+        }
 
         // Write to the in-memory config to avoid race conditions with the forge config reloaded event
+        val previous = entry.getValue()
         (entry as VsiConfigModelEntry<T>).setValue.invoke(value)
+        if (previous != value) {
+            VSGameEvents.configUpdated.emit(
+                setOf(VSGameEvents.ConfigUpdateEntry(ConfigType.CLIENT, configValue.path.dropLast(1), entry.name))
+            )
+        }
     }
 }
 
