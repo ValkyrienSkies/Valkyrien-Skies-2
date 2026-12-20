@@ -1,0 +1,89 @@
+import org.gradle.api.artifacts.transform.*
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
+@CacheableTransform
+abstract class MapVSCore implements TransformAction<MapVSCore.Inputs> {
+    interface Inputs extends TransformParameters {
+        @Classpath ConfigurableFileCollection getTools()
+        @Classpath ConfigurableFileCollection getModules()
+        @InputFile @PathSensitive(PathSensitivity.NONE) RegularFileProperty getMappings()
+        @InputFile @PathSensitive(PathSensitivity.NAME_ONLY) RegularFileProperty getSource()
+        @Input Property<String> getVersion()
+    }
+
+    @InputArtifact @PathSensitive(PathSensitivity.NONE) abstract Provider<FileSystemLocation> getInputArtifact()
+    @Inject abstract ExecOperations getExecOperations()
+
+    void transform(TransformOutputs outputs) {
+        def repo = outputs.dir("vs-core")
+        def p = parameters
+        println "Remapping VSCore and generating sources for ${p.version.get()}"
+        execOperations.javaexec { spec ->
+            spec.classpath(p.tools)
+            spec.mainClass.set(p.source.get().asFile.absolutePath)
+            spec.jvmArgs('-Xmx3G', '-XX:ActiveProcessorCount=4', '-Dfile.encoding=UTF-8', '-Duser.language=en')
+            spec.args(inputArtifact.get().asFile, p.mappings.get().asFile, repo, p.version.get())
+            spec.args(p.modules.files.sort { it.name })
+        }
+    }
+}
+
+repositories.exclusiveContent {
+    forRepository {
+        project.repositories.maven {
+            url = project.vs_maven_url ?: "https://maven.valkyrienskies.org"
+            if (project.vs_maven_username && project.vs_maven_password) credentials {
+                username = project.vs_maven_username
+                password = project.vs_maven_password
+            }
+        }
+    }
+    filter {
+        includeGroup("org.valkyrienskies.core")
+        includeModule("net.fabricmc", "tiny-remapper")
+    }
+}
+
+def direct = { names ->
+    def deps = names.collect { dependencies.create(it) { transitive = false } }
+    configurations.detachedConfiguration(*deps)
+}
+def core = { name -> "org.valkyrienskies.core:$name:$vs_core_version" }
+def mappings = file("gradle/vs-core/${vs_core_version}.zip")
+if (!mappings.isFile()) throw new GradleException("Missing $mappings. Use -PmapVSCore=false for upstream VSCore.")
+
+def source = file("gradle-scripts/MapCore.java")
+def type = ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
+def mapper = direct(["net.fabricmc:tiny-remapper:0.10.4:fat", "org.vineflower:vineflower:1.12.0",
+                     "com.google.code.gson:gson:2.10.1"])
+def modules = direct(["api", "internal", "util"].collect(core))
+dependencies.registerTransform(MapVSCore) {
+    from.attribute(type, "jar")
+    to.attribute(type, "mapped-core")
+    parameters { p ->
+        p.tools.from(mapper)
+        p.modules.from(modules)
+        p.source.set(source)
+        p.mappings.set(mappings)
+        p.version.set(vs_core_version)
+    }
+}
+
+// Forge also resolves detached configurations. Keep the requested version and select mapped files
+// through the local module's API, runtime and sources variants.
+def repo = direct([core("impl")]).incoming.artifactView { attributes.attribute(type, "mapped-core") }.files.singleFile
+def named = core("impl")
+subprojects {
+    repositories.exclusiveContent {
+        forRepository { project.repositories.maven { url = repo } }
+        filter { includeModule("org.valkyrienskies.core", "impl") }
+    }
+    pluginManager.withPlugin("java") {
+        dependencies {
+            compileOnly(named) { transitive = false }
+            testCompileOnly(named) { transitive = false }
+        }
+    }
+}

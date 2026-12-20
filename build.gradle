@@ -71,6 +71,11 @@ tasks.register("updateVsCore") {
     }
 }
 
+if (!gradle.includedBuilds.any { it.name == "vs-core" } &&
+        providers.gradleProperty("mapVSCore").getOrElse("true").toBoolean()) {
+    apply from: "gradle-scripts/mapped-core.gradle"
+}
+
 subprojects {
     apply plugin: "dev.architectury.loom"
     // Apply checkstyle and ktlint to check the code style of every sub project
