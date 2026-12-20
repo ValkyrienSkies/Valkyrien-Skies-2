@@ -85,13 +85,19 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
     private val thumbnails = HashMap<String, FaviconTexture>()
 
     // Layout set in init
-    private var heroH = 0; private var rowTop = 0; private var logoSize = 0
-    private var navX = 0; private var navW = 0
-    private var mainX = 0; private var mainW = 0
+    private var heroH = 0
+    private var rowTop = 0
+    private var logoSize = 0
+    private var navX = 0
+    private var navW = 0
+    private var mainX = 0
+    private var mainW = 0
     private var searchY = 0
-    private var railY = 0; private var railH = 0
+    private var railY = 0
+    private var railH = 0
     private var headerH = 0
-    private var viewY = 0; private var viewH = 0
+    private var viewY = 0
+    private var viewH = 0
     private var searchW = 0
 
     private val tab get() = tabs[tabIndex]
@@ -126,7 +132,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
         val doneY = height - BOTTOM - 12 - NAV_BUTTON_H
         val bottomTop = doneY - (if (noWorld && !ServerConfigTarget.worldsShareServerConfigs()) 2 else 1) * (6 + NAV_BUTTON_H)
         val filesH = tabs.size * (NAV_BUTTON_H + 6) - 6
-        // As large as fits above the files down to where its lower half, caret tab and files meet the bottom group
+        // The logo is as large as fits without pushing the config file buttons into the World, Save and Done buttons below
         val menu = VSConfigScreens.mods.size > 1
         val caretH = if (menu) 2 + ModLogoButton.CARET_H else 0
         logoSize = minOf(navW - 24, 80, 2 * (bottomTop - 6 - rowTop - (caretH + 6 + filesH)))
@@ -139,8 +145,8 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
         }
         addRenderableWidget(WoodButton(navX + 12, doneY, buttonW, NAV_BUTTON_H, tr("done")) { onClose() })
         save = addRenderableWidget(WoodButton(navX + 12, doneY - 6 - NAV_BUTTON_H, buttonW, NAV_BUTTON_H, tr("save")) { confirmSave() })
-        // Outside a world the world whose server configs are shown sits above the Save that writes to it. 
-        // None where every world shares one set
+        // Outside a world, this button picks whose server configs are shown. 
+        // Hidden if every world shares the same server configs, as is default on Fabric.
         worldButton = if (!noWorld || ServerConfigTarget.worldsShareServerConfigs()) null else addRenderableWidget(
             WorldButton(navX + 12, doneY - 2 * (6 + NAV_BUTTON_H), buttonW, NAV_BUTTON_H,
                 { target?.label?.string ?: tr("world").string }, { thumbnail(target) }) { openWorlds() }
@@ -543,7 +549,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
      * The intro's outline of the logo in [Intro.INTRO_TEXT] with a blue glow.
      */
     private fun drawIntroV(g: GuiGraphics, f: Float) {
-        val mask = Logos.mask(Logos.main(mod)) ?: return
+        val mask = Logos.mask(Logos.introTexture(mod)) ?: return
         val (opacity, scale) = when {
             f < 0.18f -> Intro.ease(f / 0.18f).let { it to 0.94f + 0.06f * it }
             f < 0.48f -> 1f to 1f

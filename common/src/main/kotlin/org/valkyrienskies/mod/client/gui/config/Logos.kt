@@ -48,12 +48,17 @@ internal object Logos {
         Sheet(w, h, size.width(), size.height(), frames)
     }
 
-    // Draws [texture] at [size] × [size]; animated ones show their frame for the time or their first if not [animate].
+    // Draws [texture] as large as fits in a [size] × [size] square. 
+    // An animated texture shows its current frame, or its first if [animate] is false.
     fun draw(g: GuiGraphics, texture: ResourceLocation, x: Int, y: Int, size: Int, animate: Boolean = true) {
         val sheet = sheet(texture) ?: return
         val frame = if (animate) sheet.frameAt(Util.getMillis() / 50) else 0
         RenderSystem.enableBlend()
-        g.blit(texture, x, y, size, size, 0f, (frame * sheet.frameH).toFloat(), sheet.frameW, sheet.frameH, sheet.width, sheet.height)
+        val longest = maxOf(sheet.frameW, sheet.frameH)
+        val w = size * sheet.frameW / longest
+        val h = size * sheet.frameH / longest
+        g.blit(texture, x + (size - w) / 2, y + (size - h) / 2, w, h, 0f, (frame * sheet.frameH).toFloat(),
+            sheet.frameW, sheet.frameH, sheet.width, sheet.height)
     }
 
     // [mod]'s registered logo or mod icon where it registered none.
@@ -67,7 +72,7 @@ internal object Logos {
     }
 
     // The texture the intro outlines for [mod]: its registered logo else its icon else vanilla's unknown pack icon.
-    fun main(mod: VSConfigMod): ResourceLocation = mod.logo?.texture ?: icon(mod) ?: UNKNOWN
+    fun introTexture(mod: VSConfigMod): ResourceLocation = mod.logo?.texture ?: icon(mod) ?: UNKNOWN
 
     private fun icon(mod: VSConfigMod): ResourceLocation? = icons.getOrPut(mod.modId) {
         val image = try {
@@ -79,16 +84,19 @@ internal object Logos {
             .also { sheets[it] = Sheet(image.width, image.height, image.width, image.height, emptyList()) }
     }
 
-    // [texture]'s first frame as a white silhouette.
+    // [texture]'s first frame as a white silhouette, centred in a square.
     fun mask(texture: ResourceLocation): ResourceLocation? = masks.getOrPut(texture) {
         val sheet = sheet(texture) ?: return@getOrPut null
         val mc = Minecraft.getInstance()
         val icon = (mc.textureManager.getTexture(texture, null) as? DynamicTexture)?.pixels
         val image = icon ?: mc.resourceManager.getResource(texture).orElse(null)?.open()?.use { NativeImage.read(it) }
             ?: return@getOrPut null
-        val mask = NativeImage(sheet.frameW, sheet.frameH, true)
+        val side = maxOf(sheet.frameW, sheet.frameH)
+        val left = (side - sheet.frameW) / 2
+        val top = (side - sheet.frameH) / 2
+        val mask = NativeImage(side, side, true)
         for (y in 0 until sheet.frameH) for (x in 0 until sheet.frameW) {
-            mask.setPixelRGBA(x, y, image.getPixelRGBA(x, y) and 0xFF000000.toInt() or 0xFFFFFF)
+            mask.setPixelRGBA(left + x, top + y, image.getPixelRGBA(x, y) and 0xFF000000.toInt() or 0xFFFFFF)
         }
         if (icon == null) image.close()
         mc.textureManager.register("valkyrienskies_config_mask", DynamicTexture(mask))

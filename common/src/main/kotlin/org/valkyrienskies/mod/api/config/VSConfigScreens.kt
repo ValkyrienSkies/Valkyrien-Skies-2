@@ -8,15 +8,15 @@ import org.valkyrienskies.core.internal.config.VsiConfigModel
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 
 /**
- * Config files of Valkyrien Skies and its addons. Each mod registers once
- * from common setup on both sides. To open the screen on your mod, construct
+ * Config files of Valkyrien Skies and of addons that use its config system. Each mod registers once
+ * from common setup on both sides. To open your config screen from your addon's code, construct
  * `org.valkyrienskies.mod.client.gui.config.VSConfigScreen(parent, modId)` from your config-screen hook.
  */
 object VSConfigScreens {
 
     private val registered = LinkedHashMap<String, VSConfigMod>()
 
-    /** Registered mods in registration order with Valkyrien Skies first. */
+    /** Registered mods, with Valkyrien Skies first. */
     val mods: List<VSConfigMod>
         @Synchronized get() = registered.values.sortedBy { it.modId != ValkyrienSkiesMod.MOD_ID }
 
@@ -31,7 +31,10 @@ object VSConfigScreens {
     @Synchronized
     fun mod(modId: String): VSConfigMod? = registered[modId]
 
-    /** The file named by a `modId/fileId` reference as edits carry it between server and client. */
+    /**
+     * Finds a registered config by its reference, such as `valkyrienskies/server`. 
+     * The screen and the server use that reference to name which config a changed setting belongs to.
+     */
     @Synchronized
     fun file(reference: String): VSConfigFile? {
         val (modId, fileId) = reference.split('/', limit = 2).takeIf { it.size == 2 } ?: return null

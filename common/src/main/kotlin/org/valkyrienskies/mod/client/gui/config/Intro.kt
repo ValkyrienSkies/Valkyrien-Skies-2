@@ -5,8 +5,8 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.resources.sounds.SoundInstance
 
 /**
- * The intro played once per launch on the first config screen shown. Outline
- * glows for [LENGTH] seconds while the page.
+ * Plays once per launch, on the first config screen shown. 
+ * The logo's outline glows while the page fades in over [LENGTH] seconds.
  */
 internal object Intro {
     private const val LENGTH = 2.45f
@@ -36,8 +36,10 @@ internal object Intro {
 
     val colour get() = if (!running) 1f else ease(((seconds - COLOUR_DELAY) / (LENGTH - COLOUR_DELAY)).coerceIn(0f, 1f))
 
+    private fun bezier(u: Float, p1: Float, p2: Float) =
+        3 * (1 - u) * (1 - u) * u * p1 + 3 * (1 - u) * u * u * p2 + u * u * u
+
     fun ease(x: Float): Float {
-        fun bezier(u: Float, p1: Float, p2: Float) = 3 * (1 - u) * (1 - u) * u * p1 + 3 * (1 - u) * u * u * p2 + u * u * u
         var lo = 0f
         var hi = 1f
         repeat(20) { val mid = (lo + hi) / 2; if (bezier(mid, 0.25f, 0.25f) < x) lo = mid else hi = mid }

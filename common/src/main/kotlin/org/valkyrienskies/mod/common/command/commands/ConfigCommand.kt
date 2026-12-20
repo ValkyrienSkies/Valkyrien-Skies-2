@@ -120,7 +120,7 @@ object ConfigCommand {
                                 stringToType(valueString, desiredType)
                             }
 
-                            // Applied as clients apply the broadcast so the server never keeps a value they refuse
+                            // Checked the same way clients check it, so the server can't keep a value that clients would reject
                             val file = VSConfigUpdater.vsFiles.getValue(configType)
                             val key = resultEntry.path.joinToString(".")
                             val applied = VSConfigEdits.applyText(file, key, formatValue(value), save = true)

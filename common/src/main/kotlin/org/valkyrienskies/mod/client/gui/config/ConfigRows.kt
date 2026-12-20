@@ -16,7 +16,7 @@ internal class ConfigRow(
 ) {
     val where = if (section == null) category else "$category › $section"
 
-    // Entries their description, category or subcategory calls experimental carry the badge.
+    // Shows the EXPERIMENTAL badge if the description, category or subcategory contains "experimental".
     val experimental = description.contains("experimental", true) || where.contains("experimental", true)
 
     val id = RowId(file, key)
@@ -49,12 +49,13 @@ internal object ConfigRows {
             val section = if (path.size > 2) path.subList(1, path.size - 1).joinToString(" › ") else null
             categories.getOrPut(category) { mutableListOf() }.add(row(file, key, path.last(), entry, category, section))
         }
-        // A category's own entries come before its subcategories'
-        return ConfigTab(file, file.spec.isLoaded, categories.filterValues { it.isNotEmpty() }
-            .mapValues { (_, rows) ->
-                rows.groupBy { it.section }.values.sortedBy { it.first().section != null }.flatten()
-            }
-            .toList())
+        val ordered = categories.filterValues { it.isNotEmpty() }.map { (category, rows) ->
+            // A category's own entries come before its subcategories'
+            val (own, nested) = rows.partition { it.section == null }
+            val bySubcategory = nested.groupBy { it.section }.values.flatten()
+            category to own + bySubcategory
+        }
+        return ConfigTab(file, file.spec.isLoaded, ordered)
     }
 
     private fun row(
@@ -74,7 +75,7 @@ internal object ConfigRows {
             options, min, max, ConfigCommand.formatValue(default), default is Int || default is Long)
     }
 
-    // The model's bounds or those in the "Range: min ~ max" line Forge adds to a ranged entry's comment.
+    // The model's bounds or those in the "Range: min ~ max" line ForgeConfigSpec adds to a ranged entry's comment.
     private fun range(entry: VSConfigEdits.Entry): Pair<Double?, Double?> {
         entry.model?.let { model -> return (model.min as? Number)?.toDouble() to (model.max as? Number)?.toDouble() }
         val bounds = entry.spec.comment.orEmpty().lines().firstOrNull { it.startsWith("Range:") }

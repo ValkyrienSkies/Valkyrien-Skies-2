@@ -61,7 +61,8 @@ internal class ServerConfigTarget private constructor(
     fun write(file: VSConfigFile, edits: Map<String, String>): List<String> {
         val path = path(file)
         Files.createDirectories(path.parent)
-        // Forge copies the defaults into a world that lacks the file; copy them first so a partial save keeps them
+        // Forge fills a world's missing config file from `defaultconfigs`.
+        // Copy it now, so settings not edited here can keep those defaults.
         source(file)?.takeIf { it != path }?.let { Files.copy(it, path) }
         // Written in place because an async write that fails never wakes close(), which then waits forever
         val config = CommentedFileConfig.builder(path).sync().preserveInsertionOrder().build()

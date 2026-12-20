@@ -6,8 +6,9 @@ import net.minecraft.network.chat.Component
 import kotlin.math.ceil
 
 /**
- * A screen drawn at the GUI scale stepped down to the largest whole-pixel scale at which a [minW] × [minH] layout
- * still fits the window so large GUI scales don't overflow. [width] and [height] are in the screen's own units.
+ * A screen whose layout needs at least [minW] × [minH]. 
+ * If the GUI scale leaves less room, the screen is drawn at a smaller scale.
+ * Whole scales only, so pixels stay sharp. The window itself doesn't change.
  */
 abstract class ScaledScreen(title: Component, private val minW: Int, private val minH: Int) : Screen(title) {
 
