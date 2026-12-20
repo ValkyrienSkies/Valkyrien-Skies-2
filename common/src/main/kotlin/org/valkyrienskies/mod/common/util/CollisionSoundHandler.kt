@@ -147,6 +147,7 @@ object CollisionSoundHandler {
     private fun readCollisions(level: PhysLevel) {
         if (!VSGameConfig.SERVER.ShipCollisionSounds.enabled) {
             feeds.remove(level)?.close()
+            hits.remove(level.dimension)
             return
         }
         val frame = feeds.computeIfAbsent(level, ::Feed).read() ?: return
@@ -170,6 +171,7 @@ object CollisionSoundHandler {
         Side(id, if (segment == 0) level.getShipById(id)?.transform?.toModel else null)
 
     fun tick(level: ServerLevel) {
+        if (!VSGameConfig.SERVER.ShipCollisionSounds.enabled) return
         val queue = hits[level.dimensionId] ?: return
         val now = level.gameTime
         val merged = ArrayList<Merged>()

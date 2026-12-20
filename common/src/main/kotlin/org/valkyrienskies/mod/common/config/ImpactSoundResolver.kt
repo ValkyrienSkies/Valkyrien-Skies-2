@@ -18,8 +18,9 @@ import org.valkyrienskies.mod.util.logger
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The sounds of ships' hard impacts on each block, from `vs_impact` datapack entries:
- * `{"block", "tag", or "sound_family", "priority", "small", "large", "loudness"}`.
+ * The sounds of ships' hard impacts on each block, from `vs_impact` datapack entries.
+ * An entry applies to every block that matches any of its `block`, `tag`, or `sound_family`.
+ * It can also have `priority`, `small`, `large`, and `loudness`.
  * `sound_family` names a block and matches every block with the same sound type.
  * `small` and `large` are a slot of the block's own sounds (`fall`, `place`, `step`, `hit`, `break`) or a sound event id.
  * Either can also be `{"sound", "pitch", "attenuation"}`.
@@ -127,7 +128,8 @@ object ImpactSoundResolver {
         ): ClosedFloatingPointRange<Double>? {
             val ends = json[key]?.asJsonArray?.map { it.asDouble } ?: return null
             require(ends.size == 2 && lowest <= ends[0] && ends[0] <= ends[1] && ends[1] <= highest) {
-                "$key is not two rising numbers from $lowest to $highest"
+                "${key.replaceFirstChar(Char::uppercase)} must be two numbers from $lowest to $highest. " +
+                    "The first number must be smaller than or equal to the second."
             }
             return ends[0]..ends[1]
         }
