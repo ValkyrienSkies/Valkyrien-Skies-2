@@ -19,7 +19,7 @@ import org.valkyrienskies.mod.util.logger
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The sounds of ships' hard impacts on each block, from `vs_impact` datapack entries.
+ * The sounds of ships' hard impacts on each block, from `vs_impact_sounds` datapack entries.
  * An entry applies to every block that matches any of its `block`, `tag`, or `sound_family`.
  * It can also have `priority`, `sounds`, and `loudness`.
  * `sound_family` names a sample block and matches every block with the same sound type.
@@ -94,7 +94,7 @@ object ImpactSoundResolver {
         else -> ResourceLocation(name)
     }
 
-    class Loader : SimpleJsonResourceReloadListener(Gson(), "vs_impact") {
+    class Loader : SimpleJsonResourceReloadListener(Gson(), "vs_impact_sounds") {
         override fun apply(objects: MutableMap<ResourceLocation, JsonElement>, manager: ResourceManager, profiler: ProfilerFiller) {
             val loaded = ArrayList<Entry>()
             objects.forEach { (location, element) ->
@@ -102,7 +102,7 @@ object ImpactSoundResolver {
                     (if (element.isJsonArray) element.asJsonArray.map { it.asJsonObject } else listOf(element.asJsonObject))
                         .forEach { loaded.add(parse(it, location)) }
                 } catch (e: Exception) {
-                    logger.error("Bad vs_impact entry in $location", e)
+                    logger.error("Bad vs_impact_sounds entry in $location", e)
                 }
             }
             entries = loaded

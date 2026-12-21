@@ -390,7 +390,7 @@ class ValkyrienSkiesModFabric : ModInitializer {
         ResourceManagerHelper.get(SERVER_DATA)
             .registerReloadListener(object : IdentifiableResourceReloadListener {
                 override fun getFabricId(): ResourceLocation {
-                    return ResourceLocation(ValkyrienSkiesMod.MOD_ID, "vs_impact")
+                    return ResourceLocation(ValkyrienSkiesMod.MOD_ID, "vs_impact_sounds")
                 }
 
                 override fun reload(
