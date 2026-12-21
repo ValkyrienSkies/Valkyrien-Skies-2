@@ -20,15 +20,19 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * The sounds of ships' hard impacts on each block, from `vs_impact` datapack entries.
  * An entry applies to every block that matches any of its `block`, `tag`, or `sound_family`.
- * It can also have `priority`, `small`, `large`, and `loudness`.
- * `sound_family` names a block and matches every block with the same sound type.
- * `small` and `large` are a slot of the block's own sounds (`fall`, `place`, `step`, `hit`, `break`) or a sound event id.
- * Either can also be `{"sound", "pitch", "attenuation"}`.
- * `sound_id` in place of `sound` allows a sound that only a resource pack adds, as in vanilla biomes.
+ * It can also have `priority`, `small`, `medium`, `large`, `medium_impulse`, `large_impulse`, and `loudness`.
+ * `sound_family` names a sample block and matches every block with the same sound type.
+ * `small`, `medium`, and `large` each name a sound event or a slot of the block's own sounds.
+ * The slots are `fall`, `place`, `step`, `hit`, and `break`.
+ * Each can also be `{"sound", "pitch", "attenuation"}`.
+ * `sound_id` in place of `sound` allows a sound that only a resource pack adds.
  * `pitch` is the `[lowest, highest]` pitch it plays at, from the heaviest impact to the lightest.
  * `attenuation` is the `[nearest, farthest]` distance in blocks it fades out at, from the faintest impact to one at full volume.
+ * `large_impulse` is the impulse in Ns from which `large` plays, 64000 by default.
+ * `medium` plays from `medium_impulse` up to `large_impulse` if `medium` and `medium_impulse` are both set.
+ * Large impulse must be higher than medium impulse must be higher than small impulse.
  * `loudness` multiplies the energy the block sounds with, so 4 doubles its volume.
- * A note block that hits another block plays its note instead of `small` and `large`.
+ * A note block that hits another block plays its note instead of `small`, `medium`, and `large`.
  * Without entries a block uses its fall sound for small and its place sound for large.
  */
 object ImpactSoundResolver {
@@ -36,14 +40,24 @@ object ImpactSoundResolver {
     private const val MAX_PITCH = 2.0
     private const val MIN_ATTENUATION = 1.0
     private const val MAX_ATTENUATION = 4096.0
+    private const val LARGE_IMPULSE = 6.4e4
 
     data class Sound(val name: String, val pitch: ClosedFloatingPointRange<Double>? = null,
         val attenuation: ClosedFloatingPointRange<Double>? = null)
 
-    class Sounds(val small: Sound, val large: Sound, val loudness: Double)
+    data class Sounds(val small: Sound, val large: Sound, val loudness: Double, val largeImpulse: Double,
+        val medium: Sound? = null, val mediumImpulse: Double? = null) {
+        /** The sound an impact of [impulse] Ns plays. */
+        fun at(impulse: Double): Sound = when {
+            impulse >= largeImpulse -> large
+            medium != null && mediumImpulse != null && impulse >= mediumImpulse -> medium
+            else -> small
+        }
+    }
 
     private class Entry(val block: ResourceLocation?, val tag: TagKey<Block>?, val family: SoundType?, val priority: Int,
-        val small: Sound?, val large: Sound?, val loudness: Double?) {
+        val small: Sound?, val medium: Sound?, val large: Sound?, val loudness: Double?, val mediumImpulse: Double?,
+        val largeImpulse: Double?) {
         val specificity = if (block != null) 2 else if (tag != null) 1 else 0
     }
 
@@ -69,7 +83,9 @@ object ImpactSoundResolver {
             .sortedWith(compareByDescending<Entry> { it.priority }.thenByDescending { it.specificity })
         Sounds(matching.firstNotNullOfOrNull { it.small } ?: Sound("fall"),
             matching.firstNotNullOfOrNull { it.large } ?: Sound("place"),
-            matching.firstNotNullOfOrNull { it.loudness } ?: 1.0)
+            matching.firstNotNullOfOrNull { it.loudness } ?: 1.0,
+            matching.firstNotNullOfOrNull { it.largeImpulse } ?: LARGE_IMPULSE,
+            matching.firstNotNullOfOrNull { it.medium }, matching.firstNotNullOfOrNull { it.mediumImpulse })
     }
 
     private val SLOTS = setOf("fall", "place", "step", "hit", "break")
@@ -108,8 +124,12 @@ object ImpactSoundResolver {
             }
             require(tag != null || block != null || family != null) { "No block, tag or sound family" }
             return Entry(block, tag, family, json["priority"]?.asInt ?: MassDatapackResolver.decideDefaultPriority(origin),
-                json["small"]?.let(::sound), json["large"]?.let(::sound), json["loudness"]?.asDouble)
+                json["small"]?.let(::sound), json["medium"]?.let(::sound), json["large"]?.let(::sound),
+                json["loudness"]?.asDouble, impulse(json, "medium_impulse"), impulse(json, "large_impulse"))
         }
+
+        private fun impulse(json: JsonObject, key: String) =
+            json[key]?.asDouble?.also { require(it >= 0.0) { "$key must not be negative" } }
 
         private fun sound(json: JsonElement): Sound {
             if (json !is JsonObject) return Sound(known(json.asString))

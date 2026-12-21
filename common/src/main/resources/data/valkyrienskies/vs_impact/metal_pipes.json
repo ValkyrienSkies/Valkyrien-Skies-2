@@ -1,0 +1,6 @@
+[
+  { "block": "create:fluid_pipe", "large": { "sound_id": "valkyrienskies:metal_pipe", "pitch": [0.9, 1.15], "attenuation": [256, 1024] } },
+  { "block": "create:glass_fluid_pipe", "large": { "sound_id": "valkyrienskies:metal_pipe", "pitch": [0.9, 1.15], "attenuation": [256, 1024] } },
+  { "block": "tfmg:steel_pipe", "large": { "sound_id": "valkyrienskies:metal_pipe", "pitch": [0.9, 1.15], "attenuation": [256, 1024] } },
+  { "block": "tfmg:glass_steel_pipe", "large": { "sound_id": "valkyrienskies:metal_pipe", "pitch": [0.9, 1.15], "attenuation": [256, 1024] } }
+]

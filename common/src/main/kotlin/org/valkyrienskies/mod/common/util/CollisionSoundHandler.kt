@@ -52,24 +52,22 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 object CollisionSoundHandler {
-    // Energy (J) an impact dissipates to sound at volume 1, about a 20 t ship landing flat at 6 m/s.
-    // Volume is amplitude, which goes as the root of the energy.
+    // Energy (J) an impact gives to sound at volume 1, about a 20 t ship landing flat at 6 m/s.
+    // A sound's volume is the square root of its energy divided by this.
     private const val FULL_ENERGY = 3.2e5
     private const val FAINTEST_VOLUME = 0.03
-    // Distance (blocks) at which an impact up to volume 1 fades out, as in vanilla
+    // Distance (blocks) at which a sound of volume 1 or less fades to silence
     private const val FADE_DISTANCE = 16f
-    // Louder impacts carry further by this power of their volume, where vanilla's is 1
+    // A sound above volume 1 fades out at FADE_DISTANCE times its volume to this power
     private const val CARRY_POWER = 1.5f
-    // Effective mass (kg) and speed (m/s) at which a block sounds at its own pitch.
-    // A Hertz contact lasts ~ (m^2 / v)^(1/5): heavier is longer and deeper, faster is shorter and brighter.
+    // An impact of this mass (kg) at this speed (m/s) plays at normal pitch.
+    // Heavier impacts play lower and faster ones higher, as a Hertz contact lasts about (m^2 / v)^(1/5).
     private const val PITCH_MASS = 2.1e4
     private const val PITCH_SPEED = 6.0
     private const val PITCH_VARIATION = 0.1f
-    // A sample played much slower or faster sounds wrong rather than larger or smaller
+    // Without a datapack pitch range, pitch stays between these, as a sample sounds distorted outside the range.
     private const val LOWEST_PITCH = 0.75f
     private const val HIGHEST_PITCH = 1.4f
-    // Impulse (Ns) from which the block's place sound replaces its fall sound
-    private const val PLACE_IMPULSE = 6.4e4
     private const val COOLDOWN_TICKS = 5
     // Depths (blocks) into each body at which to look for its block.
     // The first is within a carpet's thickness.
@@ -77,29 +75,41 @@ object CollisionSoundHandler {
     // Distances (blocks) sideways from the contact point at which to look for both bodies' blocks.
     // The point often sits on a block's corner, and against terrain up to half a block outside the ship.
     private val REACHES = doubleArrayOf(0.05, 0.3, 0.55)
-    // Steps across the normal, diagonals first
+    // Directions along the contact surface to search in, diagonals first
     private val DIRECTIONS = listOf<Vector2dc>(Vector2d(1.0, 1.0), Vector2d(1.0, -1.0), Vector2d(-1.0, 1.0), Vector2d(-1.0, -1.0),
         Vector2d(1.0, 0.0), Vector2d(-1.0, 0.0), Vector2d(0.0, 1.0), Vector2d(0.0, -1.0))
     // Distance (blocks) within which one tick's impacts with the same sounds play as one.
     // A crash of many ships then sounds as one great impact and takes few of the client's sound channels.
     private const val MERGE_DISTANCE = 4.0
+    // The least share of an impact's energy a side plays with, so a heavy block cannot drown out a light one
+    private const val LEAST_SHARE = 0.25
 
-    /** The body [id] in an impact. [toShip] is null for a body with no blocks to sound, such as a physics entity. */
-    private class Side(val id: ShipId, val toShip: Matrix4dc?)
+    /**
+     * The body [id] in an impact.
+     * [toShip] is null for a body with no blocks to play a sound for, such as a physics entity.
+     */
+    private class Side(val id: ShipId, val toShip: Matrix4dc?) {
+        /** The first partial block whose space, but not whose shape, the search reached. */
+        var near: BlockPos? = null
+    }
 
     /** Bodies meeting at [approach] (m/s), pushed apart by [impulse] (Ns), bounce included. */
     private class Hit(val a: Side, val b: Side, val point: Vector3dc, val normal: Vector3dc,
-        val approach: Double, val impulse: Double)
+        val approach: Double, val impulse: Double) {
+        val strength = impulse * approach
+    }
+
+    private class Sounded(val time: Long, val strength: Double)
 
     /**
      * One tick's impacts near each other on blocks with the same sounds.
-     * They add their [energy] as incoherent sounds do.
+     * Their [energy] adds up, as for unrelated sounds.
      * [position] and [pitch] are energy-weighted, and the largest [impulse] picks the sound.
      */
-    private class Merged(val smallEvent: ResourceLocation, val largeEvent: ResourceLocation, val volume: Float, val sounds: ImpactSoundResolver.Sounds,
+    private class Merged(val type: SoundType, val sounds: ImpactSoundResolver.Sounds,
         val state: BlockState, val position: Vector3d, var energy: Double, var pitch: Double, var impulse: Double)
 
-    /** The collision frames of one level, asked for once from each physics engine until one has them. */
+    /** The collision frames of one level, asked for again only when the physics engine changes. */
     @OptIn(PhysTickOnly::class)
     private class Feed(private val level: PhysLevel) {
         private var subscription: CollisionSummarySubscription? = null
@@ -124,11 +134,11 @@ object CollisionSoundHandler {
     }
 
     private val hits = ConcurrentHashMap<DimensionId, ConcurrentLinkedQueue<Hit>>()
-    private val lastSound = HashMap<Pair<ShipId, ShipId>, Long>()
+    private val lastSound = HashMap<Pair<ShipId, ShipId>, Sounded>()
     private val feeds = ConcurrentHashMap<PhysLevel, Feed>()
     private val logger by logger()
 
-    /** A block's sound type where it stands; Forge lets it depend on the place. */
+    /** A block's sound type, which Forge replaces with a lookup at the block's position. */
     var soundTypeAt: (BlockState, ServerLevel, BlockPos) -> SoundType = { state, _, _ -> state.soundType }
 
     @OptIn(VsBeta::class)
@@ -155,11 +165,11 @@ object CollisionSoundHandler {
     }
 
     private fun onCollision(level: PhysLevel, collision: CollisionSummary) {
-        // Only segment 0 is made of blocks
+        // Segment 0 is a body's blocks, and other segments are added shapes
         if (collision.segment0 != 0 && collision.segment1 != 0) return
         val approach = collision.peakClosingSpeed
         val impulse = abs(collision.impulse.dot(collision.normal))
-        // The most energy the impact can give off, with no bounce and at the loudest a datapack allows.
+        // Skips impacts too faint to hear at the loudest datapack `loudness`.
         // A scrape has no closing speed, so it stops here.
         if (0.5 * impulse * approach * ImpactSoundResolver.loudest < FAINTEST_VOLUME * FAINTEST_VOLUME * FULL_ENERGY) return
         hits.computeIfAbsent(level.dimension) { ConcurrentLinkedQueue() }.offer(
@@ -175,49 +185,49 @@ object CollisionSoundHandler {
         val queue = hits[level.dimensionId] ?: return
         val now = level.gameTime
         val merged = ArrayList<Merged>()
-        // The cooldown keeps only the first of a pair's hits, so the hardest goes first
-        val pending = generateSequence(queue::poll).sortedByDescending { it.impulse * it.approach }
+        // Hardest first, as within its cooldown a pair only plays again for a harder hit
+        val pending = generateSequence(queue::poll).sortedByDescending { it.strength }
         for (hit in pending) {
-            // Per pair, so a ship many others land on sounds for each of them
+            // Per pair, so a ship many others land on plays a sound for each of them
             val pair = minOf(hit.a.id, hit.b.id) to maxOf(hit.a.id, hit.b.id)
-            if (lastSound[pair]?.let { now - it < COOLDOWN_TICKS } == true) continue
+            if (lastSound[pair]?.let { now - it.time < COOLDOWN_TICKS && hit.strength <= it.strength } == true) continue
             val struck = struckBlocks(level, hit)
             val states = struck.map(level::getBlockState)
             val types = struck.mapIndexed { i, pos -> soundTypeAt(states[i], level, pos) }
-            val restitution = states.maxOfOrNull {
+            // The pair bounces with its blocks' average elasticity, so a perfectly elastic block still loses energy
+            val restitution = if (states.isEmpty()) 0.0 else states.map {
                 MassDatapackResolver.getBlockStateElasticity(it) ?: VSGameConfig.SERVER.defaultBlockElasticity
-            }?.coerceAtMost(1.0) ?: 0.0
+            }.average().coerceAtMost(1.0)
             // Kinetic energy the bounce does not give back
             val energy = 0.5 * hit.impulse * hit.approach * (1.0 - restitution)
             val mass = hit.impulse / (1.0 + restitution) / hit.approach
             val pitch = (hit.approach / PITCH_SPEED).pow(0.2) * (mass / PITCH_MASS).pow(-0.4)
-            // Each side sounds its density's share, as the denser side rings and the softer one takes the blow quietly
+            // Each side gets energy in proportion to its density, as the denser side rings louder
             val densities = states.map { BlockStateInfo.get(it)?.first ?: 0.0 }
             val density = densities.sum()
             if (density <= 0.0) continue
             val sounds = struck.indices.map { i ->
                 val own = ImpactSoundResolver.sounds(states[i], types[i])
                 val note = states.getOrNull(1 - i)?.let { other -> note(level, states[i], other, struck[1 - i]) }
-                if (note == null) own else ImpactSoundResolver.Sounds(note, note, own.loudness)
+                if (note == null) own else own.copy(small = note, medium = null, large = note)
             }
-            val shares = struck.indices.map { energy * densities[it] / density * sounds[it].loudness }
-            // A hit no one hears does not hold off the pair's next one
+            val shares = struck.indices.map {
+                energy * maxOf(densities[it] / density, LEAST_SHARE) * sounds[it].loudness
+            }
+            // An inaudible hit does not start the pair's cooldown
             if (struck.indices.none { types[it].volume * sqrt(shares[it] / FULL_ENERGY) >= FAINTEST_VOLUME }) continue
-            lastSound[pair] = now
+            lastSound[pair] = Sounded(now, hit.strength)
             for ((i, pos) in struck.withIndex()) {
                 val share = shares[i]
                 if (share <= 0.0) continue
                 val type = types[i]
-                val small = ImpactSoundResolver.event(type, sounds[i].small.name)
-                val large = ImpactSoundResolver.event(type, sounds[i].large.name)
                 val at = level.toWorldCoordinates(Vector3d(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5))
                 val group = merged.firstOrNull {
-                    it.smallEvent == small && it.largeEvent == large && it.volume == type.volume &&
-                        it.sounds.small == sounds[i].small && it.sounds.large == sounds[i].large &&
+                    soundsAlike(it.type, type) && it.sounds == sounds[i] &&
                         it.position.distanceSquared(at) < MERGE_DISTANCE * MERGE_DISTANCE
                 }
                 if (group == null) {
-                    merged.add(Merged(small, large, type.volume, sounds[i], states[i], at, share, pitch, hit.impulse))
+                    merged.add(Merged(type, sounds[i], states[i], at, share, pitch, hit.impulse))
                 } else {
                     val total = group.energy + share
                     group.position.mul(group.energy / total).fma(share / total, at)
@@ -227,9 +237,14 @@ object CollisionSoundHandler {
                 }
             }
         }
-        lastSound.values.removeIf { now - it >= COOLDOWN_TICKS }
+        lastSound.values.removeIf { now - it.time >= COOLDOWN_TICKS }
         for (group in merged) play(level, group)
     }
+
+    // Mods may make a new sound type each time one is asked for
+    private fun soundsAlike(a: SoundType, b: SoundType) = a === b ||
+        a.volume == b.volume && a.fallSound == b.fallSound && a.placeSound == b.placeSound &&
+        a.stepSound == b.stepSound && a.hitSound == b.hitSound && a.breakSound == b.breakSound
 
     /** The note [state] would play with the block [other] at [otherPos] under it, or on it if that is a head. */
     private fun note(level: ServerLevel, state: BlockState, other: BlockState, otherPos: BlockPos): ImpactSoundResolver.Sound? {
@@ -266,7 +281,8 @@ object CollisionSoundHandler {
             // The other body has no blocks to find
             if (!bBlocks && a != null || !aBlocks && b != null) return listOfNotNull(a, b)
         }
-        return listOfNotNull(firstA, firstB)
+        // The physics can hit a small block, such as a bell, at the corners of its whole block space
+        return listOfNotNull(firstA ?: hit.a.near, firstB ?: hit.b.near)
     }
 
     private fun block(level: ServerLevel, side: Side, spot: Vector3dc, inward: Vector3dc): BlockPos? {
@@ -282,17 +298,17 @@ object CollisionSoundHandler {
             // Ships also collide with solid blocks that players walk through, such as signs
             val shape = if (state.isSolid) state.getShape(level, pos) else state.getCollisionShape(level, pos)
             if (shape.toAabbs().any { it.contains(at.x - pos.x, at.y - pos.y, at.z - pos.z) }) return pos
+            if (!shape.isEmpty) side.near = side.near ?: pos
         }
         return null
     }
 
     private fun play(level: ServerLevel, group: Merged) {
-        val volume = group.volume * sqrt(group.energy / FULL_ENERGY).toFloat()
+        val volume = group.type.volume * sqrt(group.energy / FULL_ENERGY).toFloat()
         if (volume < FAINTEST_VOLUME) return
         level.gameEvent(GameEvent.HIT_GROUND, group.position.toMinecraft(), GameEvent.Context.of(group.state))
-        val isLarge = group.impulse >= PLACE_IMPULSE
-        val event = if (isLarge) group.largeEvent else group.smallEvent
-        val played = if (isLarge) group.sounds.large else group.sounds.small
+        val played = group.sounds.at(group.impulse)
+        val event = ImpactSoundResolver.event(group.type, played.name)
         val sound = PacketCollisionSound(event.toString(), group.position, volume,
             pitch(group.pitch, played.pitch, level.random), fadeDistance(volume, played.attenuation))
         val range = sound.distance.toDouble()

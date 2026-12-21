@@ -6,5 +6,6 @@
   { "sound_family": "minecraft:gravel", "small": "hit", "large": "hit" },
   { "sound_family": "minecraft:iron_block", "small": "fall", "large": "fall" },
   { "block": "minecraft:note_block", "loudness": 60 },
-  { "block": "minecraft:bell", "large": { "sound": "minecraft:block.bell.use", "pitch": [1.0, 1.0] } }
+  { "block": "minecraft:slime_block", "large_impulse": 16000 },
+  { "block": "minecraft:bell", "small": { "sound": "minecraft:block.bell.use", "pitch": [1.0, 1.0] }, "large": { "sound": "minecraft:block.bell.use", "pitch": [1.0, 1.0] }, "loudness": 30 }
 ]
