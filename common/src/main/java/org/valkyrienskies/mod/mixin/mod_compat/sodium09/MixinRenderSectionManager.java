@@ -75,6 +75,11 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
     @Unique
     private int vs$lastShipRenderListFrame = Integer.MIN_VALUE;
 
+    /** Ship sections that passed the frustum test when the lists were last built; see vs$isShipChunkVisible. */
+    @Unique
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet vs$visibleShipSections =
+        new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
     @Shadow
     @Final
     private ClientLevel level;
@@ -105,6 +110,11 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
         this.vs$shipSectionCaches.remove(ship);
     }
 
+    @Override
+    public boolean vs$isShipChunkVisible(final int x, final int y, final int z) {
+        return this.vs$visibleShipSections.contains(net.minecraft.core.SectionPos.asLong(x, y, z));
+    }
+
     @Inject(method = "finalizeRenderLists", at = @At("TAIL"))
     private void vs$afterFinalizeRenderLists(final Camera camera, final Viewport viewport,
         final FogParameters fogParameters, final boolean updateChunksImmediately, final CallbackInfo ci) {
@@ -125,6 +135,7 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
         try {
             final Iterable<ClientShip> loadedShips = VSGameUtilsKt.getShipObjectWorld(minecraft).getLoadedShips();
             this.vs$shipRenderLists.clear();
+            this.vs$visibleShipSections.clear();
 
             final boolean shadersActive = LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
             for (final ClientShip ship : loadedShips) {
@@ -147,6 +158,7 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
                         candidate.x, candidate.y, candidate.z)) {
                         continue;
                     }
+                    this.vs$visibleShipSections.add(net.minecraft.core.SectionPos.asLong(candidate.x, candidate.y, candidate.z));
                     if (candidate.section == null || candidate.section.isDisposed()) {
                         continue;
                     }

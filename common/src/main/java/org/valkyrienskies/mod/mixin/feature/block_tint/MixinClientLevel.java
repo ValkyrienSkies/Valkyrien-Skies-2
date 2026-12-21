@@ -29,9 +29,9 @@ public abstract class MixinClientLevel {
             VSGameUtilsKt.toWorldCoordinates(
                 ClientLevel.class.cast(this),
                 new Vector3d(
-                    old.getX(),
-                    old.getY(),
-                    old.getZ()
+                    old.getX() + 0.5,
+                    old.getY() + 0.5,
+                    old.getZ() + 0.5
                 )
             );
 

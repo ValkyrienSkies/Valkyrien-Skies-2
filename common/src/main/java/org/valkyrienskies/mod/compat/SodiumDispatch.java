@@ -41,6 +41,15 @@ public final class SodiumDispatch {
         }
     }
 
+    /** Whether a ship section has been meshed, or is out of view so nothing waits on it; false without Sodium. */
+    public static boolean isSectionReadyOrOutOfView(final int x, final int y, final int z) {
+        return switch (generation()) {
+            case LEGACY -> org.valkyrienskies.mod.compat.sodium.SodiumCompat.isSectionReadyOrOutOfView(x, y, z);
+            case MODERN -> org.valkyrienskies.mod.compat.sodium09.SodiumCompat.isSectionReadyOrOutOfView(x, y, z);
+            case NONE -> throw new IllegalStateException("VS renderer is SODIUM but no Sodium generation is loaded");
+        };
+    }
+
     public static void markShipSectionCacheDirty(final ClientShip ship) {
         switch (generation()) {
             case LEGACY -> org.valkyrienskies.mod.compat.sodium.SodiumCompat.markShipSectionCacheDirty(ship);

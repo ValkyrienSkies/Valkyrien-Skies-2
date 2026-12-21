@@ -5,6 +5,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.SectionPos;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.jetbrains.annotations.NotNull;
@@ -96,6 +97,20 @@ public class MixinClientPacketListener implements SeamlessCopyClientPacketListen
     )
     private void beforeClose(final CallbackInfo ci) {
         chunks.cleanup();
+    }
+
+    @Inject(
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/util/thread/BlockableEventLoop;)V",
+            shift = Shift.AFTER
+        ),
+        method = "handleRespawn"
+    )
+    private void vs$dropHeldUpdatesOnLevelChange(final ClientboundRespawnPacket packet, final CallbackInfo ci) {
+        if (level != null && packet.getDimension() != level.dimension()) {
+            chunks.onLevelChange();
+        }
     }
 
     @Inject(

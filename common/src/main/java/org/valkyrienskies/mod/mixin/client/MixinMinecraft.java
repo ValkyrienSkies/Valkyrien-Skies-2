@@ -36,6 +36,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.internal.world.VsiClientShipWorld;
 import org.valkyrienskies.core.internal.world.VsiPipeline;
+import org.valkyrienskies.mod.client.network.VsNetworkClient;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientCreator;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientProvider;
 import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider;
@@ -186,7 +187,7 @@ public abstract class MixinMinecraft
             if(player != null && level.isClientSide) ((PlayerKnownShipsDuck)player).vs_flushKnownShips();
             DistantShips.tick((Minecraft) (Object) this);
         }
-        org.valkyrienskies.mod.client.network.VsNetworkClient.flush();
+        VsNetworkClient.flush();
     }
 
     @Inject(
@@ -234,7 +235,8 @@ public abstract class MixinMinecraft
         at = @At("TAIL")
     )
     private void postClearLevel(final CallbackInfo ci) {
-        org.valkyrienskies.mod.client.network.VsNetworkClient.detach();
+        VsNetworkClient.detach();
+        ClientShipMovement.INSTANCE.clear();
         ShipPieceRenderFrames.clear();
         FluidParcelRenderer.clear();
         ClientFluidTypes.clear();

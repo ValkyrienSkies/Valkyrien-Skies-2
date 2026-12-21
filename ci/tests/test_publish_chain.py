@@ -26,7 +26,7 @@ class FakeGitHub:
             'native': '', 'api': '',
             'bridge': 'krunchx_commit_hash=old\nvs_phys_api_version=old\nuntouched=value\n',
             'core': 'krunch_version=old\nuntouched=value\n',
-            'vs2': 'vs_core_version=old\nkrunch_version=old\nkrunch_api_version=old\nmod_version=2.4.13\nuntouched=value\n',
+            'vs2': (Path(__file__).parents[2] / 'gradle.properties').read_text(encoding='utf-8'),
         }
         for index, (key, text) in enumerate(initial.items()):
             sha = str(index + 1) * 40
@@ -121,14 +121,16 @@ class ChainTests(unittest.TestCase):
             return chain.run(self.github, self.manifest, self.output, timeout=1)
 
     def test_advances_only_pins_and_verifies_the_full_chain(self):
+        original = self.github.properties('vs2', self.github.head('vs2'))
         result = self.run_chain()
         self.assertEqual(['bridge', 'core', 'vs2'], [key for key, sha in self.github.updates])
         self.assertEqual(set(chain.REPOSITORIES), set(result['published']))
-        for key in ('bridge', 'core', 'vs2'):
+        for key in ('bridge', 'core'):
             self.assertIn('untouched=value', self.github.properties(key, self.github.head(key)))
-        properties = self.github.properties('vs2', self.github.head('vs2'))
-        self.assertEqual(result['published']['core']['version'], chain.property_value(properties, 'vs_core_version'))
-        self.assertEqual(result['published']['bridge']['version'], chain.property_value(properties, 'krunch_version'))
+        core = self.github.properties('core', self.github.head('core'))
+        self.assertEqual(result['published']['bridge']['version'], chain.property_value(core, 'krunch_version'))
+        expected = chain.replace_properties(original, {'vs_core_version': result['published']['core']['version']})
+        self.assertEqual(expected, self.github.properties('vs2', self.github.head('vs2')))
 
     def test_resume_reuses_commits_after_partial_publication_failure(self):
         self.github.fail = 'core'

@@ -1,5 +1,7 @@
 #version 330 core
 
+#moj_import <vs_ship_shader_precision.glsl>
+
 #ifndef VS_BATCHED_SPECIALIZED
 #define VS_LOD_OCCLUSION
 #define VS_DYNAMIC_LIGHT
@@ -120,9 +122,6 @@ void vs_lightShipFallback(inout vec4 color) {
 }
 #endif
 
-noperspective in vec2 v_VsMotion;
-layout(location = 1) out vec4 vsMotion;
-
 void main() {
 #ifdef VS_LOD_OCCLUSION
     if (vs_behindLodTerrain(v_VsViewPos)) {
@@ -199,7 +198,4 @@ void main() {
 #endif
 #endif
     fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
-    // b marks the pixel as ship and a is the depth it was drawn at, which the consumer checks
-    // against the scene depth to tell whether something drawn later has covered it.
-    vsMotion = vec4(v_VsMotion, 1.0, gl_FragCoord.z);
 }

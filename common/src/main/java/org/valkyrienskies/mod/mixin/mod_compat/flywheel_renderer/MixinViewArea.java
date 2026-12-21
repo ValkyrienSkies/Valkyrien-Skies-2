@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.mod.common.VS2ChunkAllocator;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.compat.LoadedMods;
@@ -40,6 +41,9 @@ public class MixinViewArea {
 
         if (yIndex < 0 || yIndex >= chunkGridSizeY) {
             return; // Weird, but just ignore it
+        }
+        if (!VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(x, z)) {
+            return;
         }
 
         var ship = (ClientShip) VSGameUtilsKt.getShipManagingPos(level, x, z);

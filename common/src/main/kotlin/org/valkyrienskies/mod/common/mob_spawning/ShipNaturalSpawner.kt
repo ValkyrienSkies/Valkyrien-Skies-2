@@ -135,8 +135,8 @@ object ShipNaturalSpawner {
         val shipyardX = Math.floor(shipyardSeed.x).toInt()
         val shipyardZ = Math.floor(shipyardSeed.z).toInt()
 
-        if (shipyardX < shipAABB.minX() || shipyardX > shipAABB.maxX()
-            || shipyardZ < shipAABB.minZ() || shipyardZ > shipAABB.maxZ()
+        if (shipyardX < shipAABB.minX() || shipyardX >= shipAABB.maxX()
+            || shipyardZ < shipAABB.minZ() || shipyardZ >= shipAABB.maxZ()
         ) return
 
         if (level.chunkSource.getChunkNow(shipyardX shr 4, shipyardZ shr 4) == null) return
@@ -175,8 +175,8 @@ object ShipNaturalSpawner {
                     spawnX += random.nextInt(6) - random.nextInt(6)
                     spawnZ += random.nextInt(6) - random.nextInt(6)
 
-                    if (spawnX < shipAABB.minX() || spawnX > shipAABB.maxX()
-                        || spawnZ < shipAABB.minZ() || spawnZ > shipAABB.maxZ()
+                    if (spawnX < shipAABB.minX() || spawnX >= shipAABB.maxX()
+                        || spawnZ < shipAABB.minZ() || spawnZ >= shipAABB.maxZ()
                     ) continue@groupLoop
                     if (level.chunkSource.getChunkNow(spawnX shr 4, spawnZ shr 4) == null) continue@groupLoop
 

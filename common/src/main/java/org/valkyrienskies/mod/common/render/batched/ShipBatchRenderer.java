@@ -29,6 +29,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
@@ -142,8 +143,6 @@ public final class ShipBatchRenderer {
     private PointerBuffer multiOffsets = MemoryUtil.memAllocPointer(128);
     private IntBuffer multiBaseVertices = MemoryUtil.memAllocInt(128);
     private int multiCapacity = 128;
-
-    private static final int MAX_SHIP_REMESH_PER_FRAME = 2;
 
     private static final class ShipFrameData {
         final Matrix4f modelView = new Matrix4f();
@@ -311,6 +310,14 @@ public final class ShipBatchRenderer {
         }
     }
 
+    public boolean isSectionCompiled(final long shipId, final BlockPos pos) {
+        final ShipRenderObject renderObject;
+        synchronized (inactiveLevels) {
+            renderObject = ships.get(shipId);
+        }
+        return renderObject != null && renderObject.isSectionCompiled(SectionPos.asLong(pos));
+    }
+
     public boolean hasRenderableShips() {
         return !drawOrder.isEmpty();
     }
@@ -350,7 +357,6 @@ public final class ShipBatchRenderer {
             nextFarTerrainShips.clear();
         }
 
-        int reMeshBudget = MAX_SHIP_REMESH_PER_FRAME;
         final String dimension = VSGameUtilsKt.getDimensionId(level);
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
             if (!dimension.equals(ship.getChunkClaimDimension())) {
@@ -382,9 +388,7 @@ public final class ShipBatchRenderer {
                     ships.put(id, renderObject);
                 }
             }
-            if (renderObject.ensureCompiled(level, dispatcher, compiler, animatedSpriteIndex, reMeshBudget > 0)) {
-                reMeshBudget--;
-            }
+            renderObject.ensureCompiled(level, dispatcher, compiler, animatedSpriteIndex);
             renderObject.drawnFar = drawnFar;
             if (meshed || drawnFar) {
                 drawScratch.add(id);

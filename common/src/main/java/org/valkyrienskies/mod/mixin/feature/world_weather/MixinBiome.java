@@ -8,6 +8,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.common.CompatUtil;
@@ -23,7 +24,7 @@ public class MixinBiome {
         }, at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/biome/Biome;warmEnoughToRain(Lnet/minecraft/core/BlockPos;)Z")
     )
     boolean useTemperatureAtWorldPos(Biome instance, BlockPos blockPos, Operation<Boolean> original, @Local(argsOnly = true) LevelReader levelReader) {
-        if (levelReader instanceof Level level) return original.call(instance, BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(level, blockPos)));
+        if (levelReader instanceof Level level) return original.call(instance, BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(level, Vec3.atCenterOf(blockPos))));
         return original.call(instance, blockPos);
     }
 

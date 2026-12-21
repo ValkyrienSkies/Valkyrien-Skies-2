@@ -94,6 +94,7 @@ object VSGamePackets {
         VsMessages.ENTITY_SHIP_MOTION.onReceiveFromServer { motion -> ClientShipMovement.receive(motion) }
 
         VsMessages.SHIP_CORRECTION.onReceiveFromServer { ClientShipMovement.correct(it) }
+        VsMessages.RECONNECT_SHIP.onReceiveFromServer { ClientShipMovement.reconnect(it) }
         VsMessages.PLAYER_SHIP_MOTION.onReceiveFromClient { motion, iPlayer ->
             ServerShipMovement.handle((iPlayer as MinecraftPlayer).player as ServerPlayer, motion)
         }

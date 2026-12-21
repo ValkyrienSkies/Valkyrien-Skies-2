@@ -14,4 +14,7 @@ public interface RenderSectionManagerDuck {
     void vs$markShipRenderListsDirty();
 
     void vs$invalidateShipSectionCache(ClientShip ship);
+
+    /** Whether ship section (x, y, z) passed the frustum test the last time the ship render lists were built. */
+    boolean vs$isShipChunkVisible(int x, int y, int z);
 }

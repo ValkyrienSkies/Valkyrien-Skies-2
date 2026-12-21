@@ -565,6 +565,17 @@ public class SodiumCompat {
         ChunkTrackerHolder.get(level).onChunkStatusRemoved(x, z, ChunkStatus.FLAG_HAS_BLOCK_DATA);
     }
 
+    /** 0.9's {@code compat.sodium.SodiumCompat#isSectionReadyOrOutOfView}, for seamless assembly. */
+    public static boolean isSectionReadyOrOutOfView(final int x, final int y, final int z) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        if (renderer == null) {
+            return false;
+        }
+        return renderer.isSectionReady(x, y, z)
+            || (((SodiumWorldRendererAccessor) renderer).vs$getRenderSectionManager() instanceof final RenderSectionManagerDuck duck
+                && !duck.vs$isShipChunkVisible(x, y, z));
+    }
+
     public static void markShipSectionCacheDirty(final ClientShip ship) {
         final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
         if (renderer == null) {
