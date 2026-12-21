@@ -1,6 +1,6 @@
 [
-  { "block": "create:fluid_pipe", "sounds": [{ "sound": "fall" }, { "sound_id": "valkyrienskies:metal_pipe", "from": 64000, "pitch": [0.9, 1.15], "attenuation": [256, 1024] }] },
-  { "block": "create:glass_fluid_pipe", "sounds": [{ "sound": "fall" }, { "sound_id": "valkyrienskies:metal_pipe", "from": 64000, "pitch": [0.9, 1.15], "attenuation": [256, 1024] }] },
-  { "block": "tfmg:steel_pipe", "sounds": [{ "sound": "fall" }, { "sound_id": "valkyrienskies:metal_pipe", "from": 64000, "pitch": [0.9, 1.15], "attenuation": [256, 1024] }] },
-  { "block": "tfmg:glass_steel_pipe", "sounds": [{ "sound": "fall" }, { "sound_id": "valkyrienskies:metal_pipe", "from": 64000, "pitch": [0.9, 1.15], "attenuation": [256, 1024] }] }
+  { "block": "create:fluid_pipe", "sounds": [{ "sound": "fall" }, { "sound": "valkyrienskies:metal_pipe", "from": 64000, "pitch": [0.9, 1.15], "attenuation": [256, 1024] }] },
+  { "block": "create:glass_fluid_pipe", "sounds": [{ "sound": "fall" }, { "sound": "valkyrienskies:metal_pipe", "from": 64000, "pitch": [0.9, 1.15], "attenuation": [256, 1024] }] },
+  { "block": "tfmg:steel_pipe", "sounds": [{ "sound": "fall" }, { "sound": "valkyrienskies:metal_pipe", "from": 64000, "pitch": [0.9, 1.15], "attenuation": [256, 1024] }] },
+  { "block": "tfmg:glass_steel_pipe", "sounds": [{ "sound": "fall" }, { "sound": "valkyrienskies:metal_pipe", "from": 64000, "pitch": [0.9, 1.15], "attenuation": [256, 1024] }] }
 ]

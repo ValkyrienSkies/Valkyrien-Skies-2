@@ -26,9 +26,9 @@ import java.util.concurrent.ConcurrentHashMap
  * `sounds` is a list of `{"sound", "from", "pitch", "attenuation"}`.
  * Each plays from its `from` impulse in N·s up to the next one's.
  * The lowest `from` must be 0, which is its default.
- * `sound` is a registered sound event id or a slot of the block's own sounds.
+ * `sound` is a sound event id or a slot of the block's own sounds.
  * The slots are `fall`, `place`, `step`, `hit`, and `break`.
- * `sound_id` in place of `sound` allows a sound that only a resource pack adds.
+ * An unregistered id is logged as a warning, as only a resource pack can add it.
  * `pitch` is the `[lowest, highest]` pitch it plays at, from the heaviest impact to the lightest.
  * `attenuation` is the `[nearest, farthest]` distance in blocks it fades out at, from the faintest impact to one at full volume.
  * `loudness` multiplies the energy the block sounds with, so 4 doubles its volume.
@@ -119,26 +119,25 @@ object ImpactSoundResolver {
             }
             require(tag != null || block != null || family != null) { "No block, tag or sound family" }
             return Entry(block, tag, family, json["priority"]?.asInt ?: MassDatapackResolver.decideDefaultPriority(origin),
-                json["sounds"]?.asJsonArray?.let(::sounds), json["loudness"]?.asDouble)
+                json["sounds"]?.asJsonArray?.let { sounds(it, origin) }, json["loudness"]?.asDouble)
         }
 
-        private fun sounds(json: JsonArray): List<Sound> {
-            val list = json.map { sound(it.asJsonObject) }.sortedBy { it.from }
+        private fun sounds(json: JsonArray, origin: ResourceLocation): List<Sound> {
+            val list = json.map { sound(it.asJsonObject, origin) }.sortedBy { it.from }
             require(list.isNotEmpty() && list[0].from == 0.0) { "The lowest from in sounds must be 0" }
             require(list.zipWithNext().all { (a, b) -> a.from < b.from }) { "Two sounds have the same from" }
             return list
         }
 
-        private fun sound(json: JsonObject): Sound {
-            val name = json["sound_id"]?.let { ResourceLocation(it.asString).toString() } ?: known(json["sound"].asString)
+        private fun sound(json: JsonObject, origin: ResourceLocation): Sound {
+            val name = json["sound"].asString
+            if (name !in SLOTS && !BuiltInRegistries.SOUND_EVENT.containsKey(ResourceLocation(name))) {
+                logger.warn("Sound $name in $origin is not registered, " +
+                    "so only players whose resource packs add it will hear it")
+            }
             val from = json["from"]?.asDouble ?: 0.0
             return Sound(name, from, range(json, "pitch", MIN_PITCH, MAX_PITCH),
                 range(json, "attenuation", MIN_ATTENUATION, MAX_ATTENUATION))
-        }
-
-        private fun known(name: String): String {
-            require(name in SLOTS || BuiltInRegistries.SOUND_EVENT.containsKey(ResourceLocation(name))) { "No sound $name" }
-            return name
         }
 
         private fun range(

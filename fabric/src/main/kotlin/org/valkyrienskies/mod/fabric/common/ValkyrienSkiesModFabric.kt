@@ -28,6 +28,7 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider.Context
 import net.minecraft.core.Registry
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.sounds.SoundEvent
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.server.packs.PackType.SERVER_DATA
 import net.minecraft.server.packs.resources.PreparableReloadListener.PreparationBarrier
@@ -268,6 +269,8 @@ class ValkyrienSkiesModFabric : ModInitializer {
             BuiltInRegistries.BLOCK_ENTITY_TYPE, ResourceLocation(ValkyrienSkiesMod.MOD_ID, "test_antigrav_block_entity"),
             ValkyrienSkiesMod.TEST_ANTIGRAV_BLOCK_ENTITY_TYPE
         )
+        val metalPipe = ResourceLocation(ValkyrienSkiesMod.MOD_ID, "metal_pipe")
+        Registry.register(BuiltInRegistries.SOUND_EVENT, metalPipe, SoundEvent.createVariableRangeEvent(metalPipe))
 
         // Registry.register(
         //     BuiltInRegistries.CREATIVE_MODE_TAB,

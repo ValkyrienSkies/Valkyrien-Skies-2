@@ -8,6 +8,7 @@ import net.minecraft.client.renderer.ShaderInstance
 import net.minecraft.commands.Commands.CommandSelection.ALL
 import net.minecraft.commands.Commands.CommandSelection.INTEGRATED
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.sounds.SoundEvent
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.entity.EntityType
@@ -110,6 +111,7 @@ class ValkyrienSkiesModForge {
     private val ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MOD_ID)
     private val ENTITIES = DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MOD_ID)
     private val BLOCK_ENTITIES = DeferredRegister.create(ForgeRegistries.BLOCK_ENTITY_TYPES, MOD_ID)
+    private val SOUNDS = DeferredRegister.create(ForgeRegistries.SOUND_EVENTS, MOD_ID)
     private val TEST_CHAIR_REGISTRY: RegistryObject<Block>
     private val TEST_HINGE_REGISTRY: RegistryObject<Block>
     private val TEST_FLAP_REGISTRY: RegistryObject<Block>
@@ -158,6 +160,8 @@ class ValkyrienSkiesModForge {
 
         ENTITIES.register(modBus)
         BLOCK_ENTITIES.register(modBus)
+        SOUNDS.register("metal_pipe") { SoundEvent.createVariableRangeEvent(ResourceLocation(MOD_ID, "metal_pipe")) }
+        SOUNDS.register(modBus)
         if (isClient) {
             modBus.addListener(::registerKeyBindings)
             modBus.addListener(::entityRenderers)
