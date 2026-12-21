@@ -1,11 +1,11 @@
 [
   {
     "comment": "Sound types have no registry. In order to maintain mod compatibility, sound_family is a reference to any block that uses a given sound_type.",
-    "sound_family": "minecraft:grass_block", "small": "fall", "large": "hit"
+    "sound_family": "minecraft:grass_block", "sounds": [{ "sound": "fall" }, { "sound": "hit", "from": 64000 }]
   },
-  { "sound_family": "minecraft:gravel", "small": "hit", "large": "hit" },
-  { "sound_family": "minecraft:iron_block", "small": "fall", "large": "fall" },
+  { "sound_family": "minecraft:gravel", "sounds": [{ "sound": "hit" }] },
+  { "sound_family": "minecraft:iron_block", "sounds": [{ "sound": "fall" }] },
   { "block": "minecraft:note_block", "loudness": 60 },
-  { "block": "minecraft:slime_block", "large_impulse": 16000 },
-  { "block": "minecraft:bell", "small": { "sound": "minecraft:block.bell.use", "pitch": [1.0, 1.0] }, "large": { "sound": "minecraft:block.bell.use", "pitch": [1.0, 1.0] }, "loudness": 30 }
+  { "block": "minecraft:slime_block", "sounds": [{ "sound": "fall" }, { "sound": "place", "from": 16000 }] },
+  { "block": "minecraft:bell", "sounds": [{ "sound": "minecraft:block.bell.use", "pitch": [1.0, 1.0] }], "loudness": 30 }
 ]

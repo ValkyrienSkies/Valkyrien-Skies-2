@@ -209,7 +209,7 @@ object CollisionSoundHandler {
             val sounds = struck.indices.map { i ->
                 val own = ImpactSoundResolver.sounds(states[i], types[i])
                 val note = states.getOrNull(1 - i)?.let { other -> note(level, states[i], other, struck[1 - i]) }
-                if (note == null) own else own.copy(small = note, medium = null, large = note)
+                if (note == null) own else own.copy(list = listOf(note))
             }
             val shares = struck.indices.map {
                 energy * maxOf(densities[it] / density, LEAST_SHARE) * sounds[it].loudness
@@ -257,7 +257,7 @@ object CollisionSoundHandler {
         val instrument = if (struck.hasCustomSound() && custom == null) NoteBlockInstrument.HARP else struck
         val sound = custom ?: instrument.soundEvent.value().location
         val pitch = if (instrument.isTunable) NoteBlock.getPitchFromNote(state.getValue(NoteBlock.NOTE)).toDouble() else 1.0
-        return ImpactSoundResolver.Sound(sound.toString(), pitch..pitch)
+        return ImpactSoundResolver.Sound(sound.toString(), pitch = pitch..pitch)
     }
 
     /** The blocks that met in [hit], at the first spot where both bodies have one, else the first found of each. */
