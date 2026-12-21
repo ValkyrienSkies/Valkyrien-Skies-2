@@ -168,6 +168,8 @@
     "feature.entity_collision.MixinPlayer",
     "feature.entity_fall_particles.MixinLivingEntity",
     "feature.entity_movement_packets.MixinServerEntity",
+    "feature.entity_touching_block.MixinBigDripleafBlock",
+    "feature.entity_touching_block.MixinHoneyBlock",
     "feature.explosions.MixinExplosion",
     "feature.falling_block.MixinFallingBlock",
     "feature.falling_block.MixinFallingBlockEntity",

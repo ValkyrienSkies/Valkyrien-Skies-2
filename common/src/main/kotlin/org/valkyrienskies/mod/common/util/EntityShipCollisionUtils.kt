@@ -10,6 +10,7 @@ import net.minecraft.core.Direction
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.level.Level
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import net.minecraft.world.phys.shapes.Shapes
@@ -200,6 +201,15 @@ object EntityShipCollisionUtils {
         }
 
         return true
+    }
+
+    // Entities this close to a block's collision shape are considered touching the block
+    const val TOUCHING = 1.0 / 16.0
+
+    fun isTouchingBlock(entity: Entity, ship: Ship, state: BlockState, pos: BlockPos): Boolean {
+        val overlap = ShipBoxOverlap(ship, entity.boundingBox.inflate(TOUCHING))
+        return state.getCollisionShape(entity.level(), pos).toAabbs().map { it.move(pos) }
+            .any { overlap.overlaps(it.minX, it.minY, it.minZ, it.maxX, it.maxY, it.maxZ) }
     }
 
     @JvmStatic
