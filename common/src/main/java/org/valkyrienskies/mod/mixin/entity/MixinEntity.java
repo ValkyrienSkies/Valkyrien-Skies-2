@@ -5,10 +5,12 @@ import static org.valkyrienskies.mod.common.util.VectorConversionsMCKt.toJOML;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.CrashReport;
 import net.minecraft.CrashReportCategory;
 import net.minecraft.ReportedException;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
@@ -240,6 +242,23 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
         }
 
         // Standing and carried entities already have the presented position for vanilla's distance check.
+    }
+
+    @WrapOperation(
+        method = "removeVehicle",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/Entity;removePassenger(Lnet/minecraft/world/entity/Entity;)V"
+        )
+    )
+    private void dragOffShipSeat(final Entity vehicle, final Entity rider, final Operation<Void> removePassenger) {
+        removePassenger.call(vehicle, rider);
+        final Ship ship =
+            VSGameUtilsKt.getLoadedShipManagingPos(level, vehicle.getX(), vehicle.getY(), vehicle.getZ());
+        if (ship == null) return;
+        draggingInformation.setMountedToEntity(false);
+        // MixinServerPlayer.beforeDismountTo drags players who dismount onto a ship
+        if (!(rider instanceof ServerPlayer)) vs$dragImmediately(ship);
     }
 
     // region shadow functions and fields

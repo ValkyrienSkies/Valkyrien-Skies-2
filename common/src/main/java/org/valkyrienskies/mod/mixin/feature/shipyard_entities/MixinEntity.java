@@ -80,6 +80,19 @@ public abstract class MixinEntity {
             });
     }
 
+    // A mod may move a rider after positionRider, so the seat offset follows where the rider ends up
+    @Inject(method = "setPos(DDD)V", at = @At("TAIL"))
+    private void recordRiderPosition(final double x, final double y, final double z, final CallbackInfo ci) {
+        final Entity rider = Entity.class.cast(this);
+        final Entity vehicle = rider.getVehicle();
+        if (vehicle == null || VSGameUtilsKt.isBlockInShipyard(level(), rider.position())) return;
+        final Ship ship =
+            VSGameUtilsKt.getLoadedShipManagingPos(level(), VectorConversionsMCKt.toJOML(vehicle.position()));
+        if (ship == null) return;
+        final Vector3d point = ship.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(rider.position()));
+        WorldMountOffset.record(vehicle, rider, VectorConversionsMCKt.toMinecraft(point));
+    }
+
     @Unique
     private boolean isModifyingSetPos = false;
 
