@@ -176,22 +176,22 @@ public final class ShipShadowRenderer {
     }
 
     public static void bind(final ShipShadowUniforms uniforms) {
-        bindCached(uniforms.shadowStrength, uniforms.shadeStrength, uniforms.softness, uniforms.blurGrowth,
+        bindCached(uniforms.shadowStrength, uniforms.softness, uniforms.blurGrowth,
             uniforms.map, uniforms.compare, uniforms.enabled, uniforms.origin, uniforms.height, uniforms.cascades,
             GlStateManager._getActiveTexture() - GL13.GL_TEXTURE0);
     }
 
     public static void bindCachedOnUnitZero(
-        final int uShadowStrength, final int uShadeStrength,
+        final int uShadowStrength,
         final int uSoftness, final int uBlurGrowth,
         final int uMap, final int uCompare, final int uEnabled,
         final int uOrigin, final int uHeight, final int uCascades) {
-        bindCached(uShadowStrength, uShadeStrength, uSoftness, uBlurGrowth,
+        bindCached(uShadowStrength, uSoftness, uBlurGrowth,
             uMap, uCompare, uEnabled, uOrigin, uHeight, uCascades, 0);
     }
 
     private static void bindCached(
-        final int uShadowStrength, final int uShadeStrength,
+        final int uShadowStrength,
         final int uSoftness, final int uBlurGrowth,
         final int uMap, final int uCompare, final int uEnabled,
         final int uOrigin, final int uHeight, final int uCascades,
@@ -201,9 +201,6 @@ public final class ShipShadowRenderer {
         final boolean enabled = VSGameConfig.CLIENT.getShipShadows() && ready && !VsDynamicLight.isSkyFlooded();
         if (uShadowStrength >= 0) {
             GL20.glUniform1f(uShadowStrength, enabled ? (float) VSGameConfig.CLIENT.getShipShadowStrength() : 0.0f);
-        }
-        if (uShadeStrength >= 0) {
-            GL20.glUniform1f(uShadeStrength, (float) VSGameConfig.CLIENT.getShipShadeStrength());
         }
         if (uSoftness >= 0) {
             GL20.glUniform1f(uSoftness, (float) VSGameConfig.CLIENT.getShipShadowSoftness());

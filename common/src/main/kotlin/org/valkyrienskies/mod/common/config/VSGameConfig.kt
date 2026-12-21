@@ -192,11 +192,6 @@ object VSGameConfig {
         @ConfigEntry(description = "Draw ship shadows on terrain and other ships with a top-down shadow map. Only used where the GPU light flood cannot carry sky light (shipsBlockWorldLight off, or no OpenGL 4.3): the flood shades what ships cover from the sky the way vanilla's sky light would, and replaces this. Disable this to skip the shadow map pass.")
         var shipShadows = false
 
-        // The batched renderer and VanillaShipMask read this, so it stays even though the vanilla ship path
-        // no longer scales its face shade by it.
-        @ConfigEntry(description = "Directional shade strength for ship faces when betterVanillaShipShading is on. Without it, ships use the normal Minecraft face shade. 0 gives all faces the same shade. 1 uses the full Minecraft face shade.", min = 0.0, max = 1.0)
-        var shipShadeStrength = 0.6
-
         fun isShipToWorldShaderEnabled(): Boolean =
             isShipToWorldLightingEnabled() || (shipShadows && shipShadowStrength > 0.0)
 

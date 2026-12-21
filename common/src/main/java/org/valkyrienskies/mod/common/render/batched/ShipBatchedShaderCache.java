@@ -50,7 +50,6 @@ final class ShipBatchedShaderCache {
         final int uLocalToCameraRel;
         final int uRenderOrigin;
         final int uShipEmitterCount;
-        final int uShipShadeStrength;
         final int uShipShadowStrength;
         final int uShipShadowSoftness;
         final int uShipShadowBlurGrowth;
@@ -80,7 +79,6 @@ final class ShipBatchedShaderCache {
             this.uLocalToCameraRel = GL20.glGetUniformLocation(programId, "u_VsLocalToCameraRel");
             this.uRenderOrigin = GL20.glGetUniformLocation(programId, "u_VsRenderOrigin");
             this.uShipEmitterCount = GL20.glGetUniformLocation(programId, "u_VsShipEmitterCount");
-            this.uShipShadeStrength = GL20.glGetUniformLocation(programId, "u_VsShipShadeStrength");
             this.uShipShadowStrength = GL20.glGetUniformLocation(programId, "u_VsShipShadowStrength");
             this.uShipShadowSoftness = GL20.glGetUniformLocation(programId, "u_VsShipShadowSoftness");
             this.uShipShadowBlurGrowth = GL20.glGetUniformLocation(programId, "u_VsShipShadowBlurGrowth");
