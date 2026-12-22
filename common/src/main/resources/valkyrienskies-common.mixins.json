@@ -568,7 +568,6 @@
     "mod_compat.sodium.RenderSectionManagerAccessor",
     "mod_compat.sodium.ShaderChunkRendererAccessor",
     "mod_compat.sound_physics_remastered.MixinSoundPhysics",
-    "mod_compat.swinging_lanterns.MixinSwingingLanternRenderer",
     "mod_compat.theatrical.MixinFixtureRenderer",
     "mod_compat.theatrical.MixinMovingLightRenderer",
     "mod_compat.theatrical.MixinMovingLightRendererAnom",
