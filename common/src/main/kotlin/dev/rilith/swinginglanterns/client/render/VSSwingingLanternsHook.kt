@@ -1,4 +1,4 @@
-package org.valkyrienskies.mod.compat.swinging_lanterns
+package dev.rilith.swinginglanterns.client.render
 
 import dev.rilith.swinginglanterns.client.util.LanternBodyProfile
 import net.minecraft.core.BlockPos
@@ -9,6 +9,7 @@ import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.api.ships.properties.ShipTransform
 import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.util.toMinecraft
+import org.valkyrienskies.mod.compat.swinging_lanterns.VSPoseTransform
 
 /**
  * It's not ideal that this is in a "fake" package so to speak,
@@ -19,7 +20,7 @@ import org.valkyrienskies.mod.common.util.toMinecraft
 object VSSwingingLanternsHook {
 
     fun applyMovingFrame(
-        stateObject: Any, // LanternCollisionPhysics.State is package-private so the mixin can't pass it in directly
+        stateObject: Any?, // LanternCollisionPhysics.State is package-private so the mixin can't pass it in directly
         world: Level?,
         pos: BlockPos?,
         body: LanternBodyProfile?,
@@ -27,7 +28,7 @@ object VSSwingingLanternsHook {
         renderTimeTicks: Double,
         partialTick: Float
     ): Boolean {
-        if (world == null || pos == null || body == null) {
+        if ((stateObject !is LanternCollisionPhysics.State) || world == null || pos == null || body == null) {
             return false
         }
 
@@ -38,18 +39,18 @@ object VSSwingingLanternsHook {
         val localZ = body.pivotZ(pos.z)
         val frame = sample(ship, localX, localY, localZ)
 
-        LanternPhysicsBridge.setMovingFrame(
+        LanternCollisionPhysics.setMovingFrame(
             stateObject,
             renderTimeTicks,
             frame.worldPosition.x, frame.worldPosition.y, frame.worldPosition.z,
             frame.localVelocity.x, frame.localVelocity.y, frame.localVelocity.z,
             frame.localGravityDown.x, frame.localGravityDown.y, frame.localGravityDown.z
         )
-        LanternPhysicsBridge.setMovingFrameContext(stateObject, null, world, -1, partialTick)
-        LanternPhysicsBridge.setMovingFrameSpin(
+        LanternCollisionPhysics.setMovingFrameContext(stateObject, null, world, -1, partialTick)
+        LanternCollisionPhysics.setMovingFrameSpin(
             stateObject, frame.localSpin.x, frame.localSpin.y, frame.localSpin.z
         )
-        LanternPhysicsBridge.setMovingFrameTransform(stateObject, VSPoseTransform(ship.transform))
+        LanternCollisionPhysics.setMovingFrameTransform(stateObject, VSPoseTransform(ship.transform))
         return true
     }
 
