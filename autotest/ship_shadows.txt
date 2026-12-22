@@ -1,0 +1,157 @@
+# Ship shadows on the world and on other ships, under each way of drawing them, in one run:
+#   flood  the GPU flood's sky light (shipsBlockWorldLight on)
+#   map    the shadow map (shipsBlockWorldLight off, shipShadows on)
+#   none   neither: the reference for the side faces
+#
+# 1. A 5x5x5 cube hovers over white concrete and moves along +x in eighths of a block (<mode>_0000 ... _1000).
+#    Its shadow should follow it evenly (autotest/perf/shadow_grid_check.py), not step from block to block.
+# 2. side_<mode>_*: a 2x2x2 cube off the block grid beside a 1x4x1 copper column, both ships standing on the ground.
+#    Neither the cube's own sides nor the column's face may darken: nothing is above them.
+# 3. A turned 30x30x30 ship (27000 voxels) for the flood's cost: fps with the flood's sky light on and off. Set
+#    AUTOTEST_UNCAP_FPS=1 for it to mean anything.
+# Run with autotest/perf/run_script.sh.
+world ship_shadows
+wait-level
+wait 60
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -20 -61 -20 60 -61 20 minecraft:white_concrete
+cmd fill 43 -60 0 43 -57 0 minecraft:copper_block
+run shipify_box 43 -60 0 43 -57 0
+wait-ships 1
+run block_ship cube 0 -56 0 minecraft:white_concrete 5
+wait-ships 2
+wait 60
+cmd tp @s 3 -58.5 -9 0 20
+look 0 20
+wait 60
+run vs_config shipsBlockWorldLight true
+run vs_config shipShadows true
+wait 60
+run move_ship 0.0 0 0
+wait 30
+screenshot flood_0000
+run move_ship 0.125 0 0
+wait 30
+screenshot flood_0125
+run move_ship 0.25 0 0
+wait 30
+screenshot flood_0250
+run move_ship 0.375 0 0
+wait 30
+screenshot flood_0375
+run move_ship 0.5 0 0
+wait 30
+screenshot flood_0500
+run move_ship 0.625 0 0
+wait 30
+screenshot flood_0625
+run move_ship 0.75 0 0
+wait 30
+screenshot flood_0750
+run move_ship 0.875 0 0
+wait 30
+screenshot flood_0875
+run move_ship 1.0 0 0
+wait 30
+screenshot flood_1000
+run vs_config shipsBlockWorldLight false
+run vs_config shipShadows true
+wait 60
+run move_ship 0.0 0 0
+wait 30
+screenshot map_0000
+run move_ship 0.125 0 0
+wait 30
+screenshot map_0125
+run move_ship 0.25 0 0
+wait 30
+screenshot map_0250
+run move_ship 0.375 0 0
+wait 30
+screenshot map_0375
+run move_ship 0.5 0 0
+wait 30
+screenshot map_0500
+run move_ship 0.625 0 0
+wait 30
+screenshot map_0625
+run move_ship 0.75 0 0
+wait 30
+screenshot map_0750
+run move_ship 0.875 0 0
+wait 30
+screenshot map_0875
+run move_ship 1.0 0 0
+wait 30
+screenshot map_1000
+run block_ship side 40 -60 0 minecraft:white_concrete 2
+wait-ships 3
+cmd tp @s 39 -57.5 -4 -38 18
+look -38 18
+wait 60
+run move_ship 0.6 0 0.4
+run vs_config shipsBlockWorldLight true
+run vs_config shipShadows true
+wait 60
+screenshot side_flood_4
+run vs_config shipsBlockWorldLight false
+run vs_config shipShadows true
+wait 60
+screenshot side_map_4
+run vs_config shipsBlockWorldLight false
+run vs_config shipShadows false
+wait 60
+screenshot side_none_4
+run move_ship 0.6 0 0.6
+run vs_config shipsBlockWorldLight true
+run vs_config shipShadows true
+wait 60
+screenshot side_flood_6
+run vs_config shipsBlockWorldLight false
+run vs_config shipShadows true
+wait 60
+screenshot side_map_6
+run vs_config shipsBlockWorldLight false
+run vs_config shipShadows false
+wait 60
+screenshot side_none_6
+run block_ship big 60 -50 20 minecraft:white_concrete 30
+wait-ships 4
+run rotate_ship 25 10 0
+wait 100
+run vs_config shipsBlockWorldLight true
+wait 100
+run perf sky_on
+wait 30
+run perf sky_on
+wait 30
+run perf sky_on
+run vs_config shipsBlockWorldLight false
+wait 100
+run perf sky_off
+wait 30
+run perf sky_off
+wait 30
+run perf sky_off
+run vs_config shipsBlockWorldLight true
+wait 100
+run perf sky_on
+wait 30
+run perf sky_on
+wait 30
+run perf sky_on
+cmd tp @s 60 -58 -6 -20 -35
+look -20 -35
+wait 60
+screenshot big_flood
+run vs_config shipsBlockWorldLight false
+wait 60
+screenshot big_none
+quit

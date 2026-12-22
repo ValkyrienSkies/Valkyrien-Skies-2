@@ -16,7 +16,6 @@ import com.mojang.blaze3d.platform.GlStateManager;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LevelAccessor;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 import org.joml.Matrix4dc;
@@ -28,9 +27,9 @@ import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.core.api.ships.properties.ShipTransform;
 
 /**
- * Per-frame list of every solid ship voxel, packed into a buffer texture.
- * Mirrors {@link VsShipEmitterList} structurally but populates from solid
- * (full-cube opaque) voxels instead of light-emitting voxels.
+ * Per-frame list of every ship voxel that casts AO ({@link VsShipVoxelCache#castsAo}), packed into a buffer texture.
+ * Mirrors {@link VsShipEmitterList} structurally but populates from AO
+ * occluders instead of light-emitting voxels.
  *
  * <p>Used by the chunk vertex shaders for ship-to-world and ship-to-ship AO.
  * Iterating voxel centers directly (rather than reading from the
@@ -231,9 +230,7 @@ public class VsShipOccluderList {
                     scratchBlockPos.set(sx, sy, sz);
                     BlockState state = level.getBlockState(scratchBlockPos);
                     if (state.isAir()) continue;
-                    boolean isSolid = state.canOcclude()
-                            && Block.isShapeFullBlock(state.getOcclusionShape(level, scratchBlockPos));
-                    if (!isSolid) continue;
+                    if (!VsShipVoxelCache.castsAo(state, level, scratchBlockPos)) continue;
 
                     // Voxel center → world coords. Float precision preserved
                     // through the matrix multiply, so a rotating ship's voxel

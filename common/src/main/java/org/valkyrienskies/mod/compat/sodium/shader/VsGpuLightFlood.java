@@ -57,7 +57,7 @@ public final class VsGpuLightFlood {
      * cubically -- at 6 it more than doubled the section count for a 3x3x3 ship.
      */
     private static final int FLOOD_REGION_MARGIN = 0;
-    /** Ceiling on live sections, bounding the working buffers at roughly 24 MB. */
+    /** Ceiling on live sections, bounding the working buffers at roughly 41 MB. */
     private static final int MAX_ACTIVE_SECTIONS = 512;
 
     private static final int BIND_LIGHT_SRC = 0;
@@ -77,6 +77,8 @@ public final class VsGpuLightFlood {
     private int savedGeneric;
 
     private static final int CORE_VOXELS = 4096;      // 16^3
+    /** Ints per cell in the occlusion buffer: hull volume and the 64-bit sky mask. VS_OCCL_STRIDE in the shaders. */
+    private static final int OCCL_STRIDE = 3;
     private static final int CORE_SOLID_INTS = 128;   // 4096 bits
     private static final int SECTION_SIZE_INTS = VsWorldFromShipLightStorage.SECTION_SIZE_INTS;
 
@@ -374,13 +376,13 @@ public final class VsGpuLightFlood {
             final float dy = (word0 >>> 16) & 0xFFFF;
             final float dz = word1 & 0xFFFF;
             final int light = (word1 >>> 16) & 0xFF;
-            final boolean solid = ((word1 >>> 24) & 1) != 0;
+            final boolean castsAo = (word1 & VsShipVoxelCache.AO_OCCLUDER_BIT) != 0;
 
             final double wx = m.m00 * dx + m.m10 * dy + m.m20 * dz + originX;
             final double wy = m.m01 * dx + m.m11 * dy + m.m21 * dz + originY;
             final double wz = m.m02 * dx + m.m12 * dy + m.m22 * dz + originZ;
 
-            if (solid) {
+            if (castsAo) {
                 occluders.appendOccluder(wx, wy, wz, shipIndex, qx, qy, qz, qw);
             }
             if (light > 0) {
@@ -609,13 +611,14 @@ public final class VsGpuLightFlood {
     /** Sizes the per-slot working buffers to {@code slots}; see {@link VsWorldFromShipLightStorage#gpuSlots}. */
     private void ensureWorkingBuffers(final int slots) {
         final int lightBytes = slots * CORE_VOXELS * 4;
+        final int occlusionBytes = lightBytes * OCCL_STRIDE;
         final int bitmapBytes = slots * CORE_SOLID_INTS * 4;
         lightABuffer = ensureBuffer(lightABuffer, lightABytes, lightBytes);
         lightABytes = lightBytes;
         lightBBuffer = ensureBuffer(lightBBuffer, lightBBytes, lightBytes);
         lightBBytes = lightBytes;
-        occlBuffer = ensureBuffer(occlBuffer, occlBytes, lightBytes);
-        occlBytes = lightBytes;
+        occlBuffer = ensureBuffer(occlBuffer, occlBytes, occlusionBytes);
+        occlBytes = occlusionBytes;
         solidBuffer = ensureBuffer(solidBuffer, solidBytes, bitmapBytes);
         solidBytes = bitmapBytes;
     }

@@ -142,6 +142,14 @@ public class VsWorldFromShipLightStorage {
     private final IntArrayList pendingEmitterY = new IntArrayList();
     private final IntArrayList pendingEmitterZ = new IntArrayList();
     private final IntArrayList pendingEmitterL = new IntArrayList();
+    /**
+     * Whether each pending seed is its emitter's own cell, which markShipVoxels marks solid for a solid emitter such as
+     * glowstone. That cell passes its light on even though it is solid; every other solid cell only takes light in.
+     */
+    private final it.unimi.dsi.fastutil.booleans.BooleanArrayList pendingEmitterHome =
+        new it.unimi.dsi.fastutil.booleans.BooleanArrayList();
+    /** Flood cells of {@link #pendingEmitterHome} seeds, by flood cell index; see floodEmittersTogether. */
+    private final java.util.BitSet homeSeedCells = new java.util.BitSet();
 
     // Process the strongest queued light first. Each cell then needs at most one world read.
     private static final int MAX_FLOOD_CELLS = 1 << 20;
@@ -266,9 +274,9 @@ public class VsWorldFromShipLightStorage {
                 // shadow on the ground tracks the motion instead of
                 // jumping at integer crossings.
                 splatOccluderStrength(cwx, cwy, cwz);
-                if (occluders != null) {
-                    occluders.appendOccluder(cwx, cwy, cwz, shipIndex, qx, qy, qz, qw);
-                }
+            }
+            if (occluders != null && (word1 & VsShipVoxelCache.AO_OCCLUDER_BIT) != 0) {
+                occluders.appendOccluder(cwx, cwy, cwz, shipIndex, qx, qy, qz, qw);
             }
             if (blockLight > 0) {
                 // Defer BFS dilation to pass 2 — solid bits for this
@@ -303,13 +311,14 @@ public class VsWorldFromShipLightStorage {
             // Keep the old path for sources that span a very large area.
             for (int i = 0; i < pendingEmitterX.size(); i++) {
                 bfsLight(level, pendingEmitterX.getInt(i), pendingEmitterY.getInt(i),
-                    pendingEmitterZ.getInt(i), pendingEmitterL.getInt(i));
+                    pendingEmitterZ.getInt(i), pendingEmitterL.getInt(i), pendingEmitterHome.getBoolean(i));
             }
         }
         pendingEmitterX.clear();
         pendingEmitterY.clear();
         pendingEmitterZ.clear();
         pendingEmitterL.clear();
+        pendingEmitterHome.clear();
     }
 
     private boolean floodEmittersTogether(final LevelAccessor level) {
@@ -334,6 +343,7 @@ public class VsWorldFromShipLightStorage {
         if (queuedLight.length < cells) queuedLight = new byte[cells];
         else Arrays.fill(queuedLight, 0, cells, (byte) 0);
         for (int light = 1; light < lightQueues.length; light++) lightQueues[light].clear();
+        homeSeedCells.clear();
         final int row = (int) width, layer = (int) (width * depth);
         final int sectionX = (int) minX >> 4, sectionY = (int) minY >> 4, sectionZ = (int) minZ >> 4;
         final int sectionRow = ((int) maxX >> 4) - sectionX + 1;
@@ -352,6 +362,7 @@ public class VsWorldFromShipLightStorage {
             final int cell = (int) ((pendingEmitterX.getInt(i) - minX)
                 + (pendingEmitterZ.getInt(i) - minZ) * row + (pendingEmitterY.getInt(i) - minY) * layer);
             queueLight(cell, light);
+            if (pendingEmitterHome.getBoolean(i)) homeSeedCells.set(cell);
         }
         for (int light = MAX_LIGHT_DILATION; light > 0; light--) {
             final IntArrayList queue = lightQueues[light];
@@ -390,8 +401,10 @@ public class VsWorldFromShipLightStorage {
                 final long ptr = section + LIGHT_START_BYTES + voxel;
                 final byte previous = MemoryUtil.memGetByte(ptr);
                 MemoryUtil.memPutByte(ptr, (byte) ((previous & 0xf0) | light));
-                if (light == 1 || (MemoryUtil.memGetInt(section + (long) (voxel >>> 5) * 4)
-                    & (1 << (voxel & 31))) != 0) continue;
+                // A solid cell takes light in but passes none on, except an emitter's own: a glowstone is solid,
+                // and refusing it too left every glowstone ship dark to the world.
+                if (light == 1 || ((MemoryUtil.memGetInt(section + (long) (voxel >>> 5) * 4)
+                    & (1 << (voxel & 31))) != 0 && !homeSeedCells.get(cell))) continue;
                 // The bounds include each source's full range. These neighbors remain inside them.
                 queueLight(cell + 1, light - 1);
                 queueLight(cell - 1, light - 1);
@@ -487,6 +500,10 @@ public class VsWorldFromShipLightStorage {
      */
     private void splatEmitterSeeds(double cwx, double cwy, double cwz, int lightValue) {
         if (lightValue <= 0) return;
+        // The cell markShipVoxels gives the emitter's solid bit, with the same bias.
+        homeX = (int) Math.floor(cwx + 1.0e-4);
+        homeY = (int) Math.floor(cwy + 1.0e-4);
+        homeZ = (int) Math.floor(cwz + 1.0e-4);
         double bxF = cwx - 0.5;
         double byF = cwy - 0.5;
         double bzF = cwz - 0.5;
@@ -515,11 +532,14 @@ public class VsWorldFromShipLightStorage {
         if (fxHi * fyHi * fzHi > T) seedEmitter(bx + 1, by + 1, bz + 1, lightValue);
     }
 
+    private int homeX, homeY, homeZ;
+
     private void seedEmitter(int wx, int wy, int wz, int lightValue) {
         pendingEmitterX.add(wx);
         pendingEmitterY.add(wy);
         pendingEmitterZ.add(wz);
         pendingEmitterL.add(lightValue);
+        pendingEmitterHome.add(wx == homeX && wy == homeY && wz == homeZ);
     }
 
     private void writeOccluderAt(int wx, int wy, int wz, double weight) {
@@ -548,7 +568,7 @@ public class VsWorldFromShipLightStorage {
      * {@link #MAX_LIGHT_DILATION} so a glowstone-rich ship can't blow the
      * per-frame budget.
      */
-    private void bfsLight(LevelAccessor level, int sx, int sy, int sz, int startLight) {
+    private void bfsLight(LevelAccessor level, int sx, int sy, int sz, int startLight, boolean home) {
         if (startLight <= 0) return;
         // Start the BFS at the emitter's full value (so a torch shines as
         // brightly as a torch does). MAX_LIGHT_DILATION (= vanilla's 15) is
@@ -599,7 +619,8 @@ public class VsWorldFromShipLightStorage {
             if (curLight >= l) continue;
             MemoryUtil.memPutByte(lightBytePtr, (byte) ((existing & 0xF0) | (l & 0xF)));
 
-            if (isSolid) continue; // host cell got the value, but no propagation through solid
+            // No propagation through solid, except out of the emitter's own cell (a glowstone is solid).
+            if (isSolid && !(home && x == sx && y == sy && z == sz)) continue;
 
             int nl = l - 1;
             if (nl <= 0) continue;
@@ -649,6 +670,11 @@ public class VsWorldFromShipLightStorage {
         }
         lastSectionIndex = section2Index.get(sectionPos);
         return lastSectionIndex;
+    }
+
+    /** Whether the GPU flood wrote the sections (light bytes in 16ths of a level) or the CPU BFS did (a nibble). */
+    public boolean isGpuMode() {
+        return gpuMode;
     }
 
     public void setGpuMode(final boolean gpuMode) {

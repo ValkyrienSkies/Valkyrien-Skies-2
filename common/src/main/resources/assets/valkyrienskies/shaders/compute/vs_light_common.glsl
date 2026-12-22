@@ -38,18 +38,31 @@ const uint VS_CORE_SOLID_INTS = 128u;                // 4096 / 32
 // pack pass divides back down to the nibble the fragment shaders sample.
 const uint VS_LIGHT_SCALE = 16u;
 
-// How ship coverage (0-15) attenuates light crossing a cell, in 16ths, above a threshold.
+// Ship hull coverage, vs_occl: how much of each cell's volume ship hulls fill, in 64ths. vs_light_stamp.comp ADDS
+// each voxel's trilinear overlap with the cell, so a cell's value is the hull volume inside it, exact for a hull that
+// is only translated, and a hull can stand off the block grid by any amount and still read as filled where it is.
+// It used to keep the largest single voxel's overlap instead: off the grid on all three axes no voxel overlaps a cell
+// by more than an eighth, so the hull of a ship sitting there read as almost empty.
+const uint VS_COVERAGE_FULL = 64u;
+
+// vs_occl holds three ints per cell: the hull volume above, then the cell's sky mask (vs_light_stamp.comp), which of
+// its 8x8 vertical sub-columns a ship's hull closes to the sky. Direct sky light needs the hull's footprint seen from
+// above, and volume cannot give it: a tall hull overlapping a cell column by a quarter and a deck filling a quarter
+// of one cell's height read the same, and only the second one shuts the sky out.
+const uint VS_OCCL_STRIDE = 3u;
+
+// What crossing a cell costs light, in 16ths of a level, for the hull volume in it: VS_COVERAGE_COST per 64th above
+// VS_COVERAGE_FREE. Linear, so what light pays for going through a hull is the hull volume on its path. A one-block
+// hull plate half a block off the grid fills two cells by half each, and must stop light all the same; a threshold
+// ("only cells more than half filled are wall") let it through free, which is how another ship's hull failed to
+// block a ship's light from reaching the world. Two half cells cost 2 * 24 * 6 = 288 here, past the 240 of a
+// level-15 source, and one full cell costs 336.
 //
-// The coverage field is a trilinear splat, so it has a SKIRT: cells just outside the hull carry a
-// partial value even though nothing is really there. Charging for coverage linearly therefore killed
-// light exactly where it is born -- exit cells sit against the hull, in the thickest part of the
-// skirt, and the flood died before it left the ship.
-//
-// Only cells more than half filled are wall. Below the threshold light passes freely; above it the
-// cost ramps steeply enough that a fully covered cell stops light dead. Still continuous in coverage,
-// so a drifting ship changes attenuation smoothly instead of flipping a bit.
-const uint VS_COVERAGE_SOLID = 8u;
-const uint VS_COVERAGE_COST = 32u;
+// VS_COVERAGE_FREE is the trilinear skirt a turned hull leaves on the cells along its faces; light passing those
+// cells is not taxed. A ship's own light is born against its hull (exit cells; vs_light_seed.comp), and a seed keeps
+// its value whatever its cell holds, so only light that runs along a hull face, not away from it, pays anything.
+const uint VS_COVERAGE_FREE = 8u;
+const uint VS_COVERAGE_COST = 6u;
 
 // Every working light value carries three channels, flooded under the same rules, 10 bits each: SHIP light
 // (bits 0-9), and, re-propagated with ship hulls in the way, WORLD block light (10-19, vs_light_world_seed.comp)
@@ -86,6 +99,20 @@ layout(std430, binding = 7) readonly buffer VsWorldSections { uint vs_worldSecti
 // One entry per section live this frame: (arenaSlot, sectionX, sectionY, sectionZ).
 layout(std430, binding = 8) readonly buffer VsSlotPos { ivec4 vs_slotPos[]; };
 layout(std430, binding = 9) readonly buffer VsVoxels  { uvec2 vs_voxels[]; };
+
+uint vs_coverage(uint vi) {
+    return min(vs_occl[vi * VS_OCCL_STRIDE], VS_COVERAGE_FULL);
+}
+
+// Coverage as the 0-15 nibble the flood sections carry for the fragment samplers.
+uint vs_coverageNibble(uint vi) {
+    return (vs_coverage(vi) * 15u + VS_COVERAGE_FULL / 2u) / VS_COVERAGE_FULL;
+}
+
+uint vs_coverageCost(uint vi) {
+    uint c = vs_coverage(vi);
+    return c > VS_COVERAGE_FREE ? (c - VS_COVERAGE_FREE) * VS_COVERAGE_COST : 0u;
+}
 
 // ---------------------------------------------------------------------------
 // LUT traversal. Same 3-level (Y -> X -> Z) coordinate-span walk as LightLut /

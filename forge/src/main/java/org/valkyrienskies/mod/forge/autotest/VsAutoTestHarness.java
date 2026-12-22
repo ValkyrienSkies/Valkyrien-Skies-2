@@ -57,6 +57,8 @@ import org.valkyrienskies.mod.compat.sodium.shader.VsWorldFromShipLightStorage;
  *   world &lt;name&gt;         create a fresh superflat creative world
  *   wait-level             block until the player exists and no screen is open
  *   wait &lt;ticks&gt;         idle N client ticks
+ *   wait-ships &lt;n&gt;      hold until the client has n ships loaded — use after any command that spawns
+ *                         ships, since `cmd` returns before the server has assembled them
  *   cmd &lt;command&gt;        run a command as the player (no leading slash)
  *   look &lt;yaw&gt; &lt;pitch&gt; set the client player's rotation
  *   hud on|off            show/hide the HUD — off makes every pixel of a screenshot world content,
@@ -81,6 +83,8 @@ import org.valkyrienskies.mod.compat.sodium.shader.VsWorldFromShipLightStorage;
 public final class VsAutoTestHarness {
     private static final Logger LOGGER = LoggerFactory.getLogger("VS2-autotest");
     private static final int WAIT_LEVEL_TIMEOUT_TICKS = 20 * 60 * 5;
+    /** Ships have to be assembled on the server, synced, and have their chunks built before they render. */
+    private static final int WAIT_SHIPS_TIMEOUT_TICKS = 20 * 60;
     private static final long EXIT_GRACE_MILLIS = 10_000L;
 
     private List<String[]> instructions;
@@ -93,11 +97,16 @@ public final class VsAutoTestHarness {
     private String burstPrefix = "burst";
     private boolean waitingForLevel;
     private int waitedForLevel;
+    /** Non-zero while a {@code wait-ships} instruction is holding; see {@link #step}. */
+    private int waitShips;
+    private int waitedShips;
     private boolean started;
     private boolean done;
 
     /** Shipyard position of the emitter at the centre of the light-test ship, for the {@code hull} hook. */
     private static BlockPos lightShipCentre;
+    /** Shipyard floor block under each light ship's emitter, for voxel_info. */
+    private static final List<BlockPos> lightShipFloors = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static ServerShip lightShip;
     private static Block lightShipEmitter;
     /** Where light_ship parked the ship, so move_ship can offset from it instead of accumulating. */
@@ -189,6 +198,52 @@ public final class VsAutoTestHarness {
     /** A pending {@code portrait} instruction, cleared once it has been drawn. */
     private String pendingPortrait = null;
 
+    /** How many ships the client has loaded; zero until the level exists, so {@code wait-ships} can poll it. */
+    private static int loadedShipCount(final Minecraft minecraft) {
+        if (minecraft.level == null) {
+            return 0;
+        }
+        return org.valkyrienskies.mod.common.VSGameUtilsKt
+            .getShipObjectWorld(minecraft.level).getLoadedShips().size();
+    }
+
+    /** GL errors the driver reported during the run; logged at the end as {@code [autotest] gl errors: N}. */
+    private static int glErrors;
+    /** Held so the callback is not collected while GL still calls it. */
+    private static org.lwjgl.opengl.GLDebugMessageCallback glErrorCallback;
+
+    /**
+     * Logs every GL error the driver reports, synchronously so the stack trace points at the call that made it.
+     * Minecraft's own debug log is off in a normal run, and an error that leaves nothing on screen (a uniform set
+     * with no program bound) otherwise passes every image check unseen.
+     */
+    private static void installGlErrorLog() {
+        if (!org.lwjgl.opengl.GL.getCapabilities().GL_KHR_debug) {
+            LOGGER.warn("[autotest] GL_KHR_debug missing; GL errors are not counted");
+            glErrors = -1;
+            return;
+        }
+        glErrorCallback = org.lwjgl.opengl.GLDebugMessageCallback.create((source, type, id, severity, length, message, user) -> {
+            if (type != org.lwjgl.opengl.KHRDebug.GL_DEBUG_TYPE_ERROR) return;
+            glErrors++;
+            if (glErrors <= 20) {
+                LOGGER.error("[autotest] GL error 0x{}: {}", Integer.toHexString(id),
+                    org.lwjgl.opengl.GLDebugMessageCallback.getMessage(length, message), new Throwable("GL error"));
+            }
+        });
+        org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.KHRDebug.GL_DEBUG_OUTPUT);
+        org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.KHRDebug.GL_DEBUG_OUTPUT_SYNCHRONOUS);
+        org.lwjgl.opengl.KHRDebug.glDebugMessageCallback(glErrorCallback, 0L);
+        // Self-test: an invalid enum must reach the callback, or a clean count would mean nothing.
+        org.lwjgl.opengl.GL11C.glEnable(0x7FFF);
+        org.lwjgl.opengl.GL11C.glGetError();
+        if (glErrors != 1) {
+            throw new IllegalStateException("GL error callback did not see a deliberate GL_INVALID_ENUM (saw " + glErrors + ")");
+        }
+        glErrors = 0;
+        LOGGER.info("[autotest] GL error log installed (self-test passed)");
+    }
+
     private void onClientTick(final TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END || this.done) {
             return;
@@ -200,6 +255,7 @@ public final class VsAutoTestHarness {
                 return;
             }
             this.started = true;
+            installGlErrorLog();
             LOGGER.info("[autotest] starting script");
         }
         try {
@@ -228,6 +284,21 @@ public final class VsAutoTestHarness {
         if (this.waitTicks > 0) {
             this.waitTicks--;
             return;
+        }
+        // `cmd` fires and returns immediately, so a ship-spawning command is still running long after it:
+        // the 60-ship jenga took 4.7 s on the server thread. A fixed `wait` after one races it, and every
+        // instruction downstream then lands before a single ship exists and quietly does nothing.
+        if (this.waitShips > 0) {
+            final int loaded = loadedShipCount(minecraft);
+            if (loaded >= this.waitShips) {
+                LOGGER.info("[autotest] {} ships loaded after {} ticks", loaded, this.waitedShips);
+                this.waitShips = 0;
+            } else if (++this.waitedShips > WAIT_SHIPS_TIMEOUT_TICKS) {
+                throw new IllegalStateException("wait-ships: only " + loaded + " of " + this.waitShips
+                    + " ships loaded after " + WAIT_SHIPS_TIMEOUT_TICKS + " ticks");
+            } else {
+                return;
+            }
         }
         if (this.waitingForLevel) {
             // A save made with mods this dev instance does not have stops on the datapack-failure
@@ -269,6 +340,10 @@ public final class VsAutoTestHarness {
                 this.waitedForLevel = 0;
             }
             case "wait" -> this.waitTicks = Integer.parseInt(inst[1]);
+            case "wait-ships" -> {
+                this.waitShips = Integer.parseInt(inst[1]);
+                this.waitedShips = 0;
+            }
             case "burst" -> {
                 this.burstRemaining = Integer.parseInt(inst[1]);
                 this.burstPrefix = inst.length > 2 ? inst[2] : "burst";
@@ -293,8 +368,8 @@ public final class VsAutoTestHarness {
             case "run" -> runHook(minecraft, inst);
             case "hud" -> minecraft.options.hideGui = !"on".equalsIgnoreCase(inst[1]);
             case "screenshot" -> screenshot(minecraft, inst[1]);
-            case "log" -> LOGGER.info("[autotest] MARK: {}", join(inst, 1));
             case "portrait" -> this.pendingPortrait = inst.length > 1 ? inst[1] : "nearest";
+            case "log" -> LOGGER.info("[autotest] MARK: {}", join(inst, 1));
             case "quit" -> this.finish(minecraft, "OK");
             default -> throw new IllegalArgumentException("unknown instruction: " + inst[0]);
         }
@@ -311,7 +386,21 @@ public final class VsAutoTestHarness {
             case "ship_light_info" -> logShipLightInfo(minecraft);
             case "rotate_ship" -> rotateShip(minecraft,
                 Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
+            case "block_ship" -> spawnBlockShip(minecraft, inst[2], Integer.parseInt(inst[3]), Integer.parseInt(inst[4]),
+                Integer.parseInt(inst[5]), blockByName(inst[6]), inst.length > 7 ? Integer.parseInt(inst[7]) : 3);
             case "light_probe" -> lightProbe(minecraft);
+            case "voxel_info" -> {
+                for (final BlockPos floor : lightShipFloors) {
+                    LOGGER.info("[autotest] voxel_info floor {} client={} server={}", floor,
+                        minecraft.level.getBlockState(floor).getBlock(),
+                        minecraft.getSingleplayerServer().getLevel(minecraft.level.dimension()).getBlockState(floor).getBlock());
+                }
+                for (final ClientShip ship : org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(minecraft.level)
+                    .getLoadedShips()) {
+                    LOGGER.info("[autotest] voxel_info ship {}: {}", ship.getId(),
+                        org.valkyrienskies.mod.common.render.light.VsDynamicLight.getShipVoxelCache().describe(ship.getId()));
+                }
+            }
             case "flood_dump" -> floodDump(minecraft, Integer.parseInt(inst[2]), inst.length > 3 ? inst[3] : "light");
             case "dump_programs" -> dumpPrograms(minecraft);
             case "occluders" -> LOGGER.info("[autotest] occluders {}:{}",
@@ -348,6 +437,8 @@ public final class VsAutoTestHarness {
                 Integer.parseInt(inst[3]), Integer.parseInt(inst[4]), Integer.parseInt(inst[5]),
                 blockByName(inst[6]));
             case "fps" -> LOGGER.info("[autotest] fps {}: {}", inst.length > 1 ? inst[1] : "", minecraft.getFps());
+            case "vs_config" -> setVsConfig(inst[2], Boolean.parseBoolean(inst[3]));
+            case "perf" -> logPerf(minecraft, inst.length > 2 ? inst[2] : "");
             case "drag_ship" -> dragDelta = new org.joml.Vector3d(
                 Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
             case "drag_stop" -> dragDelta = null;
@@ -357,6 +448,23 @@ public final class VsAutoTestHarness {
                 Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
             default -> throw new IllegalArgumentException("unknown hook: " + inst[1]);
         }
+    }
+
+    /**
+     * {@code perf <label>}: client fps, the integrated server's mean tick time, and how many double transforms vs-core's
+     * GuardedShipMatrix has seen (DoubleTransformWarnings.count, read reflectively since only that core branch has it;
+     * "n/a" otherwise).
+     */
+    private static void logPerf(final Minecraft minecraft, final String label) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        String doubles = "n/a";
+        try {
+            final Class<?> warnings = Class.forName("org.valkyrienskies.core.impl.bodies.properties.DoubleTransformWarnings");
+            doubles = String.valueOf(warnings.getField("count").get(null));
+        } catch (final ReflectiveOperationException ignored) {
+        }
+        LOGGER.info("[autotest] perf {}: fps={} mspt={} doubleTransforms={}", label, minecraft.getFps(),
+            server == null ? "n/a" : String.format(Locale.ROOT, "%.2f", server.getAverageTickTime()), doubles);
     }
 
     private static Block blockByName(final String name) {
@@ -370,6 +478,52 @@ public final class VsAutoTestHarness {
      * shipyard chunks. Building part of it afterwards would put blocks outside the chunks the client is told
      * about, and the client would then only ever see a fragment of the ship.
      */
+    /** Switches a client lighting option in memory, so one run can compare settings on the same scene. */
+    private static void setVsConfig(final String key, final boolean value) {
+        final var config = org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT;
+        switch (key) {
+            case "shipShadows" -> config.setShipShadows(value);
+            case "shipsBlockWorldLight" -> config.setShipsBlockWorldLight(value);
+            default -> throw new IllegalArgumentException("vs_config: unknown key " + key);
+        }
+        LOGGER.info("[autotest] vs_config {}={}", key, value);
+    }
+
+    /**
+     * {@code block_ship <name> <x> <y> <z> <block> [size]}: a size^3 cube of one block's default state (size 3 unless
+     * given), its low corner at (x, y, z), as a static ship.
+     */
+    private static void spawnBlockShip(final Minecraft minecraft, final String name, final int x, final int y,
+        final int z, final Block block, final int size) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        if (server == null) {
+            throw new IllegalStateException("block_ship: no integrated server");
+        }
+        if (block == Blocks.AIR) {
+            throw new IllegalArgumentException("block_ship: unknown block");
+        }
+        final ResourceKey<Level> dimension = minecraft.level.dimension();
+        server.execute(() -> {
+            final ServerLevel level = server.getLevel(dimension);
+            final DenseBlockPosSet blocks = new DenseBlockPosSet();
+            for (int dx = 0; dx < size; dx++) {
+                for (int dy = 0; dy < size; dy++) {
+                    for (int dz = 0; dz < size; dz++) {
+                        final BlockPos pos = new BlockPos(x + dx, y + dy, z + dz);
+                        level.setBlock(pos, block.defaultBlockState(), 3);
+                        blocks.add(pos.getX(), pos.getY(), pos.getZ());
+                    }
+                }
+            }
+            final ServerShip ship = ShipAssemblyKt.createNewShipWithBlocks(new BlockPos(x, y, z), blocks, level);
+            ship.setStatic(true);
+            lightShip = ship;
+            lightShipSpawnPos = new org.joml.Vector3d(ship.getTransform().getPositionInWorld());
+            LOGGER.info("[autotest] block_ship {} id={} block={} size={} world=({},{},{})", name, ship.getId(),
+                BuiltInRegistries.BLOCK.getKey(block), size, x, y, z);
+        });
+    }
+
     private static void spawnLightShip(final Minecraft minecraft, final int x, final int y, final int z,
         final Block emitter) {
         final MinecraftServer server = minecraft.getSingleplayerServer();
@@ -417,6 +571,7 @@ public final class VsAutoTestHarness {
                     }
                 }
             }
+            if (lightShipCentre != null) lightShipFloors.add(lightShipCentre.below());
             LOGGER.info("[autotest] light_ship id={} world=({},{},{}) emitterShipyardPos={} emitter={}",
                 ship.getId(), x, y, z, lightShipCentre, emitter);
             if (lightShipCentre == null) {
@@ -637,11 +792,13 @@ public final class VsAutoTestHarness {
                 final int solid = readInt(flood.sectionsBufferId(), (long) fi * VsWorldFromShipLightStorage.SECTION_SIZE_INTS + (bit >> 5)) >>> (bit & 31) & 1;
                 final int light = readInt(flood.sectionsBufferId(), (long) fi * VsWorldFromShipLightStorage.SECTION_SIZE_INTS + 183 + (bit >> 2))
                     >>> ((bit & 3) * 8) & 0xFF;
-                floodText = (solid == 1 ? "#" : "") + String.format(Locale.ROOT, "%.1f", light / 16.0);
+                // The GPU flood stores 16ths of a level; the CPU BFS a level in the low nibble, occluder above it.
+                final double level = flood.isGpuMode() ? light / 16.0 : (light & 0xF);
+                floodText = (solid == 1 ? "#" : "") + String.format(Locale.ROOT, "%.1f", level);
             }
             row.append(String.format(Locale.ROOT, " x%d:w%s f%s", x, worldSolid, floodText));
         }
-        LOGGER.info("[autotest] flood_probe y={} z={}:{}", y, z, row);
+        LOGGER.info("[autotest] flood_probe y={} z={} {}:{}", y, z, flood.isGpuMode() ? "gpu" : "cpu", row);
     }
 
     /**
@@ -1040,6 +1197,7 @@ public final class VsAutoTestHarness {
             return;
         }
         this.done = true;
+        LOGGER.info("[autotest] gl errors: {}", glErrors);
         LOGGER.info("[autotest] finished: {}", result);
         if (!result.startsWith("OK")) {
             screenshot(minecraft, "error");

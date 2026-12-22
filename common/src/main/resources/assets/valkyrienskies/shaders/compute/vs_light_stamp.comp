@@ -8,8 +8,8 @@
 // because a seed has to know whether the cell it is landing in ended up solid -- and within this
 // dispatch the solid bits of other voxels (other threads, other ships) are still being written.
 //
-// Ports splatOccluderStrength() from VsWorldFromShipLightStorage; the merge rule is atomicMax,
-// matching the CPU's max-merge across overlapping ships and voxels.
+// Ports splatOccluderStrength() from VsWorldFromShipLightStorage, but sums the overlaps (atomicAdd) where the CPU
+// keeps the largest; see VS_COVERAGE_FULL.
 //
 // Positions are computed RELATIVE to the render origin (floor of the camera) and only converted to
 // absolute block coordinates by an integer add. Doing the matrix multiply in absolute world space
@@ -29,13 +29,57 @@ uniform ivec3 u_RenderOrigin;
 uniform int u_FirstVoxel;
 uniform int u_VoxelCount;
 
+// Adds the voxel's overlap with the cell to the cell's hull volume; see VS_COVERAGE_FULL.
 void vs_writeOccluder(ivec3 cellRel, float weight) {
     if (weight <= 0.0) return;
-    uint strength = uint(round(min(weight, 1.0) * 15.0));
-    if (strength == 0u) return;
+    uint volume = uint(round(min(weight, 1.0) * float(VS_COVERAGE_FULL)));
+    if (volume == 0u) return;
     int vi = vs_voxelIndexAt(cellRel + u_RenderOrigin);
     if (vi < 0) return;
-    atomicMax(vs_occl[vi], strength);
+    atomicAdd(vs_occl[uint(vi) * VS_OCCL_STRIDE], volume);
+}
+
+// Closes to the sky the 8x8 sub-columns this voxel's footprint covers, for the sky column pass, which carries them
+// down. So each cell column needs only one mark per voxel: in the highest cell whose centre is under the voxel's top.
+// A cell whose centre is above it keeps its sky -- it is the open air standing on the hull.
+//
+// Vertical lines through the sub-column centres are cut against the voxel itself, so turned and scaled ships mark
+// what they really cover.
+void vs_writeSkyMask(vec3 centre) {
+    mat3 toVoxel = inverse(u_Rot);
+    vec3 up = toVoxel[1];
+    // Never exactly zero: the slab test below divides by it.
+    up = mix(up, vec3(1.0e-6), lessThan(abs(up), vec3(1.0e-6)));
+    vec2 halfSize = 0.5 * (abs(u_Rot[0].xz) + abs(u_Rot[1].xz) + abs(u_Rot[2].xz));
+    ivec2 first = ivec2(floor(centre.xz - halfSize));
+    ivec2 last = ivec2(floor(centre.xz + halfSize));
+    for (int z = first.y; z <= last.y; z++) {
+        for (int x = first.x; x <= last.x; x++) {
+            uvec2 mask = uvec2(0u);
+            // The lowest top over the cell column: a sloped voxel must not close the cell its high end sticks into.
+            float top = 1.0e9;
+            for (uint i = 0u; i < 64u; i++) {
+                vec2 p = vec2(ivec2(x, z)) + (vec2(uvec2(i & 7u, i >> 3u)) + 0.5) * 0.125;
+                vec3 at = toVoxel * vec3(p.x - centre.x, 0.0, p.y - centre.z);
+                // A hair over half, so neighbouring voxels of a turned ship leave no seam between them.
+                vec3 a = (-0.501 - at) / up;
+                vec3 b = (0.501 - at) / up;
+                vec3 near = min(a, b);
+                vec3 far = max(a, b);
+                float enter = max(near.x, max(near.y, near.z));
+                float leave = min(far.x, min(far.y, far.z));
+                if (enter >= leave) continue;
+                mask[i >> 5u] |= 1u << (i & 31u);
+                top = min(top, centre.y + leave);
+            }
+            if ((mask.x | mask.y) == 0u) continue;
+            int vi = vs_voxelIndexAt(ivec3(x, int(ceil(top - 0.51)) - 1, z) + u_RenderOrigin);
+            if (vi < 0) continue;
+            uint at = uint(vi) * VS_OCCL_STRIDE + 1u;
+            if (mask.x != 0u) atomicOr(vs_occl[at], mask.x);
+            if (mask.y != 0u) atomicOr(vs_occl[at + 1u], mask.y);
+        }
+    }
 }
 
 void vs_seed(ivec3 cellRel, uint light) {
@@ -66,8 +110,8 @@ void main() {
     if (solid) {
         // Solid bits are NOT written here -- vs_light_stamp_solid.comp gathers them per world cell.
         // Scattering them from here landed a rotated ship's voxels on colliding cells, which sealed
-        // real openings and left holes in solid hull. Occluder strength is fine to scatter: it is a
-        // soft field merged with atomicMax, so a collision just wins twice.
+        // real openings and left holes in solid hull. Coverage is fine to scatter: it is a soft field
+        // of summed overlap volumes, clamped where it is read, so a collision only fills a cell sooner.
         vs_writeOccluder(base + ivec3(0, 0, 0), lo.x * lo.y * lo.z);
         vs_writeOccluder(base + ivec3(1, 0, 0), hi.x * lo.y * lo.z);
         vs_writeOccluder(base + ivec3(0, 1, 0), lo.x * hi.y * lo.z);
@@ -76,6 +120,7 @@ void main() {
         vs_writeOccluder(base + ivec3(1, 0, 1), hi.x * lo.y * hi.z);
         vs_writeOccluder(base + ivec3(0, 1, 1), lo.x * hi.y * hi.z);
         vs_writeOccluder(base + ivec3(1, 1, 1), hi.x * hi.y * hi.z);
+        vs_writeSkyMask(centre);
     }
 
 }

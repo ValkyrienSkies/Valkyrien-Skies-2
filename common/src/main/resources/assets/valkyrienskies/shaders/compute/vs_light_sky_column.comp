@@ -20,6 +20,20 @@ layout(local_size_x = 256) in;
 
 uniform int u_ActiveCount;
 
+// How much of a column's sky light its closed sub-columns take, in 16ths of a level, for a column `level` bright.
+//
+// Up to VS_SKY_GAP closed it is that share of ONE level. Beside a hull's edge the cells under it are already one
+// level darker each, lit sideways from the open column next to them, so a column losing up to one level as the hull
+// slides over it is what makes the shadow slide too: taking the closed share of all fifteen levels dropped it to its
+// neighbour's light in the first fifteenth of a block, and it then stood still until the next block. Past VS_SKY_GAP
+// only a crack is left, and the rest goes as that closes.
+const float VS_SKY_GAP = 0.75;
+uint vs_closedSkyCost(uvec2 closed, uint level) {
+    float share = float(bitCount(closed.x) + bitCount(closed.y)) / 64.0;
+    float rest = float(level) - 1.0;
+    return uint(round(float(VS_LIGHT_SCALE) * (share + rest * smoothstep(VS_SKY_GAP, 1.0, share))));
+}
+
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     if (gid >= uint(u_ActiveCount) * 256u) return;
@@ -30,19 +44,18 @@ void main() {
 
     ivec3 block = (sectionPos << 4) + ivec3(int(column & 15u), 15, int(column >> 4u));
     bool known;
-    uint carry = vs_vanillaSkyLight(block, known) * VS_LIGHT_SCALE;
-    for (int vi = vs_voxelIndexAt(block); vi >= 0 && carry > 0u; block.y--, vi = vs_voxelIndexAt(block)) {
-        if (vs_isSolidAt(vi)) {
-            carry = 0u;
-            break;
-        }
-        // A hull costs sky light exactly as the sweeps charge it any light: free below half coverage, then
-        // steeply enough that a fully covered cell stops it dead.
-        uint coverage = min(vs_occl[uint(vi)], 15u);
-        uint over = coverage > VS_COVERAGE_SOLID ? coverage - VS_COVERAGE_SOLID : 0u;
-        uint cost = over * VS_COVERAGE_COST;
-        carry = carry > cost ? carry - cost : 0u;
-        carry = min(carry, vs_vanillaSkyLight(block, known) * VS_LIGHT_SCALE);
-        if (carry > 0u) atomicOr(vs_lightSrc[uint(vi)], carry << VS_SKY_LANE);
+    uint level = vs_vanillaSkyLight(block, known);
+    // The sub-columns ships have closed so far on the way down. A closed one stays closed, and two hulls over the
+    // same one close it once, so how tall a hull is makes no difference to what gets past it.
+    uvec2 closed = uvec2(0u);
+    for (int vi = vs_voxelIndexAt(block); vi >= 0 && level > 0u; block.y--, vi = vs_voxelIndexAt(block)) {
+        if (vs_isSolidAt(vi)) break;
+        level = min(level, vs_vanillaSkyLight(block, known));
+        uint at = uint(vi) * VS_OCCL_STRIDE + 1u;
+        closed |= uvec2(vs_occl[at], vs_occl[at + 1u]);
+        if ((closed.x & closed.y) == 0xFFFFFFFFu) break;
+        uint cost = vs_closedSkyCost(closed, level);
+        uint light = level * VS_LIGHT_SCALE;
+        if (light > cost) atomicOr(vs_lightSrc[uint(vi)], (light - cost) << VS_SKY_LANE);
     }
 }

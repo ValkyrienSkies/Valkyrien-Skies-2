@@ -94,7 +94,7 @@ float vsf_floodTrilinear(vec3 worldPos) {
 }
 
 // One cell of the deficit planes: the block (.x) and sky (.y) light ships take away there, in levels, and how
-// blocked the cell is -- 1 for terrain, else the ship hull's share of it. False when no tracked section holds it.
+// blocked the cell is -- 1 for terrain, else by the ship hull's share of it. False when no tracked section holds it.
 bool vsf_deficitCell(ivec3 cell, out vec2 deficit, out float blocked) {
     deficit = vec2(0.0);
     blocked = 0.0;
@@ -112,7 +112,10 @@ bool vsf_deficitCell(ivec3 cell, out vec2 deficit, out float blocked) {
     uint coverage = (texelFetch(u_VsWorldFromShipSections, int(offset + VSF_COVERAGE_START_INTS + (bit >> 3u))).r
         >> ((bit & 7u) << 2u)) & 15u;
     deficit = vec2(float((block >> shift) & 0xFFu), float((sky >> shift) & 0xFFu)) * (1.0 / 16.0);
-    blocked = float(coverage) * (1.0 / 15.0);
+    // Blocked from where the flood starts to charge for hull (VS_COVERAGE_FREE, an eighth full) and wholly so by a
+    // quarter: light has paid for the hull on its way into the cell, so what such a cell holds is darker than the air
+    // in it. Counting it by its plain share left bands of that along a turned ship's faces.
+    blocked = clamp((float(coverage) - 1.0) * (1.0 / 3.0), 0.0, 1.0);
     return true;
 }
 
@@ -157,6 +160,18 @@ vec2 vsf_deficitVanilla(vec3 worldPos, vec3 normal) {
     any = vsf_deficitCell(front + ei + ej, vpp, bpp) || any;
     if (!any) return vec2(0.0);
     vec2 centre = vzz;
+    if (bzz > 0.0) {
+        // The front cell itself is partly hull, as it is all along a turned ship's own faces: the open cell beyond it
+        // stands in, or the face turns dark in stripes wherever it passes through a cell. Not when that one is blocked
+        // too -- then the hull is something over the face, and the dark is its shadow.
+        ivec3 outward = ivec3(0);
+        outward[axis] = normal[axis] < 0.0 ? -1 : 1;
+        vec2 beyond;
+        float blockedBeyond;
+        if (vsf_deficitCell(front + outward, beyond, blockedBeyond)) {
+            centre = mix(centre, beyond, bzz * (1.0 - blockedBeyond));
+        }
+    }
     vmm = mix(vmm, centre, bmm); vzm = mix(vzm, centre, bzm); vpm = mix(vpm, centre, bpm);
     vmz = mix(vmz, centre, bmz); vpz = mix(vpz, centre, bpz);
     vmp = mix(vmp, centre, bmp); vzp = mix(vzp, centre, bzp); vpp = mix(vpp, centre, bpp);

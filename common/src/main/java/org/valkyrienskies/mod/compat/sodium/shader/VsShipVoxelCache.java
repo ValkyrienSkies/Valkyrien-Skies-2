@@ -24,13 +24,31 @@ import org.valkyrienskies.core.api.ships.ClientShip;
  * <p>Entries are 8 bytes, two uints, so the stamp compute shader can read them as a {@code uvec2}:
  * <pre>
  *   word0: dx | (dy &lt;&lt; 16)                          offsets from the ship AABB min, uint16 each
- *   word1: dz | (light &lt;&lt; 16) | (solidFlag &lt;&lt; 24)
+ *   word1: dz | (light &lt;&lt; 16) | (solidFlag &lt;&lt; 24) | (aoFlag &lt;&lt; 25)
  * </pre>
+ *
+ * <p>{@code solidFlag} blocks light; {@code aoFlag} casts ship AO ({@link #castsAo}). They differ: glowstone blocks
+ * light but casts no AO, and a voxel can carry either alone.
  *
  * <p>Invalidation mirrors {@code ShipRenderObject}'s {@code emittersDirty}: a client block update in a
  * ship's chunk marks that ship dirty and the next request rebuilds it.
  */
 public final class VsShipVoxelCache {
+    /** word1 bit of a voxel that casts ship AO; see {@link #castsAo}. */
+    public static final int AO_OCCLUDER_BIT = 1 << 25;
+
+    /**
+     * Whether a block casts AO, by the rule the terrain's own AO uses, so ship AO shades the way the same blocks
+     * would if they were terrain. Vanilla's AO occluder is any block whose {@code getShadeBrightness} is below 1
+     * (a full collision shape, unless the block overrides it, as glass does); Sodium and Embeddium
+     * ({@code LightDataAccess.compute}, "Do not apply AO from blocks that emit light") add that a light-emitting
+     * block casts none, so glowstone and a lit redstone lamp leave their neighbours unshaded.
+     */
+    public static boolean castsAo(final BlockState state, final net.minecraft.world.level.BlockGetter level,
+        final BlockPos pos) {
+        return state.getLightEmission() == 0 && state.getShadeBrightness(level, pos) < 1.0f;
+    }
+
     /** 8 bytes per voxel — see the class doc for the packing. */
     public static final int BYTES_PER_VOXEL = 8;
     /** Safety cap per ship, matching the old {@code MAX_BLOCKS_PER_SHIP} AABB guard. */
@@ -251,6 +269,15 @@ public final class VsShipVoxelCache {
         }
     }
 
+    /** A ship's cache entry as it stands, without scanning; for diagnostics. */
+    public String describe(final long shipId) {
+        final ShipVoxels v = byShip.get(shipId);
+        if (v == null) return "no entry";
+        return "voxels=" + v.count + " exits=" + v.exitCount + " maxExitLevel=" + v.maxExitLevel()
+            + " maxLight=" + v.maxLightLevel + " dirty=" + v.dirty + " confirmations=" + v.confirmations
+            + " min=(" + v.minX + "," + v.minY + "," + v.minZ + ")";
+    }
+
     /**
      * The ship's cached voxels, rescanning its blocks if the cache is stale or its AABB moved.
      * Returns null when the ship has no AABB or is too large to scan.
@@ -355,7 +382,8 @@ public final class VsShipVoxelCache {
                     final boolean isSolid = state.canOcclude()
                         && Block.isShapeFullBlock(state.getOcclusionShape(level, pos));
                     final int light = state.getLightEmission() & 0xF;
-                    if (!isSolid && light == 0) {
+                    final boolean ao = castsAo(state, level, pos);
+                    if (!isSolid && light == 0 && !ao) {
                         continue;
                     }
                     final int dx = sx - xMin;
@@ -366,7 +394,7 @@ public final class VsShipVoxelCache {
                         final long word = voxels.solidPtr + (long) (bit >>> 5) * Integer.BYTES;
                         MemoryUtil.memPutInt(word, MemoryUtil.memGetInt(word) | (1 << (bit & 31)));
                     }
-                    append(voxels, dx, dy, dz, light, isSolid);
+                    append(voxels, dx, dy, dz, light, isSolid, ao);
                 }
             }
         }
@@ -528,11 +556,12 @@ public final class VsShipVoxelCache {
     }
 
     private void append(final ShipVoxels voxels, final int dx, final int dy, final int dz,
-        final int light, final boolean solid) {
+        final int light, final boolean solid, final boolean ao) {
         voxels.ensureCapacity(voxels.count + 1);
         final long entry = voxels.ptr + (long) voxels.count * BYTES_PER_VOXEL;
         MemoryUtil.memPutInt(entry, (dx & 0xFFFF) | ((dy & 0xFFFF) << 16));
-        MemoryUtil.memPutInt(entry + 4, (dz & 0xFFFF) | (light << 16) | ((solid ? 1 : 0) << 24));
+        MemoryUtil.memPutInt(entry + 4, (dz & 0xFFFF) | (light << 16) | ((solid ? 1 : 0) << 24)
+            | (ao ? AO_OCCLUDER_BIT : 0));
         voxels.count++;
         if (light > voxels.maxLightLevel) {
             voxels.maxLightLevel = light;

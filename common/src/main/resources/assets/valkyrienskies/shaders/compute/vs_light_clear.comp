@@ -24,7 +24,9 @@ void main() {
 
     uint idx = slot * VS_CORE_VOXELS + v;
     vs_lightSrc[idx] = 0u;
-    vs_occl[idx] = 0u;
+    vs_occl[idx * VS_OCCL_STRIDE] = 0u;
+    vs_occl[idx * VS_OCCL_STRIDE + 1u] = 0u;
+    vs_occl[idx * VS_OCCL_STRIDE + 2u] = 0u;
     // 4096 voxels per section but only 128 solid ints, so the first 128 threads of each section carry
     // the bitmap as well.
     if (v < VS_CORE_SOLID_INTS) {

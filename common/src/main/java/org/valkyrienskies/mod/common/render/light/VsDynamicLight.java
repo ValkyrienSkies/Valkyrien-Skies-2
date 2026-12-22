@@ -349,9 +349,13 @@ public final class VsDynamicLight {
         storage.beginFrame();
         cache.beginFrame();
         occluders.beginFrame();
+        // Every ship's hull goes into the grid before any light is flooded through it. Flooding ship by ship let a
+        // ship's light through every hull marked after it, so whether one ship blocked another's light came down to
+        // the order the ships were listed in.
         for (final ClientShip ship : WORLD_LIGHT_SHIPS) {
-            storage.populateFromShip(level, ship, cache, null, occluders);
+            storage.markShipVoxels(level, ship, cache, null, occluders);
         }
+        storage.runQueuedBfs(level);
         cache.pruneUnused();
         storage.pruneUnused();
         storage.upload();

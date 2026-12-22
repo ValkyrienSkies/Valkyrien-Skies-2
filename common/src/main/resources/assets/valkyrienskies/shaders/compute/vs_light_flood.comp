@@ -14,10 +14,11 @@
 //   TERRAIN is a solid bit. It is world-aligned and static, so one cell is exactly one block and it
 //   can never shift or flicker. It hard-blocks.
 //
-//   SHIP HULL is fractional COVERAGE, the trilinear occluder field. A ship's blocks do not line up
+//   SHIP HULL is fractional COVERAGE, the hull volume in each cell. A ship's blocks do not line up
 //   with world cells, and forcing them to a bit is what made a drifting ship pop: occupancy flipped
 //   for a whole cell at once. Coverage moves continuously with the ship, so it attenuates
-//   continuously. Full coverage costs enough to stop light dead.
+//   continuously, in proportion to the hull volume light crosses (vs_coverageCost): a whole block's
+//   worth of hull stops light dead, however the block straddles the grid.
 
 layout(local_size_x = 256) in;
 
@@ -58,9 +59,7 @@ void main() {
 
     if ((vs_solid[uint(slot) * VS_CORE_SOLID_INTS + (v >> 5u)] & (1u << (v & 31u))) == 0u) {
         // Cost of entering this cell: one level of travel, plus whatever the hull fills it with.
-        uint coverage = min(vs_occl[self], 15u);
-        uint over = coverage > VS_COVERAGE_SOLID ? coverage - VS_COVERAGE_SOLID : 0u;
-        uint cost = VS_LIGHT_SCALE + over * VS_COVERAGE_COST;
+        uint cost = VS_LIGHT_SCALE + vs_coverageCost(self);
         ivec3 c = vs_coreCoords(v);
         uint in0 = vs_neighbourLight(sectionPos, slot, c + ivec3(1, 0, 0), cost);
         uint in1 = vs_neighbourLight(sectionPos, slot, c - ivec3(1, 0, 0), cost);

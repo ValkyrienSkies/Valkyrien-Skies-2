@@ -93,7 +93,7 @@ void main() {
             if (i >= VS_BLOCKS_PER_SECTION) break;
             int vi = vs_paddedVoxelIndex(sectionPos, slot, i);
             if (vi < 0) continue;
-            out_ |= min(vs_occl[uint(vi)], 15u) << (b * 4u);
+            out_ |= vs_coverageNibble(uint(vi)) << (b * 4u);
         }
     } else if (u_WorldChannel != 0) {
         // The sky light ships take away, the same way: vanilla's sky light less the sky channel's.
