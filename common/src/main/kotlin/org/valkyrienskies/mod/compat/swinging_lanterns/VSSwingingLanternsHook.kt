@@ -67,10 +67,14 @@ object VSSwingingLanternsHook {
     }
 
     private fun readLocalGravity(pose: ShipTransform): Vec3 {
-        val down = Vector3d(0.0, -1.0, 0.0)
+        var down = Vector3d(0.0, -1.0, 0.0)
 
         pose.shipToWorldRotation.transformInverse(down)
 
+        val length = down.length()
+        if (length > 1.0E-6) {
+            down = down.mul(1.0 / length)
+        }
 
         return down.toMinecraft()
     }
@@ -106,7 +110,7 @@ object VSSwingingLanternsHook {
         val r = worldPoint.sub(worldCom, Vector3d())
 
         // Add rotational velocity to linear velocity
-        val velocity = Vector3d(ship.angularVelocity).cross(r).add(ship.velocity)
+        val velocity = Vector3d(ship.omega).cross(r).add(ship.velocity)
 
         // m/s to m/t
         velocity.mul(0.05)
