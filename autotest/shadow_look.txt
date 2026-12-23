@@ -1,0 +1,106 @@
+# What ships do to the light around them, for looking at (perf/shadow_look_sheet.py). move_ship is from where the ship began.
+#   s_floor_<n>  the ground under a turned ship, seen from between them: the shadow's edges should be straight and it should
+#                slide with the ship, a quarter of a block a shot
+#   s_rest_<n>   the ship tilted with an edge in the ground, moved a little a shot: no patches on the ground or the ship
+#   s_step_<n>   over ground of different heights
+#   s_glide_<n>  close to the ground and moving 6 blocks a second: its contact shade must be under it, as in s_glide_still
+#   s_deep_<n>   sealed ship under water; between shots it comes up and stops: no dark blocks the size of sections
+world shadow_look
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -20 -61 -10 30 -61 40 minecraft:white_concrete
+cmd fill 5 -57 10 12 -56 17 minecraft:oak_planks
+run shipify_box 5 -57 10 12 -56 17
+wait-ships 1
+run use_shipified 0
+cmd tp @s 9 -58 14 0 90
+look 0 90
+wait 60
+run rotate_ship 30 0 0
+wait 5
+run move_ship 0 3 0
+wait 20
+run frames settle 60
+screenshot s_floor_0
+run move_ship 0.25 3 0
+wait 10
+screenshot s_floor_1
+run move_ship 0.5 3 0
+wait 10
+screenshot s_floor_2
+run move_ship 0.75 3 0
+wait 10
+screenshot s_floor_3
+run rotate_ship 30 12 8
+wait 5
+run move_ship 0 -2 0
+cmd tp @s 2 -53 3 -40 38
+look -40 38
+wait 20
+screenshot s_rest_0
+run move_ship 0.3 -2 0.1
+wait 10
+screenshot s_rest_1
+run move_ship 0.6 -2 0.2
+wait 10
+screenshot s_rest_2
+cmd fill 8 -60 6 9 -59 22 minecraft:white_concrete
+cmd fill 12 -60 8 14 -58 9 minecraft:white_concrete
+cmd fill 4 -60 16 6 -60 19 minecraft:white_concrete
+run move_ship 0 2 0
+wait 40
+run frames settle 60
+screenshot s_step_0
+run move_ship 0.4 2 0
+wait 10
+screenshot s_step_1
+cmd fill -20 -60 -10 30 -50 40 minecraft:air
+run rotate_ship 30 0 0
+wait 5
+run move_ship 0 -2.8 0
+cmd tp @s 14 -51 0 0 40
+look 0 40
+wait 30
+screenshot s_glide_still
+run drift_ship 6 0 0
+wait 6
+screenshot s_glide_0
+wait 6
+screenshot s_glide_1
+wait 6
+screenshot s_glide_2
+cmd vs delete @v
+wait 20
+cmd fill 60 -60 0 95 -40 35 minecraft:white_stained_glass
+cmd fill 61 -60 1 94 -40 34 minecraft:water
+cmd fill 72 -54 12 81 -49 21 minecraft:oak_planks
+cmd fill 73 -53 13 80 -50 20 minecraft:air
+run shipify_box 72 -54 12 81 -49 21
+wait-ships 2
+run use_shipified 1
+cmd tp @s 63 -44 3 -45 20
+look -45 20
+wait 40
+run move_ship 0 8 0
+wait 40
+run frames settle 60
+screenshot s_deep_0
+run move_ship 0 0 0
+wait 60
+run frames settle 60
+screenshot s_deep_1
+run sky_column 77 30 -28 -60
+run move_ship 0 -5 0
+wait 60
+run frames settle 60
+screenshot s_deep_2
+run sky_column 77 30 -28 -60
+quit

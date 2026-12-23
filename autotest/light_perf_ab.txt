@@ -1,0 +1,52 @@
+# Frame times where ships' light and shadow is what is on screen; run it for two builds in turns with perf/light_perf_ab.sh.
+#   floor   a turned 21^3 hull with lamps over a floor that fills the view, all of it lit or shaded by the ship
+#   moving  the same with the ship moving, so its place in the world is new every frame
+#   field   60 turned ships of 16^3 filling the view
+world light_perf_ab
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set 13000
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -60 -61 -60 60 -61 60 minecraft:white_concrete
+cmd fill -10 -50 -10 10 -30 10 minecraft:oak_planks
+cmd fill -8 -50 -8 8 -50 8 minecraft:glowstone replace minecraft:oak_planks
+cmd fill -7 -50 -7 7 -50 7 minecraft:oak_planks replace minecraft:glowstone
+run shipify_box -10 -50 -10 10 -30 10
+wait-ships 1
+wait 60
+run use_shipified 0
+run rotate_ship 20 2 3
+wait 10
+run move_ship 0.3 -4 0.4
+wait 40
+cmd tp @s 13.5 -48.0 13.5 135 50
+look 135 50
+wait 60
+run compare floor 1 1500 a1
+run compare floor 1 1500 a2
+run compare floor 1 1500 a3
+run drag_ship 0.02 0 0.01
+wait 20
+run compare moving 1 1500 a1
+run drag_stop
+run move_ship 0 120 0
+cmd time set noon
+cmd tp @s 72 10 -40 0 0
+wait 40
+run ship_field 6 5 16 0 -50 0 minecraft:oak_planks
+wait-ships 61
+wait 200
+cmd tp @s 72.5 10.0 -40.5 0 0
+look 0 0
+wait 60
+run compare field 1 1500 a1
+run compare field 1 1500 a2
+run compare field 1 1500 a3
+screenshot field_look
+quit

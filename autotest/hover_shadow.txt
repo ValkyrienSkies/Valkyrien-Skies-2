@@ -1,0 +1,128 @@
+# A turned ship less than a block over blocks of the world, moved a sixteenth of a block a shot: along (h_x_*), then down (h_y_*).
+# The shade on the blocks must be even across their edges and change a little each shot: perf/hover_check.py measures the jumps.
+world hover_shadow
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -20 -61 -20 20 -61 20 minecraft:white_concrete
+cmd fill -3 -60 -3 3 -60 3 minecraft:white_concrete
+cmd fill -4 -50 -4 3 -49 5 minecraft:oak_planks
+run shipify_box -4 -50 -4 3 -49 5
+wait-ships 1
+run use_shipified 0
+run rotate_ship 11 1 1.5
+wait 5
+run move_ship 0.2000 -8.5500 0.3
+wait 3
+cmd tp @s -4.6 -60.35 -4.6 -45 -4
+look -45 -4
+wait 20
+run frames settle 20
+screenshot h_x_00
+run move_ship 0.2625 -8.5500 0.3
+wait 3
+screenshot h_x_01
+run move_ship 0.3250 -8.5500 0.3
+wait 3
+screenshot h_x_02
+run move_ship 0.3875 -8.5500 0.3
+wait 3
+screenshot h_x_03
+run move_ship 0.4500 -8.5500 0.3
+wait 3
+screenshot h_x_04
+run move_ship 0.5125 -8.5500 0.3
+wait 3
+screenshot h_x_05
+run move_ship 0.5750 -8.5500 0.3
+wait 3
+screenshot h_x_06
+run move_ship 0.6375 -8.5500 0.3
+wait 3
+screenshot h_x_07
+run move_ship 0.7000 -8.5500 0.3
+wait 3
+screenshot h_x_08
+run move_ship 0.7625 -8.5500 0.3
+wait 3
+screenshot h_x_09
+run move_ship 0.8250 -8.5500 0.3
+wait 3
+screenshot h_x_10
+run move_ship 0.8875 -8.5500 0.3
+wait 3
+screenshot h_x_11
+run move_ship 0.9500 -8.5500 0.3
+wait 3
+screenshot h_x_12
+run move_ship 1.0125 -8.5500 0.3
+wait 3
+screenshot h_x_13
+run move_ship 1.0750 -8.5500 0.3
+wait 3
+screenshot h_x_14
+run move_ship 1.1375 -8.5500 0.3
+wait 3
+screenshot h_x_15
+run move_ship 1.2000 -8.5500 0.3
+wait 3
+screenshot h_x_16
+run move_ship 0.2 -7.9000 0.3
+wait 3
+screenshot h_y_00
+run move_ship 0.2 -7.9625 0.3
+wait 3
+screenshot h_y_01
+run move_ship 0.2 -8.0250 0.3
+wait 3
+screenshot h_y_02
+run move_ship 0.2 -8.0875 0.3
+wait 3
+screenshot h_y_03
+run move_ship 0.2 -8.1500 0.3
+wait 3
+screenshot h_y_04
+run move_ship 0.2 -8.2125 0.3
+wait 3
+screenshot h_y_05
+run move_ship 0.2 -8.2750 0.3
+wait 3
+screenshot h_y_06
+run move_ship 0.2 -8.3375 0.3
+wait 3
+screenshot h_y_07
+run move_ship 0.2 -8.4000 0.3
+wait 3
+screenshot h_y_08
+run move_ship 0.2 -8.4625 0.3
+wait 3
+screenshot h_y_09
+run move_ship 0.2 -8.5250 0.3
+wait 3
+screenshot h_y_10
+run move_ship 0.2 -8.5875 0.3
+wait 3
+screenshot h_y_11
+run move_ship 0.2 -8.6500 0.3
+wait 3
+screenshot h_y_12
+run move_ship 0.2 -8.7125 0.3
+wait 3
+screenshot h_y_13
+run move_ship 0.2 -8.7750 0.3
+wait 3
+screenshot h_y_14
+run move_ship 0.2 -8.8375 0.3
+wait 3
+screenshot h_y_15
+run move_ship 0.2 -8.9000 0.3
+wait 3
+screenshot h_y_16
+quit

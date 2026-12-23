@@ -1,0 +1,173 @@
+# A ship's shadow against the one the same blocks cast in vanilla: a 9x9 plate of the world, and a ship of the same blocks, over a
+# white floor. The ship's is to be the world plate's, moved and turned with the ship, at any height.
+#   sky_row in the log   light under each, along the middle row
+#   v_world / v_<pose>   the floor under it, from inside the plate: its faces do not draw from within
+world vanilla_shadow
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -30 -61 -30 30 -61 30 minecraft:white_concrete
+cmd fill -24 -58 -4 -16 -58 4 minecraft:oak_planks
+cmd fill 8 -58 -4 16 -58 4 minecraft:oak_planks
+run shipify_box 8 -58 -4 16 -58 4
+wait-ships 1
+run use_shipified 0
+wait 60
+log world plate, two blocks over the floor
+run sky_row -27 -13 -60 0
+cmd tp @s -19.5 -59.12 0.5 -45 35
+look -45 35
+wait 30
+run frames settle 20
+screenshot v_world
+log pose grid
+run rotate_ship 0 0 0
+wait 3
+run move_ship 0 0 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -59.12 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_grid
+log pose gap15
+run rotate_ship 0 0 0
+wait 3
+run move_ship 0 -0.5 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -59.62 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_gap15
+log pose gap1
+run rotate_ship 0 0 0
+wait 3
+run move_ship 0 -1 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -60.12 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_gap1
+log pose gap075
+run rotate_ship 0 0 0
+wait 3
+run move_ship 0 -1.25 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -60.37 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_gap075
+log pose gap05
+run rotate_ship 0 0 0
+wait 3
+run move_ship 0 -1.5 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -60.62 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_gap05
+log pose gap02
+run rotate_ship 0 0 0
+wait 3
+run move_ship 0 -1.8 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -60.92 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_gap02
+log pose gap005
+run rotate_ship 0 0 0
+wait 3
+run move_ship 0 -1.95 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -61.07 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_gap005
+log pose half
+run rotate_ship 0 0 0
+wait 3
+run move_ship 0.5 0 0.5
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -59.12 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_half
+log pose half05
+run rotate_ship 0 0 0
+wait 3
+run move_ship 0.5 -1.5 0.5
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -60.62 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_half05
+log pose turn22
+run rotate_ship 22 0 0
+wait 3
+run move_ship 0 0 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -59.12 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_turn22
+log pose turn45
+run rotate_ship 45 0 0
+wait 3
+run move_ship 0 0 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -59.12 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_turn45
+log pose turn22_05
+run rotate_ship 22 0 0
+wait 3
+run move_ship 0 -1.5 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -60.62 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_turn22_05
+log pose tilt05
+run rotate_ship 22 2 3
+wait 3
+run move_ship 0 -1.4 0
+wait 10
+run sky_row 5 19 -60 0
+cmd tp @s 12.5 -60.52 0.5 -45 35
+look -45 35
+wait 15
+run frames settle 20
+screenshot v_tilt05
+quit

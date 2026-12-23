@@ -1,0 +1,90 @@
+# Where a ship's own light boxes must give way to the world's flood (include/vs_ship_shade.glsl): something the ship does not know of
+# is in the way of its light.
+#   c_wall    a lamp ship on this side of a wall of the world, seen from above: its light stops at the wall and only comes around it
+#   c_plate   a second ship, a turned plate, between the lamps and the floor: no light through it, its shadow of the light around it
+#   c_open    the same without the plate
+#   c_roof    a ship over a roof of the world, by day, seen from under the roof: no shadow of the ship in there
+#   c_noroof  the same with the ship far away
+#   c_pit     a ship over the mouth of a pit by day, seen from in it: darker than c_nopit, and evenly so
+world light_conflict
+wait-level
+wait 40
+run flat_textures white_concrete=e0e0e0 light_gray_concrete=b0b0b0 glowstone=d0c090 stone=909090
+run steady_light
+wait 100
+hud off
+fov 70
+cmd gamemode spectator
+cmd time set midnight
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -60 -61 -60 60 -61 60 minecraft:white_concrete
+cmd fill -3 -50 -2 3 -49 2 minecraft:light_gray_concrete
+cmd fill -2 -50 0 2 -50 0 minecraft:glowstone
+run shipify_box -3 -50 -2 3 -49 2
+wait-ships 1
+cmd fill -4 -40 -4 4 -40 4 minecraft:light_gray_concrete
+run shipify_box -4 -40 -4 4 -40 4
+wait-ships 2
+cmd fill 6 -60 -9 6 -55 9 minecraft:stone
+wait 60
+run use_shipified 1
+run move_ship 0 80 0
+run use_shipified 0
+run rotate_ship 12 0 0
+wait 5
+run move_ship 0.3 -7 0.4
+wait 20
+cmd tp @s 5.5 -44.0 -12.5 0 48
+look 0 48
+wait 30
+run frames settle 20
+screenshot c_wall
+cmd fill 6 -60 -9 6 -55 9 minecraft:air
+run move_ship 0.3 -4 0.4
+wait 60
+cmd tp @s 9.5 -50.0 -9.5 45 38
+look 45 38
+wait 30
+run frames settle 20
+screenshot c_open
+run use_shipified 1
+run rotate_ship 25 0 0
+wait 5
+run move_ship 0.2 -17.4 0.3
+wait 30
+run frames settle 20
+screenshot c_plate
+run move_ship 0 80 0
+run use_shipified 0
+run move_ship 0 80 0
+cmd time set noon
+cmd fill -8 -57 -8 8 -57 8 minecraft:stone
+wait 60
+cmd tp @s 7.5 -60.6 -7.5 45 12
+look 45 12
+wait 30
+run frames settle 20
+screenshot c_noroof
+run move_ship 0.3 -4 0.4
+wait 40
+run frames settle 20
+screenshot c_roof
+run move_ship 0 80 0
+cmd fill -8 -57 -8 8 -57 8 minecraft:air
+cmd fill -3 -64 -3 3 -62 3 minecraft:white_concrete
+cmd fill -2 -63 -2 2 -61 2 minecraft:air
+wait 80
+cmd tp @s 2.2 -63.4 -1.8 45 25
+look 45 25
+wait 30
+run frames settle 20
+screenshot c_nopit
+run move_ship 0.3 -9 0.4
+wait 40
+run frames settle 20
+screenshot c_pit
+quit

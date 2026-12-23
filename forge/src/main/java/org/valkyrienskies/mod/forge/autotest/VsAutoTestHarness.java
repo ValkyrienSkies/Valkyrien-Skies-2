@@ -116,6 +116,8 @@ public final class VsAutoTestHarness {
     private static org.joml.Vector3dc lightShipSpawnPos;
     /** Per-tick drag delta, applied every tick while non-null; see {@link #dragShip}. */
     private static org.joml.Vector3dc dragDelta;
+    /** With it, how much the ship turns every tick; {@code drag_ship dx dy dz yaw pitch roll}. */
+    private static org.joml.Quaterniondc dragSpin;
 
     public static void install() {
         final String script = System.getProperty("vs.autotest");
@@ -142,6 +144,8 @@ public final class VsAutoTestHarness {
         MinecraftForge.EVENT_BUS.addListener(harness::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(harness::onRenderLevelStage);
         MinecraftForge.EVENT_BUS.addListener(FrameTimer::onRenderTick);
+        MinecraftForge.EVENT_BUS.addListener(Film::onCamera);
+        MinecraftForge.EVENT_BUS.addListener(Film::onRenderTick);
         // Portrait passes log their GL state (SodiumCompat#portraitDebug) only under the harness.
         System.setProperty("vs.portrait.debug", "true");
         LOGGER.info("[autotest] installed with {} instructions from {}", harness.instructions.size(), script);
@@ -361,6 +365,7 @@ public final class VsAutoTestHarness {
             installGlErrorLog();
             LOGGER.info("[autotest] starting script");
         }
+        if (steadyLight) holdLight(minecraft);
         try {
             this.step(minecraft);
         } catch (final Throwable t) {
@@ -379,6 +384,8 @@ public final class VsAutoTestHarness {
             minecraft.player.setPos(minecraft.player.getX() + this.walkStep.x, minecraft.player.getY() + this.walkStep.y,
                 minecraft.player.getZ() + this.walkStep.z);
         }
+        // Nothing else happens while a film runs.
+        if (Film.running()) return;
         if (this.burstRemaining > 0) {
             this.burstRemaining--;
             screenshot(minecraft, String.format("%s_%03d", this.burstPrefix, this.burstIndex++));
@@ -494,6 +501,8 @@ public final class VsAutoTestHarness {
                 minecraft.player.setXRot(Float.parseFloat(inst[2]));
             }
             case "run" -> runHook(minecraft, inst);
+            // Vertical degrees; the user's own comes back with options.txt after the run.
+            case "fov" -> minecraft.options.fov().set(Integer.parseInt(inst[1]));
             case "hud" -> minecraft.options.hideGui = !"on".equalsIgnoreCase(inst[1]);
             case "screenshot" -> screenshot(minecraft, inst[1]);
             case "portrait" -> {
@@ -560,6 +569,12 @@ public final class VsAutoTestHarness {
             case "shipify_box" -> shipifyBox(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
                 Integer.parseInt(inst[4]), Integer.parseInt(inst[5]), Integer.parseInt(inst[6]), Integer.parseInt(inst[7]));
             case "use_shipified" -> useShipified(Integer.parseInt(inst[2]));
+            case "steady_light" -> steadyLight = true;
+            case "flat_textures" -> flatTextures(minecraft, inst);
+            case "sky_row" -> skyRow(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
+                Integer.parseInt(inst[4]), Integer.parseInt(inst[5]));
+            case "sky_column" -> skyColumn(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
+                Integer.parseInt(inst[4]), Integer.parseInt(inst[5]));
             case "flood_probe" -> floodProbe(Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
                 Integer.parseInt(inst[4]), Integer.parseInt(inst[5]));
             case "emitter" -> setEmitter(minecraft, "on".equalsIgnoreCase(inst[2]));
@@ -612,8 +627,17 @@ public final class VsAutoTestHarness {
                 FrameTimer.start(inst[2], Integer.parseInt(inst[3]), inst.length > 4 && inst[4].equals("jfr"));
             case "vs_config" -> setVsConfig(inst[2], Boolean.parseBoolean(inst[3]));
             case "perf" -> logPerf(minecraft, inst.length > 2 ? inst[2] : "");
-            case "drag_ship" -> dragDelta = new org.joml.Vector3d(
-                Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
+            case "drag_ship" -> {
+                dragSpin = inst.length < 8 ? null : new org.joml.Quaterniond().rotationYXZ(
+                    java.lang.Math.toRadians(Double.parseDouble(inst[5])), java.lang.Math.toRadians(Double.parseDouble(inst[6])),
+                    java.lang.Math.toRadians(Double.parseDouble(inst[7])));
+                dragDelta = new org.joml.Vector3d(
+                    Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
+            }
+            case "ride" -> Film.ride = new double[] {Double.parseDouble(inst[2]), Double.parseDouble(inst[3]),
+                Double.parseDouble(inst[4]), Double.parseDouble(inst[5]), Double.parseDouble(inst[6])};
+            case "ride_stop" -> Film.ride = null;
+            case "film" -> Film.start(inst[2], Integer.parseInt(inst[3]));
             case "drag_stop" -> dragDelta = null;
             case "drift_ship" -> driftShip(minecraft,
                 Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
@@ -1291,6 +1315,156 @@ public final class VsAutoTestHarness {
      * centre, one line per (y, z) row: per block "#" when the world light storage marks it solid, then the
      * flood's light in whole levels as a hex digit ("." for 0, "-" for an untracked section).
      */
+    /**
+     * A ship in motion, frame by frame. {@code ride dx dy dz yaw pitch} holds the camera that far from the ship's own place in
+     * every frame, {@code ride_stop} lets it go; {@code film <name> <count>} keeps the next count frames, one after the other
+     * as they are drawn, as {@code <name>_000.png} on. What the settled shots of the other tests cannot show is in these.
+     */
+    private static final class Film {
+        static double[] ride;
+        private static String name;
+        private static int left;
+        private static final List<com.mojang.blaze3d.platform.NativeImage> frames = new ArrayList<>();
+
+        static void start(final String film, final int count) {
+            name = film;
+            left = count;
+        }
+
+        static boolean running() {
+            return left > 0 || !frames.isEmpty();
+        }
+
+        static void onCamera(final net.minecraftforge.client.event.ViewportEvent.ComputeCameraAngles event) {
+            final double[] to = ride;
+            final Minecraft minecraft = Minecraft.getInstance();
+            if (to == null || lightShip == null || minecraft.level == null) return;
+            for (final var ship : org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(minecraft.level).getLoadedShips()) {
+                if (ship.getId() != lightShip.getId()) continue;
+                final var at = ship.getRenderTransform().getPositionInWorld();
+                try {
+                    final var move = net.minecraft.client.Camera.class.getDeclaredMethod("setPosition", double.class, double.class, double.class);
+                    move.setAccessible(true);
+                    move.invoke(event.getCamera(), at.x() + to[0], at.y() + to[1], at.z() + to[2]);
+                } catch (final ReflectiveOperationException e) {
+                    throw new IllegalStateException("ride", e);
+                }
+                event.setYaw((float) to[3]);
+                event.setPitch((float) to[4]);
+                event.setRoll(0.0f);
+            }
+        }
+
+        static void onRenderTick(final TickEvent.RenderTickEvent event) {
+            if (event.phase != TickEvent.Phase.END || !running()) return;
+            if (left > 0) {
+                frames.add(Screenshot.takeScreenshot(Minecraft.getInstance().getMainRenderTarget()));
+                left--;
+                return;
+            }
+            final Path dir = Minecraft.getInstance().gameDirectory.toPath().resolve("screenshots");
+            try {
+                Files.createDirectories(dir);
+                for (int i = 0; i < frames.size(); i++) {
+                    frames.get(i).writeToFile(dir.resolve(String.format(Locale.ROOT, "%s_%03d.png", name, i)));
+                    frames.get(i).close();
+                }
+            } catch (final IOException e) {
+                throw new RuntimeException("film", e);
+            }
+            LOGGER.info("[autotest] film {}: {} frames", name, frames.size());
+            frames.clear();
+        }
+    }
+
+    /** {@code steady_light}: from now on without the flicker vanilla gives all block light, which is random. */
+    private static boolean steadyLight;
+
+    private static void holdLight(final Minecraft minecraft) {
+        try {
+            // Its one float, whatever it is called here.
+            for (final var field : net.minecraft.client.renderer.LightTexture.class.getDeclaredFields()) {
+                if (field.getType() != float.class || java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                field.setAccessible(true);
+                field.setFloat(minecraft.gameRenderer.lightTexture(), 0.0f);
+                return;
+            }
+        } catch (final IllegalAccessException e) {
+            throw new IllegalStateException("steady_light", e);
+        }
+        throw new IllegalStateException("steady_light: LightTexture has no flicker to hold");
+    }
+
+    /**
+     * {@code flat_textures <block>=<rrggbb>...}: gives block textures one colour, through a resource pack. Then a surface looks
+     * the same wherever on it the camera is, and shots of a moving scene can be compared pixel by pixel.
+     */
+    private static void flatTextures(final Minecraft minecraft, final String[] inst) {
+        final Path pack = minecraft.gameDirectory.toPath().resolve("resourcepacks/vs_autotest_flat");
+        final Path textures = pack.resolve("assets/minecraft/textures/block");
+        try {
+            Files.createDirectories(textures);
+            Files.writeString(pack.resolve("pack.mcmeta"), "{\"pack\":{\"pack_format\":15,\"description\":\"autotest\"}}");
+            for (int i = 2; i < inst.length; i++) {
+                final String[] texture = inst[i].split("=");
+                final java.awt.image.BufferedImage image =
+                    new java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                for (int p = 0; p < 256; p++) image.setRGB(p & 15, p >> 4, Integer.parseInt(texture[1], 16));
+                javax.imageio.ImageIO.write(image, "png", textures.resolve(texture[0] + ".png").toFile());
+            }
+        } catch (final IOException e) {
+            throw new RuntimeException("flat_textures", e);
+        }
+        final var packs = minecraft.getResourcePackRepository();
+        packs.reload();
+        final var selected = new ArrayList<>(packs.getSelectedIds());
+        if (!selected.contains("file/vs_autotest_flat")) selected.add("file/vs_autotest_flat");
+        packs.setSelected(selected);
+        if (!packs.getSelectedIds().contains("file/vs_autotest_flat")) throw new IllegalStateException("flat_textures: pack not found");
+        minecraft.reloadResourcePacks();
+    }
+
+    /** {@code sky_row <x0> <x1> <y> <z>}: the sky light there is along a row of cells: the world's own less what ships take away. */
+    private static void skyRow(final Minecraft minecraft, final int x0, final int x1, final int y, final int z) {
+        final var flood = org.valkyrienskies.mod.common.render.light.VsDynamicLight.getWorldFromShipStorage();
+        final StringBuilder row = new StringBuilder();
+        for (int x = x0; x <= x1; x++) {
+            final int bit = ((x & 15) + 1) + ((z & 15) + 1) * 18 + ((y & 15) + 1) * 324;
+            final int fi = flood.lookupSection(x >> 4, y >> 4, z >> 4);
+            final double taken = fi < 0 ? 0.0 : (readInt(flood.sectionsBufferId(), (long) fi * VsWorldFromShipLightStorage.SECTION_SIZE_INTS
+                + VsWorldFromShipLightStorage.SKY_DEFICIT_START_BYTES / 4 + (bit >> 2)) >>> ((bit & 3) * 8) & 0xFF) / 16.0;
+            row.append(String.format(Locale.ROOT, " %.1f", minecraft.level.getBrightness(
+                net.minecraft.world.level.LightLayer.SKY, new BlockPos(x, y, z)) - taken));
+        }
+        LOGGER.info("[autotest] sky_row y={} z={}:{}", y, z, row);
+    }
+
+    /**
+     * {@code sky_column <x> <z> <top y> <bottom y>}: sky light down a column as the flood has it. Each cell: # for terrain,
+     * the world's own level as VsShipLightStorage holds it / the light engine's now, and what ships take away.
+     */
+    private static void skyColumn(final Minecraft minecraft, final int x, final int z, final int top, final int bottom) {
+        final var world = org.valkyrienskies.mod.common.render.light.VsDynamicLight.getLightStorage();
+        final var flood = org.valkyrienskies.mod.common.render.light.VsDynamicLight.getWorldFromShipStorage();
+        final StringBuilder row = new StringBuilder();
+        for (int y = top; y >= bottom; y--) {
+            final int bit = ((x & 15) + 1) + ((z & 15) + 1) * 18 + ((y & 15) + 1) * 324;
+            final int wi = world.lookupSection(x >> 4, y >> 4, z >> 4), fi = flood.lookupSection(x >> 4, y >> 4, z >> 4);
+            final int real = minecraft.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, new BlockPos(x, y, z));
+            row.append(' ').append(y).append(':');
+            if (wi < 0) row.append('?');
+            else {
+                if ((readInt(world.sectionsBufferId(), (long) wi * 1641 + (bit >> 5)) >>> (bit & 31) & 1) == 1) row.append('#');
+                row.append(readInt(world.sectionsBufferId(), (long) wi * 1641 + 183 + (bit >> 2)) >>> ((bit & 3) * 8 + 4) & 15);
+            }
+            row.append('/').append(real).append('-');
+            if (fi < 0) row.append('?');
+            else row.append(Math.round((readInt(flood.sectionsBufferId(), (long) fi * VsWorldFromShipLightStorage.SECTION_SIZE_INTS
+                + VsWorldFromShipLightStorage.SKY_DEFICIT_START_BYTES / 4 + (bit >> 2)) >>> ((bit & 3) * 8) & 0xFF) / 1.6) / 10.0);
+        }
+        LOGGER.info("[autotest] sky_column x={} z={}:{}", x, z, row);
+    }
+
     private static void floodDump(final Minecraft minecraft, final int r, final String plane) {
         final var world = org.valkyrienskies.mod.common.render.light.VsDynamicLight.getLightStorage();
         final var flood = org.valkyrienskies.mod.common.render.light.VsDynamicLight.getWorldFromShipStorage();
@@ -1458,8 +1632,10 @@ public final class VsAutoTestHarness {
                         org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(server);
                 final org.joml.Vector3d target =
                     new org.joml.Vector3d(lightShip.getTransform().getPositionInWorld()).add(delta);
+                final org.joml.Quaterniond turned = new org.joml.Quaterniond(lightShip.getTransform().getShipToWorldRotation());
+                if (dragSpin != null) turned.premul(dragSpin);
                 core.teleportShip(shipWorld, lightShip, core.newShipTeleportData(
-                    target, lightShip.getTransform().getShipToWorldRotation(),
+                    target, turned,
                     new org.joml.Vector3d(), new org.joml.Vector3d(), dimensionId, null, null));
             } catch (final Throwable t) {
                 LOGGER.error("[autotest] drag_ship FAILED -- the ship is NOT moving", t);

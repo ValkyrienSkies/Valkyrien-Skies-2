@@ -1,0 +1,102 @@
+# Ships in motion, every frame: perf/film_check.py looks for flicker. The camera rides with the ship.
+#   f_flat     over a flat floor, turned, moving level: every frame has to be the same picture
+#   f_lamp     the same by night with lamps
+#   f_spin     over the flat floor, slowly turning, pitching and rolling: nothing may jump
+#   f_big      a hull of 25 blocks with walls and an opening, over the flat floor
+#   f_rough    low over steps, pillars and pits of the world
+#   f_graze    its keel in the ground
+world film_motion
+wait-level
+wait 40
+run flat_textures white_concrete=e0e0e0 light_gray_concrete=b0b0b0 glowstone=d0c090 stone=c0c0c0 dirt=909090 bedrock=808080 deepslate=909090 grass_block_top=909090
+run steady_light
+wait 100
+hud off
+fov 60
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -60 -61 -60 60 -61 60 minecraft:white_concrete
+cmd fill -4 -50 -3 4 -48 3 minecraft:light_gray_concrete
+cmd fill -2 -48 -1 2 -47 1 minecraft:light_gray_concrete
+cmd setblock -2 -50 -1 minecraft:glowstone
+cmd setblock 4 -50 1 minecraft:glowstone
+run shipify_box -4 -50 -3 4 -47 3
+wait-ships 1
+cmd fill -12 -40 -8 12 -33 8 minecraft:light_gray_concrete hollow
+cmd fill -5 -40 -8 5 -40 -3 minecraft:air
+cmd fill -12 -37 2 -12 -35 5 minecraft:air
+run shipify_box -12 -40 -8 12 -33 8
+wait-ships 2
+cmd tp @s 0.5 -45.0 0.5 0 60
+wait 60
+run use_shipified 1
+run move_ship 0 90 0
+run use_shipified 0
+run rotate_ship 17 3 -4
+wait 5
+run move_ship 0 -7 0
+run ride -6.0 6.5 -7.0 -41 48
+wait 40
+run drag_ship 0.05 0 0.03
+wait 10
+run film f_flat 60
+wait 2
+run drag_stop
+cmd time set midnight
+wait 40
+run drag_ship 0.05 0 0.03
+wait 10
+run film f_lamp 60
+wait 2
+run drag_stop
+cmd time set noon
+run move_ship 0 -6 0
+wait 40
+run drag_ship 0.03 0 0.02 0.4 0.25 0.15
+wait 10
+run film f_spin 90
+wait 2
+run drag_stop
+run move_ship 0 90 0
+run use_shipified 1
+run rotate_ship 17 2 -3
+wait 5
+run move_ship 0 -15 0
+run ride -13.0 12.0 -15.0 -41 50
+wait 40
+run drag_ship 0.05 0 0.03
+wait 10
+run film f_big 60
+wait 2
+run drag_stop
+run move_ship 0 90 0
+cmd fill -20 -60 -20 20 -60 -4 minecraft:stone
+cmd fill -20 -59 -20 20 -59 -10 minecraft:stone
+cmd fill -2 -60 2 0 -57 4 minecraft:stone
+cmd fill 5 -60 4 5 -58 4 minecraft:stone
+cmd fill 2 -61 -2 6 -61 1 minecraft:air
+run use_shipified 0
+run rotate_ship 17 3 -4
+wait 5
+run move_ship -2 -5.6 0
+run ride -6.0 6.5 -7.0 -41 48
+wait 60
+run drag_ship 0.05 0 0.03
+wait 10
+run film f_rough 90
+wait 2
+run drag_stop
+run move_ship -2 -8.4 4
+wait 40
+run drag_ship 0.05 0 0.03
+wait 10
+run film f_graze 60
+wait 2
+run drag_stop
+run ride_stop
+quit
