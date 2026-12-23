@@ -1482,11 +1482,9 @@ public class SodiumCompat {
         GlShader fragShader = null;
         try {
             if ((features & FEATURE_MATERIAL) != 0) {
-                // Ship materials rewrite the fragment source, so patch the source VS loads rather than
-                // Sodium's copy of it.
                 fragShader = new GlShader(ShaderType.FRAGMENT, fragment, ShaderParser.parseShader(
-                    ShipMaterials.terrainFragment(Minecraft.getInstance().getResourceManager(),
-                        VsShaderSource.load(path + ".fsh", VsShaderSource.SODIUM_05)),
+                    VsShaderSource.load(path + ".fsh", VsShaderSource.SODIUM_05,
+                        ShipMaterials.terrainInclude(Minecraft.getInstance().getResourceManager())),
                     constants));
             } else {
                 fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants, indirect);
@@ -1507,7 +1505,9 @@ public class SodiumCompat {
     private static ShaderConstants createShipShaderConstants(ChunkShaderOptions options, int features) {
         ShaderConstants.Builder builder = ShaderConstants.builder();
 
-        final boolean nativeColor = (features & ~(FEATURE_MATERIAL | FEATURE_MASK | FEATURE_PIECE)) == 0;
+        // With no lighting feature on, the mesher packs nothing into the colours. The AO bits are options of ship AO,
+        // set whether or not there is any.
+        final boolean nativeColor = (features & ~(FEATURE_MATERIAL | FEATURE_MASK | FEATURE_PIECE | FEATURE_AO_BITS)) == 0;
         for (String define : options.constants().getDefineStrings()) {
             String[] parts = define.split("\\s+", 3);
             if (parts.length < 2 || !"#define".equals(parts[0])) {

@@ -134,6 +134,8 @@ public final class VsAutoTestHarness {
                 parsed.add(line.split("\\s+"));
             }
             harness.instructions = parsed;
+            // Only for scripts that use it: a registered material is compiled into every ship shader.
+            if (parsed.stream().anyMatch(inst -> inst.length > 1 && inst[1].equals("ship_material"))) ShipImageHooks.install();
         } catch (final IOException e) {
             throw new IllegalStateException("autotest script unreadable: " + script, e);
         }
@@ -601,6 +603,11 @@ public final class VsAutoTestHarness {
             case "ship_field" -> spawnShipField(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
                 Integer.parseInt(inst[4]), Integer.parseInt(inst[5]), Integer.parseInt(inst[6]), Integer.parseInt(inst[7]),
                 blockByName(inst[8]));
+            case "ship_material" -> ShipImageHooks.material(inst);
+            case "ship_mask" -> ShipImageHooks.mask(inst[2]);
+            case "ship_portal" -> ShipImageHooks.portal(minecraft, inst);
+            case "ship_stop_at" -> ShipImageHooks.stopAt(minecraft, lightShip, Double.parseDouble(inst[2]));
+            case "split_info" -> ShipImageHooks.splitInfo(minecraft);
             case "frames" ->
                 FrameTimer.start(inst[2], Integer.parseInt(inst[3]), inst.length > 4 && inst[4].equals("jfr"));
             case "vs_config" -> setVsConfig(inst[2], Boolean.parseBoolean(inst[3]));
@@ -858,6 +865,7 @@ public final class VsAutoTestHarness {
         switch (key) {
             case "shipShadows" -> config.setShipShadows(value);
             case "shipsBlockWorldLight" -> config.setShipsBlockWorldLight(value);
+            case "gpuDynamicLightFlood" -> config.setGpuDynamicLightFlood(value);
             case "dynamicShipToWorldLighting" -> config.setDynamicShipToWorldLighting(value);
             case "dynamicShipLighting" -> config.setDynamicShipLighting(value);
             case "dynamicShipBiomeTinting" -> config.setDynamicShipBiomeTinting(value);
@@ -1198,8 +1206,12 @@ public final class VsAutoTestHarness {
      * test is looking for. Under velocity the render transform interpolates every frame, which is the
      * condition a player actually sees.
      */
-    private static void driftShip(final Minecraft minecraft, final double vx, final double vy,
+    /** The last drift_ship, for ship_stop_at to give another push with. */
+    static double[] lastDrift;
+
+    static void driftShip(final Minecraft minecraft, final double vx, final double vy,
         final double vz) {
+        lastDrift = new double[] {vx, vy, vz};
         final MinecraftServer server = minecraft.getSingleplayerServer();
         if (server == null || lightShip == null) {
             throw new IllegalStateException("drift_ship: no light ship spawned yet");

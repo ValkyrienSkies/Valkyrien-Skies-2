@@ -5,6 +5,8 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -19,8 +21,8 @@ import java.util.regex.Pattern;
  * parser sees the source: {@code #ifdef}/{@code #ifndef} on one of the {@link #GENERATIONS} names, with their
  * {@code #else} and {@code #endif}, keep or drop their lines by whether that name is the generation being loaded,
  * and their directives go. Every other preprocessor line is left for the driver. {@code #import
- * <valkyrienskies:...>} lines that survive are inlined, read through VS's own class loader (on Forge, Sodium's
- * loader cannot see VS's resources).
+ * <valkyrienskies:...>} and {@code #import <minecraft:...>} (what VS shares with its vanilla shaders) lines that
+ * survive are inlined, read through VS's own class loader (on Forge, Sodium's loader cannot see VS's resources).
  *
  * <p>Pure Java on purpose: tools/shader_check builds programs through this same class.
  */
@@ -33,6 +35,7 @@ public final class VsShaderSource {
      * variants of a shader within one launch, where frame times are comparable.
      */
     public static final String DEFINES_PROPERTY = "vs.shader.defines";
+    private static final String VS = "valkyrienskies:";
     private static final Set<String> GENERATIONS = Set.of(SODIUM_05, SODIUM_09);
 
     private static final Pattern IFDEF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+(\\w+)\\s*(?://.*)?$");
@@ -40,7 +43,7 @@ public final class VsShaderSource {
     private static final Pattern ELSE = Pattern.compile("^\\s*#\\s*else\\b.*");
     private static final Pattern ELIF = Pattern.compile("^\\s*#\\s*elif\\b.*");
     private static final Pattern ENDIF = Pattern.compile("^\\s*#\\s*endif\\b.*");
-    private static final Pattern IMPORT = Pattern.compile("^\\s*#\\s*import\\s+<valkyrienskies:([^>]+)>\\s*$");
+    private static final Pattern IMPORT = Pattern.compile("^\\s*#\\s*import\\s+<((?:valkyrienskies|minecraft):[^>]+)>\\s*$");
 
     private VsShaderSource() {
     }
@@ -52,8 +55,20 @@ public final class VsShaderSource {
      * @throws IllegalStateException on a missing file or unbalanced generation conditionals
      */
     public static String load(final String path, final String generation) {
+        return load(path, generation, Map.of());
+    }
+
+    /**
+     * {@link #load(String, String)} with some imports answered by the caller: {@code includes} maps what is between an
+     * {@code #import}'s angle brackets to the source to put there.
+     *
+     * @throws IllegalStateException also when the source imports none of a given include, whose code would be missing
+     */
+    public static String load(final String path, final String generation, final Map<String, String> includes) {
         if (!GENERATIONS.contains(generation)) throw new IllegalArgumentException("Unknown generation " + generation);
-        final String source = process(read(path), path, generation);
+        final Set<String> unused = new HashSet<>(includes.keySet());
+        final String source = process(read(VS + path), path, generation, includes, unused);
+        if (!unused.isEmpty()) throw new IllegalStateException("VS shader " + path + " does not import " + unused);
         final String defines = System.getProperty(DEFINES_PROPERTY, "");
         if (defines.isBlank()) return source;
         final int body = source.indexOf('\n', source.indexOf("#version")) + 1;
@@ -68,7 +83,7 @@ public final class VsShaderSource {
      * @throws IllegalStateException on a missing file, or a generation conditional, which has no answer here
      */
     public static String load(final String path) {
-        return process(read(path), path, null);
+        return process(read(VS + path), path, null, Map.of(), Set.of());
     }
 
     /**
@@ -82,7 +97,8 @@ public final class VsShaderSource {
             + "#define VS_SHIP_INDIRECT" + source.substring(end);
     }
 
-    private static String process(final String source, final String path, final String generation) {
+    private static String process(final String source, final String path, final String generation,
+        final Map<String, String> includes, final Set<String> unused) {
         // One entry per open conditional: whether it is a generation one (settled here), and for those whether its
         // current branch is kept. Driver conditionals pass through and only need balancing.
         final Deque<boolean[]> open = new ArrayDeque<>();
@@ -116,7 +132,9 @@ public final class VsShaderSource {
             if (!live) continue;
             final Matcher include = IMPORT.matcher(line);
             if (include.matches()) {
-                out.append(process(read(include.group(1)), include.group(1), generation));
+                final String name = include.group(1), given = includes.get(name);
+                if (given != null) unused.remove(name);
+                out.append(process(given != null ? given : read(name), name, generation, includes, unused));
                 if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append('\n');
                 continue;
             }
@@ -131,8 +149,9 @@ public final class VsShaderSource {
         return new IllegalStateException("VS shader " + path + ":" + (line + 1) + ": " + what);
     }
 
-    private static String read(final String path) {
-        final String resource = "/assets/valkyrienskies/shaders/" + path;
+    /** @param name namespace:path, as in an import */
+    private static String read(final String name) {
+        final String resource = "/assets/" + name.replace(":", "/shaders/");
         try (InputStream in = VsShaderSource.class.getResourceAsStream(resource)) {
             if (in == null) throw new IllegalStateException("VS shader not found: " + resource);
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

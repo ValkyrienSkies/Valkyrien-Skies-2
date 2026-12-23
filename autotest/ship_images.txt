@@ -1,0 +1,127 @@
+# Ships drawn other than whole and plain: a registered material, an overlay's geometry mask, a ship split by a portal.
+#
+#   i_<lights>_plain     the ship (stone, planks, glass, grass) as it is
+#   i_<lights>_layer     under a checkerboard material: one colour per block of the ship, no colour changing inside a block
+#   i_<lights>_blend     the same, see-through: the pillar behind the ship shows
+#   i_<lights>_split*    half gone through a portal: cut flat at the mouth, the other half at the exit, nothing drawn twice
+#   i_*_top              the split ship from above; i_map_split and i_cpu_split show the shadow under each half
+#   i_night_top          the lamp in the half that went through lights the ground at the exit, not at the entrance
+# <lights> is lit (the VS lighting options on) or native (all off, so ships keep Sodium's own colours);
+# map is lit without the sky flood, whose stand-in is the shadow map, and cpu without the compute flood altogether.
+# m_*.png are the masks themselves: white where the ship is, grey where it is see-through, black elsewhere.
+# The waits after ship_material: with Flywheel loaded, the first and last material selector reload every mesh.
+# Run with autotest/perf/run_script.sh, view with perf/ship_images_sheet.py.
+world ship_images
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill 2 -60 14 3 -50 14 minecraft:gold_block
+cmd fill 0 -57 4 5 -54 9 minecraft:stone_bricks
+cmd fill 0 -57 4 2 -55 9 minecraft:oak_planks
+cmd fill 3 -56 4 5 -55 9 minecraft:red_stained_glass
+cmd fill 0 -53 4 5 -53 9 minecraft:grass_block
+cmd setblock 5 -57 4 minecraft:glowstone
+run shipify_box 0 -57 4 5 -53 9
+wait-ships 1
+run use_shipified 0
+run rotate_ship 25 0 0
+wait 5
+run vs_config betterVanillaShipShading true
+run vs_config dynamicShipLighting true
+run vs_config dynamicShipToWorldLighting true
+wait 40
+cmd tp @s -1.5 -52 0 -37 20
+look -37 20
+wait 20
+run frames settle 60
+screenshot i_lit_plain
+run ship_material layer 1
+wait 40
+run frames settle 30
+screenshot i_lit_layer
+run ship_material blended 0.5 0.5
+wait 40
+run frames settle 30
+screenshot i_lit_blend
+run ship_material off
+wait 40
+run ship_mask m_lit
+run frames settle 10
+run ship_mask off
+run ship_portal 3 -55 0 17 -55 0 6 12
+wait 10
+run rotate_ship 0 0 0
+wait 5
+run ship_stop_at 0.6
+run drift_ship 0 1.5 -8
+wait 120
+run split_info
+cmd tp @s 10 -52 -9 0 16
+look 0 16
+wait 20
+run frames settle 60
+screenshot i_lit_split
+run ship_material layer 1
+wait 40
+run frames settle 30
+screenshot i_lit_splitlayer
+run ship_material off
+wait 40
+run ship_mask m_lit_split
+run frames settle 10
+run ship_mask off
+cmd tp @s 10 -38 3 180 90
+look 180 90
+wait 20
+run frames settle 60
+screenshot i_lit_top
+cmd time set midnight
+wait 40
+run frames settle 60
+screenshot i_night_top
+run vs_config gpuDynamicLightFlood false
+wait 40
+run frames settle 60
+screenshot i_cpunight_top
+cmd time set noon
+cmd tp @s 10 -52 -9 0 16
+look 0 16
+wait 40
+run frames settle 60
+screenshot i_cpu_split
+run vs_config gpuDynamicLightFlood true
+run vs_config shipsBlockWorldLight false
+wait 40
+run frames settle 60
+screenshot i_map_split
+run vs_config shipsBlockWorldLight true
+run vs_config betterVanillaShipShading false
+run vs_config dynamicShipLighting false
+run vs_config dynamicShipToWorldLighting false
+run vs_config dynamicShipBiomeTinting false
+run vs_config shipShadows false
+run vs_config shipsBlockWorldLight false
+wait 40
+run frames settle 60
+screenshot i_native_split
+run ship_material layer 1
+wait 40
+run frames settle 30
+screenshot i_native_splitlayer
+run ship_material blended 0.5 0.5
+wait 40
+run frames settle 30
+screenshot i_native_splitblend
+run ship_material off
+wait 40
+run ship_mask m_native_split
+run frames settle 10
+run ship_mask off
+quit

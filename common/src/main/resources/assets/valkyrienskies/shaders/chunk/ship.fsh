@@ -74,6 +74,16 @@ vec3 vs_sosQuatRotateInv(vec4 q, vec3 v) {
 }
 #endif
 
+#ifdef VS_TERRAIN_MASK
+uniform int vs_MaskMode;     // what to write instead of a colour: 1 full coverage, 2 the surface's opacity
+#endif
+#ifdef VS_NATIVE_PIECE
+#import <minecraft:include/vs_native_piece.glsl>
+#endif
+#ifdef VS_MATERIAL_TERRAIN
+#import <minecraft:include/vs_ship_materials.glsl>
+#endif
+
 out vec4 fragColor;
 
 #define MINECRAFT_LIGHT_X (0.6)
@@ -567,6 +577,9 @@ uniform int u_VsFloodGridValid;
 // v_VertexBiomeTint varying. The FSH just multiplies it.)
 
 void main() {
+#ifdef VS_NATIVE_PIECE
+    vs_clipNativePiece();
+#endif
 #ifdef VS_SODIUM_09
     vec4 diffuseColor = u_UseRGSS
             ? vs_sampleRGSS(u_BlockTex, v_TexCoord, u_TexelSize)
@@ -585,6 +598,13 @@ void main() {
     }
 #endif
 
+#ifdef VS_NATIVE_SHIP_COLOR
+#ifdef USE_VANILLA_COLOR_FORMAT
+    diffuseColor *= v_Color;
+#else
+    diffuseColor.rgb *= v_Color.rgb * v_Color.a;
+#endif
+#else
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_DYNAMIC_SHADE) || defined(VS_SHIP_ON_SHIP)
     // World-space normal: the VSH packs the per-quad face direction into the alpha byte, decodes it to a
     // shipyard-space normal, and transforms by u_TransformMatrix. v_WorldNormal is `flat`-interpolated
@@ -747,6 +767,17 @@ void main() {
 #else
     // World-space shading off: the VSH folded the face's fixed shade into v_Color.
     diffuseColor.rgb *= aoMultiplier;
+#endif
+#endif // VS_NATIVE_SHIP_COLOR
+
+#ifdef VS_MATERIAL_TERRAIN
+    vs_applyShipMaterial(diffuseColor);
+#endif
+#ifdef VS_TERRAIN_MASK
+    if (vs_MaskMode != 0) {
+        fragColor = vec4(vs_MaskMode == 2 ? diffuseColor.a : 1.0);
+        return;
+    }
 #endif
 
 #ifdef VS_SODIUM_09

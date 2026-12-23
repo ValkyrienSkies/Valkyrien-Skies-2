@@ -55,6 +55,17 @@ uniform usamplerBuffer u_VsBiomeSections;
 uniform usamplerBuffer u_VsBiomeLut;
 #endif
 
+#ifdef VS_NATIVE_SHIP_COLOR
+uniform sampler2D u_LightTex;
+#endif
+#ifdef VS_NATIVE_PIECE
+out vec3 vs_PiecePos;       // camera-relative, in the piece's own axes; see vs_native_piece.glsl
+#endif
+#ifdef VS_MATERIAL_TERRAIN
+uniform vec3 vs_MaterialOrigin;
+out vec3 vs_ShipPos;        // position in the ship, for the materials registered through the API
+#endif
+
 out vec4 v_Color;
 out vec2 v_TexCoord;
 out vec2 v_BakedLightCoord;
@@ -251,6 +262,12 @@ void main() {
     vec3 translation = u_RegionOffset + _get_draw_translation(_draw_id);
 #endif
     vec3 position = _vert_position + translation;
+#ifdef VS_NATIVE_PIECE
+    vs_PiecePos = position;
+#endif
+#ifdef VS_MATERIAL_TERRAIN
+    vs_ShipPos = position + vs_MaterialOrigin;
+#endif
 
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_ON_SHIP)
     // Camera-relative world position; + u_VsRenderOrigin is the absolute world position, which the world
@@ -302,7 +319,10 @@ void main() {
     v_IsShaded = (faceSlot < 6u) ? (aoLevel == 7u ? 2 : (aoLevel == 6u ? 3 : 1)) : 0;
     v_IsFullbright = (faceSlot == 7u) ? 1 : 0;
     float aoFloat = aoLevel >= 6u ? 1.0 : float(aoLevel) * 0.2;
-#ifdef VS_DYNAMIC_SHADE
+#ifdef VS_NATIVE_SHIP_COLOR
+    // No VS lighting feature is on, so the mesher packed nothing and the colour is Sodium's own, lit here as Sodium does.
+    v_Color = _vert_color * texture(u_LightTex, clamp(v_BakedLightCoord, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
+#elif defined(VS_DYNAMIC_SHADE)
     v_Color = vec4(_vert_color.rgb, aoFloat);
 #else
     // World-space shading off: the face keeps the shade vanilla gives it for the way it points in the ship, as Sodium
