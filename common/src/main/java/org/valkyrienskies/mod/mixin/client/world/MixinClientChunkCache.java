@@ -5,6 +5,7 @@ import static org.valkyrienskies.mod.common.ValkyrienSkiesMod.getApi;
 import static org.valkyrienskies.mod.common.ValkyrienSkiesMod.getVsCore;
 
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -47,6 +48,7 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
+import org.valkyrienskies.mod.common.world.EmptyShipChunk;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
@@ -82,6 +84,12 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
      */
     @Unique
     private final Long2ObjectMap<LevelChunk> emptyShipChunks = new Long2ObjectOpenHashMap<>();
+
+    @Unique
+    private final Long2ObjectMap<LongArrayList> vs$emptyShipChunksByClaim = new Long2ObjectOpenHashMap<>();
+
+    @Unique
+    private LevelChunkSection[] vs$airSections;
 
     @Unique
     private final it.unimi.dsi.fastutil.longs.LongSet vs$litOnce =
@@ -275,12 +283,15 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
                 queued[0]++;
             }
         });
+        final LongArrayList emptyChunks = this.vs$emptyShipChunksByClaim.remove(chunks.toLong());
+        if (emptyChunks != null) {
+            emptyChunks.forEach(pos -> this.vs$enqueueShipChunkUnload(ChunkPos.getX(pos), ChunkPos.getZ(pos)));
+        }
         if (queued[0] > 0) {
             return;
         }
 
         this.vs$enqueueCachedShipChunksInClaim(chunks, this.shipChunks.keySet().iterator());
-        this.vs$enqueueCachedShipChunksInClaim(chunks, this.emptyShipChunks.keySet().iterator());
     }
 
     @Override
@@ -302,8 +313,12 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
             if (!this.vs$pendingShipChunkUnloads.remove(chunkPos)) {
                 continue;
             }
-            final int chunkX = (int) (chunkPos >> 32);
-            final int chunkZ = (int) chunkPos;
+            final int chunkX = ChunkPos.getX(chunkPos);
+            final int chunkZ = ChunkPos.getZ(chunkPos);
+            // A ship that changed dimension is removed and added again, and its new chunks can arrive before that
+            if (VSGameUtilsKt.getLoadedShipManagingPos(this.level, chunkX, chunkZ) != null) {
+                continue;
+            }
             final LevelChunk removedChunk = this.removeShipChunk(chunkX, chunkZ);
             if (removedChunk == null) {
                 continue;
@@ -339,8 +354,8 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         while (chunkPositions.hasNext()) {
             final long chunkPos = chunkPositions.nextLong();
             if (this.vs$isChunkInClaim(chunkPos, claim)) {
-                final int chunkX = (int) (chunkPos >> 32);
-                final int chunkZ = (int) chunkPos;
+                final int chunkX = ChunkPos.getX(chunkPos);
+                final int chunkZ = ChunkPos.getZ(chunkPos);
                 this.vs$enqueueShipChunkUnload(chunkX, chunkZ);
             }
         }
@@ -348,16 +363,14 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
 
     @Unique
     private boolean vs$isChunkInClaim(final long chunkPos, final ChunkClaim claim) {
-        final int chunkX = (int) (chunkPos >> 32);
-        final int chunkZ = (int) chunkPos;
+        final int chunkX = ChunkPos.getX(chunkPos);
+        final int chunkZ = ChunkPos.getZ(chunkPos);
         return chunkX >= claim.getXStart() && chunkX <= claim.getXEnd()
             && chunkZ >= claim.getZStart() && chunkZ <= claim.getZEnd();
     }
 
     @Unique
     private LevelChunk removeShipChunk(final int chunkX, final int chunkZ) {
-        final ClientShip ship = VSGameUtilsKt.getLoadedShipManagingPos(this.level, chunkX, chunkZ);
-        if (ship != null) VsDynamicLight.invalidateShipEmitters(ship.getId());
         final LevelChunk chunk = this.shipChunks.remove(ChunkPos.asLong(chunkX, chunkZ));
         this.emptyShipChunks.remove(ChunkPos.asLong(chunkX, chunkZ));
         this.vs$litOnce.remove(ChunkPos.asLong(chunkX, chunkZ));
@@ -515,9 +528,14 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         if (cached != null) {
             return cached;
         }
-        // Create empty chunk — no blocks, just a container
-        LevelChunk chunk = new LevelChunk(this.level, new ChunkPos(x, z));
+        if (this.vs$airSections == null) {
+            this.vs$airSections = new LevelChunk(this.level, new ChunkPos(x, z)).getSections();
+        }
+        LevelChunk chunk = new EmptyShipChunk(this.level, new ChunkPos(x, z), this.vs$airSections);
         this.emptyShipChunks.put(posLong, chunk);
+        this.vs$emptyShipChunksByClaim
+            .computeIfAbsent(getVsCore().newChunkClaimFromChunkPos(x, z).toLong(), claim -> new LongArrayList())
+            .add(posLong);
         return chunk;
     }
 

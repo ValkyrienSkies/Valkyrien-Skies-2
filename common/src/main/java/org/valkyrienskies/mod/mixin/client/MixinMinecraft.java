@@ -53,6 +53,7 @@ import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
 import org.valkyrienskies.mod.mixinducks.client.MinecraftDuck;
+import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck;
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck;
 
 @Mixin(Minecraft.class)
@@ -175,6 +176,9 @@ public abstract class MixinMinecraft
         if (!pause && shipObjectWorld != null && level != null && getConnection() != null) {
             shipObjectWorld.tickNetworking(getConnection().getConnection().getRemoteAddress());
             shipObjectWorld.postTick();
+            if (level.getChunkSource() instanceof final ClientChunkCacheDuck chunkCache) {
+                chunkCache.vs$drainShipChunkUnloadQueue();
+            }
             ShipPieceRenderFrames.tick(level);
             ShipFluidInteraction.prune(shipObjectWorld);
             FloodedFluidClientCache.prune(shipObjectWorld);
