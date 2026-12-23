@@ -7,8 +7,10 @@ import com.mojang.blaze3d.vertex.VertexFormat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
-import net.minecraft.world.level.Level
+import net.minecraft.SharedConstants
 import net.minecraft.core.BlockPos
+import net.minecraft.server.Bootstrap
+import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
 import net.minecraft.world.phys.shapes.Shapes
 import org.joml.Matrix4d
@@ -34,6 +36,8 @@ class SplitBlockOverlayTest {
     }
 
     @Test fun `mining reach follows retained material and rejects the empty image`() {
+        SharedConstants.tryDetectVersion()
+        Bootstrap.bootStrap()
         val level = mockk<Level>()
         val ship = mockk<Ship>()
         val ships = mockk<VsiQueryableShipData<Ship>>()
