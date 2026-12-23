@@ -183,3 +183,73 @@ vec2 vsf_deficitVanilla(vec3 worldPos, vec3 normal) {
     vec2 c11 = vsf_deficitCorner(centre, vpz, bpz, vzp, bzp, vpp);
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
+
+// Three cells in a row along x, of a plane that packs `bits` to a cell, from cell k of a section on.
+uint vsf_row(uint plane, uint k, uint bits) {
+    uint at = k * bits;
+    uint word = plane + (at >> 5u);
+    uint shift = at & 31u;
+    uint row = texelFetch(u_VsWorldFromShipSections, int(word)).r >> shift;
+    if (shift + 3u * bits > 32u) row |= texelFetch(u_VsWorldFromShipSections, int(word + 1u)).r << (32u - shift);
+    return row;
+}
+
+// What a cell wholly filled by hull still counts for: nothing beside any open cell, but where hull is all there is, the
+// light in it is the answer, and it comes in gradually.
+const float VSF_BLOCKED_WEIGHT = 0.01;
+
+// The world block (.x) and sky (.y) light ships take away at a point on a SHIP's face, in levels.
+//
+// vsf_deficitVanilla is for faces on the block grid: it picks the cell in front of the face and settles everything from
+// there. A turned or shifted ship's face runs through cells at an angle, and each time it passed into another front
+// cell the light jumped, in hard-edged wedges across the ship's walls. So nothing here is picked. It is one weighted
+// mean over the cells around the point half a block out of the face, every weight continuous in where that point is:
+//   * vanilla's smoothing, (1 - f, 1, f) / 2 along each axis, which is what averaging a face corner's cells and
+//     blending between the corners comes to;
+//   * none for cells behind the face, so what is on the other side of a wall stays there;
+//   * none for terrain, and next to none for hull, as for world faces.
+vec2 vsf_deficitShip(vec3 worldPos, vec3 normal) {
+    vec3 p = worldPos + normal * 0.5;
+    ivec3 cell = ivec3(floor(p));
+    uint offset;
+    // A section holds a border of one cell, so the cell's own section has all 27.
+    if (!vsf_section(cell >> 4, offset)) return vec2(0.0);
+    uvec3 low = uvec3(cell & 15);
+    uint first = low.x + low.z * 18u + low.y * 324u;
+
+    // Most faces have no deficit near them, and are done after this. Named rows rather than an array: indexed in a loop,
+    // the array would live in local memory.
+    uvec2 r0, r1, r2, r3, r4, r5, r6, r7, r8;
+    #define VSF_DEFICIT_ROW(row, iy, iz) row = uvec2( \
+        vsf_row(offset + VSF_DEFICIT_START_INTS, first + iy * 324u + iz * 18u, 8u), \
+        vsf_row(offset + VSF_SKY_DEFICIT_START_INTS, first + iy * 324u + iz * 18u, 8u)) & 0xFFFFFFu;
+    VSF_DEFICIT_ROW(r0, 0u, 0u) VSF_DEFICIT_ROW(r1, 0u, 1u) VSF_DEFICIT_ROW(r2, 0u, 2u)
+    VSF_DEFICIT_ROW(r3, 1u, 0u) VSF_DEFICIT_ROW(r4, 1u, 1u) VSF_DEFICIT_ROW(r5, 1u, 2u)
+    VSF_DEFICIT_ROW(r6, 2u, 0u) VSF_DEFICIT_ROW(r7, 2u, 1u) VSF_DEFICIT_ROW(r8, 2u, 2u)
+    uvec2 found = r0 | r1 | r2 | r3 | r4 | r5 | r6 | r7 | r8;
+    if ((found.x | found.y) == 0u) return vec2(0.0);
+
+    vec3 f = p - vec3(cell);
+    vec3 wx = 0.5 * vec3(1.0 - f.x, 1.0, f.x);
+    vec3 wy = 0.5 * vec3(1.0 - f.y, 1.0, f.y);
+    vec3 wz = 0.5 * vec3(1.0 - f.z, 1.0, f.z);
+    float ahead = dot(vec3(cell) + 0.5 - worldPos, normal) + 0.5;
+    vec2 acc = vec2(0.0);
+    float weight = 0.0;
+    #define VSF_ADD_ROW(row, iy, iz) { \
+        uint k = first + iy * 324u + iz * 18u; \
+        uint solid = vsf_row(offset, k, 1u); \
+        uint hull = vsf_row(offset + VSF_COVERAGE_START_INTS, k, 4u); \
+        vec3 open = 1.0 - clamp((vec3((uvec3(hull) >> uvec3(0u, 4u, 8u)) & 15u) - 1.0) * (1.0 / 3.0), 0.0, 1.0); \
+        vec3 w = wx * (wy[iy] * wz[iz]) * mix(vec3(VSF_BLOCKED_WEIGHT), vec3(1.0), open) \
+            * (1.0 - vec3((uvec3(solid) >> uvec3(0u, 1u, 2u)) & 1u)) \
+            * clamp(ahead + dot(vec2(iy, iz) - 1.0, normal.yz) + vec3(-1.0, 0.0, 1.0) * normal.x, 0.0, 1.0); \
+        acc += vec2(dot(w, vec3((uvec3(row.x) >> uvec3(0u, 8u, 16u)) & 0xFFu)), \
+                    dot(w, vec3((uvec3(row.y) >> uvec3(0u, 8u, 16u)) & 0xFFu))); \
+        weight += w.x + w.y + w.z; \
+    }
+    VSF_ADD_ROW(r0, 0u, 0u) VSF_ADD_ROW(r1, 0u, 1u) VSF_ADD_ROW(r2, 0u, 2u)
+    VSF_ADD_ROW(r3, 1u, 0u) VSF_ADD_ROW(r4, 1u, 1u) VSF_ADD_ROW(r5, 1u, 2u)
+    VSF_ADD_ROW(r6, 2u, 0u) VSF_ADD_ROW(r7, 2u, 1u) VSF_ADD_ROW(r8, 2u, 2u)
+    return weight > 0.0 ? acc / (weight * 16.0) : vec2(0.0);
+}

@@ -216,10 +216,11 @@ public final class IrisTerrainLightingShader {
                 ivec2 vsLight = _vert_tex_light_coord;
                 // World block (.x) and sky (.y) light a ship's hull keeps from here, in levels (the flood's deficit
                 // planes): vanilla's light engine cannot see ships. Sampled half a block out of the face, as vanilla's
-                // smooth lighting does, so only cells in front of the surface count.
-                vec2 vsDeficit = u_VsFloodGridValid > 0
-                    ? vs_irisFloodDeficitTrilinear(vsWorldPos + vsWorldNormal * 0.5)
-                    : vec2(0.0);
+                // smooth lighting does, so only cells in front of the surface count. A ship's face is seldom on the
+                // block grid, and has its own rule for that, the VS ship FSH's.
+                vec2 vsDeficit = u_VsFloodGridValid <= 0 ? vec2(0.0)
+                    : u_VsRenderingShip != 0 ? vsf_deficitShip(vsWorldPos, vsWorldNormal)
+                    : vs_irisFloodDeficitTrilinear(vsWorldPos + vsWorldNormal * 0.5);
                 float vsWorldBlock = 0.0;
                 if (u_VsRenderingShip != 0 && u_VsDynamicShipLighting != 0) {
                     vec2 vsWorldLight;

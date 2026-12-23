@@ -629,7 +629,7 @@ void main() {
     // world FSH). Taken off the world-sampled light only; the ship's own baked torches are its own.
     vec2 vsShipDeficit = vec2(0.0);
 #if defined(VS_SHIP_ON_SHIP) && defined(VS_FLOOD_GRID)
-    if (u_VsFloodGridValid != 0) vsShipDeficit = vsf_deficitVanilla(worldPos, worldN) / 16.0;
+    if (u_VsFloodGridValid != 0) vsShipDeficit = vsf_deficitShip(worldPos, worldN) / 16.0;
 #endif
     vsLight.light = vec2(0.0);
     vsLight.ao = 1.0;

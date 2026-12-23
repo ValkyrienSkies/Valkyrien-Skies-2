@@ -553,6 +553,7 @@ public final class VsAutoTestHarness {
                 Integer.parseInt(inst[4]), Integer.parseInt(inst[2]), Integer.parseInt(inst[3]), Integer.parseInt(inst[4]));
             case "shipify_box" -> shipifyBox(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
                 Integer.parseInt(inst[4]), Integer.parseInt(inst[5]), Integer.parseInt(inst[6]), Integer.parseInt(inst[7]));
+            case "use_shipified" -> useShipified(Integer.parseInt(inst[2]));
             case "flood_probe" -> floodProbe(Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
                 Integer.parseInt(inst[4]), Integer.parseInt(inst[5]));
             case "emitter" -> setEmitter(minecraft, "on".equalsIgnoreCase(inst[2]));
@@ -1073,9 +1074,25 @@ public final class VsAutoTestHarness {
                     }
                 }
             }
-            ShipAssemblyKt.createNewShipWithBlocks(new BlockPos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), blocks,
-                level).setStatic(true);
+            final ServerShip ship = ShipAssemblyKt.createNewShipWithBlocks(
+                new BlockPos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), blocks, level);
+            ship.setStatic(true);
+            SHIPIFIED.add(new Shipified(ship, new org.joml.Vector3d(ship.getTransform().getPositionInWorld())));
         });
+    }
+
+    private record Shipified(ServerShip ship, org.joml.Vector3dc spawnPos) {
+    }
+
+    private static final java.util.List<Shipified> SHIPIFIED = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Makes the {@code index}-th shipified ship (from 0) the one that rotate_ship, move_ship and the like act on. */
+    private static void useShipified(final int index) {
+        final Shipified chosen = SHIPIFIED.get(index);
+        lightShip = chosen.ship();
+        lightShipSpawnPos = chosen.spawnPos();
+        LOGGER.info("[autotest] use_shipified {}: id={} at {} rotation {}", index, lightShip.getId(),
+            lightShip.getTransform().getPositionInWorld(), lightShip.getTransform().getShipToWorldRotation());
     }
 
     private static int readInt(final int buffer, final long intIndex) {
