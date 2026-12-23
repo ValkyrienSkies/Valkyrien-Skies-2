@@ -139,6 +139,7 @@ public final class VsAutoTestHarness {
         }
         MinecraftForge.EVENT_BUS.addListener(harness::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(harness::onRenderLevelStage);
+        MinecraftForge.EVENT_BUS.addListener(FrameTimer::onRenderTick);
         // Portrait passes log their GL state (SodiumCompat#portraitDebug) only under the harness.
         System.setProperty("vs.portrait.debug", "true");
         LOGGER.info("[autotest] installed with {} instructions from {}", harness.instructions.size(), script);
@@ -385,6 +386,9 @@ public final class VsAutoTestHarness {
             this.waitTicks--;
             return;
         }
+        if (FrameTimer.running()) {
+            return;
+        }
         // A portrait is drawn in the next frame's level render; hold the script until it has been.
         if (this.pendingPortrait != null) {
             if (++this.portraitWaited > 200) {
@@ -573,6 +577,13 @@ public final class VsAutoTestHarness {
                     BuiltInRegistries.FLUID.getKey(fluid.getType()), org.valkyrienskies.mod.common.fluid.CameraFluidState
                         .sample(minecraft.level, camera.getPosition(), fluid, true).dryDomain(), camera.getFluidInCamera());
             }
+            case "renderer" -> {
+                final var renderer = org.valkyrienskies.mod.common.config.ShipRenderer.valueOf(inst[2]);
+                org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT.setDefaultRenderer(renderer);
+                LOGGER.info("[autotest] renderer {}", renderer);
+            }
+            case "frames" ->
+                FrameTimer.start(inst[2], Integer.parseInt(inst[3]), inst.length > 4 && inst[4].equals("jfr"));
             case "vs_config" -> setVsConfig(inst[2], Boolean.parseBoolean(inst[3]));
             case "perf" -> logPerf(minecraft, inst.length > 2 ? inst[2] : "");
             case "drag_ship" -> dragDelta = new org.joml.Vector3d(
@@ -583,6 +594,115 @@ public final class VsAutoTestHarness {
             case "move_ship" -> moveShip(minecraft,
                 Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
             default -> throw new IllegalArgumentException("unknown hook: " + inst[1]);
+        }
+    }
+
+    /**
+     * {@code frames <label> <count> [jfr]}: times the next count frames and logs medians in milliseconds. frame is start
+     * to start; cpu is the CPU time the render thread spends in the frame up to the buffer swap; gpu is from the GPU
+     * reaching the frame's first command to finishing its last, which includes any wait for commands. A frame that takes
+     * its cpu time is held up by the CPU, one that takes its gpu time while cpu is well below by the GPU.
+     *
+     * <p>The GL error log is off meanwhile: it makes every GL call synchronous. jfr also records a CPU profile, to
+     * autotest-<label>.jfr in the run directory.
+     */
+    private static final class FrameTimer {
+        private static final int WARMUP = 60;
+        private static final java.lang.management.ThreadMXBean THREADS =
+            java.lang.management.ManagementFactory.getThreadMXBean();
+        private static String label;
+        private static int remaining;
+        private static int skip;
+        private static long lastStart;
+        private static long cpuStart;
+        private static int[] open;
+        private static double[] frame, cpu;
+        private static int count;
+        private static final List<int[]> queries = new ArrayList<>();
+        private static jdk.jfr.Recording recording;
+
+        static void start(final String name, final int frames, final boolean jfr) {
+            label = name;
+            remaining = frames;
+            skip = WARMUP;
+            lastStart = 0L;
+            open = null;
+            frame = new double[frames];
+            cpu = new double[frames];
+            count = 0;
+            queries.clear();
+            org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.KHRDebug.GL_DEBUG_OUTPUT_SYNCHRONOUS);
+            org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.KHRDebug.GL_DEBUG_OUTPUT);
+            if (!jfr) return;
+            try {
+                recording = new jdk.jfr.Recording(jdk.jfr.Configuration.getConfiguration("profile"));
+                recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(1));
+                recording.enable("jdk.NativeMethodSample").withPeriod(java.time.Duration.ofMillis(1));
+                recording.start();
+            } catch (final java.io.IOException | java.text.ParseException e) {
+                throw new IllegalStateException("frames: no JFR recording", e);
+            }
+        }
+
+        static boolean running() {
+            return label != null;
+        }
+
+        static void onRenderTick(final TickEvent.RenderTickEvent event) {
+            if (label == null) return;
+            if (event.phase == TickEvent.Phase.START) {
+                final long now = System.nanoTime();
+                if (skip > 0) {
+                    skip--;
+                    return;
+                }
+                if (lastStart != 0L) frame[count++] = (now - lastStart) / 1.0e6;
+                if (count == remaining) {
+                    finish();
+                    return;
+                }
+                lastStart = now;
+                cpuStart = THREADS.getCurrentThreadCpuTime();
+                open = new int[] {org.lwjgl.opengl.GL15C.glGenQueries(), org.lwjgl.opengl.GL15C.glGenQueries()};
+                org.lwjgl.opengl.GL33C.glQueryCounter(open[0], org.lwjgl.opengl.GL33C.GL_TIMESTAMP);
+            } else if (open != null) {
+                org.lwjgl.opengl.GL33C.glQueryCounter(open[1], org.lwjgl.opengl.GL33C.GL_TIMESTAMP);
+                cpu[count] = (THREADS.getCurrentThreadCpuTime() - cpuStart) / 1.0e6;
+                queries.add(open);
+                open = null;
+            }
+        }
+
+        private static void finish() {
+            final double[] gpu = new double[queries.size()];
+            for (int i = 0; i < gpu.length; i++) {
+                final int[] q = queries.get(i);
+                gpu[i] = (org.lwjgl.opengl.GL33C.glGetQueryObjectui64(q[1], org.lwjgl.opengl.GL15C.GL_QUERY_RESULT)
+                    - org.lwjgl.opengl.GL33C.glGetQueryObjectui64(q[0], org.lwjgl.opengl.GL15C.GL_QUERY_RESULT)) / 1.0e6;
+                org.lwjgl.opengl.GL15C.glDeleteQueries(q);
+            }
+            if (recording != null) {
+                try {
+                    recording.stop();
+                    recording.dump(java.nio.file.Path.of("autotest-" + label + ".jfr"));
+                } catch (final java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                } finally {
+                    recording.close();
+                    recording = null;
+                }
+            }
+            LOGGER.info("[autotest] frames {}: frame={} cpu={} gpu={} n={}", label, median(frame), median(cpu),
+                median(gpu), count);
+            org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.KHRDebug.GL_DEBUG_OUTPUT);
+            org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.KHRDebug.GL_DEBUG_OUTPUT_SYNCHRONOUS);
+            label = null;
+        }
+
+        private static String median(final double[] values) {
+            final double[] sorted = values.clone();
+            java.util.Arrays.sort(sorted);
+            return String.format(Locale.ROOT, "%.3f", sorted[sorted.length / 2]);
         }
     }
 
@@ -664,6 +784,10 @@ public final class VsAutoTestHarness {
         switch (key) {
             case "shipShadows" -> config.setShipShadows(value);
             case "shipsBlockWorldLight" -> config.setShipsBlockWorldLight(value);
+            case "dynamicShipToWorldLighting" -> config.setDynamicShipToWorldLighting(value);
+            case "dynamicShipLighting" -> config.setDynamicShipLighting(value);
+            case "dynamicShipBiomeTinting" -> config.setDynamicShipBiomeTinting(value);
+            case "betterVanillaShipShading" -> config.setBetterVanillaShipShading(value);
             default -> throw new IllegalArgumentException("vs_config: unknown key " + key);
         }
         LOGGER.info("[autotest] vs_config {}={}", key, value);

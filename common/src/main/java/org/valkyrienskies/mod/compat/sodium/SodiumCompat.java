@@ -829,6 +829,10 @@ public class SodiumCompat {
         pushTransform(new Matrix4f(s));
         pushLocalToWorld(new Matrix4f(localToCameraRel));
         pushRenderOrigin(originX, originY, originZ);
+        // The mesher baked this ship's own AO already; without its index the shaders would add its voxels' on top.
+        // Only asked for while the list is in use: it is deleted every frame otherwise, and asking would build it again.
+        pushSelfShipIndex(VSGameConfig.CLIENT.isShipToWorldLightingEnabled()
+            ? getShipOccluderList().indexOfShip(ship.getId()) : -1);
         IS_RENDERING_SHIP.set(true);
 
         // Bind the world-light + biome-color buffer textures so the ship

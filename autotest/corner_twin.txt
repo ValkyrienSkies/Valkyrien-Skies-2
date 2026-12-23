@@ -1,0 +1,112 @@
+# Corner shading inside a ship against the same corner in world blocks.
+#
+# Three open-topped 9x6x9 boxes of white concrete on the ground, alike: world blocks, a ship on the block grid, and a
+# ship lifted off the ground and turned. The camera is at the same place in each, looking into a corner:
+#   c_<pack>_<world|ship|turned>_corner   two walls and the floor meeting
+#   c_<pack>_<world|ship|turned>_edge     the vertical edge between two walls, straight on
+# World and ship must be equally dark along the edges (perf/corner_twin_check.py). Run with autotest/perf/run_script.sh.
+world corner_twin
+wait-level
+wait 60
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -24 -60 -4 -16 -55 4 minecraft:white_concrete hollow
+cmd fill -23 -59 -3 -17 -55 3 minecraft:air
+cmd fill -4 -60 -4 4 -55 4 minecraft:white_concrete hollow
+cmd fill -3 -59 -3 3 -55 3 minecraft:air
+run shipify_box -4 -60 -4 4 -55 4
+wait-ships 1
+cmd fill 16 -60 -4 24 -55 4 minecraft:white_concrete hollow
+cmd fill 17 -59 -3 23 -55 3 minecraft:air
+run shipify_box 16 -60 -4 24 -55 4
+wait-ships 2
+run use_shipified 1
+run rotate_ship 27 0 0
+wait 5
+run move_ship 0.37 3.21 0.43
+wait 100
+run use_shipified 1
+cmd tp @s -19.5 -58.6 0.5 45 25
+look 45 25
+wait 25
+screenshot c_none_world_corner
+cmd tp @s -19.5 -58.6 0.5 45 0
+look 45 0
+wait 25
+screenshot c_none_world_edge
+cmd tp @s 0.5 -58.6 0.5 45 25
+look 45 25
+wait 25
+screenshot c_none_ship_corner
+cmd tp @s 0.5 -58.6 0.5 45 0
+look 45 0
+wait 25
+screenshot c_none_ship_edge
+cmd tp @s 20.87 -55.39 0.93 18 25
+look 18 25
+wait 25
+screenshot c_none_turned_corner
+cmd tp @s 20.87 -55.39 0.93 18 0
+look 18 0
+wait 25
+screenshot c_none_turned_edge
+shaders pack BSL_v10.1.3.zip
+wait 60
+cmd tp @s -19.5 -58.6 0.5 45 25
+look 45 25
+wait 25
+screenshot c_bsl_world_corner
+cmd tp @s -19.5 -58.6 0.5 45 0
+look 45 0
+wait 25
+screenshot c_bsl_world_edge
+cmd tp @s 0.5 -58.6 0.5 45 25
+look 45 25
+wait 25
+screenshot c_bsl_ship_corner
+cmd tp @s 0.5 -58.6 0.5 45 0
+look 45 0
+wait 25
+screenshot c_bsl_ship_edge
+cmd tp @s 20.87 -55.39 0.93 18 25
+look 18 25
+wait 25
+screenshot c_bsl_turned_corner
+cmd tp @s 20.87 -55.39 0.93 18 0
+look 18 0
+wait 25
+screenshot c_bsl_turned_edge
+shaders pack ComplementaryUnbound_r5.9.3.zip
+wait 60
+cmd tp @s -19.5 -58.6 0.5 45 25
+look 45 25
+wait 25
+screenshot c_comp_world_corner
+cmd tp @s -19.5 -58.6 0.5 45 0
+look 45 0
+wait 25
+screenshot c_comp_world_edge
+cmd tp @s 0.5 -58.6 0.5 45 25
+look 45 25
+wait 25
+screenshot c_comp_ship_corner
+cmd tp @s 0.5 -58.6 0.5 45 0
+look 45 0
+wait 25
+screenshot c_comp_ship_edge
+cmd tp @s 20.87 -55.39 0.93 18 25
+look 18 25
+wait 25
+screenshot c_comp_turned_corner
+cmd tp @s 20.87 -55.39 0.93 18 0
+look 18 0
+wait 25
+screenshot c_comp_turned_edge
+shaders off
+quit
