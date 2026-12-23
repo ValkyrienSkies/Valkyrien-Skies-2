@@ -425,8 +425,10 @@ flat out vec4 v_VsAoOrigin[VSAO_SLOTS];
 // packed as (row + 64) + 256 * (col + 64).
 flat out vec4 v_VsAoNormal[VSAO_SLOTS];
 // The whole AO multiplier at this vertex, for the fragments in the per-vertex tier; 1 where none of the
-// triangle's fragments are.
+// triangle's fragments are. An includer short of varyings defines v_VsAoVertex as a spare component of one of its own.
+#ifndef v_VsAoVertex
 out float v_VsAoVertex;
+#endif
 #endif
 
 // Fills one slot's varyings from directory run `run`, or leaves the slot empty when run < 0. contended:
@@ -593,7 +595,9 @@ in vec4 v_VsAoManhattan[VSAO_SLOTS];
 flat in uvec4 v_VsAoCells[VSAO_SLOTS];
 flat in vec4 v_VsAoOrigin[VSAO_SLOTS];
 flat in vec4 v_VsAoNormal[VSAO_SLOTS];
+#ifndef v_VsAoVertex
 in float v_VsAoVertex;
+#endif
 
 // Every voxel that shades this fragment, slot by slot and then the crowd fallback, in the given pass.
 void vsao_pass(vec3 worldPos, vec3 normal, int selfShip, int pass, inout VsaoSums sums) {

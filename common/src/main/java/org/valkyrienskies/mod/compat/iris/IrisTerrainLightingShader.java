@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
@@ -58,6 +59,13 @@ public final class IrisTerrainLightingShader {
     // Ship AO, both stages, as the VS chunk shaders import it.
     private static final String SHIP_AO =
         VsShaderSource.load("include/vs_ship_ao.glsl");
+
+    /**
+     * Carries the include's one scalar varying in the world position's spare component. A pack's own varyings can leave
+     * so few slots that the linker has to put a scalar of ours and one of the pack's into the same one, which fails when
+     * one is flat and the other smooth (Bliss's gbuffers_water, with its HELD_ITEM_BRIGHTNESS).
+     */
+    private static final String PACKED_VERTEX_AO = "#define v_VsAoVertex vs_irisTerrainWorldFromCamera.w\n";
 
     // The per-vertex fallback's AO: the include's per-vertex tier at every distance.
     private static final String PER_VERTEX_AO = """
@@ -176,10 +184,10 @@ public final class IrisTerrainLightingShader {
             """
             + (perFragmentAo ? """
                 const int %s = 1;
-                out vec3 vs_irisTerrainWorldFromCamera;
+                out vec4 vs_irisTerrainWorldFromCamera;
                 flat out vec3 vs_irisTerrainNormal;
                 out vec4 vs_irisDebugPaint;
-                """.formatted(PER_FRAGMENT_MARKER) + aoDefines(dither) + "#define VS_AO_VERTEX\n" + SHIP_AO
+                """.formatted(PER_FRAGMENT_MARKER) + aoDefines(dither) + PACKED_VERTEX_AO + "#define VS_AO_VERTEX\n" + SHIP_AO
                 : aoDefines(dither) + "#define VS_AO_VERTEX\n#define VS_AO_NO_VARYINGS\n" + SHIP_AO)
             + "\n" + BIOME_SUPPORT + "\n" + WORLD_LIGHT_SUPPORT + "\n" + EMITTER_SUPPORT + "\n" + FLOOD_SUPPORT + "\n"
             + """
@@ -269,7 +277,7 @@ public final class IrisTerrainLightingShader {
                 VERTEX_MARKER,
                 perFragmentAo ? """
                     // The fragment half takes the same normal the vertex half picked its AO candidates with.
-                    vs_irisTerrainWorldFromCamera = vsWorldFromCamera;
+                    vs_irisTerrainWorldFromCamera.xyz = vsWorldFromCamera;
                     // A zero normal tells it the face takes no AO.
                     vs_irisTerrainNormal = vsNoAo ? vec3(0.0) : vsWorldNormal;
                     vsao_emit(!vsNoAo, vsWorldPos, vsWorldNormal, u_VsSelfShipIndex);""" : "",
@@ -399,13 +407,14 @@ public final class IrisTerrainLightingShader {
         if (!main.find()) throw new IllegalArgumentException("Iris terrain fragment shader has no main function");
         return main.replaceFirst("void " + FRAGMENT_MARKER + "() {")
             + """
-            in vec3 vs_irisTerrainWorldFromCamera;
+            in vec4 vs_irisTerrainWorldFromCamera;
             flat in vec3 vs_irisTerrainNormal;
             in vec4 vs_irisDebugPaint;
             uniform vec3 u_VsCameraPosition;
             uniform int u_VsSelfShipIndex;
             """
             + aoDefines(dither)
+            + PACKED_VERTEX_AO
             + SHIP_AO
             + """
             // The colour the pack takes its tint from, with ship AO in, or the vertex half's debug paint instead.
@@ -419,7 +428,7 @@ public final class IrisTerrainLightingShader {
             void main() {
                 // A zero normal is a light-emitting block, which takes no AO.
                 float vsAo = u_VsShipOccluderCount > 0 && dot(vs_irisTerrainNormal, vs_irisTerrainNormal) > 0.5
-                    ? vsao_shipAo(vs_irisTerrainWorldFromCamera + u_VsCameraPosition, vs_irisTerrainNormal,
+                    ? vsao_shipAo(vs_irisTerrainWorldFromCamera.xyz + u_VsCameraPosition, vs_irisTerrainNormal,
                         u_VsSelfShipIndex)
                     : 1.0;
             %s    %s();
@@ -442,16 +451,23 @@ public final class IrisTerrainLightingShader {
      * which then has no visible effect either, and a note saying so.
      */
     public static Patched patchProgram(final Program program) {
-        return patchProgram(program, false);
+        return patchProgram(program, false, patched -> null);
     }
 
-    /** {@link #patchProgram(Program)}, with ship AO dithering between its distance tiers (see {@link #dithersLod}). */
-    public static Patched patchProgram(final Program program, final boolean dither) {
+    /**
+     * {@link #patchProgram(Program)}, with ship AO dithering between its distance tiers (see {@link #dithersLod}).
+     *
+     * @param linkFailure why a program does not link, or null when it does (IrisProgramLink). The AO varyings take some
+     *                    sixteen slots, and a pack that needs most of them itself leaves too few; the driver then refuses
+     *                    the program and the game goes down with it. Such a program gets the per-vertex AO instead,
+     *                    which needs no varyings, and a note saying so.
+     */
+    public static Patched patchProgram(final Program program, final boolean dither,
+        final Function<Program, String> linkFailure) {
         if (program.vertex() == null || !canPatchVertex(program.vertex())) return new Patched(program, null);
         final List<ColorCarrier> fromVertex = colorCarriers(program.vertex());
         if (fromVertex.isEmpty() || program.fragment() == null) {
-            return new Patched(new Program(vertex(program.vertex(), false, "", dither), program.tessControl(), program.tessEval(),
-                program.geometry(), program.fragment()),
+            return new Patched(perVertex(program, dither),
                 "its vertex shader passes the vertex colour to no output, so ship AO cannot reach it");
         }
         final String[] stages = {program.tessControl(), program.tessEval(), program.geometry()};
@@ -473,8 +489,17 @@ public final class IrisTerrainLightingShader {
             carriers = relay.carriers();
             suffix = out;
         }
-        return new Patched(new Program(vertex, relayed[0], relayed[1], relayed[2], fragment(program.fragment(), carriers, dither)),
-            null);
+        final Program perFragment =
+            new Program(vertex, relayed[0], relayed[1], relayed[2], fragment(program.fragment(), carriers, dither));
+        final String failure = linkFailure.apply(perFragment);
+        if (failure == null) return new Patched(perFragment, null);
+        return new Patched(perVertex(program, dither),
+            "the driver cannot link it with per-fragment ship AO, so it gets ship AO per vertex: " + failure);
+    }
+
+    private static Program perVertex(final Program program, final boolean dither) {
+        return new Program(vertex(program.vertex(), false, "", dither), program.tessControl(), program.tessEval(),
+            program.geometry(), program.fragment());
     }
 
     /** The AO varyings the vertex half writes and the fragment half reads; {@code count} 0 for a non-array. */
@@ -482,14 +507,13 @@ public final class IrisTerrainLightingShader {
     }
 
     private static final List<AoVarying> AO_VARYINGS = List.of(
-        new AoVarying("vs_irisTerrainWorldFromCamera", "vec3", false, 0),
+        new AoVarying("vs_irisTerrainWorldFromCamera", "vec4", false, 0),
         new AoVarying("vs_irisTerrainNormal", "vec3", true, 0),
         new AoVarying("vs_irisDebugPaint", "vec4", false, 0),
         new AoVarying("v_VsAoManhattan", "vec4", false, 3),
         new AoVarying("v_VsAoCells", "uvec4", true, 3),
         new AoVarying("v_VsAoOrigin", "vec4", true, 3),
-        new AoVarying("v_VsAoNormal", "vec4", true, 3),
-        new AoVarying("v_VsAoVertex", "float", false, 0)
+        new AoVarying("v_VsAoNormal", "vec4", true, 3)
     );
     private static final String RELAY_MARKER = "vs_irisAoRelay";
     private static final Pattern VERSION = Pattern.compile("(?m)^\\s*#version\\s+(\\d+)[^\\n]*\\n");

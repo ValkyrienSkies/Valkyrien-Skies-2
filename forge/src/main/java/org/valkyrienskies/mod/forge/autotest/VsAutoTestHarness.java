@@ -461,6 +461,21 @@ public final class VsAutoTestHarness {
                 Double.parseDouble(inst[2]), Double.parseDouble(inst[3]));
             case "walk_stop" -> this.walkStep = null;
             case "shaders" -> {
+                // `shaders pack <file name>`: load that pack; names may hold spaces.
+                if ("pack".equalsIgnoreCase(inst[1])) {
+                    try {
+                        final var config = net.irisshaders.iris.Iris.getIrisConfig();
+                        config.setShaderPackName(join(inst, 2));
+                        config.setShadersEnabled(true);
+                        config.save();
+                        net.irisshaders.iris.Iris.reload();
+                    } catch (final IOException e) {
+                        throw new IllegalStateException("shaders: could not load " + join(inst, 2), e);
+                    }
+                    LOGGER.info("[autotest] shaders pack={} active={}", net.irisshaders.iris.Iris.getCurrentPackName(),
+                        org.valkyrienskies.mod.compat.iris.IrisCompat.isIrisShaderActive());
+                    return;
+                }
                 try {
                     net.irisshaders.iris.api.v0.IrisApi.getInstance().getConfig()
                         .setShadersEnabledAndApply("on".equalsIgnoreCase(inst[1]));
@@ -549,6 +564,14 @@ public final class VsAutoTestHarness {
                 Integer.parseInt(inst[3]), Integer.parseInt(inst[4]), Integer.parseInt(inst[5]),
                 blockByName(inst[6]));
             case "fps" -> LOGGER.info("[autotest] fps {}: {}", inst.length > 1 ? inst[1] : "", minecraft.getFps());
+            case "fluid_info" -> {
+                final var camera = minecraft.gameRenderer.getMainCamera();
+                final var at = BlockPos.containing(camera.getPosition());
+                final var fluid = minecraft.level.getFluidState(at);
+                LOGGER.info("[autotest] fluid_info camera={} world fluid={} dry={} eye={}", camera.getPosition(),
+                    BuiltInRegistries.FLUID.getKey(fluid.getType()), org.valkyrienskies.mod.common.fluid.CameraFluidState
+                        .sample(minecraft.level, camera.getPosition(), fluid, true).dryDomain(), camera.getFluidInCamera());
+            }
             case "vs_config" -> setVsConfig(inst[2], Boolean.parseBoolean(inst[3]));
             case "perf" -> logPerf(minecraft, inst.length > 2 ? inst[2] : "");
             case "drag_ship" -> dragDelta = new org.joml.Vector3d(
@@ -634,11 +657,6 @@ public final class VsAutoTestHarness {
         });
     }
 
-    /**
-     * {@code block_ship <name> <x> <y> <z> <block> [size]}: a size^3 cube of one block's default state (size 3 unless
-     * given), its low corner at (x, y, z), as a static ship named for {@code portrait ship=<name>}. One uniformly
-     * textured block makes a portrait whose covered pixels fall into one brightness per face direction.
-     */
     /** Switches a client lighting option in memory, so one run can compare settings on the same scene. */
     private static void setVsConfig(final String key, final boolean value) {
         final var config = org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT;
@@ -650,6 +668,11 @@ public final class VsAutoTestHarness {
         LOGGER.info("[autotest] vs_config {}={}", key, value);
     }
 
+    /**
+     * {@code block_ship <name> <x> <y> <z> <block> [size]}: a size^3 cube of one block's default state (size 3 unless
+     * given), its low corner at (x, y, z), as a static ship named for {@code portrait ship=<name>}. One uniformly
+     * textured block makes a portrait whose covered pixels fall into one brightness per face direction.
+     */
     private static void spawnBlockShip(final Minecraft minecraft, final String name, final int x, final int y,
         final int z, final Block block, final int size) {
         final MinecraftServer server = minecraft.getSingleplayerServer();

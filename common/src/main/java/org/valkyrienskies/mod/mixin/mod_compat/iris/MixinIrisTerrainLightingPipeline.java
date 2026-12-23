@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.valkyrienskies.mod.compat.iris.IrisProgramLink;
 import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingShader;
 import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingShader.Patched;
 import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingShader.Program;
@@ -151,7 +152,7 @@ public abstract class MixinIrisTerrainLightingPipeline {
             && cached.fragment() == raw.fragment()) {
             return vs$patched[index];
         }
-        final Patched patched = IrisTerrainLightingShader.patchProgram(raw, dither);
+        final Patched patched = IrisTerrainLightingShader.patchProgram(raw, dither, IrisProgramLink::failure);
         if (patched.note() != null && vs$noted.add(vs$NAMES[index] + patched.note())) {
             vs$LOGGER.warn("Shader pack's {} program: {}", vs$NAMES[index], patched.note());
         }

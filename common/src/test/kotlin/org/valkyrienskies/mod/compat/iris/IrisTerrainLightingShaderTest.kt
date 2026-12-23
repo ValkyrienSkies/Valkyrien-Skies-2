@@ -254,4 +254,20 @@ class IrisTerrainLightingShaderTest {
         assertTrue(main.indexOf("glColor = vs_irisAoColor0;") < main.indexOf("tint = glColor.rgb * 0.5;"))
         assertTrue(main.indexOf("tint = glColor.rgb * 0.5;") < main.indexOf("vs_irisTerrainOriginalMain();"))
     }
+
+    @Test
+    fun `a program that cannot hold the AO varyings gets per-vertex AO and says so`() {
+        val fragment = "#version 410 core\nin vec4 color;\nout vec4 o;\nvoid main() { o = color; }"
+        val program = IrisTerrainLightingShader.Program(plainVertex, null, null, null, fragment)
+
+        val fits = IrisTerrainLightingShader.patchProgram(program, false) { null }
+        assertTrue(IrisTerrainLightingShader.isPerFragmentVertex(fits.program().vertex()))
+        assertEquals(null, fits.note())
+
+        val tight = IrisTerrainLightingShader.patchProgram(program, false) { "error C5041" }
+        assertTrue(IrisTerrainLightingShader.isPatchedVertex(tight.program().vertex()))
+        assertFalse(IrisTerrainLightingShader.isPerFragmentVertex(tight.program().vertex()))
+        assertEquals(fragment, tight.program().fragment())
+        assertTrue(tight.note().contains("error C5041"))
+    }
 }
