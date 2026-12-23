@@ -121,13 +121,16 @@ public final class FluidOcclusionRenderer {
         for (final ClientShip ship : shipWorld.getLoadedShips()) {
             if (dimension.equals(ship.getChunkClaimDimension()) && ShipRenderViews.shouldRenderShip(ship)) ships.add(ship);
         }
-        ships.sort(Comparator.comparingDouble(
-            ship -> distanceSquared(ship.getRenderAABB(), cameraX, cameraY, cameraZ)
-        ));
+        final int directMasks = handles.maskLocation[0] >= 0 ? DIRECT_MASKS : 0;
+        // The nearest get the direct masks. Without those the order is nobody's: the overflow is packed by ship below.
+        if (directMasks > 0) {
+            ships.sort(Comparator.comparingDouble(
+                ship -> distanceSquared(ship.getRenderAABB(), cameraX, cameraY, cameraZ)
+            ));
+        }
 
         prune(shipWorld);
 
-        final int directMasks = handles.maskLocation[0] >= 0 ? DIRECT_MASKS : 0;
         int slot = 0;
         final List<FluidOcclusionOverflow.Entry> overflow = new ArrayList<>();
         for (final ClientShip ship : ships) {

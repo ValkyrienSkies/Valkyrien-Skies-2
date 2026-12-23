@@ -37,7 +37,7 @@ public abstract class MixinExteriorFluidFog {
 
     @Inject(method = "destroy", at = @At("HEAD"))
     private void vs$clearShaderFluidFog(final CallbackInfo ci) {
-        ShaderFluidFog.clear();
+        ShaderFluidFog.pipelineDestroyed();
     }
 
     @Inject(method = "beginTranslucents", at = @At("RETURN"))
@@ -50,7 +50,7 @@ public abstract class MixinExteriorFluidFog {
             if (vs$fogFramebuffer == null) {
                 vs$fogFramebuffer = renderTargets.createGbufferFramebuffer(flippedAfterTranslucent, new int[]{0});
             }
-            if (!NativeFluidCompat.active())
+            if (!ShaderFluidFog.traced())
                 ExteriorFluidFog.renderToShaderTarget(vs$fogFramebuffer.getId(), color.getWidth(), color.getHeight());
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, vs$fogFramebuffer.getId());
             RetainedFluidRenderer.renderShaderFrame();

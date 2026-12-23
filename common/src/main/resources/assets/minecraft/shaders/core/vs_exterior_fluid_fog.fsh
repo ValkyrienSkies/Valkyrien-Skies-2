@@ -83,6 +83,6 @@ void main() {
         }
         start = end;
     }
-    fragColor = DistanceOnly != 0 ? vec4(wetDistance, 0.0, 0.0, 1.0)
+    fragColor = DistanceOnly != 0 ? vec4(wetDistance, distance, 0.0, 1.0)
         : vec4(WaterFogColor, 1.0 - exp(-wetDistance * 0.075));
 }

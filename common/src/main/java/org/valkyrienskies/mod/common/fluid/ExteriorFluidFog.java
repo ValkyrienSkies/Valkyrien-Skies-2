@@ -3,7 +3,6 @@ package org.valkyrienskies.mod.common.fluid;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import net.minecraft.client.Minecraft;
@@ -35,17 +34,14 @@ public final class ExteriorFluidFog {
     private static boolean distanceOnly;
     private static final IntBuffer VIEWPORT_BUFFER = BufferUtils.createIntBuffer(4);
     private static final ByteBuffer COLOR_MASK_BUFFER = BufferUtils.createByteBuffer(4);
-    private static final Int2ObjectOpenHashMap<WaterFieldUniforms> WATER_FIELD_UNIFORMS = new Int2ObjectOpenHashMap<>();
     private static int cachedWorldWaterProgram = -1;
     private static int cachedWorldWaterLocation = -1;
-    private record WaterFieldUniforms(int worldWater, int waterCamera, int waterOffset) { }
 
     private static boolean distanceWritten;
 
     private ExteriorFluidFog() { }
 
     public static void clearUniformCache() {
-        WATER_FIELD_UNIFORMS.clear();
         cachedWorldWaterProgram = -1;
         cachedWorldWaterLocation = -1;
     }
@@ -120,30 +116,6 @@ public final class ExteriorFluidFog {
         distanceWritten = false;
         try { renderToShaderTarget(framebuffer, width, height); return distanceWritten; }
         finally { distanceOnly = false; }
-    }
-
-    public static void bindWaterField(final int program, final int unit) {
-        final WaterFieldUniforms uniforms = WATER_FIELD_UNIFORMS.computeIfAbsent(program, p -> new WaterFieldUniforms(
-            GL20.glGetUniformLocation(p, "vs_ExteriorWorldWater"),
-            GL20.glGetUniformLocation(p, "vs_WaterCamera"),
-            GL20.glGetUniformLocation(p, "vs_WaterOffset")));
-        final var minimum = FIELD.minimum();
-        final var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
-        GL33.glBindSampler(unit, 0);
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FIELD.texture());
-        if (uniforms.worldWater >= 0) GL20.glUniform1i(uniforms.worldWater, unit);
-        if (uniforms.waterCamera >= 0) {
-            GL20.glUniform3f(uniforms.waterCamera,
-                (float) (camera.x - minimum.getX() * 16.0), (float) (camera.y - minimum.getY() * 16.0),
-                (float) (camera.z - minimum.getZ() * 16.0));
-        }
-        if (uniforms.waterOffset >= 0) {
-            GL20.glUniform3f(uniforms.waterOffset,
-                Math.floorMod(minimum.getX() * 16, ExteriorFluidField.SIZE),
-                Math.floorMod(minimum.getY() * 16, ExteriorFluidField.SIZE),
-                Math.floorMod(minimum.getZ() * 16, ExteriorFluidField.SIZE));
-        }
     }
 
     private static void copyDepth(final RenderTarget target) {

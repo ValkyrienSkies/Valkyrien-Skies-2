@@ -20,36 +20,9 @@ public final class NativeFluidCompat {
     private static final Map<Integer, Integer> SIM_UNIFORMS = new HashMap<>();
     private NativeFluidCompat() { }
 
+    /** Whether our fluids are drawn by the pack's own water program: under any pack (IrisWaterShader patches it). */
     public static boolean active() {
-        if (!LoadedMods.getIris() || !IrisCompat.isIrisShaderActive()) return false;
-        return complementarySelected() || photonSelected() || blissSelected() || derivativeSelected()
-            || iterationRpSelected() || bslSelected();
-    }
-
-    public static boolean complementarySelected() {
-        final String name = Iris.getCurrentPackName();
-        return "ComplementaryReimagined_r5.9.3.zip".equals(name)
-            || "ComplementaryUnbound_r5.9.3.zip".equals(name);
-    }
-
-    public static boolean photonSelected() {
-        return "photon_v1.4.zip".equals(Iris.getCurrentPackName());
-    }
-
-    public static boolean blissSelected() {
-        return "Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip".equals(Iris.getCurrentPackName());
-    }
-
-    public static boolean derivativeSelected() {
-        return "Derivative-Shaders-All-Versions.zip".equals(Iris.getCurrentPackName());
-    }
-
-    public static boolean iterationRpSelected() {
-        return "IterationRP-Shaders-v0.8.7.zip".equals(Iris.getCurrentPackName());
-    }
-
-    public static boolean bslSelected() {
-        return "BSL_v10.1.3.zip".equals(Iris.getCurrentPackName());
+        return LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
     }
 
     public static ShaderInstance shader(final boolean opaque) {
