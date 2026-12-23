@@ -1,10 +1,16 @@
 package org.valkyrienskies.mod.mixin.feature.structure_template;
 
 import com.google.common.collect.Lists;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -13,14 +19,17 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -32,12 +41,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.stream.Stream;
 import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.mod.api.ValkyrienSkies;
 import org.valkyrienskies.mod.common.assembly.ICopyableBlock;
@@ -73,9 +76,11 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     @Unique
     private final List<Entity> vs$capturedEntities = new ArrayList<>();
 
-    // Static because vanilla creates them in a static method
     @Unique
-    private static final List<Entity> vs$placedVehicles = new ArrayList<>();
+    private final List<Entity> vs$placedVehicles = new ArrayList<>();
+
+    @Unique
+    private static final ThreadLocal<List<Entity>> vs$activeVehicles = new ThreadLocal<>();
 
     @Unique
     private static final String VS_RELOCATE_TILE = "valkyrienskies$relocateHangingTile";
@@ -86,32 +91,45 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     @Unique
     private static final double VS_TOUCH_MARGIN = 1.0E-5;
 
-    // Hanging entities ignore a TileX/Y/Z more than 16 blocks from their Pos
-    @ModifyVariable(method = "createEntityIgnoreException", at = @At("HEAD"), argsOnly = true)
-    private static CompoundTag vs$moveHangingTile(CompoundTag tag) {
-        if (!tag.contains(VS_RELOCATE_TILE)) return tag;
-        tag.remove(VS_RELOCATE_TILE);
-        ListTag pos = tag.getList("Pos", Tag.TAG_DOUBLE);
-        if (pos.size() != 3) return tag;
-        tag.putInt("TileX", Mth.floor(pos.getDouble(0)));
-        tag.putInt("TileY", Mth.floor(pos.getDouble(1)));
-        tag.putInt("TileZ", Mth.floor(pos.getDouble(2)));
-        return tag;
+    @WrapMethod(method = "placeInWorld")
+    private boolean vs$placeWithVehicles(ServerLevelAccessor level, BlockPos pos, BlockPos pivot,
+        StructurePlaceSettings settings, RandomSource random, int flags, Operation<Boolean> original) {
+        List<Entity> previous = vs$activeVehicles.get();
+        if (vs$capturedEntities.isEmpty() && previous == null) {
+            return original.call(level, pos, pivot, settings, random, flags);
+        }
+        vs$activeVehicles.set(vs$capturedEntities.isEmpty() ? null : vs$placedVehicles);
+        try {
+            return original.call(level, pos, pivot, settings, random, flags);
+        } finally {
+            if (previous == null) vs$activeVehicles.remove();
+            else vs$activeVehicles.set(previous);
+        }
     }
 
-    // Vanilla drops the Passengers tag on placement, so a rider (eg. a parrot on a Create seat) would be lost
     @WrapOperation(
         method = "createEntityIgnoreException",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/EntityType;create(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/world/level/Level;)Ljava/util/Optional;")
     )
-    private static Optional<Entity> vs$createWithPassengers(CompoundTag tag, Level level, Operation<Optional<Entity>> original) {
-        if (!tag.hasUUID(VS_VEHICLE_UUID)) return original.call(tag, level);
+    private static Optional<Entity> vs$createMovedEntity(CompoundTag tag, Level level,
+        Operation<Optional<Entity>> original) {
+        if (tag.contains(VS_RELOCATE_TILE)) {
+            tag.remove(VS_RELOCATE_TILE);
+            ListTag pos = tag.getList("Pos", Tag.TAG_DOUBLE);
+            if (pos.size() == 3) {
+                tag.putInt("TileX", Mth.floor(pos.getDouble(0)));
+                tag.putInt("TileY", Mth.floor(pos.getDouble(1)));
+                tag.putInt("TileZ", Mth.floor(pos.getDouble(2)));
+            }
+        }
+        List<Entity> vehicles = vs$activeVehicles.get();
+        if (vehicles == null || !tag.hasUUID(VS_VEHICLE_UUID)) return original.call(tag, level);
         tag.putUUID(Entity.UUID_TAG, tag.getUUID(VS_VEHICLE_UUID));
         tag.remove(VS_VEHICLE_UUID);
         ListTag pos = tag.getList("Pos", Tag.TAG_DOUBLE);
         if (tag.contains(Entity.PASSENGERS_TAG, Tag.TAG_LIST)) vs$preparePassengers(tag, pos);
         Optional<Entity> vehicle = Optional.ofNullable(EntityType.loadEntityRecursive(tag, level, e -> e));
-        vehicle.ifPresent(vs$placedVehicles::add);
+        vehicle.ifPresent(vehicles::add);
         return vehicle;
     }
 
@@ -197,6 +215,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     ) {
         this.entityInfoList.clear();
         this.vs$capturedEntities.clear();
+        this.vs$placedVehicles.clear();
 
         AABB bounds = new AABB(
             min.getX(), min.getY(), min.getZ(),
@@ -271,7 +290,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
 
             this.entityInfoList.add(entityInfo);
             // Glue across a split stays on both ships
-            if (ownedVoxels == null || !LoadedMods.getCreate() || !CreateContraptionCapture.gluesUnmovedBlocks(entity, ownedVoxels)) {
+            if (ownedVoxels != null && (!LoadedMods.getCreate() || !CreateContraptionCapture.gluesUnmovedBlocks(entity, ownedVoxels))) {
                 this.vs$capturedEntities.add(entity);
             }
         }
