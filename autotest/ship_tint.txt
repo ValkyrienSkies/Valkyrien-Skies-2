@@ -1,0 +1,29 @@
+# A ship of grass and leaves beside the same blocks in the world. With dynamicShipBiomeTinting on and off (t_on, t_off) neither may be
+# white: off, the ship keeps the colour its blocks were baked with.
+world ship_tint
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -8 -55 0 -4 -53 4 minecraft:grass_block
+cmd fill -8 -52 0 -4 -51 1 minecraft:oak_leaves
+cmd fill 4 -55 0 8 -53 4 minecraft:grass_block
+cmd fill 4 -52 0 8 -51 1 minecraft:oak_leaves
+run shipify_box 4 -55 0 8 -51 4
+wait-ships 1
+cmd tp @s 0.5 -50.0 -9.0 0 22
+look 0 22
+run vs_config dynamicShipBiomeTinting true
+wait 60
+run frames settle 20
+screenshot t_on
+run vs_config dynamicShipBiomeTinting false
+wait 80
+run frames settle 20
+screenshot t_off
+quit

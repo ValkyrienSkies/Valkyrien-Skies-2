@@ -8,6 +8,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 
 import org.valkyrienskies.mod.common.VS2ChunkAllocator;
+import org.valkyrienskies.mod.common.config.VSGameConfig;
 
 /**
  * Packs the AO multiplier, the face direction, and the biome-resolver slot into
@@ -73,12 +74,18 @@ public final class VsVertexFlagPacker {
         return VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
+    /**
+     * Which biome colour the shaders multiply into a tinted quad of this block. None with dynamicShipBiomeTinting off: the
+     * shaders do not then, and the quad has to keep the colour it was baked with, or grass on a ship comes out white.
+     */
     public static int resolverTypeFor(BlockState state) {
-        return BiomeColorResolvers.forBlock(state.getBlock());
+        return VSGameConfig.CLIENT.getDynamicShipBiomeTinting() ? BiomeColorResolvers.forBlock(state.getBlock())
+            : BiomeColorResolvers.NONE;
     }
 
     public static int resolverTypeFor(FluidState state) {
-        return state.is(FluidTags.WATER) ? BiomeColorResolvers.WATER : BiomeColorResolvers.NONE;
+        return VSGameConfig.CLIENT.getDynamicShipBiomeTinting() && state.is(FluidTags.WATER) ? BiomeColorResolvers.WATER
+            : BiomeColorResolvers.NONE;
     }
 
     /**
