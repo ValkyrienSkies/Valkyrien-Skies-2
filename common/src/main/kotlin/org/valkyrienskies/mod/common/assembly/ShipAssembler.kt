@@ -369,6 +369,9 @@ object ShipAssembler {
             )
         ))
         toShip.isStatic = false
+        if (fromShip != null && !fromShip.isStatic && piece == null && scale == 1.0) {
+            toShip.setSplitSource(fromShip.id, fromCenter.sub(toCenter, Vector3d()))
+        }
 
         return AssembleContext(toShip, fromCenter, toCenter)
     }
@@ -992,6 +995,9 @@ object ShipAssembler {
                     )
                 ))
                 pending.toShip.isStatic = false
+                if (pending.fromShip != null && !pending.fromShip.isStatic && scale == 1.0) {
+                    pending.toShip.setSplitSource(pending.fromShip.id, fromCenter.sub(centerOfShip, Vector3d()))
+                }
 
                 results.add(AssembleContext(pending.toShip, fromCenter, centerOfShip))
             } finally {
