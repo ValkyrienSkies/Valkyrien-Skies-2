@@ -74,8 +74,7 @@ object ChunkManagement {
             val level = server.getLevelFromDimensionId(chunkWatchTask.dimensionId)!!
 
             val shipAABB: AABBic? = chunkWatchTask.ship.shipAABB
-            val canContainShipBlocks =
-                shipAABB == null || columnOverlapsShipAABB(chunkPos.x, chunkPos.z, shipAABB)
+            val canContainShipBlocks = columnMayContainShipBlocks(chunkPos.x, chunkPos.z, shipAABB)
 
             if (canContainShipBlocks) {
                 level.chunkSource.updateChunkForced(chunkPos, true)
@@ -238,7 +237,7 @@ object ChunkManagement {
                 val shipAABB = ship.shipAABB ?: continue
                 val chunkX = ChunkPos.getX(entry.longKey)
                 val chunkZ = ChunkPos.getZ(entry.longKey)
-                if (level == null || !columnOverlapsShipAABB(chunkX, chunkZ, shipAABB)) continue
+                if (level == null || !columnMayContainShipBlocks(chunkX, chunkZ, shipAABB)) continue
 
                 val chunkPos = ChunkPos(chunkX, chunkZ)
                 level.chunkSource.updateChunkForced(chunkPos, true)
@@ -262,7 +261,8 @@ object ChunkManagement {
         level.chunkSource.removeRegionTicket(VSTicketType.SHIP_CHUNK, chunkPos, 0, chunkPos)
     }
 
-    private fun columnOverlapsShipAABB(chunkX: Int, chunkZ: Int, shipAABB: AABBic): Boolean {
+    internal fun columnMayContainShipBlocks(chunkX: Int, chunkZ: Int, shipAABB: AABBic?): Boolean {
+        if (shipAABB == null) return true
         val minBlockX = chunkX shl 4
         val minBlockZ = chunkZ shl 4
         return minBlockX < shipAABB.maxX() && minBlockX + 15 >= shipAABB.minX() &&

@@ -1,6 +1,8 @@
 package org.valkyrienskies.mod.common.util
 
+import org.joml.primitives.AABBi
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -13,7 +15,7 @@ class SplitQueueTest {
         queue.queue("overworld", 2, 2)
         assertTrue(queue.tick("overworld").isEmpty())
         assertTrue(queue.tick("overworld").isEmpty())
-        assertEquals(listOf(1L, 2L), queue.tick("overworld").sorted())
+        assertEquals(setOf(1L, 2L), queue.tick("overworld").keys)
         assertTrue(queue.tick("overworld").isEmpty())
     }
 
@@ -23,8 +25,8 @@ class SplitQueueTest {
         queue.queue("overworld", 2, 1)
         queue.tick("overworld")
         queue.queue("overworld", 1, 1)
-        assertEquals(listOf(2L), queue.tick("overworld"))
-        assertEquals(listOf(1L), queue.tick("overworld"))
+        assertEquals(setOf(2L), queue.tick("overworld").keys)
+        assertEquals(setOf(1L), queue.tick("overworld").keys)
         assertTrue(queue.tick("overworld").isEmpty())
     }
 
@@ -32,20 +34,32 @@ class SplitQueueTest {
     fun retriesAndNewPiecesSurviveProcessingTheReadyShips() {
         queue.queue("overworld", 1, 0)
         queue.queue("overworld", 2, 0)
-        for (id in queue.tick("overworld")) {
+        for (id in queue.tick("overworld").keys) {
             queue.queue("overworld", id, 1)
             queue.queue("overworld", id + 2, 0)
         }
-        assertEquals(listOf(3L, 4L), queue.tick("overworld").sorted())
-        assertEquals(listOf(1L, 2L), queue.tick("overworld").sorted())
+        assertEquals(setOf(3L, 4L), queue.tick("overworld").keys)
+        assertEquals(setOf(1L, 2L), queue.tick("overworld").keys)
     }
 
     @Test
     fun dimensionsCountDownSeparately() {
         queue.queue("overworld", 1, 0)
         queue.queue("nether", 1, 1)
-        assertEquals(listOf(1L), queue.tick("overworld"))
+        assertEquals(setOf(1L), queue.tick("overworld").keys)
         assertTrue(queue.tick("nether").isEmpty())
-        assertEquals(listOf(1L), queue.tick("nether"))
+        assertEquals(setOf(1L), queue.tick("nether").keys)
+    }
+
+    @Test
+    fun laterEditsInvalidateOnlyTheirOwnAssemblyBounds() {
+        val bounds = AABBi(-2, 128, 15, 3, 129, 16)
+        queue.queue("overworld", 1, 0, bounds)
+        queue.queue("overworld", 2, 0, bounds)
+        bounds.maxX = 9
+        queue.queue("overworld", 1, 0)
+        val ready = queue.tick("overworld")
+        assertNull(ready.getValue(1))
+        assertEquals(AABBi(-2, 128, 15, 3, 129, 16), ready.getValue(2))
     }
 }

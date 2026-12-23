@@ -150,8 +150,11 @@ object ShipAssembler {
 
     // The new ship gets one split check after placement instead of a request per placed block
     private fun placeWithOneSplitRequest(level: ServerLevel, toShip: ServerShip?, place: Runnable) {
+        val newShip = toShip?.activeChunksSet?.size == 0
         ValkyrienSkiesMod.splitHandler.withoutQueuingSplits(level, setOfNotNull(toShip?.id), place)
-        if (toShip != null && VSCoreConfig.SERVER.sp.enableSplitting) ValkyrienSkiesMod.splitHandler.queueSplit(level, toShip.id)
+        if (toShip != null && VSCoreConfig.SERVER.sp.enableSplitting) {
+            ValkyrienSkiesMod.splitHandler.queueSplit(level, toShip.id, if (newShip) toShip.shipAABB else null)
+        }
     }
 
     private val DIRECTIONS = Direction.values()

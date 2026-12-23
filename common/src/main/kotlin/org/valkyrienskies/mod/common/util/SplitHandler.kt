@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.Vec3i
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
+import org.joml.primitives.AABBic
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
@@ -40,18 +41,23 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
         }
     }
 
-    fun queueSplit(level: Level, shipId: ShipId?) {
+    fun queueSplit(level: Level, shipId: ShipId?) = queueSplit(level, shipId, null)
+
+    internal fun queueSplit(level: Level, shipId: ShipId?, assemblyBounds: AABBic?) {
         if (shipId == null || shipsWithSuppressedSplitRequests[level]?.contains(shipId) == true) return
         SPLITLOGGER.logger.debug("[split-debug] queueSplit requested: ship=$shipId dim=${level.dimensionId}")
-        splitQueue.queue(level.dimensionId, shipId, VSGameConfig.SERVER.defaultSplitGraceTimer)
+        splitQueue.queue(level.dimensionId, shipId, VSGameConfig.SERVER.defaultSplitGraceTimer, assemblyBounds)
     }
 
     fun tick(level: ServerLevel) {
-        for (shipId in splitQueue.tick(level.dimensionId)) split(level, shipId)
+        for ((shipId, bounds) in splitQueue.tick(level.dimensionId)) split(level, shipId, null, bounds)
     }
 
     fun split(level: Level, shipId: ShipId, after: Consumer<ServerShip>? = null) {
-        if (level !is ServerLevel) return
+        if (level is ServerLevel) split(level, shipId, after, null)
+    }
+
+    private fun split(level: ServerLevel, shipId: ShipId, after: Consumer<ServerShip>?, assemblyBounds: AABBic?) {
         val loadedShip: LoadedServerShip = level.shipObjectWorld.loadedShips.getById(shipId) ?: return
         val settings = loadedShip.splitSettings()
         if (!settings.canSplit()) {
@@ -59,9 +65,10 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
             return
         }
 
-        val allBlocks = collectShipBlocks(level, loadedShip) ?: run {
+        val bounds = assemblyBounds?.takeIf { it == loadedShip.shipAABB }
+        val allBlocks = collectShipBlocks(level, loadedShip, bounds) ?: run {
             // Give missing chunks time to load before the next scan.
-            splitQueue.queue(level.dimensionId, shipId, maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer))
+            splitQueue.queue(level.dimensionId, shipId, maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer), bounds)
             return
         }
         if (allBlocks.size <= 1) return

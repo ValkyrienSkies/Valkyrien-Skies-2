@@ -2,17 +2,22 @@ package org.valkyrienskies.mod.common.util
 
 import net.minecraft.core.BlockPos
 import net.minecraft.server.level.ServerLevel
+import org.joml.primitives.AABBic
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.util.GameTickOnly
+import org.valkyrienskies.mod.common.world.ChunkManagement
 
+@JvmOverloads
 @OptIn(GameTickOnly::class)
-internal fun collectShipBlocks(level: ServerLevel, ship: LoadedServerShip): Set<BlockPos>? {
+internal fun collectShipBlocks(
+    level: ServerLevel, ship: LoadedServerShip, assemblyBounds: AABBic? = null
+): Set<BlockPos>? {
     val blocks = HashSet<BlockPos>()
     var missingChunk = false
     ship.activeChunksSet.forEach { cx, cz ->
         val chunk = level.chunkSource.getChunkNow(cx, cz)
         if (chunk == null) {
-            missingChunk = true
+            if (ChunkManagement.columnMayContainShipBlocks(cx, cz, assemblyBounds)) missingChunk = true
             return@forEach
         }
         for (sectionIndex in chunk.sections.indices) {
