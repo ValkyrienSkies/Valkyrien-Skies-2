@@ -1,14 +1,15 @@
 package org.valkyrienskies.mod.common.command.commands
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
+import com.mojang.brigadier.exceptions.SimpleCommandExceptionType
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands.argument
 import net.minecraft.commands.Commands.literal
 import net.minecraft.commands.arguments.coordinates.Vec3Argument
 import net.minecraft.network.chat.Component.translatable
 import org.valkyrienskies.core.api.ships.ServerShip
-import org.valkyrienskies.core.api.world.ServerShipWorld
 import org.valkyrienskies.core.api.ships.ShipTeleportData
+import org.valkyrienskies.core.api.world.ServerShipWorld
 import org.valkyrienskies.mod.common.command.arguments.RelativeVector3Argument
 import org.valkyrienskies.mod.common.command.arguments.ShipArgument
 import org.valkyrienskies.mod.common.command.getMessage
@@ -17,13 +18,25 @@ import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.vsCore
-import kotlin.collections.forEach
 
 object TeleportCommand {
+    private const val TELEPORT_FAILED = "command.valkyrienskies.teleport.failed"
     private const val TELEPORT_SHIP_SUCCESS_MESSAGE = "command.valkyrienskies.teleport.success"
     private const val TELEPORT_ONE_SHIP_SUCCESS_MESSAGE = "command.valkyrienskies.teleport.success_one"
     private const val TELEPORTED_MULTIPLE_SHIPS_SUCCESS = "command.valkyrienskies.teleport.multiple_ship_success"
     private const val TELEPORT_FIRST_ARG_CAN_ONLY_INPUT_1_SHIP = "command.valkyrienskies.mc_teleport.can_only_teleport_to_one_ship"
+
+    internal fun teleportShips(world: ServerShipWorld, ships: Collection<ServerShip>, data: ShipTeleportData) {
+        for (ship in ships) {
+            try {
+                vsCore.teleportShip(world, ship, data)
+            } catch (ex: IllegalArgumentException) {
+                throw SimpleCommandExceptionType(
+                    translatable(TELEPORT_FAILED, ship.slug ?: ship.id.toString(), ex.message.orEmpty())
+                ).create()
+            }
+        }
+    }
 
     fun register(vs: LiteralArgumentBuilder<CommandSourceStack>) {
         vs.then(
@@ -42,12 +55,7 @@ object TeleportCommand {
                                     newPos = position.toJOML(),
                                     newDimension = dimensionId
                                 )
-                            r.forEach { ship ->
-                                vsCore.teleportShip(
-                                    it.source.shipWorld as ServerShipWorld,
-                                    ship, shipTeleportData
-                                )
-                            }
+                            teleportShips(it.source.shipWorld as ServerShipWorld, r, shipTeleportData)
                             it.source.sendSuccess(
                                 {
                                     translatable(
@@ -79,12 +87,7 @@ object TeleportCommand {
                                         ),
                                         newDimension = dimensionId
                                     )
-                                r.forEach { ship ->
-                                    vsCore.teleportShip(
-                                        it.source.shipWorld as ServerShipWorld,
-                                        ship, shipTeleportData
-                                    )
-                                }
+                                teleportShips(it.source.shipWorld as ServerShipWorld, r, shipTeleportData)
                                 it.source.sendSuccess(
                                     {
                                         translatable(
@@ -122,12 +125,7 @@ object TeleportCommand {
                                             newVel = velocity.toVector3d(0.0, 0.0, 0.0),
                                             newDimension = dimensionId
                                         )
-                                    r.forEach { ship ->
-                                        vsCore.teleportShip(
-                                            it.source.shipWorld as ServerShipWorld,
-                                            ship, shipTeleportData
-                                        )
-                                    }
+                                    teleportShips(it.source.shipWorld as ServerShipWorld, r, shipTeleportData)
                                     it.source.sendSuccess(
                                         {
                                             translatable(
@@ -171,12 +169,7 @@ object TeleportCommand {
                                                 newOmega = angularVelocity.toVector3d(0.0, 0.0, 0.0),
                                                 newDimension = dimensionId
                                             )
-                                        r.forEach { ship ->
-                                            vsCore.teleportShip(
-                                                it.source.shipWorld as ServerShipWorld,
-                                                ship, shipTeleportData
-                                            )
-                                        }
+                                        teleportShips(it.source.shipWorld as ServerShipWorld, r, shipTeleportData)
                                         it.source.sendSuccess(
                                             {
                                                 translatable(

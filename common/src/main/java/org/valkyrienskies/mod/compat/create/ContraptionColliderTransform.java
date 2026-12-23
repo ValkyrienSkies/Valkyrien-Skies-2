@@ -1,12 +1,36 @@
 package org.valkyrienskies.mod.compat.create;
 
+import static org.valkyrienskies.mod.common.util.VectorConversionsMCKt.toJOML;
+import static org.valkyrienskies.mod.common.util.VectorConversionsMCKt.toMinecraft;
+
+import java.util.function.UnaryOperator;
+import javax.annotation.Nullable;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.joml.Vector3ic;
+import org.valkyrienskies.core.api.ships.Ship;
 
 /** Create rotates local block corners about (0.5, 0.5, 0.5). */
 public final class ContraptionColliderTransform {
+    public static final double MAX_MOVEMENT = 20.0;
+
     private ContraptionColliderTransform() { }
+
+    public static Vec3 collide(final Vec3 motion, @Nullable final Ship contraptionShip,
+        @Nullable final Ship entityShip, final UnaryOperator<Vec3> resolve) {
+        final Vec3 movement = transformMotion(motion, contraptionShip, entityShip);
+        if (!(movement.lengthSqr() < MAX_MOVEMENT * MAX_MOVEMENT)) return Vec3.ZERO;
+        return transformMotion(resolve.apply(movement), entityShip, contraptionShip);
+    }
+
+    private static Vec3 transformMotion(final Vec3 motion, @Nullable final Ship from, @Nullable final Ship to) {
+        if (from == to) return motion;
+        final Vector3d direction = toJOML(motion);
+        if (from != null) from.getShipToWorld().transformDirection(direction);
+        if (to != null) to.getWorldToShip().transformDirection(direction);
+        return toMinecraft(direction);
+    }
 
     public static Vector3d pivot(Vector3dc anchor) {
         return new Vector3d(anchor).add(0.5, 0.5, 0.5);

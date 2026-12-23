@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.mixin.server;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.valkyrienskies.core.internal.physics.VsiFluidGameplaySnapshot;
 import org.valkyrienskies.mod.common.fluid.FractionalFluidLifecycle;
 import org.valkyrienskies.mod.common.fluid.FractionalFluidTransferScope;
@@ -12,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import kotlin.Unit;
 import net.minecraft.BlockUtil;
@@ -79,11 +82,13 @@ import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.portals.ShipPortalRegistry;
 import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils;
+import org.valkyrienskies.mod.common.util.ShipChunkTransfer;
 import org.valkyrienskies.mod.common.util.ShipSettingsKt;
 import org.valkyrienskies.mod.common.util.VSLevelChunk;
 import org.valkyrienskies.mod.common.util.VSServerLevel;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.world.ChunkManagement;
+import org.valkyrienskies.mod.common.world.ServerPhysicsPause;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.Weather2Compat;
 import org.valkyrienskies.mod.compat.immersiveportals.ImmersiveShipPortals;
@@ -106,6 +111,9 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
 
     @Unique
     private VsiPipeline vsPipeline;
+
+    @Unique
+    private final ServerPhysicsPause vs$physicsPause = new ServerPhysicsPause();
 
     @Unique
     private Set<String> loadedLevels = new HashSet<>();
@@ -230,11 +238,26 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         org.valkyrienskies.mod.common.networking.VsNetworkPlatform.flushAllServer();
     }
 
-    @Inject(
-        method = "tickServer",
-        at = @At("HEAD")
-    )
-    private void preTick(final CallbackInfo ci) {
+    @Inject(method = "runServer", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/MinecraftServer;tickServer(Ljava/util/function/BooleanSupplier;)V",
+        shift = Shift.AFTER))
+    private void vs$afterServerTick(final CallbackInfo ci) {
+        if (vsPipeline != null && MinecraftServer.class.cast(this).isDedicatedServer()) {
+            vs$physicsPause.afterServerTick(vsPipeline);
+        }
+    }
+
+    @WrapOperation(method = "tickServer", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/MinecraftServer;tickChildren(Ljava/util/function/BooleanSupplier;)V"))
+    private void vs$tickWorlds(final MinecraftServer server, final BooleanSupplier hasTimeLeft, final Operation<Void> tick) {
+        if (server.isDedicatedServer()) vs$physicsPause.beforeWorldTick(vsPipeline);
+        vs$preTick();
+        tick.call(server, hasTimeLeft);
+        vs$postTick();
+    }
+
+    @Unique
+    private void vs$preTick() {
         final Set<VsiPlayer> vsPlayers = playerList.getPlayers().stream()
             .map(VSGameUtilsKt::getPlayerWrapper).collect(Collectors.toSet());
         shipWorld.setPlayers(vsPlayers);
@@ -291,11 +314,8 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     @Shadow
     public abstract boolean isNetherEnabled();
 
-    @Inject(
-        method = "tickServer",
-        at = @At("TAIL")
-    )
-    private void postTick(final CallbackInfo ci) {
+    @Unique
+    private void vs$postTick() {
         fractionalFluidSources.recoverTransfers(dimensionToLevelMap, fluidOutflowManager);
         vsPipeline.postTickGame();
         fluidBlockInteractions.tick(shipWorld, dimensionToLevelMap);
@@ -599,6 +619,20 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
             dimensionToLevelMap.get(outflow.getDimensionId()),
             outflow
         );
+    }
+
+    @Override
+    public void validateTerrainTransfer(
+        @NotNull final IShipActiveChunksSet shipChunks,
+        @NotNull final String srcDimension,
+        @NotNull final String destDimension
+    ) {
+        final ServerLevel source = getLevelFromDimensionId(srcDimension);
+        final ServerLevel destination = getLevelFromDimensionId(destDimension);
+        if (source == null || destination == null) {
+            throw new IllegalArgumentException("Cannot transfer ship terrain from " + srcDimension + " to " + destDimension);
+        }
+        shipChunks.forEach((final int x, final int z) -> ShipChunkTransfer.validate(source.getChunk(x, z), destination));
     }
 
     @Override

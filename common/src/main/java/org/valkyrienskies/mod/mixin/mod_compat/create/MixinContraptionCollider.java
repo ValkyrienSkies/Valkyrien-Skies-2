@@ -30,6 +30,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
+import org.valkyrienskies.mod.compat.create.ContraptionColliderTransform;
 
 @Mixin(ContraptionCollider.class)
 public abstract class MixinContraptionCollider {
@@ -116,14 +117,14 @@ public abstract class MixinContraptionCollider {
             if (ship != null) {
                 Vector3d newPos = new Vector3d(x, y, z);
                 ship.getShipToWorld().transformPosition(newPos, newPos);
-                if (instance.position().distanceTo(toMinecraft(newPos)) < 20) {
+                if (instance.position().distanceTo(toMinecraft(newPos)) < ContraptionColliderTransform.MAX_MOVEMENT) {
                     instance.setPos(newPos.x, newPos.y, newPos.z);
                 } else
                     warn1(newPos);
             }
         } else {
 
-            if (instance.position().distanceTo(new Vec3(x, y, z)) < 20) {
+            if (instance.position().distanceTo(new Vec3(x, y, z)) < ContraptionColliderTransform.MAX_MOVEMENT) {
                 instance.setPos(x, y, z);
             } else
                 warn2(x, y, z);
@@ -254,34 +255,12 @@ public abstract class MixinContraptionCollider {
         return aaaaaaaaaaaaaa(contraptionEnt, entity, anchorVec, rotationMatrix, yawOffset);
     }
 
-    @Unique
-    private static Vec3 adjustCollide(Vec3 contactPoint, Entity entity) {
-        Vec3 result = collide(contactPoint, entity);
-
-        if (VSGameUtilsKt.isBlockInShipyard(entity.getCommandSenderWorld(), contactPoint.x, contactPoint.y, contactPoint.z)
-                && !VSGameUtilsKt.isBlockInShipyard(entity.getCommandSenderWorld(), entity.blockPosition())) {
-            Ship ship = VSGameUtilsKt.getShipManagingPos(entity.getCommandSenderWorld(), contactPoint);
-            if (ship != null) {
-                Vec3 temp = toMinecraft(ship.getShipToWorld().transformPosition(toJOML(contactPoint)));
-                result = collide(temp, entity);
-                result = toMinecraft(ship.getWorldToShip().transformPosition(toJOML(result)));
-            }
-        } else if (!VSGameUtilsKt.isBlockInShipyard(entity.getCommandSenderWorld(), contactPoint.x, contactPoint.y, contactPoint.z)
-                && VSGameUtilsKt.isBlockInShipyard(entity.getCommandSenderWorld(), entity.blockPosition())) {
-            Ship ship = VSGameUtilsKt.getShipManagingPos(entity.getCommandSenderWorld(), entity.blockPosition());
-            if (ship != null) {
-                Vec3 temp = toMinecraft(ship.getWorldToShip().transformPosition(toJOML(contactPoint)));
-                result = collide(temp, entity);
-                result = toMinecraft(ship.getShipToWorld().transformPosition(toJOML(result)));
-            }
-        }
-
-        return result;
-    }
-
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lcom/simibubi/create/content/contraptions/ContraptionCollider;collide(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/entity/Entity;)Lnet/minecraft/world/phys/Vec3;"))
-    private static Vec3 redirectEntityGetBoundingBoxCollide(Vec3 contactPoint, Entity entity) {
-        return adjustCollide(contactPoint, entity);
+    private static Vec3 redirectEntityGetBoundingBoxCollide(final Vec3 motion, final Entity entity,
+        final AbstractContraptionEntity contraption) {
+        final Ship contraptionShip = VSGameUtilsKt.getShipManagingPos(contraption.level(), contraption.getAnchorVec());
+        final Ship entityShip = VSGameUtilsKt.getShipManagingPos(entity.level(), entity.blockPosition());
+        return ContraptionColliderTransform.collide(motion, contraptionShip, entityShip, delta -> collide(delta, entity));
     }
 
     //@Redirect(method = "getWorldToLocalTranslation(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/Vec3;Lcom/simibubi/create/foundation/collision/Matrix3d;F)Lnet/minecraft/world/phys/Vec3;", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getBoundingBox()Lnet/minecraft/world/phys/AABB;"))

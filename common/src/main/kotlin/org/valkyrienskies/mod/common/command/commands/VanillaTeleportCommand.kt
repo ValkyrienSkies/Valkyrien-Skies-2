@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.builder.RequiredArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
+import com.mojang.brigadier.exceptions.SimpleCommandExceptionType
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands.argument
 import net.minecraft.commands.Commands.literal
@@ -11,6 +12,7 @@ import net.minecraft.commands.arguments.EntityAnchorArgument
 import net.minecraft.commands.arguments.EntityArgument
 import net.minecraft.commands.arguments.coordinates.RotationArgument
 import net.minecraft.commands.arguments.coordinates.Vec3Argument
+import net.minecraft.core.BlockPos
 import net.minecraft.network.chat.Component
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.server.level.ServerLevel
@@ -190,7 +192,7 @@ object VanillaTeleportCommand {
         position: Vec3,
         facingPosition: Vec3
     ) {
-        if (!Level.isInSpawnableBounds(net.minecraft.core.BlockPos.containing(position))) {
+        if (!Level.isInSpawnableBounds(BlockPos.containing(position))) {
             return
         }
 
@@ -366,9 +368,7 @@ object VanillaTeleportCommand {
                 newDimension = level.dimensionId
             )
         }
-        ships.forEach { ship ->
-            vsCore.teleportShip(source.server.shipObjectWorld as ServerShipWorld, ship, teleportData)
-        }
+        TeleportCommand.teleportShips(source.server.shipObjectWorld as ServerShipWorld, ships, teleportData)
     }
 
     private fun getShipTargets(context: CommandContext<CommandSourceStack>): List<ServerShip> =
@@ -377,7 +377,7 @@ object VanillaTeleportCommand {
     private fun getSingleShip(context: CommandContext<CommandSourceStack>, argumentName: String): Ship {
         val ships = ShipArgument.getShips(context, argumentName).toList()
         if (ships.size != 1) {
-            throw com.mojang.brigadier.exceptions.SimpleCommandExceptionType(
+            throw SimpleCommandExceptionType(
                 Component.translatable(ERROR_ONE_SHIP_DESTINATION)
             ).create()
         }

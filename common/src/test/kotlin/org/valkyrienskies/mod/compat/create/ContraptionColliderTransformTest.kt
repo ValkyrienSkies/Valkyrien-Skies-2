@@ -1,12 +1,47 @@
 package org.valkyrienskies.mod.compat.create
 
+import io.mockk.every
+import io.mockk.mockk
+import net.minecraft.world.phys.Vec3
+import org.joml.Matrix4d
 import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.joml.Vector3i
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.valkyrienskies.core.api.ships.Ship
 
 class ContraptionColliderTransformTest {
+    @Test
+    fun collisionUsesOneDisplacementQueryInTheEntityFrame() {
+        val matrix = Matrix4d().translation(28_000_000.0, 100.0, -27_000_000.0).rotateY(Math.PI / 2).scale(2.0)
+        val ship = mockk<Ship>()
+        every { ship.shipToWorld } returns matrix
+        every { ship.worldToShip } returns matrix.invert(Matrix4d())
+        val local = Vec3(0.25, 0.0, 0.0)
+        val world = Vec3(0.0, 0.0, -0.5)
+        var calls = 0
+        for ((source, destination) in listOf(ship to null, null to ship, ship to ship, null to null)) {
+            val requested = if (source == null) world else local
+            val expected = if (destination == null) world else local
+            val result = ContraptionColliderTransform.collide(requested, source, destination) { movement ->
+                calls++
+                assertEquals(0.0, movement.distanceTo(expected), 1e-10)
+                movement.scale(0.5)
+            }
+            assertEquals(0.0, result.distanceTo(requested.scale(0.5)), 1e-10)
+        }
+        assertEquals(4, calls)
+    }
+
+    @Test
+    fun impossibleMotionNeverStartsAnUnboundedCollisionSweep() {
+        for (length in listOf(28_000_000.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            val movement = Vec3(length, 0.0, 0.0)
+            assertEquals(Vec3.ZERO, ContraptionColliderTransform.collide(movement, null, null) { error("queried") })
+        }
+    }
+
     @Test
     fun voxelCentersMatchCreateForRotatedAndScaledParents() {
         val anchor = Vector3d(12.0, -3.0, 5.0)
