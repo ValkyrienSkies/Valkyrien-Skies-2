@@ -636,6 +636,16 @@ public class SodiumCompat {
         lastBoundListsFrame = frameToken;
     }
 
+    /**
+     * The pass's program was unbound by a real end(); the next begin() must bind it again, even for the same
+     * pass. Without this, a second draw in one pass (another ship, another piece of a split ship, or a blended
+     * ship's other passes) skips the bind and sets its uniforms with no program in use.
+     */
+    public static void programEnded() {
+        lastBoundPath = BoundPath.UNSET;
+        lastBoundPass = null;
+    }
+
     private static void advanceFrameToken() {
         frameToken++;
         lastBoundPath = BoundPath.UNSET;
@@ -752,127 +762,240 @@ public class SodiumCompat {
         }
 
         final DefaultChunkRenderer chunkRenderer = (DefaultChunkRenderer) manager.getChunkRenderer();
-
-        final Vector3d cameraWorldScratch = new Vector3d();
-        final Vector3d cameraShipSpaceScratch = new Vector3d();
-        final Matrix4d newModelViewScratch = new Matrix4d();
-        final Matrix4d localToCameraRelScratch = new Matrix4d();
-        final Matrix4f modelViewScratch = new Matrix4f();
-        final Matrix4f transformScratch = new Matrix4f();
-        final Matrix4f localToWorldScratch = new Matrix4f();
+        final DrawScratch scratch = new DrawScratch();
 
         for (int i = 0; i < renderableShips.size(); i++) {
-            final ClientShip ship = renderableShips.get(i);
-            final ShipRenderLists renderList = renderableRenderLists.get(i);
-            VSGameEvents.INSTANCE.getRenderShipSodium()
-                .emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
-            final ShipTransform shipTransform = ship.getRenderTransform();
-
-            final float distanceScaling = 1 / (float) shipTransform.getShipToWorldScaling().x();
-            final float initialFogStart = RenderSystem.getShaderFogStart();
-            final float initialFogEnd = RenderSystem.getShaderFogEnd();
-
-            if (distanceScaling != 1f) {
-                RenderSystem.setShaderFogStart(initialFogStart * distanceScaling);
-                RenderSystem.setShaderFogEnd(initialFogEnd * distanceScaling);
-            }
-
-            cameraWorldScratch.set(x, y, z);
-            shipTransform.getWorldToShip().transformPosition(cameraWorldScratch, cameraShipSpaceScratch);
-            final Matrix4dc shipToWorld = shipTransform.getShipToWorld();
-            newModelViewScratch
-                .set(matrices.modelView())
-                .translate(-x, -y, -z)
-                .mul(shipToWorld)
-                .translate(cameraShipSpaceScratch);
-            modelViewScratch.set(newModelViewScratch);
-
-            // Build a precision-friendly matrix that maps a sodium-chunk-local vertex pos to
-            // (worldPos - renderOrigin), where renderOrigin is the integer camera world block position.
-            // Combined with the ivec3 renderOrigin uniform, the shader can reconstruct an exact world
-            // block pos for the flywheel-style light fetch.
-            //
-            // We want `M * p = worldPos - origin = S*(p + cameraShipSpace) - origin`. To stay
-            // precision-friendly when origin can be ~30M, we build:
-            //   T(camera-origin) * T(-camera) * S * T(cameraShipSpace) = T(-origin) * S * T(cameraShipSpace)
-            // where the FINAL translation column equals (cameraWorld - origin) ~= frac and is therefore
-            // safe to truncate to float.
-            final int originX = (int) Math.floor(x);
-            final int originY = (int) Math.floor(y);
-            final int originZ = (int) Math.floor(z);
-            localToCameraRelScratch
-                .identity()
-                .translate(-originX, -originY, -originZ)
-                .mul(shipToWorld)
-                .translate(cameraShipSpaceScratch);
-
-            final ChunkRenderMatrices shipMatrices =
-                new ChunkRenderMatrices(matrices.projection(), new Matrix4f(modelViewScratch));
-
-            // Stash uniforms for the mixin's redirected begin() to consume.
-            transformScratch.set(shipToWorld);
-            pushTransform(transformScratch);
-            localToWorldScratch.set(localToCameraRelScratch);
-            pushLocalToWorld(localToWorldScratch);
-            pushRenderOrigin(originX, originY, originZ);
-            pushSelfShipIndex(getShipOccluderList().indexOfShip(ship.getId()));
-            IS_RENDERING_SHIP.set(true);
-
-            // Bind the world-light + biome-color buffer textures so the ship shader can sample them.
-            // Bound only when the corresponding feature is enabled, and only once per frame — these are
-            // the same GL buffer textures for every ship this frame.
-            if (needsListRebind()) {
-                if (storage != null) {
-                    storage.bind(LIGHT_SECTIONS_TEXTURE_UNIT, LIGHT_LUT_TEXTURE_UNIT);
-                }
-                if (biomeStorage != null) {
-                    biomeStorage.bind(BIOME_SECTIONS_TEXTURE_UNIT, BIOME_LUT_TEXTURE_UNIT);
-                }
-                if (VSGameConfig.CLIENT.getDynamicShipToWorldLighting()) {
-                    // Must bind the same set as MixinDefaultChunkRenderer's branches: they share
-                    // recordListsBound() state, so whichever runs first in a frame is the only one
-                    // that binds, and anything missing here would be left unbound for both.
-                    getShipEmitterList().bind(SHIP_EMITTER_LIST_TEXTURE_UNIT);
-                    getShipOccluderList().bind(SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
-                    getWorldFromShipStorage().bind(
-                        WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
-                }
-                recordListsBound();
-            }
-
-            setLastShipInBatch(i == renderableShips.size() - 1);
-
-            // The globals block is written once per frame for the world's matrices; each ship needs its
-            // own model-view in there, so clear the latch and rewrite it.
-            writeGlobalUniforms(uniforms, commandList, shipMatrices, fog);
-
-            // Drop any draw-command batches the world pass (or the previous ship) left cached on these
-            // regions — the cache is keyed by region and pass only.
-            renderList.invalidateCachedBatches(pass);
-
-            chunkRenderer.render(shipMatrices, commandList, renderList, pass,
-                new CameraTransform(cameraShipSpaceScratch.x(), cameraShipSpaceScratch.y(),
-                    cameraShipSpaceScratch.z()),
-                fog, indexedRendering,
-                uniforms.getUniformBuffer(), uniforms.getSectionTimeInfoTexture(commandList));
-
-            renderList.invalidateCachedBatches(pass);
-            IS_RENDERING_SHIP.set(false);
-            pushSelfShipIndex(-1);
-
-            if (distanceScaling != 1f) {
-                RenderSystem.setShaderFogStart(initialFogStart);
-                RenderSystem.setShaderFogEnd(initialFogEnd);
-            }
-
-            VSGameEvents.INSTANCE.getPostRenderShipSodium()
-                .emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
+            drawShip(chunkRenderer, uniforms, fog, indexedRendering, matrices, pass, x, y, z, commandList,
+                renderableShips.get(i), renderableRenderLists.get(i), storage, biomeStorage,
+                i == renderableShips.size() - 1, scratch);
         }
 
         // Put the world's matrices back so the remaining passes of this frame — which call
         // UniformBufferManager#update but are latched out of it — don't render with the last ship's
         // model-view.
         writeGlobalUniforms(uniforms, commandList, matrices, fog);
+    }
+
+    /** Matrices reused across the ships of one pass, so drawing a ship allocates nothing of its own. */
+    private static final class DrawScratch {
+        final Vector3d cameraWorld = new Vector3d();
+        final Vector3d cameraShipSpace = new Vector3d();
+        final Matrix4d newModelView = new Matrix4d();
+        final Matrix4d localToCameraRel = new Matrix4d();
+        final Matrix4f modelView = new Matrix4f();
+        final Matrix4f transform = new Matrix4f();
+        final Matrix4f localToWorld = new Matrix4f();
+    }
+
+    /**
+     * One ship through the ship program, from a camera at (x, y, z) in world coordinates. The world pass
+     * calls this for each visible ship; a ship portrait calls it with its own list and camera.
+     */
+    private static void drawShip(final DefaultChunkRenderer chunkRenderer, final UniformBufferManager uniforms,
+        final FogParameters fog, final boolean indexedRendering, final ChunkRenderMatrices matrices,
+        final TerrainRenderPass pass, final double x, final double y, final double z, final CommandList commandList,
+        final ClientShip ship, final ShipRenderLists renderList, final VsShipLightStorage storage,
+        final VsShipBiomeColorStorage biomeStorage, final boolean lastInBatch, final DrawScratch scratch) {
+        VSGameEvents.INSTANCE.getRenderShipSodium()
+            .emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
+        final ShipTransform shipTransform = ship.getRenderTransform();
+
+        final float distanceScaling = 1 / (float) shipTransform.getShipToWorldScaling().x();
+        final float initialFogStart = RenderSystem.getShaderFogStart();
+        final float initialFogEnd = RenderSystem.getShaderFogEnd();
+
+        if (distanceScaling != 1f) {
+            RenderSystem.setShaderFogStart(initialFogStart * distanceScaling);
+            RenderSystem.setShaderFogEnd(initialFogEnd * distanceScaling);
+        }
+
+        scratch.cameraWorld.set(x, y, z);
+        shipTransform.getWorldToShip().transformPosition(scratch.cameraWorld, scratch.cameraShipSpace);
+        final Matrix4dc shipToWorld = shipTransform.getShipToWorld();
+        scratch.newModelView
+            .set(matrices.modelView())
+            .translate(-x, -y, -z)
+            .mul(shipToWorld)
+            .translate(scratch.cameraShipSpace);
+        scratch.modelView.set(scratch.newModelView);
+
+        // Build a precision-friendly matrix that maps a sodium-chunk-local vertex pos to
+        // (worldPos - renderOrigin), where renderOrigin is the integer camera world block position.
+        // Combined with the ivec3 renderOrigin uniform, the shader can reconstruct an exact world
+        // block pos for the flywheel-style light fetch.
+        //
+        // We want `M * p = worldPos - origin = S*(p + cameraShipSpace) - origin`. To stay
+        // precision-friendly when origin can be ~30M, we build:
+        //   T(camera-origin) * T(-camera) * S * T(cameraShipSpace) = T(-origin) * S * T(cameraShipSpace)
+        // where the FINAL translation column equals (cameraWorld - origin) ~= frac and is therefore
+        // safe to truncate to float.
+        final int originX = (int) Math.floor(x);
+        final int originY = (int) Math.floor(y);
+        final int originZ = (int) Math.floor(z);
+        scratch.localToCameraRel
+            .identity()
+            .translate(-originX, -originY, -originZ)
+            .mul(shipToWorld)
+            .translate(scratch.cameraShipSpace);
+
+        final ChunkRenderMatrices shipMatrices =
+            new ChunkRenderMatrices(matrices.projection(), new Matrix4f(scratch.modelView));
+
+        // Stash uniforms for the mixin's redirected begin() to consume.
+        scratch.transform.set(shipToWorld);
+        pushTransform(scratch.transform);
+        scratch.localToWorld.set(scratch.localToCameraRel);
+        pushLocalToWorld(scratch.localToWorld);
+        pushRenderOrigin(originX, originY, originZ);
+        pushSelfShipIndex(getShipOccluderList().indexOfShip(ship.getId()));
+        IS_RENDERING_SHIP.set(true);
+
+        // Bind the world-light + biome-color buffer textures so the ship shader can sample them.
+        // Bound only when the corresponding feature is enabled, and only once per frame — these are
+        // the same GL buffer textures for every ship this frame.
+        if (needsListRebind()) {
+            if (storage != null) {
+                storage.bind(LIGHT_SECTIONS_TEXTURE_UNIT, LIGHT_LUT_TEXTURE_UNIT);
+            }
+            if (biomeStorage != null) {
+                biomeStorage.bind(BIOME_SECTIONS_TEXTURE_UNIT, BIOME_LUT_TEXTURE_UNIT);
+            }
+            if (VSGameConfig.CLIENT.getDynamicShipToWorldLighting()) {
+                // Must bind the same set as MixinDefaultChunkRenderer's branches: they share
+                // recordListsBound() state, so whichever runs first in a frame is the only one
+                // that binds, and anything missing here would be left unbound for both.
+                getShipEmitterList().bind(SHIP_EMITTER_LIST_TEXTURE_UNIT);
+                getShipOccluderList().bind(SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
+                getWorldFromShipStorage().bind(
+                    WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
+            }
+            recordListsBound();
+        }
+
+        setLastShipInBatch(lastInBatch);
+
+        // The globals block is written once per frame for the world's matrices; each ship needs its
+        // own model-view in there, so clear the latch and rewrite it.
+        writeGlobalUniforms(uniforms, commandList, shipMatrices, fog);
+
+        // Drop any draw-command batches the world pass (or the previous ship) left cached on these
+        // regions — the cache is keyed by region and pass only.
+        renderList.invalidateCachedBatches(pass);
+
+        try {
+            chunkRenderer.render(shipMatrices, commandList, renderList, pass,
+                new CameraTransform(scratch.cameraShipSpace.x(), scratch.cameraShipSpace.y(),
+                    scratch.cameraShipSpace.z()),
+                fog, indexedRendering,
+                uniforms.getUniformBuffer(), uniforms.getSectionTimeInfoTexture(commandList));
+        } finally {
+            renderList.invalidateCachedBatches(pass);
+            IS_RENDERING_SHIP.set(false);
+            pushSelfShipIndex(-1);
+            setLastShipInBatch(true);
+
+            if (distanceScaling != 1f) {
+                RenderSystem.setShaderFogStart(initialFogStart);
+                RenderSystem.setShaderFogEnd(initialFogEnd);
+            }
+        }
+
+        VSGameEvents.INSTANCE.getPostRenderShipSodium()
+            .emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
+    }
+
+    /** Lightmap a portrait draws with in place of the world's, or -1; see {@link #renderShipPortrait}. */
+    private static int portraitLightmap = -1;
+    /** Set while {@link #renderShipPortrait} draws; the begin() redirect then always takes the VS ship program. */
+    private static boolean renderingPortrait;
+
+    public static boolean isRenderingPortrait() {
+        return renderingPortrait;
+    }
+
+    /**
+     * Called by the begin() redirect just before the program's setupState binds slot 2 as the lightmap: by
+     * then the pass's own setup has put the world lightmap there, so this is where a full-bright portrait
+     * swaps in its own.
+     */
+    public static void applyPortraitLightmap() {
+        if (portraitLightmap >= 0) RenderSystem.setShaderTexture(2, portraitLightmap);
+    }
+
+    /**
+     * Forget what the bind elision believes is bound, without starting a new frame. A portrait draws
+     * outside the frame's pass sequence, so neither it nor the pass after it may trust that state.
+     */
+    private static void forgetBoundState() {
+        lastBoundPath = BoundPath.UNSET;
+        lastBoundPass = null;
+        lastBoundListsFrame = frameToken - 1;
+    }
+
+    /**
+     * Draws one ship, whole and unculled, through {@link #drawShip}, from a camera given in world coordinates.
+     * Used by ship portraits, which move their shipyard camera into the world before calling this.
+     *
+     * <p>The differences from the world pass: the section list is built for the call (every section of the
+     * ship, not the frame's frustum-culled one), there is no fog, and it runs in its own managed-code bracket
+     * because it is outside Sodium's chunk pass. The globals block is left unlatched afterwards, so whatever
+     * pass the world draws next rewrites its own matrices instead of inheriting the portrait's.
+     *
+     * @param lightmapOverride a texture to use as the lightmap in place of the world's, or -1
+     * @return whether any pass had geometry to draw
+     */
+    public static boolean renderShipPortrait(final ClientShip ship, final Matrix4f projection,
+        final Matrix4f modelView, final double x, final double y, final double z, final boolean opaqueOnly,
+        final int lightmapOverride) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        if (renderer == null) return false;
+        final SodiumWorldRendererAccessor rendererAccess = (SodiumWorldRendererAccessor) renderer;
+        final RenderSectionManager manager = rendererAccess.vs$getRenderSectionManager();
+        final UniformBufferManager uniforms = rendererAccess.vs$getUniformBufferManager();
+        if (manager == null || uniforms == null) return false;
+        final ShipRenderLists list = ((RenderSectionManagerDuck) manager).vs$createShipPortraitLists(ship);
+        if (list == null || list.isEmpty()) return false;
+
+        final VsShipLightStorage storage = VSGameConfig.CLIENT.getDynamicShipLighting() ? getLightStorage() : null;
+        final VsShipBiomeColorStorage biomeStorage =
+            VSGameConfig.CLIENT.getDynamicShipBiomeTinting() ? getBiomeStorage() : null;
+        final ChunkRenderMatrices matrices = new ChunkRenderMatrices(projection, modelView);
+        final DefaultChunkRenderer chunkRenderer = (DefaultChunkRenderer) manager.getChunkRenderer();
+
+        // exitManagedCode() switches the device off whoever switched it on, so enter only if nobody has.
+        final boolean entered =
+            !((org.valkyrienskies.mod.mixin.mod_compat.sodium09.GLRenderDeviceAccessor) RenderDevice.INSTANCE).vs$isActive();
+        if (entered) RenderDevice.enterManagedCode();
+        final int atlas = RenderSystem.getShaderTexture(0);
+        final int lightmap = RenderSystem.getShaderTexture(2);
+        forgetBoundState();
+        portraitLightmap = lightmapOverride;
+        renderingPortrait = true;
+        boolean drew = false;
+        try (CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
+            RenderSystem.setShaderTexture(0, net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS);
+            RenderSystem.setShaderTexture(2, ((org.valkyrienskies.mod.mixin.accessors.client.render.LightTextureAccessor)
+                Minecraft.getInstance().gameRenderer.lightTexture()).vs$getLightTexture().getId());
+            final DrawScratch scratch = new DrawScratch();
+            for (final TerrainRenderPass pass : DefaultTerrainRenderPasses.ALL) {
+                if (opaqueOnly && pass.isTranslucent()) continue;
+                if (!hasRenderableGeometryForPass(list, pass)) continue;
+                drawShip(chunkRenderer, uniforms, FogParameters.NONE, rendererAccess.vs$getUseTranslucencySorting(),
+                    matrices, pass, x, y, z, commandList, ship, list, storage, biomeStorage, true, scratch);
+                drew = true;
+            }
+        } finally {
+            IS_RENDERING_SHIP.set(false);
+            pushSelfShipIndex(-1);
+            portraitLightmap = -1;
+            renderingPortrait = false;
+            forgetBoundState();
+            ((UniformBufferManagerAccessor) uniforms).vs$setHasUpdatedThisFrame(false);
+            RenderSystem.setShaderTexture(0, atlas);
+            RenderSystem.setShaderTexture(2, lightmap);
+            if (entered) RenderDevice.exitManagedCode();
+        }
+        return drew;
     }
 
     private static void writeGlobalUniforms(final UniformBufferManager uniforms, final CommandList commandList,

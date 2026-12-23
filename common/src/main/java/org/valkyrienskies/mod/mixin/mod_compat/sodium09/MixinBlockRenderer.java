@@ -81,29 +81,25 @@ public abstract class MixinBlockRenderer {
             : 0;
 
         final boolean isShaded = quad.hasShade();
-        final boolean fullAoReceiver = Block.isShapeFullBlock(state.getOcclusionShape(ctx.vs$getLevel(), pos));
-        final boolean useProjectedAo = isShaded && fullAoReceiver;
+        // Every shaded quad keeps its face direction, so the shaders shade it; only a full cube's faces take projected
+        // AO, and the rest carry their own AO in the colour (VsVertexFlagPacker.AO_LEVEL_IN_COLOR).
+        final boolean useProjectedAo = isShaded
+            && VsVertexFlagPacker.receivesProjectedAo(state, ctx.vs$getLevel(), pos);
         // 0.9 carries the model's emissive flag on the quad itself, so there is no need for 0.5's probe
         // into BakedQuad's packed vertex array.
         final boolean emissive = quad.emissive();
         final int faceSlot = emissive
             ? VsVertexFlagPacker.FACE_FULLBRIGHT
-            : VsVertexFlagPacker.faceSlot(quad.getLightFace(), useProjectedAo);
-        final float shadeFactor = VsVertexFlagPacker.standardShade(quad.getLightFace(), useProjectedAo);
+            : VsVertexFlagPacker.faceSlot(quad.getLightFace(), isShaded);
+        final float shadeFactor = VsVertexFlagPacker.standardShade(quad.getLightFace(), isShaded);
 
         for (int i = 0; i < 4; i++) {
             final ChunkVertexEncoder.Vertex out = this.vertices[i];
             // Divide out the directional shade sodium pre-multiplied so the FSH can re-apply it from the
             // actual world-space orientation. Ensures no double-darkening.
             final float ao = shadeFactor > 1e-6f ? out.ao / shadeFactor : out.ao;
-            // Vertex positions are section-relative, so this is the vertex's position relative to its block,
-            // model offset included. Shipyard vertices only: world chunks keep their colour bit for bit.
-            final int blockSideBits = inShipyard
-                ? VsVertexFlagPacker.blockSideBits(out.x - (pos.getX() & 15), out.y - (pos.getY() & 15),
-                    out.z - (pos.getZ() & 15))
-                : VsVertexFlagPacker.NO_BLOCK_SIDE_BITS;
-            out.color = VsVertexFlagPacker.packColor(out.color, ao, resolverType, faceSlot, blockSideBits,
-                VsVertexFlagPacker.receivesNoAo(state));
+            out.color = VsVertexFlagPacker.packColor(out.color, ao, resolverType, faceSlot,
+                VsVertexFlagPacker.receivesNoAo(state), !useProjectedAo);
             // Leave RGB alone: mulRGB(color, 1.0) is the identity, and the alpha byte we just wrote
             // survives it untouched.
             out.ao = 1.0f;

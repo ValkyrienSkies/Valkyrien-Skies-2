@@ -30,4 +30,14 @@ public interface LevelRendererVanillaDuck {
 
     void vs$finishDeferredVanillaShips();
 
+    /**
+     * Draws one ship, whole and unculled, through the ship layer pass, from a camera given in world
+     * coordinates. Used by ship portraits.
+     *
+     * @param lightmapOverride a texture to use as the lightmap in place of the world's, or -1
+     * @return whether any layer had geometry to draw
+     */
+    boolean vs$renderShipPortrait(ClientShip ship, Matrix4f modelView, Matrix4f projection,
+        double camX, double camY, double camZ, boolean opaqueOnly, int lightmapOverride);
+
 }

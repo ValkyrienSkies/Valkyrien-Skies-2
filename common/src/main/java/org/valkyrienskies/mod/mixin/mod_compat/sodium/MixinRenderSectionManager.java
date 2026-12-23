@@ -207,6 +207,7 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
                     mergedRebuilds = true;
                 }
             }
+            mergedRebuilds |= this.vs$requeuePortraitShips(frame);
             if (mergedRebuilds) {
                 this.rebuildLists.forEach(
                     (type, rebuildLists) -> {
@@ -222,6 +223,69 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
         } finally {
             profiler.pop();
         }
+    }
+
+    @Override
+    public SortedRenderLists vs$createShipPortraitLists(final ClientShip ship) {
+        // Any frame number works for a list nothing else reads; the view-local lists only need one to reset
+        // against. The frame's last value keeps the section cache's own bookkeeping consistent.
+        final int frame = this.vs$lastShipRenderListFrame == Integer.MIN_VALUE ? 0 : this.vs$lastShipRenderListFrame;
+        final VisibleChunkCollector collector = new VisibleChunkCollector(frame);
+        // View-local, as for a nested view: the region-owned lists belong to the frame being drawn, and
+        // visiting into them would reset or duplicate the world's sections.
+        ((VisibleChunkCollectorDuck) collector).vs$useViewLocalLists();
+        int visited = 0;
+        for (final ShipSectionCandidate candidate : this.vs$getShipSectionCache(ship, frame).sections) {
+            if (candidate.section == null) continue;
+            collector.visit(candidate.section, true);
+            visited++;
+        }
+        // A ship the world camera has never seen was never queued for meshing — only the visible-ship pass
+        // above merges ship sections into the rebuild lists — so its portrait would stay empty. Queue what it
+        // still needs now, and keep queuing it on later frames until nothing is pending: Sodium replaces the
+        // rebuild lists whenever the graph updates, which can drop what was merged here.
+        if (this.vs$mergeRebuilds(collector)) {
+            this.vs$portraitShips.put(ship, Boolean.TRUE);
+        }
+        return visited == 0 ? null : collector.createRenderLists();
+    }
+
+    /** Ships a portrait asked for whose sections were still waiting to be meshed; see vs$createShipPortraitLists. */
+    @Unique
+    private final WeakHashMap<ClientShip, Boolean> vs$portraitShips = new WeakHashMap<>();
+
+    /** Adds a collector's pending sections to the manager's rebuild lists. True if it had any. */
+    @Unique
+    private boolean vs$mergeRebuilds(final VisibleChunkCollector collector) {
+        boolean merged = false;
+        for (final var entry : collector.getRebuildLists().entrySet()) {
+            if (entry.getValue().isEmpty()) continue;
+            this.rebuildLists.get(entry.getKey()).addAll(entry.getValue());
+            merged = true;
+        }
+        return merged;
+    }
+
+    /** Re-queues the pending sections of portrait ships the visible-ship pass did not reach this frame. */
+    @Unique
+    private boolean vs$requeuePortraitShips(final int frame) {
+        boolean merged = false;
+        final var it = this.vs$portraitShips.keySet().iterator();
+        while (it.hasNext()) {
+            final ClientShip ship = it.next();
+            if (shipRenderLists.containsKey(ship)) continue;
+            final VisibleChunkCollector collector = new VisibleChunkCollector(frame);
+            ((VisibleChunkCollectorDuck) collector).vs$useViewLocalLists();
+            for (final ShipSectionCandidate candidate : this.vs$getShipSectionCache(ship, frame).sections) {
+                if (candidate.section != null) collector.visit(candidate.section, true);
+            }
+            if (this.vs$mergeRebuilds(collector)) {
+                merged = true;
+            } else {
+                it.remove();
+            }
+        }
+        return merged;
     }
 
     @Unique

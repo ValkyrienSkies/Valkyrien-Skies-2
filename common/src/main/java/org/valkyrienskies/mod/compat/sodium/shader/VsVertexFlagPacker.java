@@ -39,10 +39,6 @@ import org.valkyrienskies.mod.common.VS2ChunkAllocator;
  * <p>For biome-dependent quads the RGB component is also forced to white so
  * the shader can multiply in the world-biome color without compounding with
  * the shipyard-biome BlockColors bake.
- *
- * <p>Shipyard vertices also carry {@link #blockSideBits} in the lowest bit of
- * R, G and B (a 1/255 change to the tint). The ship VSH uses them to find the
- * block its quad belongs to, for the world-light window.
  */
 public final class VsVertexFlagPacker {
     public static final int FACE_DOWN = 0;
@@ -134,19 +130,60 @@ public final class VsVertexFlagPacker {
         return state.getLightEmission() > 0;
     }
 
+    /**
+     * AO level of a face whose AO is multiplied into its colour, as vanilla does it, rather than packed here: the VSH
+     * decodes it as AO 1.0 and hands the FSH "shaded by its face, takes no projected AO". Projected AO (world AO and
+     * ship AO, worked out at the fragment) assumes a face on the boundary of its block, so only a full cube's faces
+     * take it; every other face, and an unshaded quad, keeps the AO Sodium gave it. The face slot still says which way
+     * the face points, so the shaders shade it like any other face.
+     *
+     * <p>Such faces used to be packed as {@link #FACE_UNSHADED} instead, which threw the face direction away: the
+     * shaders gave them no shade at all, the ship shader dropped their AO too where it lights from the world, and what
+     * was left of Sodium's shade went through the fifths of the AO field (0.48 came out as 0.4). A Create pipe on a
+     * ship was flat-shaded whatever the shading settings.
+     */
+    public static final int AO_LEVEL_IN_COLOR = 6;
+
+    /** Whether a block's faces take projected AO; see {@link #AO_LEVEL_IN_COLOR}. */
+    public static boolean receivesProjectedAo(final BlockState state, final net.minecraft.world.level.BlockGetter level,
+        final BlockPos pos) {
+        return net.minecraft.world.level.block.Block.isShapeFullBlock(state.getOcclusionShape(level, pos));
+    }
+
     public static int packColor(int origColor, float ao, int resolverType, int faceSlot) {
         return packColor(origColor, ao, resolverType, faceSlot, false);
     }
 
     public static int packColor(int origColor, float ao, int resolverType, int faceSlot, boolean noAo) {
+        return packColor(origColor, ao, resolverType, faceSlot, noAo, false);
+    }
+
+    /** {@code aoInColor}: multiply {@code ao} into the colour under {@link #AO_LEVEL_IN_COLOR}. */
+    public static int packColor(int origColor, float ao, int resolverType, int faceSlot, boolean noAo,
+        boolean aoInColor) {
+        // A tinted quad's colour is white for the shader to multiply the biome colour into.
         int rgb = (resolverType > 0) ? 0x00FFFFFF : (origColor & 0x00FFFFFF);
-        // Map [0, 1] → integer level in [0, 5]. Sodium's distinct AO outputs
-        // are {0.2, 0.4, 0.6, 0.8, 1.0}, all of which round-trip exactly at this
-        // resolution: round(0.2*5)=1, round(1.0*5)=5, etc.
-        int aoLevel = noAo ? AO_LEVEL_NO_AO
-            : Math.max(0, Math.min(5, Math.round(Math.max(0f, Math.min(1f, ao)) * 5f)));
+        final int aoLevel;
+        if (noAo) {
+            aoLevel = AO_LEVEL_NO_AO;
+        } else if (aoInColor) {
+            rgb = scaleRgb(rgb, Math.max(0f, Math.min(1f, ao)));
+            aoLevel = AO_LEVEL_IN_COLOR;
+        } else {
+            // Map [0, 1] → integer level in [0, 5]. Sodium's distinct AO outputs
+            // are {0.2, 0.4, 0.6, 0.8, 1.0}, all of which round-trip exactly at this
+            // resolution: round(0.2*5)=1, round(1.0*5)=5, etc.
+            aoLevel = Math.max(0, Math.min(5, Math.round(Math.max(0f, Math.min(1f, ao)) * 5f)));
+        }
         int packed = (aoLevel & 7) | ((faceSlot & 7) << 3) | ((resolverType & 3) << 6);
         return rgb | (packed << 24);
+    }
+
+    private static int scaleRgb(final int rgb, final float f) {
+        final int c0 = Math.round((rgb & 0xFF) * f);
+        final int c1 = Math.round(((rgb >>> 8) & 0xFF) * f);
+        final int c2 = Math.round(((rgb >>> 16) & 0xFF) * f);
+        return c0 | (c1 << 8) | (c2 << 16);
     }
 
     /**
@@ -175,33 +212,5 @@ public final class VsVertexFlagPacker {
         final int bits = resolverType > 0 ? (0x10000 | (resolverType & 1) | ((resolverType & 2) << 7))
             : noAo ? 0x1 : 0;
         return (writerColor & ~0x00010101) | bits;
-    }
-
-    /** {@code blockSideBits} for a world-chunk vertex: its colour keeps its own low bits. */
-    public static final int NO_BLOCK_SIDE_BITS = -1;
-
-    /**
-     * {@link #packColor(int, float, int, int)} plus {@link #blockSideBits} in the lowest bit of R (x), G (y)
-     * and B (z), unless they are {@link #NO_BLOCK_SIDE_BITS}.
-     */
-    public static int packColor(int origColor, float ao, int resolverType, int faceSlot, int blockSideBits) {
-        return packColor(origColor, ao, resolverType, faceSlot, blockSideBits, false);
-    }
-
-    public static int packColor(int origColor, float ao, int resolverType, int faceSlot, int blockSideBits,
-        boolean noAo) {
-        int color = packColor(origColor, ao, resolverType, faceSlot, noAo);
-        if (blockSideBits == NO_BLOCK_SIDE_BITS) return color;
-        return (color & ~0x00010101) | (blockSideBits & 1) | ((blockSideBits & 2) << 7) | ((blockSideBits & 4) << 14);
-    }
-
-    /**
-     * Which side of its block each coordinate of a vertex is on: bit 0 for x, 1 for y, 2 for z, set when the
-     * block-local coordinate is {@code >= 0.5}. A vertex on a block corner is shared by up to eight blocks;
-     * these bits pick the one its quad belongs to, which the ship VSH needs to fetch the world light for the
-     * whole quad at once (see its "World light window" block).
-     */
-    public static int blockSideBits(float localX, float localY, float localZ) {
-        return (localX >= 0.5f ? 1 : 0) | (localY >= 0.5f ? 2 : 0) | (localZ >= 0.5f ? 4 : 0);
     }
 }

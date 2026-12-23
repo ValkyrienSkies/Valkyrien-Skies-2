@@ -613,7 +613,8 @@ void main() {
     // FULLBRIGHT face slot. v_IsFullbright is the decoded flag — no fragment-time heuristic.
     bool isFullbright = v_IsFullbright != 0;
     bool isShade = v_IsShaded != 0;
-    // A light-emitting block (v_IsShaded 2): vanilla never gives those AO, so neither does any VS AO term.
+    // A light-emitting block (v_IsShaded 2): vanilla never gives those AO, so neither does any VS AO term. A face that
+    // is not a full cube's (3) has its own AO in the colour already, and takes no projected AO either.
     bool receivesAo = v_IsShaded == 1;
 
     vec2 lightCoord;
@@ -757,6 +758,7 @@ void main() {
         diffuseColor.rgb *= aoMultiplier;
     }
 #else
+    // World-space shading off: the VSH folded the face's fixed shade into v_Color.
     diffuseColor.rgb *= aoMultiplier;
 #endif
 

@@ -65,6 +65,9 @@ import org.valkyrienskies.mod.compat.sodium.shader.VsWorldFromShipLightStorage;
  *                         which matters when a shot is going to be measured rather than eyeballed
  *   run &lt;hook args...&gt;   invoke a named Java hook (below)
  *   screenshot &lt;name&gt;    capture the framebuffer to screenshots/&lt;name&gt;.png
+ *   portrait &lt;name&gt; [ship=&lt;id|name&gt;] [fullbright] [opaque] [be] [stage=world]
+ *                         draw a ship portrait off-screen from a shipyard camera framed on the ship, save
+ *                         it to screenshots/&lt;name&gt;.png and log its coverage (autotest/perf/portrait_check.py)
  *   log &lt;message&gt;        marker line into the log
  *   quit                   stop the client
  * </pre>
@@ -136,67 +139,164 @@ public final class VsAutoTestHarness {
         }
         MinecraftForge.EVENT_BUS.addListener(harness::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(harness::onRenderLevelStage);
+        // Portrait passes log their GL state (SodiumCompat#portraitDebug) only under the harness.
+        System.setProperty("vs.portrait.debug", "true");
         LOGGER.info("[autotest] installed with {} instructions from {}", harness.instructions.size(), script);
     }
 
+    /** A {@code portrait} instruction waiting for the next frame's level render; null when none. */
+    private String[] pendingPortrait;
+    private int portraitWaited;
+    private com.mojang.blaze3d.pipeline.TextureTarget portraitTarget;
+    private static final int PORTRAIT_SIZE = 256;
+
     /**
-     * Draws a pending portrait into the frame the world is rendering, so a following {@code screenshot}
-     * captures it. The world's own camera and projection are used, so the ship appears where the world
-     * would draw it — which is exactly the difference a portrait is meant to show: the geometry sits at
-     * the shipyard position, not wherever the ship has moved to.
+     * Draws a pending portrait into a render target of its own, once the level has finished rendering.
+     *
+     * <p>Off-screen on purpose. A portrait is meant for the caller's framebuffer, and drawn into the world's
+     * one it would be measured against the world behind it: mobs, sky and the world's own copy of the ship
+     * all land in any difference, and a portrait drawn somewhere off-screen reads exactly like one that drew
+     * nothing. In a cleared target of its own, every pixel that is not the clear colour is the portrait.
      */
     private void onRenderLevelStage(final net.minecraftforge.client.event.RenderLevelStageEvent event) {
         if (this.pendingPortrait == null || this.done) {
             return;
         }
-        final String target = this.pendingPortrait;
+        // `stage=world` draws in the middle of the level render, after translucent terrain, where a shader pack
+        // is still rendering the world with its G-buffers bound; by default it waits for the level to finish.
+        final boolean midLevel = java.util.Arrays.stream(this.pendingPortrait).anyMatch("stage=world"::equalsIgnoreCase);
+        final var wanted = midLevel
+            ? net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS
+            : net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_LEVEL;
+        if (event.getStage() != wanted) {
+            return;
+        }
+        final String[] inst = this.pendingPortrait;
         this.pendingPortrait = null;
-        final Minecraft minecraft = Minecraft.getInstance();
-        final ClientLevel level = minecraft.level;
-        if (level == null || minecraft.player == null) {
-            LOGGER.warn("[autotest] portrait: no level or player yet, dropping {}", target);
-            return;
+        try {
+            drawPortrait(Minecraft.getInstance(), inst);
+        } catch (final Throwable t) {
+            LOGGER.error("[autotest] portrait {} FAILED", inst.length > 1 ? inst[1] : "?", t);
+            this.finish(Minecraft.getInstance(), "FAIL portrait: " + t);
         }
-        final var ships = org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(level)
-            .getLoadedShips();
-        ClientShip ship = null;
-        if (!"nearest".equals(target)) {
-            final long id = Long.parseLong(target);
-            for (final ClientShip candidate : ships) {
-                if (candidate.getId() == id) {
-                    ship = candidate;
-                    break;
-                }
-            }
-            if (ship == null) {
-                LOGGER.warn("[autotest] portrait: no loaded ship with id {}", target);
-                return;
-            }
-        } else {
-            double best = Double.MAX_VALUE;
-            for (final ClientShip candidate : ships) {
-                final double d = candidate.getRenderTransform().getPosition()
-                    .distanceSquared(minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ());
-                if (d < best) {
-                    best = d;
-                    ship = candidate;
-                }
-            }
-        }
-        if (ship == null) {
-            LOGGER.warn("[autotest] portrait: no loaded ships at all");
-            return;
-        }
-        final var position = minecraft.gameRenderer.getMainCamera().getPosition();
-        final boolean drew = org.valkyrienskies.mod.api.render.ShipPortraits.render(level, ship,
-            com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix(),
-            com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix(),
-            position.x, position.y, position.z, false);
-        LOGGER.info("[autotest] portrait: ship {} drew={}", ship.getId(), drew);
     }
 
-    /** A pending {@code portrait} instruction, cleared once it has been drawn. */
-    private String pendingPortrait = null;
+    /**
+     * {@code portrait <name> [ship=<id>] [fullbright] [opaque] [be]}: draw the ship (by default the one
+     * nearest the player) from a camera in its own shipyard coordinates, framed on its shipyard bounds,
+     * save it as screenshots/&lt;name&gt;.png and log what the image holds.
+     */
+    private void drawPortrait(final Minecraft minecraft, final String[] inst) {
+        final String name = inst[1];
+        long shipId = -1;
+        boolean fullBright = false;
+        boolean opaqueOnly = false;
+        boolean blockEntities = false;
+        for (int i = 2; i < inst.length; i++) {
+            final String arg = inst[i].toLowerCase(Locale.ROOT);
+            if (arg.startsWith("ship=")) {
+                final String ref = inst[i].substring(5);
+                final Long named = namedShips.get(ref);
+                shipId = named != null ? named : Long.parseLong(ref);
+            }
+            else if (arg.equals("fullbright")) fullBright = true;
+            else if (arg.equals("opaque")) opaqueOnly = true;
+            else if (arg.equals("be")) blockEntities = true;
+            else if (arg.equals("stage=world")) continue;
+            else throw new IllegalArgumentException("portrait: unknown argument " + inst[i]);
+        }
+        final ClientLevel level = minecraft.level;
+        ClientShip ship = null;
+        double best = Double.MAX_VALUE;
+        for (final ClientShip candidate : org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
+            if (shipId >= 0) {
+                if (candidate.getId() == shipId) ship = candidate;
+                continue;
+            }
+            final double d = candidate.getRenderTransform().getPosition()
+                .distanceSquared(minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ());
+            if (d < best) {
+                best = d;
+                ship = candidate;
+            }
+        }
+        if (ship == null) throw new IllegalStateException("portrait: no ship to draw (ship=" + shipId + ")");
+        final org.joml.primitives.AABBic bounds = ship.getShipAABB();
+        if (bounds == null) throw new IllegalStateException("portrait: ship " + ship.getId() + " has no shipyard bounds");
+
+        // Camera in shipyard coordinates, on a fixed diagonal, far enough back that the bounds' bounding sphere
+        // fits the view: the frame then depends only on the ship's shipyard contents, never on where the world
+        // has put the ship.
+        final double cx = (bounds.minX() + bounds.maxX()) * 0.5;
+        final double cy = (bounds.minY() + bounds.maxY()) * 0.5;
+        final double cz = (bounds.minZ() + bounds.maxZ()) * 0.5;
+        final double ex = bounds.maxX() - bounds.minX();
+        final double ey = bounds.maxY() - bounds.minY();
+        final double ez = bounds.maxZ() - bounds.minZ();
+        final double radius = 0.5 * Math.sqrt(ex * ex + ey * ey + ez * ez);
+        final float fov = (float) Math.toRadians(40.0);
+        final double distance = radius / Math.sin(fov * 0.5) * 1.15;
+        final org.joml.Vector3d dir = new org.joml.Vector3d(0.55, 0.45, -0.7).normalize();
+        final double eyeX = cx + dir.x * distance;
+        final double eyeY = cy + dir.y * distance;
+        final double eyeZ = cz + dir.z * distance;
+        final Matrix4f modelView = new Matrix4f().setLookAt(0f, 0f, 0f,
+            (float) -dir.x, (float) -dir.y, (float) -dir.z, 0f, 1f, 0f);
+        final Matrix4f projection = new Matrix4f().setPerspective(fov, 1f, 0.05f, (float) (distance + radius * 2 + 8));
+
+        if (this.portraitTarget == null) {
+            this.portraitTarget = new com.mojang.blaze3d.pipeline.TextureTarget(PORTRAIT_SIZE, PORTRAIT_SIZE, true, Minecraft.ON_OSX);
+        }
+        this.portraitTarget.setClearColor(0f, 0f, 0f, 0f);
+        this.portraitTarget.clear(Minecraft.ON_OSX);
+        this.portraitTarget.bindWrite(true);
+        final boolean drew;
+        try {
+            drew = org.valkyrienskies.mod.api.render.ShipPortraits.render(level, ship, modelView, projection,
+                eyeX, eyeY, eyeZ, opaqueOnly, fullBright, blockEntities);
+        } finally {
+            minecraft.getMainRenderTarget().bindWrite(true);
+        }
+
+        final com.mojang.blaze3d.platform.NativeImage image =
+            new com.mojang.blaze3d.platform.NativeImage(PORTRAIT_SIZE, PORTRAIT_SIZE, false);
+        try {
+            com.mojang.blaze3d.systems.RenderSystem.bindTexture(this.portraitTarget.getColorTextureId());
+            image.downloadTexture(0, false);
+            image.flipY();
+            int covered = 0;
+            int x0 = PORTRAIT_SIZE, y0 = PORTRAIT_SIZE, x1 = -1, y1 = -1;
+            double luminance = 0.0;
+            for (int y = 0; y < PORTRAIT_SIZE; y++) {
+                for (int x = 0; x < PORTRAIT_SIZE; x++) {
+                    final int abgr = image.getPixelRGBA(x, y);
+                    if (abgr == 0) continue;
+                    covered++;
+                    x0 = Math.min(x0, x);
+                    y0 = Math.min(y0, y);
+                    x1 = Math.max(x1, x);
+                    y1 = Math.max(y1, y);
+                    luminance += 0.2126 * (abgr & 0xFF) + 0.7152 * ((abgr >> 8) & 0xFF) + 0.0722 * ((abgr >> 16) & 0xFF);
+                }
+            }
+            final Path out = minecraft.gameDirectory.toPath().resolve("screenshots").resolve(name + ".png");
+            Files.createDirectories(out.getParent());
+            image.writeToFile(out);
+            // The world rotation is logged so the checker can tell a portrait taken after a turn from one
+            // taken after a turn that never applied: a silhouette compared across a no-op rotation passes
+            // trivially, and rotate_ship has failed silently before.
+            final org.joml.Quaterniondc rotation = ship.getRenderTransform().getShipToWorldRotation();
+            LOGGER.info("[autotest] portrait {}: ship {} drew={} covered={} of {} bbox={},{}-{},{} luminance={} "
+                    + "rotation={},{},{},{} fullbright={} opaque={} be={} shipyardCamera=({}, {}, {}) worldPos={}",
+                name, ship.getId(), drew, covered, PORTRAIT_SIZE * PORTRAIT_SIZE, x0, y0, x1, y1,
+                covered == 0 ? 0.0 : luminance / covered, rotation.x(), rotation.y(), rotation.z(), rotation.w(),
+                fullBright, opaqueOnly, blockEntities, eyeX, eyeY, eyeZ, ship.getRenderTransform().getPosition());
+        } catch (final IOException e) {
+            throw new IllegalStateException("portrait: could not write " + name, e);
+        } finally {
+            image.close();
+        }
+    }
 
     /** How many ships the client has loaded; zero until the level exists, so {@code wait-ships} can poll it. */
     private static int loadedShipCount(final Minecraft minecraft) {
@@ -285,6 +385,13 @@ public final class VsAutoTestHarness {
             this.waitTicks--;
             return;
         }
+        // A portrait is drawn in the next frame's level render; hold the script until it has been.
+        if (this.pendingPortrait != null) {
+            if (++this.portraitWaited > 200) {
+                throw new IllegalStateException("portrait: no level render in 200 ticks to draw it in");
+            }
+            return;
+        }
         // `cmd` fires and returns immediately, so a ship-spawning command is still running long after it:
         // the 60-ship jenga took 4.7 s on the server thread. A fixed `wait` after one races it, and every
         // instruction downstream then lands before a single ship exists and quietly does nothing.
@@ -368,7 +475,10 @@ public final class VsAutoTestHarness {
             case "run" -> runHook(minecraft, inst);
             case "hud" -> minecraft.options.hideGui = !"on".equalsIgnoreCase(inst[1]);
             case "screenshot" -> screenshot(minecraft, inst[1]);
-            case "portrait" -> this.pendingPortrait = inst.length > 1 ? inst[1] : "nearest";
+            case "portrait" -> {
+                this.pendingPortrait = inst;
+                this.portraitWaited = 0;
+            }
             case "log" -> LOGGER.info("[autotest] MARK: {}", join(inst, 1));
             case "quit" -> this.finish(minecraft, "OK");
             default -> throw new IllegalArgumentException("unknown instruction: " + inst[0]);
@@ -388,6 +498,8 @@ public final class VsAutoTestHarness {
                 Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
             case "block_ship" -> spawnBlockShip(minecraft, inst[2], Integer.parseInt(inst[3]), Integer.parseInt(inst[4]),
                 Integer.parseInt(inst[5]), blockByName(inst[6]), inst.length > 7 ? Integer.parseInt(inst[7]) : 3);
+            case "portrait_ship" -> spawnPortraitShip(minecraft, inst[2],
+                Integer.parseInt(inst[3]), Integer.parseInt(inst[4]), Integer.parseInt(inst[5]));
             case "light_probe" -> lightProbe(minecraft);
             case "voxel_info" -> {
                 for (final BlockPos floor : lightShipFloors) {
@@ -478,6 +590,55 @@ public final class VsAutoTestHarness {
      * shipyard chunks. Building part of it afterwards would put blocks outside the chunks the client is told
      * about, and the client would then only ever see a fragment of the ship.
      */
+    /** Ships spawned by {@code portrait_ship}, by the name the script gave them, for {@code portrait ship=<name>}. */
+    private static final java.util.Map<String, Long> namedShips = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * {@code portrait_ship <name> <x> <y> <z>}: a 3x3 stone deck carrying a chest, a stained-glass block and
+     * a two-high plank post, assembled into a static ship and remembered under the name.
+     *
+     * <p>Each piece is there to be checked: the chest is a block entity, which the chunk mesh does not draw,
+     * so it shows only when a portrait renders block entities; the glass is the translucent layer an
+     * opaque-only portrait leaves out; and the post makes the hull asymmetric, so a portrait that followed
+     * the world rotation would show a different silhouette instead of the same cube turned in place. The
+     * last one spawned becomes the {@code rotate_ship} target.
+     */
+    private static void spawnPortraitShip(final Minecraft minecraft, final String name, final int x, final int y,
+        final int z) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        if (server == null) {
+            throw new IllegalStateException("portrait_ship: no integrated server");
+        }
+        final ResourceKey<Level> dimension = minecraft.level.dimension();
+        server.execute(() -> {
+            final ServerLevel level = server.getLevel(dimension);
+            final DenseBlockPosSet blocks = new DenseBlockPosSet();
+            final java.util.function.BiConsumer<BlockPos, Block> put = (pos, block) -> {
+                level.setBlock(pos, block.defaultBlockState(), 3);
+                blocks.add(pos.getX(), pos.getY(), pos.getZ());
+            };
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    put.accept(new BlockPos(x + dx, y, z + dz), Blocks.STONE);
+                }
+            }
+            put.accept(new BlockPos(x - 1, y + 1, z - 1), Blocks.CHEST);
+            put.accept(new BlockPos(x + 1, y + 1, z - 1), Blocks.RED_STAINED_GLASS);
+            put.accept(new BlockPos(x + 1, y + 1, z + 1), Blocks.OAK_PLANKS);
+            put.accept(new BlockPos(x + 1, y + 2, z + 1), Blocks.OAK_PLANKS);
+            final ServerShip ship = ShipAssemblyKt.createNewShipWithBlocks(new BlockPos(x, y, z), blocks, level);
+            ship.setStatic(true);
+            namedShips.put(name, ship.getId());
+            lightShip = ship;
+            LOGGER.info("[autotest] portrait_ship {} id={} world=({},{},{})", name, ship.getId(), x, y, z);
+        });
+    }
+
+    /**
+     * {@code block_ship <name> <x> <y> <z> <block> [size]}: a size^3 cube of one block's default state (size 3 unless
+     * given), its low corner at (x, y, z), as a static ship named for {@code portrait ship=<name>}. One uniformly
+     * textured block makes a portrait whose covered pixels fall into one brightness per face direction.
+     */
     /** Switches a client lighting option in memory, so one run can compare settings on the same scene. */
     private static void setVsConfig(final String key, final boolean value) {
         final var config = org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT;
@@ -489,10 +650,6 @@ public final class VsAutoTestHarness {
         LOGGER.info("[autotest] vs_config {}={}", key, value);
     }
 
-    /**
-     * {@code block_ship <name> <x> <y> <z> <block> [size]}: a size^3 cube of one block's default state (size 3 unless
-     * given), its low corner at (x, y, z), as a static ship.
-     */
     private static void spawnBlockShip(final Minecraft minecraft, final String name, final int x, final int y,
         final int z, final Block block, final int size) {
         final MinecraftServer server = minecraft.getSingleplayerServer();
@@ -517,6 +674,7 @@ public final class VsAutoTestHarness {
             }
             final ServerShip ship = ShipAssemblyKt.createNewShipWithBlocks(new BlockPos(x, y, z), blocks, level);
             ship.setStatic(true);
+            namedShips.put(name, ship.getId());
             lightShip = ship;
             lightShipSpawnPos = new org.joml.Vector3d(ship.getTransform().getPositionInWorld());
             LOGGER.info("[autotest] block_ship {} id={} block={} size={} world=({},{},{})", name, ship.getId(),

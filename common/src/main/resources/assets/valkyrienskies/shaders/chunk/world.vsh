@@ -274,13 +274,15 @@ void main() {
     uint faceSlot = (aoByte >> 3u) & 7u;
     // v_Color.a carries pure vanilla AO (no shade). The FSH combines it additively with ship-AO loss and
     // applies face shade after.
-    float aoFloat = aoLevel == 7u ? 1.0 : float(aoLevel) * 0.2;
+    float aoFloat = aoLevel >= 6u ? 1.0 : float(aoLevel) * 0.2;
     v_Color = vec4(_vert_color.rgb, aoFloat);
     v_WorldNormal = vs_faceSlotToWorldNormal(faceSlot);
     // AO level 7: a light-emitting block, which vanilla shades but never gives AO (VsVertexFlagPacker). 2 tells
     // the FSH to keep the face shade and skip ship AO and world AO.
-    v_IsShaded = (faceSlot < 6u) ? (aoLevel == 7u ? 2 : 1) : 0;
-    vsao_emit(faceSlot < 6u && aoLevel != 7u, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal, -1);
+    // AO level 6: a face that is not a full cube's (a stair, a slab), whose own AO is already in the colour
+    // (VsVertexFlagPacker.AO_LEVEL_IN_COLOR). 3: shaded by its face, no ship AO.
+    v_IsShaded = (faceSlot < 6u) ? (aoLevel == 7u ? 2 : (aoLevel == 6u ? 3 : 1)) : 0;
+    vsao_emit(faceSlot < 6u && aoLevel < 6u, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal, -1);
 #ifdef VS_FLOOD_GRID
     vsf_emit(v_CameraRelWorldPos + vec3(u_VsRenderOrigin));
 #endif

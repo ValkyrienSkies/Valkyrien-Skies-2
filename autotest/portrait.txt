@@ -1,3 +1,11 @@
+# Ship portraits: draw a ship off-screen from a camera in its own shipyard coordinates, and check what
+# comes out with autotest/perf/portrait_check.py. Runs unchanged on every world backend:
+#   autotest/run.sh autotest/portrait.txt                                         Embeddium (Sodium 0.5)
+#   AUTOTEST_GRADLE_ARGS=-Psodium_runtime=backport autotest/run.sh autotest/portrait.txt   Sodium 0.9
+#   AUTOTEST_GRADLE_ARGS=-Psodium_runtime=none autotest/run.sh autotest/portrait.txt       vanilla
+#
+# Each `portrait` renders into a cleared target of its own, so every non-clear pixel is the portrait —
+# nothing from the world behind it (mobs, sky, the world's copy of the ship) can land in a measurement.
 world portrait_test
 wait-level
 wait 80
@@ -6,34 +14,42 @@ cmd gamemode creative
 cmd time set noon
 cmd gamerule doDaylightCycle false
 cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
 cmd kill @e[type=!player]
-cmd tp @s 0 -60 -6 0 30
-look 0 30
+cmd tp @s 0 -58 -8 0 20
+look 0 20
 wait 40
-cmd vs perf-test jenga 20
-wait 3
-# Frozen first: the portrait and the world should agree where the ship sits, so anything drawn is
-# the portrait itself rather than a mismatch between the two.
-cmd vs set-static @v true
-wait 60
-cmd gamemode spectator
-cmd tp @s 1.5 -50 -8 0 15
-look 0 15
+# `hidden` sits behind the player and is never in view, so the world never meshes it; `main` is in front.
+# `beside` is in view next to it, so the world draws two ships in each pass: the second one's draw must
+# bind the ship program again after the first one's end() (the run fails on any GL error).
+# The last one spawned is the rotate_ship target.
+run portrait_ship hidden 0 -56 -40
+run portrait_ship beside 5 -56 2
+run portrait_ship main 0 -56 0
+wait-ships 3
+wait 80
+# A portrait of a ship the world has never built: the first may be empty, but asking must get it built.
+portrait p_hidden_first ship=hidden fullbright
+wait 100
+portrait p_hidden_later ship=hidden fullbright
+portrait p_noon_fb ship=main fullbright
+portrait p_noon ship=main
+# The chest is a block entity: the chunk mesh leaves it out, so only `be` draws it.
+portrait p_be ship=main fullbright be
+# The stained glass is the translucent layer, which `opaque` leaves out.
+portrait p_opaque ship=main fullbright opaque
+# The same as p_be, but drawn in the middle of the level render rather than after it.
+portrait p_midlevel ship=main fullbright be stage=world
+# Turn the ship in the world. A portrait is in shipyard coordinates, so its silhouette must not change.
+run rotate_ship 37 20 11
+wait 80
+portrait p_rot_fb ship=main fullbright
+portrait p_rot ship=main
+# At night the world lightmap darkens the ship; full-bright must not.
+cmd time set midnight
 wait 40
-portrait
-screenshot portrait_static
-# Now let them move. A portrait draws the geometry at the shipyard position, so after the ships have
-# drifted the portrait and the world should no longer agree — that gap is the thing being tested.
-cmd vs gravity @v 0
-cmd vs set-static @v false
-cmd vs apply torque @v 6 10 3
-wait 2
-cmd vs apply torque @v -4 8 6
-wait 2
-cmd vs apply force @v 0 3 0
-wait 60
-portrait
-screenshot portrait_moved
-wait 40
-run ships
+portrait p_night ship=main
+portrait p_night_fb ship=main fullbright
+wait 20
 quit

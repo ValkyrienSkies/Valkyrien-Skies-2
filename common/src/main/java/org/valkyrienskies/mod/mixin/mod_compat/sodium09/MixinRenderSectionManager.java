@@ -254,6 +254,19 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
         this.vs$shipRenderListsDirty = true;
     }
 
+    @Override
+    public ShipRenderLists vs$createShipPortraitLists(final ClientShip ship) {
+        // Standalone, like the frame's ship lists, so nothing the world draws is touched. Building the section
+        // cache here is also what gets an unseen ship meshed: vs$submitShipSectionTasks meshes every cached
+        // ship's pending sections, visible or not.
+        final ShipRenderLists lists = new ShipRenderLists();
+        for (final ShipSectionCandidate candidate : this.vs$getShipSectionCache(ship).sections) {
+            if (candidate.section == null || candidate.section.isDisposed()) continue;
+            lists.add(candidate.section, this.frame);
+        }
+        return lists.isEmpty() ? null : lists;
+    }
+
     @Unique
     private ShipSectionCache vs$getShipSectionCache(final ClientShip ship) {
         final ShipSectionCache cached = this.vs$shipSectionCaches.get(ship);

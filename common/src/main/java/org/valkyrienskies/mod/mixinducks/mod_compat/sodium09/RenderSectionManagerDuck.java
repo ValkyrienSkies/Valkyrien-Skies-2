@@ -17,4 +17,11 @@ public interface RenderSectionManagerDuck {
 
     /** Whether ship section (x, y, z) passed the frustum test the last time the ship render lists were built. */
     boolean vs$isShipChunkVisible(int x, int y, int z);
+
+    /**
+     * Every built section of one ship, not culled against the world camera, as a standalone list. Null or
+     * empty when the ship has none. Used by ship portraits. Asking also creates the ship's section cache,
+     * which is what puts its unbuilt sections in front of the per-frame ship meshing.
+     */
+    ShipRenderLists vs$createShipPortraitLists(ClientShip ship);
 }

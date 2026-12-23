@@ -43,8 +43,10 @@ public abstract class MixinDefaultChunkRenderer {
         final ShaderChunkRendererAccessor accessor = (ShaderChunkRendererAccessor) instance;
 
         final boolean irisActive = LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
-        final boolean wantShip =
-            SodiumCompat.isRenderingShip() && !irisActive && SodiumCompat.anyShipShaderFeatureEnabled();
+        // A ship portrait always takes the VS ship program: it draws into the caller's framebuffer, which neither a
+        // pack's program nor a disabled feature set changes.
+        final boolean wantShip = SodiumCompat.isRenderingShip()
+            && (SodiumCompat.isRenderingPortrait() || (!irisActive && SodiumCompat.anyShipShaderFeatureEnabled()));
         final boolean wantWorld =
             !SodiumCompat.isRenderingShip() && !irisActive && SodiumCompat.shouldUseWorldFromShipShader();
 
@@ -59,7 +61,9 @@ public abstract class MixinDefaultChunkRenderer {
                 SodiumCompat.recordShipProgramBound(renderPass);
             }
 
-            // Stock per-pass state: samplers, the section-time buffer texture and the globals block.
+            // Stock per-pass state: samplers, the section-time buffer texture and the globals block. setupState
+            // binds slot 2 as the lightmap, so a full-bright portrait's own goes in just before it.
+            SodiumCompat.applyPortraitLightmap();
             accessor.getActiveProgram().getInterface()
                 .setupState(renderPass, parameters, uniformData, sectionTimeInfo);
             // Per-ship uniforms — never elidable, these differ every ship.
@@ -120,5 +124,6 @@ public abstract class MixinDefaultChunkRenderer {
             return;
         }
         ((ShaderChunkRendererAccessor) this).invokeEnd(renderPass);
+        SodiumCompat.programEnded();
     }
 }

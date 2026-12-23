@@ -94,6 +94,7 @@ import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 import org.valkyrienskies.mod.mixin.accessors.client.renderer.texture.TextureAtlasAccessor;
 import org.valkyrienskies.mod.mixin.mod_compat.sodium.RenderSectionManagerAccessor;
 import org.valkyrienskies.mod.mixinducks.mod_compat.sodium.RenderSectionManagerDuck;
+import org.valkyrienskies.mod.mixin.mod_compat.sodium.GLRenderDeviceAccessor;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.joml.primitives.AABBdc;
 
@@ -330,6 +331,9 @@ public class SodiumCompat {
             boolean programBound) {
         ShipThing shipInterface = (ShipThing) program.getInterface();
         if (programBound) ShipShadowRenderer.bind(shipInterface.shadowUniforms(program.handle()));
+        // setupState binds whatever slot 2 holds as the lightmap. By now the pass's own setup has put the world
+        // lightmap there, so this is the one place a full-bright portrait can swap in its own.
+        if (portraitLightmap >= 0) RenderSystem.setShaderTexture(2, portraitLightmap);
         shipInterface.setupState();
         if (currentPiece != null) previousPlaneTexture = NativeShipPieces.bind(program.handle(), currentPiece, pieceCamera.x, pieceCamera.y, pieceCamera.z);
         if (maskMode != 0) GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "vs_MaskMode"), maskMode);
@@ -532,10 +536,32 @@ public class SodiumCompat {
      *  (called every tick from MixinLevelRenderer.updateDynamicLight) rather
      *  than inside vsRenderLayer, since vsRenderLayer runs 3x per frame (once
      *  per terrain pass) and would otherwise reset elision state mid-frame. */
+    /**
+     * The pass's program was unbound by a real end(); the next begin() must bind it again, even for the same
+     * pass. Without this, a second draw in one pass (another ship, another piece of a split ship, or a blended
+     * ship's other passes) skips the bind and sets its uniforms with no program in use.
+     */
+    public static void programEnded() {
+        lastBoundPath = BoundPath.UNSET;
+        lastBoundPass = null;
+    }
+
     private static void advanceFrameToken() {
         frameToken++;
         lastBoundPath = BoundPath.UNSET;
         lastBoundPass = null;
+    }
+
+    /**
+     * Forget what the elision above believes is bound, without starting a new frame. A ship portrait draws
+     * outside the frame's pass sequence — often after it, with other GL work in between — so the program,
+     * the pass state and the list textures the tracking remembers may all be gone; and whatever pass comes
+     * after the portrait must not assume the portrait left its own state in place either.
+     */
+    private static void forgetBoundState() {
+        lastBoundPath = BoundPath.UNSET;
+        lastBoundPass = null;
+        lastBoundListsFrame = frameToken - 1;
     }
 
     private static final ThreadLocal<Boolean> IS_LAST_SHIP_IN_BATCH = ThreadLocal.withInitial(() -> true);
@@ -588,61 +614,148 @@ public class SodiumCompat {
             if (stack != null && stack.getBlended()) {
                 for (final var source : DefaultTerrainRenderPasses.ALL) {
                     if (source == pass || !hasRenderableGeometryForPass(list, source)) continue;
-                    drawShipPass(renderSectionManager, matrices, source, x, y, z, commandList, ship, list, stack, storage, biomeStorageLocal, false);
+                    drawShipPass(renderSectionManager, matrices, source, x, y, z, commandList, ship, list, stack, storage, biomeStorageLocal);
                 }
                 if (!hasRenderableGeometryForPass(list, pass)) continue;
             }
-            drawShipPass(renderSectionManager, matrices, pass, x, y, z, commandList, ship, list, stack, storage, biomeStorageLocal, false);
+            drawShipPass(renderSectionManager, matrices, pass, x, y, z, commandList, ship, list, stack, storage, biomeStorageLocal);
         }
     }
 
     private static void drawShipPass(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
         TerrainRenderPass pass, double x, double y, double z, CommandList commandList, ClientShip ship,
         SortedRenderLists renderList, ShipMaterialStack materials, VsShipLightStorage storage,
-        VsShipBiomeColorStorage biomeStorageLocal, boolean portrait) {
+        VsShipBiomeColorStorage biomeStorageLocal) {
         var pieces = NativeShipPieces.pieces(Minecraft.getInstance().level, ship.getId());
         for (int i = 0; i < Math.max(1, pieces.size()); i++) {
             var piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
-            // A portrait is drawn whatever its distance from the world camera; the cull is about not
-            // drawing ships the world camera cannot see.
-            if (!portrait && piece != null && !ShipRenderViews.isWithinShipRenderDistance(piece.getWorldBounds(), x, y, z)) continue;
+            if (piece != null && !ShipRenderViews.isWithinShipRenderDistance(piece.getWorldBounds(), x, y, z)) continue;
             drawShipImage(renderSectionManager, matrices, pass, x, y, z, commandList, ship, renderList, materials,
-                storage, biomeStorageLocal, piece, portrait);
+                storage, biomeStorageLocal, piece);
         }
     }
 
+    /** Lightmap a portrait draws with in place of the world's, or -1; see {@link #renderShipPortrait}. */
+    private static int portraitLightmap = -1;
+    /** Set while {@link #renderShipPortrait} draws; the begin()/end() redirects read it. */
+    private static boolean renderingPortrait;
+
+    /** GL state around each portrait pass, logged when the {@code vs.portrait.debug} property is set. */
+    private static boolean portraitDebugOn() {
+        return Boolean.getBoolean("vs.portrait.debug");
+    }
+    private static final org.slf4j.Logger PORTRAIT_LOG = org.slf4j.LoggerFactory.getLogger("VS2-portrait");
+
+    private static void portraitDebug(final String where) {
+        final int[] viewport = new int[4];
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+        final java.nio.ByteBuffer color = org.lwjgl.BufferUtils.createByteBuffer(16);
+        GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, color);
+        PORTRAIT_LOG.info("[portrait-debug] {}: glError={} fbo={} program={} colorMask={}{}{}{} depthMask={} depthTest={} "
+                + "blend={} cull={} viewport={},{},{},{} irisLocked={}",
+            where, GL11.glGetError(), GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING),
+            GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM), color.get(0), color.get(1), color.get(2), color.get(3),
+            GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK), GL11.glIsEnabled(GL11.GL_DEPTH_TEST),
+            GL11.glIsEnabled(GL11.GL_BLEND), GL11.glIsEnabled(GL11.GL_CULL_FACE),
+            viewport[0], viewport[1], viewport[2], viewport[3],
+            LoadedMods.getIris() && IrisCompat.isDepthColorLocked());
+    }
+
     /**
-     * Draw one ship into the framebuffer the caller has bound, in its own shipyard coordinates.
+     * Whether the chunk renderer is drawing a ship portrait. The begin() redirect then always uses the VS ship
+     * program, shader pack or not, and the end() redirect ends the pass without Oculus — whose end() hook binds
+     * the main framebuffer whenever a pack is loaded, which would send the rest of the portrait into the world.
+     */
+    public static boolean isRenderingPortrait() {
+        return renderingPortrait;
+    }
+
+    /**
+     * Draws one ship, whole and unculled, through the ship pass, from a camera given in world coordinates.
+     * Used by ship portraits, which move their shipyard camera into the world before calling this.
      *
-     * <p>The ship transform is bypassed, so the caller's model-view is used as-is and the ship appears
-     * where its chunks sit rather than where it has moved to. Materials are not applied.
+     * <p>Everything else is the world pass as it is: {@link #drawShipImage}, its uniforms, the ship program and
+     * the storages it reads. The differences are the section list — built for the call, every section of the
+     * ship, not the frame's frustum-culled one — and the managed-code bracket, since this runs outside
+     * Sodium's chunk pass.
      *
+     * @param lightmapOverride a texture to use as the lightmap in place of the world's, or -1
      * @return whether any pass had geometry to draw
      */
-    public static boolean renderShipPortrait(RenderSectionManager renderSectionManager,
-            ChunkRenderMatrices matrices, double camX, double camY, double camZ, ClientShip ship) {
-        if (renderSectionManager == null || ship == null) return false;
-        final var lists = ((RenderSectionManagerDuck) renderSectionManager).vs_getShipRenderLists();
-        final SortedRenderLists list = lists.get(ship);
+    public static boolean renderShipPortrait(final ClientShip ship, final Matrix4f projection,
+        final Matrix4f modelView, final double x, final double y, final double z, final boolean opaqueOnly,
+        final int lightmapOverride) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        if (renderer == null) return false;
+        final RenderSectionManager manager = ((SodiumWorldRendererDuck) renderer).vs$getRenderSectionManager();
+        if (manager == null) return false;
+        final SortedRenderLists list = ((RenderSectionManagerDuck) manager).vs$createShipPortraitLists(ship);
+        if (portraitDebugOn()) PORTRAIT_LOG.info("[portrait-debug] ship {} sections listed={}", ship.getId(), list != null);
         if (list == null) return false;
+
+        final boolean dynamicLight = VSGameConfig.CLIENT.getDynamicShipLighting();
+        final boolean dynamicBiome = VSGameConfig.CLIENT.getDynamicShipBiomeTinting();
+        final VsShipLightStorage storage = dynamicLight ? getLightStorage() : null;
+        final VsShipBiomeColorStorage biomeStorageLocal = dynamicBiome ? getBiomeStorage() : null;
+        // Materials as vsRenderLayer picks them. A blended stack is drawn in the translucent pass from every
+        // source pass, which an opaque-only portrait never reaches, so that one goes without.
+        final boolean materialsEnabled = ShipRenderViews.getMaterialTable() != null
+            && !ShipRenderConfig.shaderPackActive();
+        final ShipMaterialStack stack = materialsEnabled && !opaqueOnly ? ShipRenderViews.materialsFor(ship) : null;
+        final boolean blended = stack != null && stack.getBlended();
+        final ChunkRenderMatrices matrices = new ChunkRenderMatrices(projection, modelView);
+
+        // Sodium's device answers only inside managed code, and exitManagedCode() switches it off whoever
+        // switched it on. Enter only if nobody has: a portrait requested from inside Sodium's own pass must
+        // leave the device on for the rest of that pass.
+        final boolean entered = !((GLRenderDeviceAccessor) RenderDevice.INSTANCE).vs$isActive();
+        if (entered) RenderDevice.enterManagedCode();
+        final int atlas = RenderSystem.getShaderTexture(0);
+        final int lightmap = RenderSystem.getShaderTexture(2);
+        forgetBoundState();
         shipFogValid = false;
-        final VsShipLightStorage storage =
-            VSGameConfig.CLIENT.getDynamicShipLighting() ? getLightStorage() : null;
-        final VsShipBiomeColorStorage biomeStorageLocal =
-            VSGameConfig.CLIENT.getDynamicShipBiomeTinting() ? getBiomeStorage() : null;
-        CommandList commandList = RenderDevice.INSTANCE.createCommandList();
+        portraitLightmap = lightmapOverride;
+        renderingPortrait = true;
+        CommandList commandList = null;
         boolean drew = false;
         try {
+            commandList = RenderDevice.INSTANCE.createCommandList();
+            RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
+            RenderSystem.setShaderTexture(2, ((LightTextureAccessor) Minecraft.getInstance().gameRenderer
+                .lightTexture()).vs$getLightTexture().getId());
             for (final TerrainRenderPass pass : DefaultTerrainRenderPasses.ALL) {
-                if (!hasRenderableGeometryForPass(list, pass)) continue;
-                drawShipPass(renderSectionManager, matrices, pass, camX, camY, camZ, commandList, ship, list,
-                    null, storage, biomeStorageLocal, true);
+                if (opaqueOnly && pass == DefaultTerrainRenderPasses.TRANSLUCENT) continue;
+                if (blended) {
+                    if (pass != DefaultTerrainRenderPasses.TRANSLUCENT) continue;
+                    for (final TerrainRenderPass source : DefaultTerrainRenderPasses.ALL) {
+                        if (!hasRenderableGeometryForPass(list, source)) continue;
+                        drawShipImage(manager, matrices, source, x, y, z, commandList, ship, list, stack,
+                            storage, biomeStorageLocal, null);
+                        drew = true;
+                    }
+                    continue;
+                }
+                final boolean geometry = hasRenderableGeometryForPass(list, pass);
+                if (portraitDebugOn()) portraitDebug("before " + pass + " geometry=" + geometry);
+                if (!geometry) continue;
+                // No piece: a portrait is of the ship in its shipyard, so it is drawn whole, once, through the
+                // ship's own transform, not as the separate images a split ship shows in the world.
+                drawShipImage(manager, matrices, pass, x, y, z, commandList, ship, list, stack, storage,
+                    biomeStorageLocal, null);
+                if (portraitDebugOn()) portraitDebug("after " + pass);
                 drew = true;
             }
         } finally {
-            commandList.close();
+            if (commandList != null) commandList.close();
             IS_RENDERING_SHIP.set(false);
             pushSelfShipIndex(-1);
+            portraitLightmap = -1;
+            renderingPortrait = false;
+            forgetBoundState();
+            shipFogValid = false;
+            RenderSystem.setShaderTexture(0, atlas);
+            RenderSystem.setShaderTexture(2, lightmap);
+            if (entered) RenderDevice.exitManagedCode();
         }
         return drew;
     }
@@ -655,7 +768,7 @@ public class SodiumCompat {
     private static void drawShipImage(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
         TerrainRenderPass pass, double x, double y, double z, CommandList commandList, ClientShip ship,
         SortedRenderLists renderList, ShipMaterialStack materials, VsShipLightStorage storage,
-        VsShipBiomeColorStorage biomeStorageLocal, ShipPhysicalPiece piece, boolean portrait) {
+        VsShipBiomeColorStorage biomeStorageLocal, ShipPhysicalPiece piece) {
         if (maskMode == 0) VSGameEvents.INSTANCE.getRenderShipSodium().emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
         final ShipTransform shipTransform = ship.getRenderTransform();
 
@@ -679,15 +792,9 @@ public class SodiumCompat {
             RenderSystem.setShaderFogEnd(targetFogEnd);
         }
 
-        // A portrait draws the ship in its own shipyard coordinates, so the ship transform is identity
-        // and the camera is already in ship space. Everything downstream — newModelView,
-        // localToCameraRel, the render origin — is computed from these two, so it stays consistent:
-        // with s identity and cameraShipSpace == (x, y, z), newModelView collapses to the caller's
-        // modelView and localToCameraRel becomes a pure translation by (camera - origin).
-        final Vector3dc cameraShipSpace = portrait ? new Vector3d(x, y, z)
-            : (piece == null ? shipTransform.getWorldToShip() : piece.getWorldToShip()).transformPosition(new Vector3d(x, y, z));
-        final Matrix4dc s = portrait ? new Matrix4d().identity()
-            : (piece == null ? shipTransform.getShipToWorld() : piece.getShipToWorld());
+        final Vector3dc cameraShipSpace =
+            (piece == null ? shipTransform.getWorldToShip() : piece.getWorldToShip()).transformPosition(new Vector3d(x, y, z));
+        final Matrix4dc s = piece == null ? shipTransform.getShipToWorld() : piece.getShipToWorld();
         final Matrix4d newModelView = new Matrix4d(matrices.modelView())
             .translate(-x, -y, -z)
             .mul(s)
@@ -836,7 +943,7 @@ public class SodiumCompat {
                         maskMode = pass == DefaultTerrainRenderPasses.TRANSLUCENT || (materials != null && materials.getBlended()) ? 2 : 1;
                         drawShipPass(manager, matrices, pass, terrain.getX(), terrain.getY(), terrain.getZ(), commands,
                             ship, list, materials, VSGameConfig.CLIENT.getDynamicShipLighting() ? getLightStorage() : null,
-                            VSGameConfig.CLIENT.getDynamicShipBiomeTinting() ? getBiomeStorage() : null, false);
+                            VSGameConfig.CLIENT.getDynamicShipBiomeTinting() ? getBiomeStorage() : null);
                     }
                 } finally {
                     maskMode = 0;
@@ -1001,9 +1108,20 @@ public class SodiumCompat {
         ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX,
         ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX};
 
-    private static GlProgram.Builder bindChunkAttributes(final GlProgram.Builder builder) {
+    /**
+     * Where the vertex arrays feed each chunk input for meshes of this vertex type. Sodium's binding points, except
+     * under Oculus's extended format: its region arrays put the same four inputs one location up (and its own after
+     * them), so a VS program built for those meshes has to ask for them there or it reads every input from the wrong
+     * slot and draws nothing at all.
+     */
+    private static int[] chunkAttributeLocations(final ChunkShaderOptions options) {
+        final int[] iris = LoadedMods.getIris() ? IrisCompat.extendedChunkAttributeLocations(options.vertexType()) : null;
+        return iris != null ? iris : CHUNK_ATTRIBUTE_LOCATIONS;
+    }
+
+    private static GlProgram.Builder bindChunkAttributes(final GlProgram.Builder builder, final int[] locations) {
         for (int i = 0; i < CHUNK_ATTRIBUTE_NAMES.length; i++) {
-            builder.bindAttribute(CHUNK_ATTRIBUTE_NAMES[i], CHUNK_ATTRIBUTE_LOCATIONS[i]);
+            builder.bindAttribute(CHUNK_ATTRIBUTE_NAMES[i], locations[i]);
         }
         return builder;
     }
@@ -1013,7 +1131,8 @@ public class SodiumCompat {
      * its inputs again would otherwise leave them at driver-chosen locations, which renders on some drivers and
      * draws garbage on others.
      */
-    private static <T> GlProgram<T> verifyChunkAttributes(final GlProgram<T> program, final String path) {
+    private static <T> GlProgram<T> verifyChunkAttributes(final GlProgram<T> program, final String path,
+        final int[] locations) {
         final int handle = program.handle();
         final int count = GL20.glGetProgrami(handle, GL20.GL_ACTIVE_ATTRIBUTES);
         final StringBuilder wrong = new StringBuilder();
@@ -1026,7 +1145,7 @@ public class SodiumCompat {
                 final int location = GL20.glGetAttribLocation(handle, name);
                 int expected = -1;
                 for (int k = 0; k < CHUNK_ATTRIBUTE_NAMES.length; k++) {
-                    if (CHUNK_ATTRIBUTE_NAMES[k].equals(name)) expected = CHUNK_ATTRIBUTE_LOCATIONS[k];
+                    if (CHUNK_ATTRIBUTE_NAMES[k].equals(name)) expected = locations[k];
                 }
                 if (location != expected) {
                     wrong.append(' ').append(name).append('=').append(location)
@@ -1059,12 +1178,13 @@ public class SodiumCompat {
         GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants);
 
         try {
+            final int[] locations = chunkAttributeLocations(options);
             return verifyChunkAttributes(bindChunkAttributes(
                 GlProgram.builder(new ResourceLocation("valkyrienskies", "world_chunk_shader"))
                     .attachShader(vertShader)
-                    .attachShader(fragShader))
+                    .attachShader(fragShader), locations)
                     .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR)
-                    .link((shader) -> new WorldThing(shader, options, features)), path);
+                    .link((shader) -> new WorldThing(shader, options, features)), path, locations);
         } finally {
             vertShader.delete();
             fragShader.delete();
@@ -1128,12 +1248,13 @@ public class SodiumCompat {
             } else {
                 fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants);
             }
+            final int[] locations = chunkAttributeLocations(options);
             return verifyChunkAttributes(bindChunkAttributes(
                 GlProgram.builder(new ResourceLocation("valkyrienskies", "chunk_shader"))
                     .attachShader(vertShader)
                     .attachShader(fragShader)
-                    .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR))
-                    .link((shader) -> new ShipThing(shader, options, features)), path);
+                    .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR), locations)
+                    .link((shader) -> new ShipThing(shader, options, features)), path, locations);
         } finally {
             vertShader.delete();
             if (fragShader != null) fragShader.delete();

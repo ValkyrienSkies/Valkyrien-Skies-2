@@ -2,7 +2,6 @@ package org.valkyrienskies.mod.fabric.mixin.compat.sodium;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.llamalad7.mixinextras.sugar.Local;
 
 import me.jellysquid.mods.sodium.client.model.light.data.QuadLightData;
 import me.jellysquid.mods.sodium.client.model.quad.BakedQuadView;
@@ -48,9 +47,9 @@ public class MixinBlockRenderer {
     private boolean vs$noAo = false;
     @Unique
     private float vs$shadeFactor = 1.0f;
-    /** {@link VsVertexFlagPacker#blockSideBits} of each of the quad's vertices, by source index. */
+    /** The quad's AO goes in its colour (VsVertexFlagPacker.AO_LEVEL_IN_COLOR): it takes no projected AO. */
     @Unique
-    private final int[] vs$blockSideBits = new int[4];
+    private boolean vs$aoInColor = false;
 
     @Inject(method = "writeGeometry", at = @At("HEAD"))
     private void vs$captureFlags(BlockRenderContext ctx, ChunkModelBuilder builder, Vec3 origin,
@@ -90,29 +89,23 @@ public class MixinBlockRenderer {
                 ? VsVertexFlagPacker.resolverTypeFor(ctx.state())
                 : 0;
         boolean isShaded = quad.hasShade();
-        boolean fullAoReceiver = Block.isShapeFullBlock(ctx.state().getOcclusionShape(ctx.world(), ctx.pos()));
-        boolean useProjectedAo = isShaded && fullAoReceiver;
+        // Every shaded quad keeps its face direction, so the shaders shade it; only a full cube's faces take projected
+        // AO, and the rest carry their own AO in the colour (VsVertexFlagPacker.AO_LEVEL_IN_COLOR).
+        boolean useProjectedAo = isShaded
+                && VsVertexFlagPacker.receivesProjectedAo(ctx.state(), ctx.world(), ctx.pos());
+        vs$aoInColor = !useProjectedAo;
         boolean emissive = VsVertexFlagPacker.isEmissiveQuad((BakedQuad) quad);
         vs$faceSlot = emissive
                 ? VsVertexFlagPacker.FACE_FULLBRIGHT
-                : VsVertexFlagPacker.faceSlot(quad.getLightFace(), useProjectedAo);
-        vs$shadeFactor = VsVertexFlagPacker.standardShade(quad.getLightFace(), useProjectedAo);
-        // `origin` is writeGeometry's model offset (plants' random jitter), so this is each vertex's position
-        // relative to its block. Shipyard vertices only: world chunks keep their colour bit for bit.
-        for (int i = 0; i < 4; i++) {
-            vs$blockSideBits[i] = inShipyard
-                    ? VsVertexFlagPacker.blockSideBits((float) (quad.getX(i) + origin.x),
-                            (float) (quad.getY(i) + origin.y), (float) (quad.getZ(i) + origin.z))
-                    : VsVertexFlagPacker.NO_BLOCK_SIDE_BITS;
-        }
+                : VsVertexFlagPacker.faceSlot(quad.getLightFace(), isShaded);
+        vs$shadeFactor = VsVertexFlagPacker.standardShade(quad.getLightFace(), isShaded);
     }
 
     @WrapOperation(method = "writeGeometry",
             at = @At(value = "INVOKE",
                     target = "Lnet/caffeinemc/mods/sodium/api/util/ColorABGR;withAlpha(IF)I",
                     remap = false))
-    private int vs$packVertexColor(int origColor, float br, Operation<Integer> original,
-                                   @Local(name = "srcIndex") int srcIndex) {
+    private int vs$packVertexColor(int origColor, float br, Operation<Integer> original) {
         if (!vs$shouldPack) return original.call(origColor, br);
         if (vs$irisMode) {
             final int input = vs$resolverType > 0 ? (origColor | 0x00FFFFFF) : origColor;
@@ -124,6 +117,6 @@ public class MixinBlockRenderer {
         // directly to a world-space normal). Ensures no double-darkening.
         float ao = vs$shadeFactor > 1e-6f ? br / vs$shadeFactor : br;
         return VsVertexFlagPacker.packColor(origColor, ao, vs$resolverType, vs$faceSlot,
-                vs$blockSideBits[srcIndex], vs$noAo);
+                vs$noAo, vs$aoInColor);
     }
 }

@@ -66,7 +66,7 @@ flat out vec3 v_WorldNormal;
 #endif
 // Decoded VS vertex flags packed by the BlockRenderer mixin into the alpha byte of the vertex colour.
 // See VsVertexFlagPacker for the packing contract:
-//   alpha bits 0-2: AO level (0..5 mapped to 0/0.2/0.4/0.6/0.8/1.0)
+//   alpha bits 0-2: AO level (0..5 mapped to 0/0.2/0.4/0.6/0.8/1.0; 6 AO already in the colour; 7 no AO)
 //   alpha bits 3-5: face slot (0 DOWN, 1 UP, 2 N, 3 S, 4 W, 5 E, 6 UNSHADED, 7 FULLBRIGHT)
 //   alpha bits 6-7: resolverType (0 none, 1 grass, 2 foliage, 3 water)
 flat out int v_ResolverType;
@@ -410,10 +410,22 @@ void main() {
     // faceSlot 0-5 = shaded cardinal, 6 = unshaded (fluids etc.), 7 = fullbright (emissive)
     // AO level 7: a light-emitting block, which vanilla shades but never gives AO (VsVertexFlagPacker). 2 tells
     // the FSH to keep the face shade and skip ship AO and world AO.
-    v_IsShaded = (faceSlot < 6u) ? (aoLevel == 7u ? 2 : 1) : 0;
+    // AO level 6: a face that is not a full cube's (a pipe, a stair), whose own AO is already in the colour
+    // (VsVertexFlagPacker.AO_LEVEL_IN_COLOR). 3 tells the FSH to shade it by its face and add no projected AO.
+    v_IsShaded = (faceSlot < 6u) ? (aoLevel == 7u ? 2 : (aoLevel == 6u ? 3 : 1)) : 0;
     v_IsFullbright = (faceSlot == 7u) ? 1 : 0;
-    float aoFloat = aoLevel == 7u ? 1.0 : float(aoLevel) * 0.2;
+    float aoFloat = aoLevel >= 6u ? 1.0 : float(aoLevel) * 0.2;
+#ifdef VS_DYNAMIC_SHADE
     v_Color = vec4(_vert_color.rgb, aoFloat);
+#else
+    // World-space shading off: the face keeps the shade vanilla gives it for the way it points in the ship, as Sodium
+    // would have baked it (VsVertexFlagPacker.standardShade). The mesher divided that out of the colour to pack the
+    // AO, and leaving it out made every face of a ship equally bright. Folded into the colour, which the FSH only
+    // multiplies by, rather than sent as a varying of its own: the busiest ship programs have no location to spare.
+    // Unshaded (6) and fullbright (7) slots keep 1.0.
+    float fixedShade = faceSlot == 0u ? 0.5 : faceSlot == 1u ? 1.0 : faceSlot <= 3u ? 0.8 : faceSlot <= 5u ? 0.6 : 1.0;
+    v_Color = vec4(_vert_color.rgb * fixedShade, aoFloat);
+#endif
 
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_DYNAMIC_SHADE) || defined(VS_SHIP_ON_SHIP)
     // World-space surface normal: shipyard-space face direction transformed by the ship-to-world matrix.
@@ -422,7 +434,7 @@ void main() {
     v_WorldNormal = normalize((u_TransformMatrix * vec4(shipyardNormal, 0.0)).xyz);
 #endif
 #ifdef VS_SHIP_ON_SHIP
-    vsao_emit(faceSlot != 7u && aoLevel != 7u, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal,
+    vsao_emit(faceSlot < 6u && aoLevel < 6u, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal,
               u_VsSelfShipIndex);
 #endif
 #ifdef VS_DYNAMIC_LIGHT

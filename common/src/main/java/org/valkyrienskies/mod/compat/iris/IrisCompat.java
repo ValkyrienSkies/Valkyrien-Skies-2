@@ -24,6 +24,58 @@ public class IrisCompat {
         DepthColorStorage.unlockDepthColor();
     }
 
+    public static boolean isDepthColorLocked() {
+        return DepthColorStorage.isDepthColorLocked();
+    }
+
+    /**
+     * Vertex input locations, in VS's chunk attribute order (a_Position, a_PosId, a_Color, a_TexCoord,
+     * a_LightAndData, a_LightCoord), that Oculus's region vertex arrays use for meshes of this type — or null when
+     * the type is not Oculus's extended format and Sodium's own binding points apply.
+     *
+     * <p>The extended format keeps Sodium's four inputs at the same byte offsets and encodings, but Oculus binds them
+     * one location higher than Sodium does, at its own {@link net.irisshaders.iris.compat.sodium.impl.IrisChunkShaderBindingPoints}.
+     */
+    public static int[] extendedChunkAttributeLocations(
+        final me.jellysquid.mods.sodium.client.render.chunk.vertex.format.ChunkVertexType vertexType) {
+        if (vertexType != net.irisshaders.iris.compat.sodium.impl.vertex_format.IrisModelVertexFormats.MODEL_VERTEX_XHFP) {
+            return null;
+        }
+        return new int[] {
+            net.irisshaders.iris.compat.sodium.impl.IrisChunkShaderBindingPoints.ATTRIBUTE_POSITION_ID,
+            net.irisshaders.iris.compat.sodium.impl.IrisChunkShaderBindingPoints.ATTRIBUTE_POSITION_ID,
+            net.irisshaders.iris.compat.sodium.impl.IrisChunkShaderBindingPoints.ATTRIBUTE_COLOR,
+            net.irisshaders.iris.compat.sodium.impl.IrisChunkShaderBindingPoints.ATTRIBUTE_BLOCK_TEXTURE,
+            net.irisshaders.iris.compat.sodium.impl.IrisChunkShaderBindingPoints.ATTRIBUTE_LIGHT_TEXTURE,
+            net.irisshaders.iris.compat.sodium.impl.IrisChunkShaderBindingPoints.ATTRIBUTE_LIGHT_TEXTURE,
+        };
+    }
+
+    /**
+     * Runs a draw with vanilla RenderType shaders even while a shader pack is rendering the world.
+     *
+     * <p>Iris swaps RenderType shaders for its own G-buffer programs only while it renders the world <em>and</em>
+     * believes the main framebuffer is bound; it learns the second from {@code RenderTarget#bindWrite}. A ship
+     * portrait draws into the caller's framebuffer, which may have been bound by raw GL, and with the swap in
+     * place its block entities would land in the pack's G-buffers instead. Afterwards the flag is set back the
+     * way Iris itself sets it — from whether the framebuffer actually bound is the main one.
+     */
+    public static void withVanillaRenderTypeShaders(final Runnable draw) {
+        final WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+        if (pipeline == null) {
+            draw.run();
+            return;
+        }
+        pipeline.getRenderTargetStateListener().setIsMainBound(false);
+        try {
+            draw.run();
+        } finally {
+            final int bound = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            pipeline.getRenderTargetStateListener().setIsMainBound(
+                bound == net.minecraft.client.Minecraft.getInstance().getMainRenderTarget().frameBufferId);
+        }
+    }
+
     public static boolean isIrisShaderActive() {
         IrisApi irisApi = IrisApi.getInstance();
         return irisApi != null && irisApi.isShaderPackInUse();

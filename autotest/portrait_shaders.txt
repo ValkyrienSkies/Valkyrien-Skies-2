@@ -1,0 +1,36 @@
+# Ship portraits with a shader pack on (Embeddium + Oculus; checked with `portrait_check.py --shaders`).
+#
+# With a pack on, Oculus rebuilds every mesh in its extended vertex format and draws terrain with the pack's
+# G-buffer programs. A portrait takes VS's own ship program instead, which reads those meshes and writes the
+# caller's framebuffer, so it must look the same with the pack on as with it off — after the level render
+# and in the middle of it, block entities included.
+world portrait_test
+wait-level
+wait 80
+hud off
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd tp @s 0 -58 -8 0 20
+look 0 20
+wait 40
+run portrait_ship main 0 -56 0
+wait-ships 1
+wait 80
+portrait p_before_shaders ship=main fullbright be
+shaders on
+wait 200
+portrait p_with_shaders ship=main fullbright be
+portrait p_with_shaders_mid ship=main fullbright be stage=world
+wait 5
+# The world itself, for a look: a mid-level portrait must not have left anything behind in it.
+screenshot p_with_shaders_world
+shaders off
+wait 200
+portrait p_after_shaders ship=main fullbright be
+wait 20
+quit

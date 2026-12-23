@@ -15,6 +15,6 @@ public interface SodiumWorldRendererDuck extends NestedShipView {
 
     SortedRenderLists vs$getShipRenderList(ClientShip ship);
 
-    /** The world's section manager, so code outside the chunk pass can reach the ship render lists. */
+    /** The world's section manager, so a ship portrait can reach the ship sections outside the chunk pass. */
     RenderSectionManager vs$getRenderSectionManager();
 }

@@ -32,7 +32,13 @@ public abstract class MixinDefaultChunkRenderer {
         // terrain shader owns its samplers, images and framebuffer, and swapping it for a VS program breaks all of
         // them; the VS features reach those packs by patching the pack's shaders (IrisTerrainLightingShader) instead.
         boolean irisOwnsTerrain = LoadedMods.getIris() && IrisCompat.hasTerrainShaderOverride();
-        boolean wantShip = SodiumCompat.isRenderingShip() && !irisOwnsTerrain && SodiumCompat.anyShipShaderFeatureEnabled();
+        // A ship portrait is the exception: it draws into the caller's framebuffer, which a pack's G-buffer program
+        // cannot, so it always takes the VS ship program. That program reads the pack's meshes too — Oculus's
+        // extended vertex format keeps Sodium's four base attributes at the same offsets and encodings, and only
+        // appends its own, which the VS program does not declare.
+        boolean portrait = SodiumCompat.isRenderingPortrait();
+        boolean wantShip = SodiumCompat.isRenderingShip()
+            && (portrait || (!irisOwnsTerrain && SodiumCompat.anyShipShaderFeatureEnabled()));
         boolean wantWorld = !SodiumCompat.isRenderingShip() && !irisOwnsTerrain && SodiumCompat.shouldUseWorldFromShipShader();
         // The lists are deleted while ship-to-world lighting is off; binding them would recreate them.
         boolean lighting = org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
@@ -122,6 +128,18 @@ public abstract class MixinDefaultChunkRenderer {
             // begin/end for the whole batch.
             return;
         }
+        if (SodiumCompat.isRenderingPortrait()) {
+            // Sodium's own end(), written out: Oculus hooks end() and binds the main framebuffer whenever a pack
+            // is loaded, even when its program was never used, which would send the rest of the portrait into
+            // the world's framebuffer.
+            final ShaderChunkRendererAccessor accessor = (ShaderChunkRendererAccessor) this;
+            accessor.getActiveProgram().unbind();
+            accessor.setActiveProgram(null);
+            renderPass.endDrawing();
+            SodiumCompat.programEnded();
+            return;
+        }
         ((ShaderChunkRendererAccessor) this).invokeEnd(renderPass);
+        SodiumCompat.programEnded();
     }
 }
