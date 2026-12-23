@@ -73,7 +73,7 @@ public final class IrisTerrainLightingShader {
         float vs_irisShipAo(vec3 worldPos, vec3 normal, int selfShip) {
             ivec3 slotRun;
             bvec3 slotContended;
-            vsao_pickSlots(worldPos, selfShip, slotRun, slotContended);
+            vsao_pickSlots(worldPos, normal, selfShip, slotRun, slotContended);
             return any(greaterThanEqual(slotRun, ivec3(0))) ? vsao_vertexAo(worldPos, normal, selfShip, slotRun) : 1.0;
         }
         """;

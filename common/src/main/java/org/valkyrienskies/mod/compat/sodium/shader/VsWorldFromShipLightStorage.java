@@ -754,6 +754,20 @@ public class VsWorldFromShipLightStorage {
 
     private static final int MAX_SECTIONS_PER_REQUEST = 4096;
 
+    /** {@link #ensureSectionsInAabb} for bounds already in sections: six ints from {@code at} on, minimum then maximum. */
+    public void ensureSections(final IntArrayList bounds, final int at) {
+        for (int sy = bounds.getInt(at + 1); sy <= bounds.getInt(at + 4); sy++) {
+            for (int sz = bounds.getInt(at + 2); sz <= bounds.getInt(at + 5); sz++) {
+                for (int sx = bounds.getInt(at); sx <= bounds.getInt(at + 3); sx++) ensureSection(SectionPos.asLong(sx, sy, sz));
+            }
+        }
+    }
+
+    /** Sections asked for so far this frame. */
+    public int requestedSections() {
+        return requestedThisFrame.size();
+    }
+
     /**
      * Write one {@code ivec4(arenaSlot, sectionX, sectionY, sectionZ)} per live section into
      * {@code out}, returning how many were written. The compute dispatches are sized against this

@@ -57,6 +57,7 @@
     "compat.sodium.MixinBlockRenderer",
     "compat.sodium.MixinFluidRenderer",
     "compat.sodium.MixinShaderModBridge",
+    "compat.sodium.MixinDefaultChunkRenderer",
     "compat.sodium.MixinSodiumWorldRenderer"
   ],
   "injectors": {

@@ -1,0 +1,138 @@
+# Sodium ship shader variants against BATCHED, in one launch so frame times compare. Written by
+# perf/gen_ship_variants.py, run with perf/ship_variants.sh. 60 three-block ships, a jenga tower, frozen: from just outside, and (inside) from within a block of it,
+# where every face on screen is one the next layer covers, the most AO there can be.
+world ship_variants
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd tp @s 0 -60 -6 0 30
+look 0 30
+wait 40
+cmd vs perf-test jenga 20
+wait-ships 60
+cmd vs set-static @v true
+wait 40
+run renderer VANILLA
+wait 60
+run ship_indirect off
+wait 20
+run ship_indirect on
+wait 20
+cmd tp @s 3.9 -52.5 -5.2 32 0
+look 32 0
+wait 40
+run renderer BATCHED
+wait 40
+run compare small 1 1000 batched1
+run renderer VANILLA
+wait 40
+run compare small 1 1000 together1
+screenshot sv_small_opt
+run ship_indirect off
+wait 5
+run compare small 1 1000 solo1
+screenshot sv_small_solo
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare small 1 1000 batched2
+run renderer VANILLA
+wait 40
+run compare small 1 1000 together2
+run ship_indirect off
+wait 5
+run compare small 1 1000 solo2
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare small 1 1000 batched3
+run renderer VANILLA
+wait 40
+run compare small 1 1000 together3
+run ship_indirect off
+wait 5
+run compare small 1 1000 solo3
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare small 1 1000 batched4
+run renderer VANILLA
+wait 40
+run compare small 1 1000 together4
+run ship_indirect off
+wait 5
+run compare small 1 1000 solo4
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare small 1 1000 batched5
+run renderer VANILLA
+wait 40
+run compare small 1 1000 together5
+run ship_indirect off
+wait 5
+run compare small 1 1000 solo5
+run ship_indirect on
+cmd tp @s 1.5 -48 -1 0 20
+look 0 20
+wait 40
+run renderer BATCHED
+wait 40
+run compare inside 1 1000 batched1
+run renderer VANILLA
+wait 40
+run compare inside 1 1000 together1
+screenshot sv_inside_opt
+run ship_indirect off
+wait 5
+run compare inside 1 1000 solo1
+screenshot sv_inside_solo
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare inside 1 1000 batched2
+run renderer VANILLA
+wait 40
+run compare inside 1 1000 together2
+run ship_indirect off
+wait 5
+run compare inside 1 1000 solo2
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare inside 1 1000 batched3
+run renderer VANILLA
+wait 40
+run compare inside 1 1000 together3
+run ship_indirect off
+wait 5
+run compare inside 1 1000 solo3
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare inside 1 1000 batched4
+run renderer VANILLA
+wait 40
+run compare inside 1 1000 together4
+run ship_indirect off
+wait 5
+run compare inside 1 1000 solo4
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare inside 1 1000 batched5
+run renderer VANILLA
+wait 40
+run compare inside 1 1000 together5
+run ship_indirect off
+wait 5
+run compare inside 1 1000 solo5
+run ship_indirect on
+quit

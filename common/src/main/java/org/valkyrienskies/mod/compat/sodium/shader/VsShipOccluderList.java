@@ -143,6 +143,8 @@ public class VsShipOccluderList {
      * the shader skips voxels whose index matches the ship being drawn.
      */
     private final Long2IntMap shipIndices = new Long2IntOpenHashMap();
+    /** {@link #facesShaded} of each ship, for the voxels last uploaded. */
+    private final Long2IntOpenHashMap facesByShip = new Long2IntOpenHashMap();
     private final Quaterniond scratchQuat = new Quaterniond();
     private final BlockPos.MutableBlockPos scratchBlockPos = new BlockPos.MutableBlockPos();
 
@@ -171,6 +173,66 @@ public class VsShipOccluderList {
         return shipIndices.getOrDefault(shipId, -1);
     }
 
+    /**
+     * The sides of a ship that another ship's voxels could shade, a bit per face slot (VsVertexFlagPacker: down, up, north,
+     * south, west, east in the ship's own axes); 0 when no ship is near enough to matter.
+     *
+     * <p>A voxel shades a face only from in front of its plane. A side whose planes all have every near run behind them,
+     * down to the plane of the ship's far edge, has nothing to shade it, and its vertices need not look: the outside of a
+     * pile of ships is all such sides. Only full cubes' faces take ship AO, so the planes are whole blocks apart.
+     */
+    public int facesShaded(final ClientShip ship, final int shipIndex) {
+        // The voxels are in world space, so while they are the same bytes no ship among them has moved, this one included.
+        // Not so for a ship the list had no more room for.
+        if (!hasRun(shipIndex)) return findFacesShaded(ship, shipIndex);
+        final int known = facesByShip.getOrDefault(ship.getId(), -1);
+        if (known >= 0) return known;
+        final int faces = findFacesShaded(ship, shipIndex);
+        facesByShip.put(ship.getId(), faces);
+        return faces;
+    }
+
+    private boolean hasRun(final int shipIndex) {
+        for (int r = 0; r < runCount; r++) {
+            if (runShip[r] == shipIndex) return true;
+        }
+        return false;
+    }
+
+    private int findFacesShaded(final ClientShip ship, final int shipIndex) {
+        final var box = ship.getRenderAABB();
+        final AABBic blocks = ship.getShipAABB();
+        if (box == null || blocks == null) return 63;
+        final Matrix4dc m = ship.getRenderTransform().getShipToWorld();
+        final double reach = 0.5 * AO_SLOT_SEPARATION;
+        int faces = 0;
+        for (int r = 0; r < runCount && faces != 63; r++) {
+            if (runShip[r] == shipIndex) continue;
+            final int k = r * 3;
+            if (runMin[k] - reach > box.maxX() || runMax[k] + reach < box.minX()
+                || runMin[k + 1] - reach > box.maxY() || runMax[k + 1] + reach < box.minY()
+                || runMin[k + 2] - reach > box.maxZ() || runMax[k + 2] + reach < box.minZ()) continue;
+            final double cx = 0.5 * (runMin[k] + runMax[k]), hx = 0.5 * (runMax[k] - runMin[k]);
+            final double cy = 0.5 * (runMin[k + 1] + runMax[k + 1]), hy = 0.5 * (runMax[k + 1] - runMin[k + 1]);
+            final double cz = 0.5 * (runMin[k + 2] + runMax[k + 2]), hz = 0.5 * (runMax[k + 2] - runMin[k + 2]);
+            // The run's extent along each ship axis, in ship coordinates. The columns are the axes times the scale, so
+            // dividing by the scale squared undoes both.
+            for (int axis = 0; axis < 3; axis++) {
+                final double ax = m.get(axis, 0), ay = m.get(axis, 1), az = m.get(axis, 2);
+                final double inverse = 1.0 / (ax * ax + ay * ay + az * az);
+                final double middle = ((cx - m.m30()) * ax + (cy - m.m31()) * ay + (cz - m.m32()) * az) * inverse;
+                final double half = (hx * Math.abs(ax) + hy * Math.abs(ay) + hz * Math.abs(az)) * inverse;
+                final int min = axis == 0 ? blocks.minX() : axis == 1 ? blocks.minY() : blocks.minZ();
+                final int max = axis == 0 ? blocks.maxX() : axis == 1 ? blocks.maxY() : blocks.maxZ();
+                // Face slots: y 0 and 1, z 2 and 3, x 4 and 5, the negative side first.
+                final int slot = axis == 0 ? 4 : axis == 1 ? 0 : 2;
+                if (middle - half < max - 1) faces |= 1 << slot;
+                if (middle + half > min + 1) faces |= 2 << slot;
+            }
+        }
+        return faces;
+    }
+
     /** Dense per-frame index for a ship, assigned on first use. */
     public int indexForShip(final long shipId) {
         final int existing = shipIndices.getOrDefault(shipId, -1);
@@ -196,6 +258,11 @@ public class VsShipOccluderList {
 
     public int size() {
         return count;
+    }
+
+    /** Whether {@link #appendOccluder} would drop any more voxels. */
+    public boolean isFull() {
+        return count >= MAX_OCCLUDERS;
     }
 
     /** Walk a ship's voxels, find solid blocks, transform centers to world. */
@@ -503,6 +570,7 @@ public class VsShipOccluderList {
             // uploaded too. The LOD block moves on separately, in refreshLod.
             return;
         }
+        facesByShip.clear();
         if (count > 0) {
             writeDirectory();
         }

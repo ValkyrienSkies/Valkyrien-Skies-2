@@ -253,3 +253,32 @@ vec2 vsf_deficitShip(vec3 worldPos, vec3 normal) {
     VSF_ADD_ROW(r6, 2u, 0u) VSF_ADD_ROW(r7, 2u, 1u) VSF_ADD_ROW(r8, 2u, 2u)
     return weight > 0.0 ? acc / (weight * 16.0) : vec2(0.0);
 }
+
+// Flooded ship light at a point on a ship's face, in levels: vsf_floodTrilinear half a block out of it, from the section
+// vsf_deficitShip already reads.
+float vsf_floodShip(vec3 worldPos, vec3 normal) {
+    vec3 p = worldPos + normal * 0.5;
+    ivec3 cell = ivec3(floor(p));
+    uint offset;
+    if (!vsf_section(cell >> 4, offset)) return 0.0;
+    vec3 q = p - 0.5;
+    ivec3 base = ivec3(floor(q));
+    vec3 f = q - vec3(base);
+    uvec3 low = uvec3((cell & 15) + base - cell + 1);
+    uint first = low.x + low.z * 18u + low.y * 324u;
+    float acc = 0.0;
+    float weight = 0.0;
+    #define VSF_LIGHT_ROW(iy, iz, wyz) { \
+        uint k = first + iy * 324u + iz * 18u; \
+        uint solid = vsf_row(offset, k, 1u); \
+        uint light = vsf_row(offset + VSF_LIGHT_START_INTS, k, 8u); \
+        vec2 w = vec2(1.0 - f.x, f.x) * (wyz) * (1.0 - vec2((uvec2(solid) >> uvec2(0u, 1u)) & 1u)); \
+        acc += dot(w, vec2((uvec2(light) >> uvec2(0u, 8u)) & 0xFFu)); \
+        weight += w.x + w.y; \
+    }
+    VSF_LIGHT_ROW(0u, 0u, (1.0 - f.y) * (1.0 - f.z))
+    VSF_LIGHT_ROW(0u, 1u, (1.0 - f.y) * f.z)
+    VSF_LIGHT_ROW(1u, 0u, f.y * (1.0 - f.z))
+    VSF_LIGHT_ROW(1u, 1u, f.y * f.z)
+    return weight > 0.0 ? acc / (weight * 16.0) : 0.0;
+}

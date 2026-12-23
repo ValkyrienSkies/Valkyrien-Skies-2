@@ -1,0 +1,44 @@
+# What lighting a turned ship's own faces costs: a 30x30x30 ship fills the screen, close up.
+# "blocked" has the flood taking world light away (its deficits are read at every ship pixel), "plain" does not.
+# Needs AUTOTEST_UNCAP_FPS=1. See perf/ship_sampler_ab.sh.
+world hull_fill_perf
+wait-level
+wait 60
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+run block_ship big 0 -30 0 minecraft:white_concrete 30
+wait-ships 1
+run rotate_ship 25 10 0
+wait 60
+cmd tp @s 0 -52 -5 0 -50
+look 0 -50
+wait 100
+run vs_config shipsBlockWorldLight true
+wait 60
+run perf blocked
+wait 30
+run perf blocked
+wait 30
+run perf blocked
+screenshot hull_fill
+run vs_config shipsBlockWorldLight false
+wait 60
+run perf plain
+wait 30
+run perf plain
+wait 30
+run perf plain
+run vs_config shipsBlockWorldLight true
+wait 60
+run perf blocked
+wait 30
+run perf blocked
+wait 30
+run perf blocked
+quit

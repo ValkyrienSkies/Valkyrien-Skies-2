@@ -60,6 +60,13 @@ public final class VsGpuLightFlood {
     /** Ceiling on live sections, bounding the working buffers at roughly 41 MB. */
     private static final int MAX_ACTIVE_SECTIONS = 512;
 
+    /** Section bounds of this frame's ships and their light's reach, and of the frame the storage was last filled for. */
+    private final IntArrayList bounds = new IntArrayList();
+    private final IntArrayList lastBounds = new IntArrayList();
+    private VsWorldFromShipLightStorage lastStorage;
+    /** Whether those need more sections than the flood can take. */
+    private boolean overflow;
+
     private static final int BIND_LIGHT_SRC = 0;
     private static final int BIND_LIGHT_DST = 1;
     private static final int BIND_OCCL = 2;
@@ -207,8 +214,11 @@ public final class VsGpuLightFlood {
         floodRegions.clear();
         worldChannel = VSGameConfig.CLIENT.getShipsBlockWorldLight();
 
+        // The sections are only gone through again when a ship reaches into new ones or out of old ones.
+        final boolean sameStorage = storage == lastStorage && storage.isGpuMode();
+        lastStorage = storage;
+        bounds.clear();
         storage.setGpuMode(true);
-        storage.beginFrame();
         voxelCache.beginFrame();
         if (emitters != null) emitters.beginFrame();
         occluders.beginFrame();
@@ -269,12 +279,11 @@ public final class VsGpuLightFlood {
             maxLight = Math.max(maxLight, voxels.maxExitLevel());
 
             // Sections holding the ship's own voxels: solid bits, occluder strength, emitter seeds.
-            storage.ensureSectionsInAabb(level,
+            VsShipLightStorage.addSections(bounds,
                 renderAabb.minX(), renderAabb.minY(), renderAabb.minZ(),
                 renderAabb.maxX(), renderAabb.maxY(), renderAabb.maxZ());
 
-            appendListsAndFloodRegion(level, storage, ship, transform, voxels, dispatch, emitters,
-                occluders);
+            appendListsAndFloodRegion(ship, transform, voxels, dispatch, emitters, occluders);
         }
 
         // Exactly the light's own reach: the flood is the light now, not a mask that has to outrun a
@@ -285,17 +294,30 @@ public final class VsGpuLightFlood {
 
         voxelRevision = voxelCache.revision();
         voxelCache.pruneUnused();
-        storage.pruneUnused();
-        activeSections = storage.fillActiveSlotPositions(slotPositions);
+        final boolean sameSections = sameStorage && bounds.equals(lastBounds);
+        if (!sameSections) {
+            lastBounds.clear();
+            lastBounds.addAll(bounds);
+            storage.beginFrame();
+            overflow = false;
+            // Past what the flood can take none are allocated any more: this frame's are all given up below.
+            for (int i = 0; i < bounds.size() && !overflow; i += 6) {
+                storage.ensureSections(bounds, i);
+                overflow = storage.requestedSections() > MAX_ACTIVE_SECTIONS;
+            }
+            if (!overflow) {
+                storage.pruneUnused();
+                activeSections = storage.fillActiveSlotPositions(slotPositions);
+            }
+        }
 
-        if (activeSections > MAX_ACTIVE_SECTIONS) {
+        if (overflow) {
             // Degenerate scene (an enormous ship, or many lit ships at once). Clearing rather than
             // uploading leaves the shaders finding no data, which disables the occlusion gate and
             // falls back to the plain emitter field instead of sampling a grid nothing refreshed.
             LoggerFactory.getLogger("VS2").debug(
-                "GPU light flood skipped: {} live sections exceeds the {} cap",
-                activeSections, MAX_ACTIVE_SECTIONS);
-            storage.clearAll();
+                "GPU light flood skipped: the ships in view need more than {} sections", MAX_ACTIVE_SECTIONS);
+            if (!sameSections) storage.clearAll();
             activeSections = 0;
             gridValid = false;
             return;
@@ -342,8 +364,7 @@ public final class VsGpuLightFlood {
      * shaders read for the continuous, sub-block-precise part of the lighting) and grows the flood
      * region to cover every emitter's reach.
      */
-    private void appendListsAndFloodRegion(final ClientLevel level,
-        final VsWorldFromShipLightStorage storage, final ClientShip ship,
+    private void appendListsAndFloodRegion(final ClientShip ship,
         final ShipTransform transform, final VsShipVoxelCache.ShipVoxels voxels,
         final ShipDispatch dispatch, final VsShipEmitterList emitters,
         final VsShipOccluderList occluders) {
@@ -360,15 +381,11 @@ public final class VsGpuLightFlood {
         final double originY = dispatch.originY;
         final double originZ = dispatch.originZ;
 
-        double emitterMinX = Double.POSITIVE_INFINITY;
-        double emitterMinY = Double.POSITIVE_INFINITY;
-        double emitterMinZ = Double.POSITIVE_INFINITY;
-        double emitterMaxX = Double.NEGATIVE_INFINITY;
-        double emitterMaxY = Double.NEGATIVE_INFINITY;
-        double emitterMaxZ = Double.NEGATIVE_INFINITY;
-
+        // The voxels are walked for these two lists alone, so once neither can take more the rest of the ship is skipped:
+        // the occluder list holds 1024 voxels in all, and walking every block of every large ship each frame for it was
+        // most of the render thread's time.
         final long base = voxels.pointer();
-        for (int i = 0; i < voxels.count(); i++) {
+        for (int i = 0; i < voxels.count() && (emitters != null || !occluders.isFull()); i++) {
             final long entry = base + (long) i * VsShipVoxelCache.BYTES_PER_VOXEL;
             final int word0 = MemoryUtil.memGetInt(entry);
             final int word1 = MemoryUtil.memGetInt(entry + 4);
@@ -385,15 +402,7 @@ public final class VsGpuLightFlood {
             if (castsAo) {
                 occluders.appendOccluder(wx, wy, wz, shipIndex, qx, qy, qz, qw);
             }
-            if (light > 0) {
-                if (emitters != null) emitters.appendEmitter(wx, wy, wz, light, qx, qy, qz, qw);
-                emitterMinX = Math.min(emitterMinX, wx);
-                emitterMinY = Math.min(emitterMinY, wy);
-                emitterMinZ = Math.min(emitterMinZ, wz);
-                emitterMaxX = Math.max(emitterMaxX, wx);
-                emitterMaxY = Math.max(emitterMaxY, wy);
-                emitterMaxZ = Math.max(emitterMaxZ, wz);
-            }
+            if (light > 0 && emitters != null) emitters.appendEmitter(wx, wy, wz, light, qx, qy, qz, qw);
         }
 
         // The flood now starts at the ship's EXIT CELLS, which sit on its outer surface rather than at
@@ -425,8 +434,7 @@ public final class VsGpuLightFlood {
         floodRegions.add(floodMaxY);
         floodRegions.add(floodMaxZ);
 
-        storage.ensureSectionsInAabb(level,
-            floodMinX, floodMinY, floodMinZ, floodMaxX, floodMaxY, floodMaxZ);
+        VsShipLightStorage.addSections(bounds, floodMinX, floodMinY, floodMinZ, floodMaxX, floodMaxY, floodMaxZ);
     }
 
     private static void fillRotation(final Matrix4dc shipToWorld, final Matrix3f out) {

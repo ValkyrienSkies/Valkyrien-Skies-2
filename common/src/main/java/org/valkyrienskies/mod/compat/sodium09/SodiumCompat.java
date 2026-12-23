@@ -467,10 +467,13 @@ public class SodiumCompat {
         shipInterface.setBiomeSectionsSampler(BIOME_SECTIONS_TEXTURE_UNIT);
         shipInterface.setBiomeLutSampler(BIOME_LUT_TEXTURE_UNIT);
         shipInterface.setShipEmitters(SHIP_EMITTER_LIST_TEXTURE_UNIT, getShipEmitterList().size());
-        shipInterface.setShipOccluders(SHIP_OCCLUDER_LIST_TEXTURE_UNIT, getShipOccluderList().size());
+        shipInterface.setShipOccluders(SHIP_OCCLUDER_LIST_TEXTURE_UNIT,
+            VSGameConfig.CLIENT.isShipToWorldLightingEnabled() ? currentShipOccluders : 0);
         shipInterface.setWorldFromShipSamplers(
             WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
-        shipInterface.setFloodGridValid(VsDynamicLight.isFloodGridValid());
+        shipInterface.setFloodGridValid(VsDynamicLight.isFloodGridValid(),
+            getShipEmitterList().size() > 0);
+        shipInterface.setShipAoFaces(currentShipAoFaces);
         shipInterface.setSelfShipIndex(CURRENT_SELF_SHIP_INDEX.get());
     }
 
@@ -515,6 +518,24 @@ public class SodiumCompat {
 
     public static void pushLocalToWorld(final Matrix4f m) {
         CURRENT_LOCAL_TO_WORLD.set(m);
+    }
+
+    /** Occluders the ship being drawn has to be shaded by; all of them, or none when no ship is near. */
+    private static int currentShipOccluders;
+    /** Which of its sides have another ship's voxels in front of them, a bit per face slot; see VsShipOccluderList.facesShaded. */
+    private static int currentShipAoFaces;
+
+    public static int currentShipOccluders() {
+        return currentShipOccluders;
+    }
+
+    private static void pushShipOccluders(final ClientShip ship, final boolean whole) {
+        final var occluders = getShipOccluderList();
+        final int index = occluders.indexOfShip(ship.getId());
+        pushSelfShipIndex(index);
+        // A piece of a split ship is not where the ship's own transform puts it.
+        currentShipAoFaces = whole ? occluders.facesShaded(ship, index) : 63;
+        currentShipOccluders = currentShipAoFaces == 0 ? 0 : occluders.size();
     }
 
     public static void pushSelfShipIndex(final int index) {
@@ -847,7 +868,8 @@ public class SodiumCompat {
         scratch.localToWorld.set(scratch.localToCameraRel);
         pushLocalToWorld(scratch.localToWorld);
         pushRenderOrigin(originX, originY, originZ);
-        pushSelfShipIndex(getShipOccluderList().indexOfShip(ship.getId()));
+        if (VSGameConfig.CLIENT.isShipToWorldLightingEnabled()) pushShipOccluders(ship, true);
+        else pushSelfShipIndex(-1);
         IS_RENDERING_SHIP.set(true);
 
         // Bind the world-light + biome-color buffer textures so the ship shader can sample them.

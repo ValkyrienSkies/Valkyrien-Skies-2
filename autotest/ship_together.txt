@@ -1,0 +1,75 @@
+# Ships drawn together (ShipIndirectDraw) must look exactly as drawn one by one. Every shot is taken both ways, g_<what>_on
+# and g_<what>_off; compare with perf/shot_diff.py (see perf/ship_together.sh). What could go wrong each time:
+#   mixed    a glowstone ship, a glass ship (sorted, drawn on its own), planks, stone, grass (tinted): programs and passes
+#   turned   the same after some have turned and moved off the grid: transforms, normals, AO sides
+#   grown    after twenty more ships: the shared vertex buffer moves, and all offsets with it
+#   fewer    after deleting ships: segments freed, entries renumbered
+#   far      from 400 blocks out: fog, camera precision
+# Run with perf/ship_together.sh.
+world ship_together
+wait-level
+wait 60
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -8 -60 6 24 -60 12 minecraft:stone
+run block_ship planks 0 -58 8 minecraft:oak_planks 3
+wait-ships 1
+run block_ship glass 4 -58 8 minecraft:red_stained_glass 3
+wait-ships 2
+run block_ship glow 8 -58 8 minecraft:glowstone 2
+wait-ships 3
+run block_ship grass 11 -58 8 minecraft:grass_block 4
+wait-ships 4
+run block_ship stone 3 -54 9 minecraft:stone_bricks 5
+wait-ships 5
+wait 60
+cmd tp @s 6 -56 -1 0 5
+look 0 5
+wait 60
+screenshot g_mixed_on
+run ship_indirect off
+wait 20
+screenshot g_mixed_off
+run ship_indirect on
+wait 5
+run rotate_ship 33 12 7
+wait 5
+run move_ship 0.4 0.3 -1.2
+wait 40
+screenshot g_turned_on
+run ship_indirect off
+wait 10
+screenshot g_turned_off
+run ship_indirect on
+run ship_field 5 2 6 -20 -50 25 minecraft:dark_oak_planks
+wait-ships 25
+wait 80
+cmd tp @s 4 -48 -4 0 10
+look 0 10
+wait 40
+screenshot g_grown_on
+run ship_indirect off
+wait 10
+screenshot g_grown_off
+run ship_indirect on
+cmd vs delete @v[limit=9]
+wait 80
+screenshot g_fewer_on
+run ship_indirect off
+wait 10
+screenshot g_fewer_off
+run ship_indirect on
+cmd tp @s 4 -40 -100 0 0
+look 0 0
+wait 60
+screenshot g_far_on
+run ship_indirect off
+wait 10
+screenshot g_far_off
+quit

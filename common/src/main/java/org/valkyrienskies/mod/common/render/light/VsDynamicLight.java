@@ -46,6 +46,8 @@ public final class VsDynamicLight {
     private static VsShipBiomeColorStorage biomeStorage;
     private static VsWorldFromShipLightStorage worldFromShipStorage;
     private static VsShipEmitterList shipEmitterList;
+    /** populateLightSectionStorage's requests, as VsShipLightStorage.addSections lists them. */
+    private static final it.unimi.dsi.fastutil.ints.IntArrayList LIGHT_BOXES = new it.unimi.dsi.fastutil.ints.IntArrayList();
     private static VsShipOccluderList shipOccluderList;
     private static final ShipGeometryCache<double[]> EMITTERS = new ShipGeometryCache<>();
     private static final ShipLightFrameCache WORLD_LIGHT_FRAME = new ShipLightFrameCache();
@@ -389,7 +391,7 @@ public final class VsDynamicLight {
             return;
         }
         final VsShipLightStorage storage = getLightStorage();
-        storage.beginFrame();
+        LIGHT_BOXES.clear();
         storage.beginSettleTick(level.getGameTime(), level.getLightEngine().hasLightWork());
         if (VSGameConfig.CLIENT.getDynamicShipLighting()) {
             for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
@@ -402,7 +404,7 @@ public final class VsDynamicLight {
                         aabb.minX(), aabb.minY(), aabb.minZ(),
                         aabb.maxX(), aabb.maxY(), aabb.maxZ());
                 }
-                storage.requestSectionsInAabb(level,
+                VsShipLightStorage.addSections(LIGHT_BOXES,
                     aabb.minX(), aabb.minY(), aabb.minZ(),
                     aabb.maxX(), aabb.maxY(), aabb.maxZ());
             }
@@ -410,15 +412,15 @@ public final class VsDynamicLight {
         if (gpuFlood) {
             // The flood needs world terrain opacity everywhere a ship emitter can reach. Requesting
             // it here rather than inside the flood keeps this storage's cross-frame cache intact —
-            // requesting after the prune below would have it re-collected from scratch every frame.
+            // requesting after the prune would have it re-collected from scratch every frame.
             final DoubleArrayList regions = getGpuLightFlood().floodRegions();
             for (int i = 0; i + 5 < regions.size(); i += 6) {
-                storage.requestSectionsInAabb(level,
+                VsShipLightStorage.addSections(LIGHT_BOXES,
                     regions.getDouble(i), regions.getDouble(i + 1), regions.getDouble(i + 2),
                     regions.getDouble(i + 3), regions.getDouble(i + 4), regions.getDouble(i + 5));
             }
         }
-        storage.pruneUnused();
+        storage.requestAll(level, LIGHT_BOXES);
         storage.upload();
     }
 

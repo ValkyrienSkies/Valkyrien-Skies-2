@@ -46,11 +46,13 @@ public class ShipThing extends ChunkShaderInterface {
     private final GlUniformInt uniformShipOccluders;
     private final GlUniformInt uniformShipOccluderCount;
     private final GlUniformInt uniformSelfShipIndex;
+    private final GlUniformInt uniformShipAoFaces;
     // Compute-flooded ship light, used to gate the emitter falloff so hulls block it; only when
     // VS_FLOOD_GRID.
     private final GlUniformInt uniformWorldFromShipSections;
     private final GlUniformInt uniformWorldFromShipLut;
     private final GlUniformInt uniformFloodGridValid;
+    private final boolean indirect;
     private ShipShadowUniforms shadowUniforms;
 
     ShipMaterialUniforms materials;
@@ -62,14 +64,18 @@ public class ShipThing extends ChunkShaderInterface {
         boolean shade = (features & SodiumCompat.FEATURE_SHADE) != 0;
         boolean shipOnShip = (features & SodiumCompat.FEATURE_SHIP_ON_SHIP) != 0;
         boolean floodGrid = (features & SodiumCompat.FEATURE_FLOOD_GRID) != 0;
-        boolean wantTransform = light || shade || shipOnShip;
-        boolean wantLocalToCamera = light || biome || shipOnShip;
+        boolean shipAo = shipOnShip && (features & SodiumCompat.FEATURE_NO_SHIP_AO) == 0;
+        // Drawn many at once, a ship has its own values in ShipIndirectDraw's buffer.
+        this.indirect = (features & SodiumCompat.FEATURE_INDIRECT) != 0;
+        boolean wantTransform = !indirect && (light || shade || shipOnShip);
+        boolean wantOrigin = light || biome || shipOnShip;
+        boolean wantLocalToCamera = !indirect && wantOrigin;
 
         this.uniformTransformMatrix = wantTransform
                 ? context.bindUniform("u_TransformMatrix", GlUniformMatrix4f::new) : null;
         this.uniformLocalToCameraRel = wantLocalToCamera
                 ? context.bindUniform("u_LocalToCameraRel", GlUniformMatrix4f::new) : null;
-        this.uniformRenderOrigin = wantLocalToCamera
+        this.uniformRenderOrigin = wantOrigin
                 ? context.bindUniform("u_VsRenderOrigin", GlUniformInt3v::new) : null;
         this.uniformLightSections = light
                 ? context.bindUniform("u_VsLightSections", GlUniformInt::new) : null;
@@ -86,11 +92,13 @@ public class ShipThing extends ChunkShaderInterface {
                 ? context.bindUniform("u_VsShipEmitters", GlUniformInt::new) : null;
         this.uniformShipEmitterCount = sosEmitterList
                 ? context.bindUniform("u_VsShipEmitterCount", GlUniformInt::new) : null;
-        this.uniformShipOccluders = shipOnShip
+        this.uniformShipOccluders = shipAo
                 ? context.bindUniform("u_VsShipOccluders", GlUniformInt::new) : null;
-        this.uniformShipOccluderCount = shipOnShip
+        this.uniformShipOccluderCount = shipAo
                 ? context.bindUniform("u_VsShipOccluderCount", GlUniformInt::new) : null;
-        this.uniformSelfShipIndex = shipOnShip
+        this.uniformShipAoFaces = shipOnShip && !indirect
+            ? context.bindUniform("u_VsShipAoFaces", GlUniformInt::new) : null;
+        this.uniformSelfShipIndex = shipOnShip && !indirect
             ? context.bindUniform("u_VsSelfShipIndex", GlUniformInt::new) : null;
         this.uniformWorldFromShipSections = floodGrid
                 ? context.bindUniform("u_VsWorldFromShipSections", GlUniformInt::new) : null;
@@ -98,6 +106,31 @@ public class ShipThing extends ChunkShaderInterface {
                 ? context.bindUniform("u_VsWorldFromShipLut", GlUniformInt::new) : null;
         this.uniformFloodGridValid = floodGrid
             ? context.bindUniform("u_VsFloodGridValid", GlUniformInt::new) : null;
+    }
+
+    // What DefaultChunkRenderer.render sets for each ship. While ships are being collected the program is not even bound:
+    // the matrices are the camera's and are set when it is (SodiumCompat.drawTogether), and the region offset goes with the
+    // ship's draws.
+
+    @Override
+    public void setProjectionMatrix(final Matrix4fc matrix) {
+        if (!indirect || !ShipIndirectDraw.isCollecting()) super.setProjectionMatrix(matrix);
+    }
+
+    @Override
+    public void setModelViewMatrix(final Matrix4fc matrix) {
+        if (!indirect || !ShipIndirectDraw.isCollecting()) super.setModelViewMatrix(matrix);
+    }
+
+    @Override
+    public void setRegionOffset(final float x, final float y, final float z) {
+        if (indirect) ShipIndirectDraw.regionOffset(x, y, z);
+        else super.setRegionOffset(x, y, z);
+    }
+
+    /** From the camera's block to the camera, for a program that draws many ships; see u_RegionOffset in chunk/ship.vsh. */
+    void setCameraOffset(final float x, final float y, final float z) {
+        super.setRegionOffset(x, y, z);
     }
 
     public ShipShadowUniforms shadowUniforms(int programId) {
@@ -138,18 +171,26 @@ public class ShipThing extends ChunkShaderInterface {
         if (this.uniformShipEmitterCount != null) this.uniformShipEmitterCount.setInt(count);
     }
 
-    public void setShipOccluders(int textureUnit, int count) {
+    public void setShipOccluderSampler(int textureUnit) {
         if (this.uniformShipOccluders != null) this.uniformShipOccluders.setInt(textureUnit);
+    }
+
+    public void setShipOccluderCount(int count) {
         if (this.uniformShipOccluderCount != null) this.uniformShipOccluderCount.setInt(count);
     }
 
-    public void setFloodGridValid(final boolean valid) {
+    /** @param lit whether any ship gives off light; the shader skips reading ship light otherwise */
+    public void setFloodGridValid(final boolean valid, final boolean lit) {
         if (this.uniformFloodGridValid != null) {
-            this.uniformFloodGridValid.setInt(valid ? 1 : 0);
+            this.uniformFloodGridValid.setInt(!valid ? 0 : lit ? 2 : 1);
         }
     }
 
     /** Index of the ship being drawn, so the ship AO can leave out its own voxels. */
+    public void setShipAoFaces(final int faces) {
+        if (this.uniformShipAoFaces != null) this.uniformShipAoFaces.setInt(faces);
+    }
+
     public void setSelfShipIndex(final int index) {
         if (this.uniformSelfShipIndex != null) {
             this.uniformSelfShipIndex.setInt(index);

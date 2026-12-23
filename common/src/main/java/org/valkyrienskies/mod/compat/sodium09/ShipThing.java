@@ -47,6 +47,7 @@ public class ShipThing extends DefaultShaderInterface {
     private final GlUniformInt uniformShipOccluders;
     private final GlUniformInt uniformShipOccluderCount;
     private final GlUniformInt uniformSelfShipIndex;
+    private final GlUniformInt uniformShipAoFaces;
     // Compute-flooded ship light, used to gate the emitter falloff so hulls block it; only when
     // VS_FLOOD_GRID.
     private final GlUniformInt uniformWorldFromShipSections;
@@ -88,6 +89,8 @@ public class ShipThing extends DefaultShaderInterface {
         this.uniformShipOccluders = shipOnShip ? context.bindUniform("u_VsShipOccluders", GlUniformInt::new) : null;
         this.uniformShipOccluderCount =
             shipOnShip ? context.bindUniform("u_VsShipOccluderCount", GlUniformInt::new) : null;
+        this.uniformShipAoFaces = shipOnShip
+            ? context.bindUniform("u_VsShipAoFaces", GlUniformInt::new) : null;
         this.uniformSelfShipIndex = shipOnShip
             ? context.bindUniform("u_VsSelfShipIndex", GlUniformInt::new) : null;
         this.uniformWorldFromShipSections =
@@ -154,13 +157,18 @@ public class ShipThing extends DefaultShaderInterface {
         }
     }
 
-    public void setFloodGridValid(final boolean valid) {
+    /** @param lit whether any ship gives off light; the shader skips reading ship light otherwise */
+    public void setFloodGridValid(final boolean valid, final boolean lit) {
         if (this.uniformFloodGridValid != null) {
-            this.uniformFloodGridValid.setInt(valid ? 1 : 0);
+            this.uniformFloodGridValid.setInt(!valid ? 0 : lit ? 2 : 1);
         }
     }
 
     /** Index of the ship being drawn, so the ship AO can leave out its own voxels. */
+    public void setShipAoFaces(final int faces) {
+        if (this.uniformShipAoFaces != null) this.uniformShipAoFaces.setInt(faces);
+    }
+
     public void setSelfShipIndex(final int index) {
         if (this.uniformSelfShipIndex != null) {
             this.uniformSelfShipIndex.setInt(index);

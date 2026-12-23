@@ -98,7 +98,7 @@ public final class IrisTerrainLightingState {
         }
         setInt(program, "u_VsShipOccluders", SodiumCompat.SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
         setInt(program, "u_VsShipOccluderCount",
-            shipLight && occluders >= 0 ? SodiumCompat.getShipOccluderList().size() : 0);
+            shipLight && occluders >= 0 ? (ship ? SodiumCompat.currentShipOccluders() : SodiumCompat.getShipOccluderList().size()) : 0);
         if (shipLight && occluders >= 0) {
             SodiumCompat.getShipOccluderList().bind(SodiumCompat.SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
         }

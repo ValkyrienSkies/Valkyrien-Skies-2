@@ -135,6 +135,49 @@ public class VsShipLightStorage {
     /** Call at the start of the frame's ship render pass to clear the request set. */
     public void beginFrame() {
         requestedThisFrame.clear();
+        lastRequests.clear();
+    }
+
+    /** The section bounds of the boxes last asked for through {@link #requestAll}, six ints each. */
+    private final IntArrayList lastRequests = new IntArrayList();
+
+    /**
+     * A whole frame's requests: {@link #beginFrame}, the sections of every box, {@link #pruneUnused}. The boxes are section
+     * bounds as {@link #addSections} lists them. When they are last frame's and no section went stale there is nothing to
+     * collect or let go of, which is most frames, and none of the thousands of sections is looked at.
+     */
+    public void requestAll(final LevelAccessor level, final IntArrayList boxes) {
+        if (dirty.isEmpty() && !boxes.isEmpty() && boxes.equals(lastRequests)) return;
+        beginFrame();
+        for (int i = 0; i < boxes.size(); i += 6) {
+            for (int sy = boxes.getInt(i + 1); sy <= boxes.getInt(i + 4); sy++) {
+                for (int sz = boxes.getInt(i + 2); sz <= boxes.getInt(i + 5); sz++) {
+                    for (int sx = boxes.getInt(i); sx <= boxes.getInt(i + 3); sx++) {
+                        requestSection(level, SectionPos.asLong(sx, sy, sz));
+                    }
+                }
+            }
+        }
+        pruneUnused();
+        lastRequests.addAll(boxes);
+    }
+
+    /** Appends the bounds, in sections, that {@link #requestSectionsInAabb} would request for a box, if it would. */
+    public static void addSections(final IntArrayList to, final double minX, final double minY, final double minZ,
+        final double maxX, final double maxY, final double maxZ) {
+        final int sxMin = SectionPos.blockToSectionCoord((int) Math.floor(minX - 1.0));
+        final int syMin = SectionPos.blockToSectionCoord((int) Math.floor(minY - 1.0));
+        final int szMin = SectionPos.blockToSectionCoord((int) Math.floor(minZ - 1.0));
+        final int sxMax = SectionPos.blockToSectionCoord((int) Math.floor(maxX + 1.0));
+        final int syMax = SectionPos.blockToSectionCoord((int) Math.floor(maxY + 1.0));
+        final int szMax = SectionPos.blockToSectionCoord((int) Math.floor(maxZ + 1.0));
+        if ((long) (sxMax - sxMin + 1) * (syMax - syMin + 1) * (szMax - szMin + 1) > MAX_SECTIONS_PER_REQUEST) return;
+        to.add(sxMin);
+        to.add(syMin);
+        to.add(szMin);
+        to.add(sxMax);
+        to.add(syMax);
+        to.add(szMax);
     }
 
     /**

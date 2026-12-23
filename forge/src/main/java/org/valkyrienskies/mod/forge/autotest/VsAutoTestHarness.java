@@ -579,9 +579,28 @@ public final class VsAutoTestHarness {
             }
             case "renderer" -> {
                 final var renderer = org.valkyrienskies.mod.common.config.ShipRenderer.valueOf(inst[2]);
-                org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT.setDefaultRenderer(renderer);
+                switchRenderer(minecraft, renderer);
                 LOGGER.info("[autotest] renderer {}", renderer);
             }
+            // compare <label> <rounds> <frames> <name=DEFINE+DEFINE|name=>...
+            case "compare" -> FrameTimer.compare(inst[2], Integer.parseInt(inst[3]), Integer.parseInt(inst[4]),
+                java.util.Arrays.copyOfRange(inst, 5, inst.length));
+            // ship_indirect on|off: whether ships are drawn together (ShipIndirectDraw), as if the GL context could not.
+            case "ship_indirect" -> {
+                try {
+                    final var field = org.valkyrienskies.mod.compat.sodium.ShipIndirectDraw.class.getDeclaredField("available");
+                    field.setAccessible(true);
+                    field.set(null, "on".equalsIgnoreCase(inst[2]) ? null : Boolean.FALSE);
+                } catch (final ReflectiveOperationException e) {
+                    throw new IllegalStateException("ship_indirect", e);
+                }
+                LOGGER.info("[autotest] ship_indirect {}: {}", inst[2],
+                    org.valkyrienskies.mod.compat.sodium.ShipIndirectDraw.isAvailable());
+            }
+            case "shader_defines" -> shaderDefines(inst.length > 2 ? join(inst, 2) : "");
+            case "ship_field" -> spawnShipField(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
+                Integer.parseInt(inst[4]), Integer.parseInt(inst[5]), Integer.parseInt(inst[6]), Integer.parseInt(inst[7]),
+                blockByName(inst[8]));
             case "frames" ->
                 FrameTimer.start(inst[2], Integer.parseInt(inst[3]), inst.length > 4 && inst[4].equals("jfr"));
             case "vs_config" -> setVsConfig(inst[2], Boolean.parseBoolean(inst[3]));
@@ -645,7 +664,56 @@ public final class VsAutoTestHarness {
         }
 
         static boolean running() {
-            return label != null;
+            return label != null || !turns.isEmpty();
+        }
+
+        /** What {@link #compare} has left to time: a variant's name and its defines. */
+        private static final java.util.ArrayDeque<String[]> turns = new java.util.ArrayDeque<>();
+        private static final java.util.Map<String, List<double[]>> results = new java.util.LinkedHashMap<>();
+        private static String compareLabel;
+        private static int compareFrames;
+
+        /**
+         * Times shader variants (see {@link #shaderDefines}) in short turns, round after round, so that load from other
+         * programs on the GPU falls on all of them alike, and logs for each the 10th percentile and the median. The 10th
+         * percentile is the one to compare: those are the frames nothing else got in the way of. Every variant's programs
+         * must have been built already.
+         */
+        static void compare(final String name, final int rounds, final int frames, final String[] variants) {
+            compareLabel = name;
+            compareFrames = frames;
+            results.clear();
+            for (int round = 0; round < rounds; round++) {
+                for (int i = 0; i < variants.length; i++) {
+                    final String[] parts = variants[(i + round) % variants.length].split("=", 2);
+                    turns.add(new String[] {parts[0], parts.length < 2 ? "" : parts[1].replace('+', ' ')});
+                }
+            }
+            nextTurn();
+        }
+
+        private static void nextTurn() {
+            final String[] turn = turns.peek();
+            shaderDefines(turn[1]);
+            start(turn[0], compareFrames, false);
+            skip = 4;
+        }
+
+        private static void endTurn(final double[] frames, final double[] cpus, final double[] gpus) {
+            final List<double[]> all = results.computeIfAbsent(turns.remove()[0], k -> new ArrayList<>());
+            for (int i = 0; i < frames.length; i++) all.add(new double[] {frames[i], cpus[i], gpus[i]});
+            if (!turns.isEmpty()) {
+                nextTurn();
+                return;
+            }
+            results.forEach((name, rows) -> LOGGER.info("[autotest] compare {}_{}: frame={}/{} cpu={}/{} gpu={}/{} n={}",
+                compareLabel, name, rank(rows, 0, 0.1), rank(rows, 0, 0.5), rank(rows, 1, 0.1), rank(rows, 1, 0.5),
+                rank(rows, 2, 0.1), rank(rows, 2, 0.5), rows.size()));
+        }
+
+        private static String rank(final List<double[]> rows, final int column, final double q) {
+            final double[] sorted = rows.stream().mapToDouble(row -> row[column]).sorted().toArray();
+            return String.format(Locale.ROOT, "%.3f", sorted[(int) (sorted.length * q)]);
         }
 
         static void onRenderTick(final TickEvent.RenderTickEvent event) {
@@ -692,11 +760,17 @@ public final class VsAutoTestHarness {
                     recording = null;
                 }
             }
-            LOGGER.info("[autotest] frames {}: frame={} cpu={} gpu={} n={}", label, median(frame), median(cpu),
-                median(gpu), count);
+            final String name = label;
+            label = null;
+            if (!turns.isEmpty()) {
+                endTurn(frame, cpu, gpu);
+                if (running()) return;
+            } else {
+                LOGGER.info("[autotest] frames {}: frame={} cpu={} gpu={} n={}", name, median(frame), median(cpu),
+                    median(gpu), count);
+            }
             org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.KHRDebug.GL_DEBUG_OUTPUT);
             org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.KHRDebug.GL_DEBUG_OUTPUT_SYNCHRONOUS);
-            label = null;
         }
 
         private static String median(final double[] values) {
@@ -827,6 +901,90 @@ public final class VsAutoTestHarness {
             lightShipSpawnPos = new org.joml.Vector3d(ship.getTransform().getPositionInWorld());
             LOGGER.info("[autotest] block_ship {} id={} block={} size={} world=({},{},{})", name, ship.getId(),
                 BuiltInRegistries.BLOCK.getKey(block), size, x, y, z);
+        });
+    }
+
+    /** Switches now, not in the next frame, and keeps the chunk programs a switch would delete: they take long to build. */
+    @SuppressWarnings("unchecked")
+    private static void switchRenderer(final Minecraft minecraft, final org.valkyrienskies.mod.common.config.ShipRenderer renderer) {
+        org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT.setDefaultRenderer(renderer);
+        try {
+            final List<java.util.Map<Object, Object>> live = new ArrayList<>(), kept = new ArrayList<>();
+            for (final String name : new String[] {"cachedPrograms", "cachedWorldPrograms"}) {
+                final var field = org.valkyrienskies.mod.compat.sodium.SodiumCompat.class.getDeclaredField(name);
+                field.setAccessible(true);
+                final var programs = (java.util.Map<Object, Object>) field.get(null);
+                live.add(programs);
+                kept.add(new java.util.HashMap<>(programs));
+                programs.clear();
+            }
+            org.valkyrienskies.mod.common.render.ShipRenderConfig.update(minecraft.level);
+            for (int i = 0; i < live.size(); i++) live.get(i).putAll(kept.get(i));
+        } catch (final ReflectiveOperationException e) {
+            throw new IllegalStateException("renderer: SodiumCompat's program caches", e);
+        }
+    }
+
+    private static final java.util.Map<String, java.util.Map<Object, Object>> SHIP_PROGRAMS = new java.util.HashMap<>();
+    private static String shaderDefines = "";
+
+    /**
+     * {@code shader_defines [name...]}: draws ships with programs built with these defines (VsShaderSource.DEFINES_PROPERTY).
+     * Programs once built are kept and swapped back in, since the driver takes many seconds to build one. Terrain keeps
+     * the programs it has. A renderer or config switch deletes the ones in use, so do those first.
+     */
+    @SuppressWarnings("unchecked")
+    private static void shaderDefines(final String defines) {
+        try {
+            final var field = org.valkyrienskies.mod.compat.sodium.SodiumCompat.class.getDeclaredField("cachedPrograms");
+            field.setAccessible(true);
+            final var programs = (java.util.Map<Object, Object>) field.get(null);
+            SHIP_PROGRAMS.put(shaderDefines, new java.util.HashMap<>(programs));
+            programs.clear();
+            programs.putAll(SHIP_PROGRAMS.getOrDefault(defines, java.util.Map.of()));
+        } catch (final ReflectiveOperationException e) {
+            throw new IllegalStateException("shader_defines: SodiumCompat.cachedPrograms", e);
+        }
+        shaderDefines = defines;
+        System.setProperty("vs.shader.defines", defines);
+        if (FrameTimer.turns.isEmpty()) LOGGER.info("[autotest] shader_defines [{}]", defines);
+    }
+
+    /**
+     * {@code ship_field <columns> <rows> <size> <x> <y> <z> <block>}: two walls of columns * rows cubes of size^3 facing
+     * -z, half a cube between them, each turned its own way. The second wall stands behind the gaps of the first, whose low
+     * corner is at (x, y, z).
+     */
+    private static void spawnShipField(final Minecraft minecraft, final int columns, final int rows, final int size,
+        final int x, final int y, final int z, final Block block) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        final ResourceKey<Level> dimension = minecraft.level.dimension();
+        server.execute(() -> {
+            final ServerLevel level = server.getLevel(dimension);
+            final String dimensionId = org.valkyrienskies.mod.common.VSGameUtilsKt.getDimensionId(level);
+            final var shipWorld = (org.valkyrienskies.core.api.world.ServerShipWorld)
+                org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(server);
+            final var core = org.valkyrienskies.mod.common.VSGameUtilsKt.getVsCore();
+            final int step = size * 3 / 2;
+            for (int i = 0; i < 2 * columns * rows; i++) {
+                final int back = i / (columns * rows), wz = z + back * step;
+                final int bx = x + (i % columns) * step + back * step / 2, by = y + (i / columns % rows) * step + back * step / 2;
+                final DenseBlockPosSet blocks = new DenseBlockPosSet();
+                for (int dx = 0; dx < size; dx++) {
+                    for (int dy = 0; dy < size; dy++) {
+                        for (int dz = 0; dz < size; dz++) {
+                            level.setBlock(new BlockPos(bx + dx, by + dy, wz + dz), block.defaultBlockState(), 2);
+                            blocks.add(bx + dx, by + dy, wz + dz);
+                        }
+                    }
+                }
+                final ServerShip ship = ShipAssemblyKt.createNewShipWithBlocks(new BlockPos(bx, by, wz), blocks, level);
+                ship.setStatic(true);
+                core.teleportShip(shipWorld, ship, core.newShipTeleportData(ship.getTransform().getPositionInWorld(),
+                    new org.joml.Quaterniond().rotateYXZ(i * 0.7, 0.3 * (i % 3 - 1), 0.2 * (i % 5 - 2)),
+                    new org.joml.Vector3d(), new org.joml.Vector3d(), dimensionId, null, null));
+            }
+            LOGGER.info("[autotest] ship_field: {} ships of {}^3", 2 * columns * rows, size);
         });
     }
 

@@ -492,7 +492,11 @@ void vsao_buildSlot(int run, bool contended, int count, vec3 worldPos, vec3 worl
 
 // The nearest run of each slot within VSAO_REACH of this vertex, or -1, and whether another run of the slot was in
 // reach too.
-void vsao_pickSlots(vec3 worldPos, int selfShip, out ivec3 slotRun, out bvec3 slotContended) {
+//
+// Only runs with something in front of the face count. A voxel shades the face from the slab up to 1.5 in front of its
+// plane, which all of a flat face shares, so a run whose AABB misses the slab shades no point of it and every vertex
+// leaves it out alike. Most ships within reach of a face are behind it: the rest of the pile it belongs to.
+void vsao_pickSlots(vec3 worldPos, vec3 worldNormal, int selfShip, out ivec3 slotRun, out bvec3 slotContended) {
     slotRun = ivec3(-1);
     slotContended = bvec3(false);
     vec3 slotDistSq = vec3(VSAO_REACH * VSAO_REACH);
@@ -507,6 +511,11 @@ void vsao_pickSlots(vec3 worldPos, int selfShip, out ivec3 slotRun, out bvec3 sl
         int k = int(runHi.w) >> 16;
         float distSq = vsao_gapSq(worldPos, runLo.xyz, runHi.xyz);
         if (k >= VSAO_SLOTS || distSq >= VSAO_REACH * VSAO_REACH) continue;
+        float slabMid = dot(0.5 * (runLo.xyz + runHi.xyz) - worldPos, worldNormal);
+        float slabHalf = dot(0.5 * (runHi.xyz - runLo.xyz), abs(worldNormal));
+        // The margin is for ships level with the face, which rounding would put in front of it at some vertices and not at
+        // others; a voxel that close to the plane weighs nothing (fn in vsao_addVoxel).
+        if (slabMid + slabHalf <= 0.002 || slabMid - slabHalf >= 1.498) continue;
         if (int(texelFetch(u_VsShipOccluders, int(runLo.w) * 2).w) == selfShip) continue;
         if (slotRun[k] >= 0) slotContended[k] = true;
         if (distSq >= slotDistSq[k]) continue;
@@ -566,7 +575,7 @@ void vsao_emit(bool shaded, vec3 worldPos, vec3 worldNormal, int selfShip) {
     bvec2 needs = bvec2(false);
     int count = u_VsShipOccluderCount;
     if (shaded && count > 0) {
-        vsao_pickSlots(worldPos, selfShip, slotRun, slotContended);
+        vsao_pickSlots(worldPos, worldNormal, selfShip, slotRun, slotContended);
         needs = vsao_lodNeeds(worldPos);
     }
     v_VsAoVertex = needs.y && any(greaterThanEqual(slotRun, ivec3(0)))
@@ -648,6 +657,9 @@ float vsao_lodWeight(vec3 worldPos) {
 
 // Ship AO multiplier in [0.4, 1] for this fragment. worldPos is absolute; selfShip as the vertex stage's.
 float vsao_shipAo(vec3 worldPos, vec3 normal, int selfShip) {
+    // No ship in reach at any vertex: most of what is on screen.
+    if ((v_VsAoCells[0].w | v_VsAoCells[1].w | v_VsAoCells[2].w) < 4096u && v_VsAoVertex >= 0.9999
+        && v_VsAoManhattan[0].w + v_VsAoManhattan[1].w + v_VsAoManhattan[2].w <= 0.0) return 1.0;
     float lod = vsao_lodWeight(worldPos);
     if (lod >= 1.0) return v_VsAoVertex;
     float pixel = vsao_pixelAo(worldPos, normal, selfShip);

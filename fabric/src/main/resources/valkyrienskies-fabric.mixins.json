@@ -37,6 +37,7 @@
     "compat.emf.MixinEMFAnimationEntityContext",
     "compat.sodium.MixinBlockRenderer",
     "compat.sodium.MixinFluidRenderer",
+    "compat.sodium.MixinDefaultChunkRenderer",
     "compat.sodium.MixinSodiumWorldRenderer",
     "feature.duplicate_keybindings.KeyMappingAccessor",
     "feature.duplicate_keybindings.MixinKeyMapping",

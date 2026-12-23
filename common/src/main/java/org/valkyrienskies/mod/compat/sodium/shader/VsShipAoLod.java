@@ -1,6 +1,6 @@
 package org.valkyrienskies.mod.compat.sodium.shader;
 
-import it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap;
+import java.util.Arrays;
 import org.lwjgl.system.MemoryUtil;
 
 /**
@@ -42,8 +42,12 @@ public final class VsShipAoLod {
     /** Tier in the map values: a cell's fade plus this when it is switching to, or in, the vertex tier. */
     private static final float VERTEX_TIER = 2.0f;
 
-    private Long2FloatOpenHashMap cells = new Long2FloatOpenHashMap();
-    private Long2FloatOpenHashMap nextCells = new Long2FloatOpenHashMap();
+    /** Each cell's tier and fade in one number (see VERTEX_TIER), or NEW for one the grid did not hold last time. */
+    private float[] cells = newCells();
+    private float[] nextCells = newCells();
+    private static final float NEW = -1.0f;
+    /** Whether nothing was changing after the last step: then it stays so for as long as the camera does. */
+    private boolean settled;
     private final float[] weight = new float[CELLS];
     /** Scratch for {@link #write}'s neighbourhood min and max, one axis at a time. */
     private final float[] minA = new float[CELLS];
@@ -56,6 +60,8 @@ public final class VsShipAoLod {
     private float pixelDistance;
     private float mergeDistance;
     private long lastNanos = Long.MIN_VALUE;
+    private double lastX, lastY, lastZ;
+    private float lastPixelDistance;
     private int frame;
 
     /**
@@ -76,60 +82,81 @@ public final class VsShipAoLod {
         // tier, and the camera's cell is off centre), and a pixel-tier cell's points lie within the pixel distance
         // plus the hysteresis plus half a cell diagonal of it; 3 cells per that keeps them all inside.
         final float size = Math.max(MIN_CELL, (Math.max(pixelDistance, 0.0f) + HYSTERESIS) / 3.0f);
+        if (settled && camX == lastX && camY == lastY && camZ == lastZ && pixelDistance == lastPixelDistance) {
+            lastNanos = nanos;
+            return false;
+        }
+        lastX = camX;
+        lastY = camY;
+        lastZ = camZ;
+        lastPixelDistance = pixelDistance;
         boolean changed = false;
         if (size != cellSize) {
             cellSize = size;
-            cells.clear();
+            Arrays.fill(cells, NEW);
             changed = true;
         }
         final float fadeStep = lastNanos == Long.MIN_VALUE ? 1.0f
             : Math.min((nanos - lastNanos) * 1.0e-9f, 0.1f) / FADE_SECONDS;
         lastNanos = nanos;
+        // How far the grid moved, in cells: a cell is found that much further on in the last grid.
+        final int[] moved = {0, 0, 0};
         for (int axis = 0; axis < 3; axis++) {
             final int min = (int) Math.floor(camera(axis, camX, camY, camZ) / size) - DIMS / 2;
             if (min != gridMin[axis]) changed = true;
+            moved[axis] = min - gridMin[axis];
             gridMin[axis] = min;
         }
 
-        nextCells.clear();
         for (int z = 0; z < DIMS; z++) {
             for (int y = 0; y < DIMS; y++) {
                 for (int x = 0; x < DIMS; x++) {
-                    final int ax = gridMin[0] + x;
-                    final int ay = gridMin[1] + y;
-                    final int az = gridMin[2] + z;
-                    final double dx = (ax + 0.5) * size - camX;
-                    final double dy = (ay + 0.5) * size - camY;
-                    final double dz = (az + 0.5) * size - camZ;
-                    final double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                    final long key = key(ax, ay, az);
+                    final int cell = x + DIMS * (y + DIMS * z);
                     boolean vertexTier;
                     float fade;
                     if (x == 0 || y == 0 || z == 0 || x == DIMS - 1 || y == DIMS - 1 || z == DIMS - 1) {
                         vertexTier = true;
                         fade = 1.0f;
-                    } else if (!cells.containsKey(key)) {
-                        vertexTier = dist > pixelDistance;
-                        fade = vertexTier ? 1.0f : 0.0f;
-                        changed = true;
                     } else {
-                        final float state = cells.get(key);
-                        vertexTier = state >= VERTEX_TIER;
-                        fade = vertexTier ? state - VERTEX_TIER : state;
-                        if (vertexTier && dist < pixelDistance - HYSTERESIS) vertexTier = false;
-                        else if (!vertexTier && dist > pixelDistance + HYSTERESIS) vertexTier = true;
-                        fade = vertexTier ? Math.min(1.0f, fade + fadeStep) : Math.max(0.0f, fade - fadeStep);
-                        if ((vertexTier ? fade + VERTEX_TIER : fade) != state) changed = true;
+                        final double dx = (gridMin[0] + x + 0.5) * size - camX;
+                        final double dy = (gridMin[1] + y + 0.5) * size - camY;
+                        final double dz = (gridMin[2] + z + 0.5) * size - camZ;
+                        final double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                        final float state = cellBefore(x + moved[0], y + moved[1], z + moved[2]);
+                        if (state == NEW) {
+                            vertexTier = dist > pixelDistance;
+                            fade = vertexTier ? 1.0f : 0.0f;
+                            changed = true;
+                        } else {
+                            vertexTier = state >= VERTEX_TIER;
+                            fade = vertexTier ? state - VERTEX_TIER : state;
+                            if (vertexTier && dist < pixelDistance - HYSTERESIS) vertexTier = false;
+                            else if (!vertexTier && dist > pixelDistance + HYSTERESIS) vertexTier = true;
+                            fade = vertexTier ? Math.min(1.0f, fade + fadeStep) : Math.max(0.0f, fade - fadeStep);
+                            if ((vertexTier ? fade + VERTEX_TIER : fade) != state) changed = true;
+                        }
                     }
-                    nextCells.put(key, vertexTier ? fade + VERTEX_TIER : fade);
-                    weight[x + DIMS * (y + DIMS * z)] = fade;
+                    nextCells[cell] = vertexTier ? fade + VERTEX_TIER : fade;
+                    weight[cell] = fade;
                 }
             }
         }
-        final Long2FloatOpenHashMap swap = cells;
+        final float[] swap = cells;
         cells = nextCells;
         nextCells = swap;
+        settled = !changed;
         return changed;
+    }
+
+    private float cellBefore(final int x, final int y, final int z) {
+        if (x < 0 || y < 0 || z < 0 || x >= DIMS || y >= DIMS || z >= DIMS) return NEW;
+        return cells[x + DIMS * (y + DIMS * z)];
+    }
+
+    private static float[] newCells() {
+        final float[] cells = new float[CELLS];
+        Arrays.fill(cells, NEW);
+        return cells;
     }
 
     private static double camera(final int axis, final double x, final double y, final double z) {
@@ -199,9 +226,5 @@ public final class VsShipAoLod {
             minOut[c] = min;
             maxOut[c] = max;
         }
-    }
-
-    private static long key(final int x, final int y, final int z) {
-        return ((long) (x & 0x1FFFFF) << 42) | ((long) (y & 0x1FFFFF) << 21) | (z & 0x1FFFFF);
     }
 }

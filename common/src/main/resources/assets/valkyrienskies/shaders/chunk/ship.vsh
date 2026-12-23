@@ -36,14 +36,18 @@
 // Needed when shade is on, when the world-light pipeline runs, or when ship-on-ship AO projects
 // occluders onto this face. ShipThing.bindUniform must agree with this gate.
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_DYNAMIC_SHADE) || defined(VS_SHIP_ON_SHIP)
+#ifndef VS_SHIP_INDIRECT
 uniform mat4 u_TransformMatrix;
+#endif
 #endif
 // u_LocalToCameraRel: maps sodium's chunk-local pos into camera-relative world space. The VSH uses it
 // to emit v_CameraRelWorldPos (consumed by the FSH light/AO paths) and to compute the per-vertex
 // worldPos for the biome lookup. ShipThing binds the matching uniform only when one of those consumers
 // is on.
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_DYNAMIC_BIOME) || defined(VS_SHIP_ON_SHIP)
+#ifndef VS_SHIP_INDIRECT
 uniform mat4 u_LocalToCameraRel;
+#endif
 uniform ivec3 u_VsRenderOrigin;
 #endif
 #ifdef VS_DYNAMIC_BIOME
@@ -102,6 +106,18 @@ out float v_FragDistance;
 uniform int u_FogShape;
 #endif
 uniform vec3 u_RegionOffset;
+#ifdef VS_SHIP_INDIRECT
+// Many ships in one draw (ShipIndirectDraw): what is a uniform when they are drawn one by one is an entry here, picked by
+// the draw command's base instance. The uniforms that stay are the pass's own: u_ModelViewMatrix is the camera's rather
+// than the ship's, and u_RegionOffset takes positions from the camera's block (u_VsRenderOrigin) to the camera itself.
+struct VsShipDraw {
+    vec4 toCameraRel[3];    // the rows of u_LocalToCameraRel
+    vec4 regionOffset;      // .xyz: u_RegionOffset
+    ivec4 ship;             // u_VsSelfShipIndex, u_VsShipAoFaces
+};
+layout(std430, binding = 6) readonly buffer VsShipDraws { VsShipDraw vs_shipDraws[]; };
+flat out int v_VsSelfShipIndex;
+#endif
 #ifdef VS_SODIUM_09
 uniform isamplerBuffer u_SectionTimeInfo;
 uniform int u_CurrentTime;
@@ -204,160 +220,16 @@ vec3 vs_faceSlotToNormal(uint slot) {
 }
 // =========================================================================
 
-#ifdef VS_DYNAMIC_LIGHT
-// ===== World light window, vertex half ===================================================================
-// The ship FSH lights each fragment from the world light storage: vs_lightSmooth reads the 27 blocks around
-// the fragment's world cell (light and blocker bits) and blends them trilinearly. It used to fetch those per
-// fragment. Now each vertex fetches them once for its whole quad and hands them over flat, and the fragment
-// rebuilds exactly the neighbourhood it would have fetched.
-//
-// That needs the vertex to know which ship block its quad belongs to, which a vertex on a block corner cannot
-// tell by itself. The mesher tags it (VsVertexFlagPacker.blockSideBits): the low bit of R, G and B says
-// whether each block-local coordinate of the vertex is >= 0.5. Every point of the quad lies in that block's
-// unit cube, whose world AABB is at most sqrt(3) wide, so the fragments' cells span at most three blocks per
-// axis and their 27-neighbourhoods fit a 5x5x5 window. A quad reaching outside its block, or one the mesher
-// did not tag, still gets the exact light: its fragments fall back to fetching.
-uniform usamplerBuffer u_VsLightSections;
-uniform usamplerBuffer u_VsLightLut;
-
-// Window block k = x + 5y + 25z, counted from the window's min corner in world blocks. Its light byte, as
-// stored (block light | sky light << 4), is byte (k & 3) of component ((k >> 2) & 3) of element (k >> 4).
-// That leaves the top three bytes of element 7's .w:
-//   bits  8-15: bit (sx + 2sy + 4sz) set when the section at offset s in {0,1}^3 from the corner's section
-//               is tracked;
-//   bits 16-30: the corner's x, y and z mod 32, five bits each. A fragment that can use the window has its
-//               cell 1 to 3 blocks above the corner on each axis, which pins down the rest.
-// Element 8 has bit k set when window block k is a blocker.
-// Packed this tightly because a fully featured ship program is at the edge of the varying budget.
-flat out uvec4 v_VsLightWin[9];
-
-// Must match the light storage layout the FSH's lookup reads (VsShipLightStorage).
-const uint VSW_SECTION_SIZE_INTS = 1641u;
-const uint VSW_LIGHT_START_INTS = 183u;
-
-bool vsw_nextLut(uint base, int coord, out uint next) {
-    int start = int(texelFetch(u_VsLightLut, int(base)).r);
-    uint size = texelFetch(u_VsLightLut, int(base) + 1).r;
-    int idx = coord - start;
-    if (idx < 0 || idx >= int(size)) return true;
-    next = texelFetch(u_VsLightLut, int(base + 2u + uint(idx))).r;
-    return false;
-}
-
-// The section's offset in u_VsLightSections, or false when it is not tracked.
-bool vsw_section(ivec3 sectionPos, out uint sectionOffset) {
-    uint first;
-    if (vsw_nextLut(0u, sectionPos.y, first) || first == 0u) return false;
-    uint second;
-    if (vsw_nextLut(first, sectionPos.x, second) || second == 0u) return false;
-    uint index;
-    if (vsw_nextLut(second, sectionPos.z, index) || index == 0u) return false;
-    sectionOffset = (index - 1u) * VSW_SECTION_SIZE_INTS;
-    return true;
-}
-
-// Writes the light window for this vertex's quad. vertexLocal is the vertex in the chunk's integer-aligned
-// frame (sodium's position before the camera-relative region offset is added), color its packed vertex
-// colour, regionOffset the u_RegionOffset that takes that frame to sodium's `position`.
-void vsw_emit(bool fullbright, vec3 vertexLocal, vec4 color, vec3 regionOffset) {
-    uvec4 window[9] = uvec4[9](uvec4(0u), uvec4(0u), uvec4(0u), uvec4(0u), uvec4(0u),
-                               uvec4(0u), uvec4(0u), uvec4(0u), uvec4(0u));
-    if (!fullbright) {
-        // The ship block this vertex's quad belongs to: the mesher's side bits move the vertex half a block
-        // into it on each axis.
-        bvec3 farSide = notEqual(uvec3(color.rgb * 255.0 + 0.5) & 1u, uvec3(0u));
-        vec3 shipBlock = floor(vertexLocal + mix(vec3(0.5), vec3(-0.5), farSide));
-
-        // World AABB of that block's unit cube. 1/64 of slack so a fragment that interpolation rounds a hair
-        // outside the cube still lands inside; the cube is at most sqrt(3) wide, so the cells still span at
-        // most three blocks.
-        mat3 linear = mat3(u_LocalToCameraRel);
-        vec3 centre = (u_LocalToCameraRel * vec4(shipBlock + regionOffset + 0.5, 1.0)).xyz
-            + vec3(u_VsRenderOrigin);
-        vec3 halfExtent = 0.5 * (abs(linear[0]) + abs(linear[1]) + abs(linear[2]));
-        ivec3 origin = ivec3(floor(centre - halfExtent - 1.0 / 64.0)) - 1;
-
-        // The sections the window touches, at most two per axis.
-        ivec3 firstSection = origin >> 4;
-        ivec3 lastSection = (origin + 4) >> 4;
-        uint sectionOffsets[8];
-        int tracked = 0;
-        for (int i = 0; i < 8; i++) {
-            sectionOffsets[i] = 0u;
-            ivec3 section = firstSection + ivec3(i & 1, (i >> 1) & 1, i >> 2);
-            if (any(greaterThan(section, lastSection))) continue;
-            if (vsw_section(section, sectionOffsets[i])) tracked |= 1 << i;
-        }
-
-        // Each block comes from its own section when that is tracked, otherwise from a tracked neighbour's
-        // 1-block border. A fragment reads its 27 blocks from its own cell's section, border included, so
-        // every block a fragment in a tracked section can need is found one way or the other.
-        uint cachedLightIndex = 0xFFFFFFFFu;
-        uint cachedLight = 0u;
-        uint cachedSolidIndex = 0xFFFFFFFFu;
-        uint cachedSolid = 0u;
-        for (int z = 0; z < 5; z++) {
-            for (int y = 0; y < 5; y++) {
-                for (int x = 0; x < 5; x++) {
-                    ivec3 c = origin + ivec3(x, y, z);
-                    ivec3 own = (c >> 4) - firstSection;
-                    int from = own.x + 2 * own.y + 4 * own.z;
-                    if ((tracked & (1 << from)) == 0) {
-                        from = -1;
-                        for (int i = 0; i < 8; i++) {
-                            ivec3 section = firstSection + ivec3(i & 1, (i >> 1) & 1, i >> 2);
-                            if ((tracked & (1 << i)) != 0 && all(greaterThanEqual(c, section * 16 - 1))
-                                    && all(lessThanEqual(c, section * 16 + 16))) {
-                                from = i;
-                                break;
-                            }
-                        }
-                        if (from < 0) continue;
-                    }
-                    ivec3 section = firstSection + ivec3(from & 1, (from >> 1) & 1, from >> 2);
-                    ivec3 inSection = c - section * 16 + 1;
-                    uint offset = uint(inSection.x) + uint(inSection.z) * 18u + uint(inSection.y) * 324u;
-
-                    // Neighbouring blocks share words, so keep the last one of each.
-                    uint lightIndex = sectionOffsets[from] + VSW_LIGHT_START_INTS + (offset >> 2u);
-                    if (lightIndex != cachedLightIndex) {
-                        cachedLight = texelFetch(u_VsLightSections, int(lightIndex)).r;
-                        cachedLightIndex = lightIndex;
-                    }
-                    uint solidIndex = sectionOffsets[from] + (offset >> 5u);
-                    if (solidIndex != cachedSolidIndex) {
-                        cachedSolid = texelFetch(u_VsLightSections, int(solidIndex)).r;
-                        cachedSolidIndex = solidIndex;
-                    }
-
-                    int k = x + 5 * y + 25 * z;
-                    window[k >> 4][(k >> 2) & 3] |= ((cachedLight >> ((offset & 3u) << 3u)) & 0xFFu) << uint((k & 3) * 8);
-                    if ((cachedSolid & (1u << (offset & 31u))) != 0u) {
-                        window[8][k >> 5] |= 1u << uint(k & 31);
-                    }
-                }
-            }
-        }
-        uvec3 originLow = uvec3(origin & 31);
-        window[7].w |= (uint(tracked) << 8u) | (originLow.x << 16u) | (originLow.y << 21u) | (originLow.z << 26u);
-    }
-    v_VsLightWin[0] = window[0];
-    v_VsLightWin[1] = window[1];
-    v_VsLightWin[2] = window[2];
-    v_VsLightWin[3] = window[3];
-    v_VsLightWin[4] = window[4];
-    v_VsLightWin[5] = window[5];
-    v_VsLightWin[6] = window[6];
-    v_VsLightWin[7] = window[7];
-    v_VsLightWin[8] = window[8];
-}
-// ===== end world light window, vertex half ===============================================================
-#endif
-
-#ifdef VS_SHIP_ON_SHIP
+#if defined(VS_SHIP_ON_SHIP) && !defined(VS_NO_SHIP_AO)
 // Per-frame index of the ship being drawn, matched against each occluder's .w so a ship never
 // applies its own AO on top of what the mesher already baked. -1 while drawing anything else.
+#ifndef VS_SHIP_INDIRECT
 uniform int u_VsSelfShipIndex;
+#endif
+// The sides of this ship another ship could shade, a bit per face slot (VsShipOccluderList.facesShaded).
+#ifndef VS_SHIP_INDIRECT
+uniform int u_VsShipAoFaces;
+#endif
 
 // Ship AO, both stages: see the include. This is its vertex stage.
 #define VS_AO_VERTEX
@@ -367,7 +239,17 @@ uniform int u_VsSelfShipIndex;
 void main() {
     _vert_init();
 
+#ifdef VS_SHIP_INDIRECT
+    VsShipDraw shipDraw = vs_shipDraws[gl_BaseInstanceARB];
+    mat4 u_LocalToCameraRel = transpose(mat4(shipDraw.toCameraRel[0], shipDraw.toCameraRel[1], shipDraw.toCameraRel[2],
+                                             vec4(0.0, 0.0, 0.0, 1.0)));
+    int u_VsSelfShipIndex = shipDraw.ship.x;
+    int u_VsShipAoFaces = shipDraw.ship.y;
+    v_VsSelfShipIndex = u_VsSelfShipIndex;
+    vec3 translation = shipDraw.regionOffset.xyz + _get_draw_translation(_draw_id);
+#else
     vec3 translation = u_RegionOffset + _get_draw_translation(_draw_id);
+#endif
     vec3 position = _vert_position + translation;
 
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_ON_SHIP)
@@ -391,7 +273,12 @@ void main() {
 #endif
 #endif
 
+#ifdef VS_SHIP_INDIRECT
+    gl_Position = u_ProjectionMatrix * u_ModelViewMatrix
+        * vec4((u_LocalToCameraRel * vec4(position, 1.0)).xyz + u_RegionOffset, 1.0);
+#else
     gl_Position = u_ProjectionMatrix * u_ModelViewMatrix * vec4(position, 1.0);
+#endif
 
 #ifdef VS_EMBEDDIUM
     // Embeddium's _vert_tex_light_coord is ivec2 holding light_value*16 bytes
@@ -431,14 +318,15 @@ void main() {
     // World-space surface normal: shipyard-space face direction transformed by the ship-to-world matrix.
     // All four vertices of a quad share the same face slot, so flat-interpolating this is exact.
     vec3 shipyardNormal = vs_faceSlotToNormal(faceSlot);
+#ifdef VS_SHIP_INDIRECT
+    v_WorldNormal = normalize(mat3(u_LocalToCameraRel) * shipyardNormal);
+#else
     v_WorldNormal = normalize((u_TransformMatrix * vec4(shipyardNormal, 0.0)).xyz);
 #endif
-#ifdef VS_SHIP_ON_SHIP
-    vsao_emit(faceSlot < 6u && aoLevel < 6u, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal,
-              u_VsSelfShipIndex);
 #endif
-#ifdef VS_DYNAMIC_LIGHT
-    vsw_emit(faceSlot == 7u, _vert_position + _get_draw_translation(_draw_id), _vert_color, u_RegionOffset);
+#if defined(VS_SHIP_ON_SHIP) && !defined(VS_NO_SHIP_AO)
+    vsao_emit(faceSlot < 6u && aoLevel < 6u && ((u_VsShipAoFaces >> faceSlot) & 1) != 0, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal,
+              u_VsSelfShipIndex);
 #endif
 
 #ifdef VS_DYNAMIC_BIOME

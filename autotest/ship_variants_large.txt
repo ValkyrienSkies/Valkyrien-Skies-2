@@ -1,0 +1,135 @@
+# Sodium ship shader variants against BATCHED, in one launch so frame times compare. Written by
+# perf/gen_ship_variants.py, run with perf/ship_variants.sh. Two staggered walls of 30 turned 16^3 ships filling the view, from in front (large) and close up (largenear).
+world ship_variants
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd tp @s 72 10 -40 0 0
+wait 40
+run ship_field 6 5 16 0 -50 0 minecraft:oak_planks
+wait-ships 60
+wait 100
+run renderer VANILLA
+wait 60
+run ship_indirect off
+wait 20
+run ship_indirect on
+wait 20
+cmd tp @s 72 10 -40 0 0
+look 0 0
+wait 40
+run renderer BATCHED
+wait 40
+run compare large 1 1000 batched1
+run renderer VANILLA
+wait 40
+run compare large 1 1000 together1
+screenshot sv_large_opt
+run ship_indirect off
+wait 5
+run compare large 1 1000 solo1
+screenshot sv_large_solo
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare large 1 1000 batched2
+run renderer VANILLA
+wait 40
+run compare large 1 1000 together2
+run ship_indirect off
+wait 5
+run compare large 1 1000 solo2
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare large 1 1000 batched3
+run renderer VANILLA
+wait 40
+run compare large 1 1000 together3
+run ship_indirect off
+wait 5
+run compare large 1 1000 solo3
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare large 1 1000 batched4
+run renderer VANILLA
+wait 40
+run compare large 1 1000 together4
+run ship_indirect off
+wait 5
+run compare large 1 1000 solo4
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare large 1 1000 batched5
+run renderer VANILLA
+wait 40
+run compare large 1 1000 together5
+run ship_indirect off
+wait 5
+run compare large 1 1000 solo5
+run ship_indirect on
+cmd tp @s 60 12 -14 20 10
+look 20 10
+wait 40
+run renderer BATCHED
+wait 40
+run compare largenear 1 1000 batched1
+run renderer VANILLA
+wait 40
+run compare largenear 1 1000 together1
+screenshot sv_largenear_opt
+run ship_indirect off
+wait 5
+run compare largenear 1 1000 solo1
+screenshot sv_largenear_solo
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare largenear 1 1000 batched2
+run renderer VANILLA
+wait 40
+run compare largenear 1 1000 together2
+run ship_indirect off
+wait 5
+run compare largenear 1 1000 solo2
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare largenear 1 1000 batched3
+run renderer VANILLA
+wait 40
+run compare largenear 1 1000 together3
+run ship_indirect off
+wait 5
+run compare largenear 1 1000 solo3
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare largenear 1 1000 batched4
+run renderer VANILLA
+wait 40
+run compare largenear 1 1000 together4
+run ship_indirect off
+wait 5
+run compare largenear 1 1000 solo4
+run ship_indirect on
+run renderer BATCHED
+wait 40
+run compare largenear 1 1000 batched5
+run renderer VANILLA
+wait 40
+run compare largenear 1 1000 together5
+run ship_indirect off
+wait 5
+run compare largenear 1 1000 solo5
+run ship_indirect on
+quit

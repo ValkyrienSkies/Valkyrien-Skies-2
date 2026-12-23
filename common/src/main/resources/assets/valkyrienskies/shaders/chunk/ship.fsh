@@ -322,6 +322,25 @@ uint[27] vs_fetchLight3x3x3(uint sectionOffset, ivec3 blockInSectionPos, uint so
     return lights;
 }
 
+#ifndef VS_SODIUM_09
+// Whether the 27 light bytes around a block are all the same, and which. Stops at the first row that is not.
+bool vs_uniformLight3x3x3(uint sectionOffset, ivec3 blockInSectionPos, out uint light) {
+    uint base = sectionOffset + VS_LIGHT_START_INTS;
+    uint first = uint(blockInSectionPos.x - 1)
+        + uint(blockInSectionPos.z - 1) * 18u + uint(blockInSectionPos.y - 1) * 324u;
+    light = (vs_indexLight(base + (first >> 2u)) >> ((first & 3u) << 3u)) & 255u;
+    uint wanted = light * 0x010101u;
+    for (uint i = 0u; i < 9u; i++) {
+        uint cell = first + (i / 3u) * 324u + (i % 3u) * 18u;
+        uint shift = (cell & 3u) << 3u;
+        uint row = vs_indexLight(base + (cell >> 2u)) >> shift;
+        if (shift > 8u) row |= vs_indexLight(base + (cell >> 2u) + 1u) << (32u - shift);
+        if ((row & 0xFFFFFFu) != wanted) return false;
+    }
+    return true;
+}
+#endif
+
 #define vs_index3x3x3(x, y, z) ((x) + (z) * 3u + (y) * 9u)
 #define vs_validCountToAo(validCount) (1.0 - (4.0 - (validCount)) * 0.2)
 
@@ -392,15 +411,32 @@ bool vs_lightFlat(vec3 worldPos, out vec2 light) {
     return true;
 }
 
-// The smooth light and AO at worldPos from its 27-block neighbourhood, packed the way vs_fetchSolid3x3x3
-// and vs_fetchLight3x3x3 produce it. Shared by the fetching lookup below and the vertex-built window.
-VsLightAo vs_lightSmoothFrom(uint solid, uint[27] lights, vec3 worldPos, vec3 normal) {
-    VsLightAo lightAoOut;
+// The smooth light and AO at worldPos from its 27-block neighbourhood. False when no tracked section holds it.
+bool vs_lightSmooth(vec3 worldPos, vec3 normal, out VsLightAo lightAoOut) {
+    ivec3 blockPos = ivec3(floor(worldPos));
+    uint lightSectionIndex;
+    if (vs_chunkCoordToSectionIndex(blockPos >> 4, lightSectionIndex)) {
+        return false;
+    }
+    uint sectionOffset = lightSectionIndex * VS_SECTION_SIZE_INTS;
+    ivec3 blockInSectionPos = (blockPos & 0xF) + 1;
+
+    uint solid = vs_fetchSolid3x3x3(sectionOffset, blockInSectionPos);
     if (solid == VS_COMPLETELY_SOLID) {
         lightAoOut.light = vec2(VS_UV_MIN);
         lightAoOut.ao = vs_validCountToAo(0.0);
-        return lightAoOut;
+        return true;
     }
+#ifndef VS_SODIUM_09
+    // In the open all 27 blocks are air under the same light, and every average of them is that light.
+    uint flatLight;
+    if (solid == 0u && vs_uniformLight3x3x3(sectionOffset, blockInSectionPos, flatLight)) {
+        lightAoOut.light = clamp(vec2(flatLight & 15u, flatLight >> 4u) * VS_LIGHT_NORMALIZER, VS_UV_MIN, VS_UV_MAX);
+        lightAoOut.ao = 1.0;
+        return true;
+    }
+#endif
+    uint[27] lights = vs_fetchLight3x3x3(sectionOffset, blockInSectionPos, solid);
     vec3 interpolant = fract(worldPos);
 
     vec3 lightX;
@@ -446,69 +482,8 @@ VsLightAo vs_lightSmoothFrom(uint solid, uint[27] lights, vec3 worldPos, vec3 no
     vec3 lightAo = lightX * n2.x + lightY * n2.y + lightZ * n2.z;
     lightAoOut.light = lightAo.xy;
     lightAoOut.ao = lightAo.z;
-    return lightAoOut;
-}
-
-bool vs_lightSmooth(vec3 worldPos, vec3 normal, out VsLightAo lightAoOut) {
-    ivec3 blockPos = ivec3(floor(worldPos));
-    uint lightSectionIndex;
-    if (vs_chunkCoordToSectionIndex(blockPos >> 4, lightSectionIndex)) {
-        return false;
-    }
-    uint sectionOffset = lightSectionIndex * VS_SECTION_SIZE_INTS;
-    ivec3 blockInSectionPos = (blockPos & 0xF) + 1;
-
-    uint solid = vs_fetchSolid3x3x3(sectionOffset, blockInSectionPos);
-    uint[27] lights;
-    if (solid != VS_COMPLETELY_SOLID) {
-        lights = vs_fetchLight3x3x3(sectionOffset, blockInSectionPos, solid);
-    }
-    lightAoOut = vs_lightSmoothFrom(solid, lights, worldPos, normal);
     return true;
 }
-
-// ===== World light window, fragment half =================================================================
-// The vertex shader fetched the 5x5x5 block window around this fragment's quad (see its "World light window"
-// block). vs_lightSmoothWindowed rebuilds from it the exact 27-block neighbourhood vs_lightSmooth fetches.
-// Light bytes, tracked sections, corner and blockers, laid out as the vertex half describes.
-flat in uvec4 v_VsLightWin[9];
-
-// vs_lightSmooth, from the window whenever worldPos's 27 blocks are all in it: the same result, and the same
-// false for an untracked section. Fragments of a quad that reaches outside its block fetch as before.
-bool vs_lightSmoothWindowed(vec3 worldPos, vec3 normal, out VsLightAo lightAoOut) {
-    uvec4 window[9] = uvec4[9](v_VsLightWin[0], v_VsLightWin[1], v_VsLightWin[2], v_VsLightWin[3], v_VsLightWin[4],
-                               v_VsLightWin[5], v_VsLightWin[6], v_VsLightWin[7], v_VsLightWin[8]);
-    uint meta = window[7].w;
-    ivec3 blockPos = ivec3(floor(worldPos));
-    // This cell's offset from the window corner, if the corner is 1 to 3 blocks below it on each axis.
-    ivec3 rel = (blockPos - ivec3(uvec3(meta >> 16u, meta >> 21u, meta >> 26u) & 31u)) & 31;
-    if (any(lessThan(rel, ivec3(1))) || any(greaterThan(rel, ivec3(3)))) {
-        return vs_lightSmooth(worldPos, normal, lightAoOut);
-    }
-    ivec3 s = (blockPos >> 4) - ((blockPos - rel) >> 4);
-    if ((meta & (1u << uint(8 + s.x + 2 * s.y + 4 * s.z))) == 0u) {
-        return false;
-    }
-
-    uint solid = 0u;
-    uint[27] lights;
-    for (int y = 0; y < 3; y++) {
-        for (int z = 0; z < 3; z++) {
-            for (int x = 0; x < 3; x++) {
-                int k = (rel.x + x - 1) + 5 * (rel.y + y - 1) + 25 * (rel.z + z - 1);
-                uint i = vs_index3x3x3(uint(x), uint(y), uint(z));
-                uint byteValue = (window[k >> 4][(k >> 2) & 3] >> uint((k & 3) * 8)) & 0xFFu;
-                bool isSolid = (window[8][k >> 5] & (1u << uint(k & 31))) != 0u;
-                solid |= uint(isSolid) << i;
-                // Packed the way vs_fetchLight3x3x3 packs it.
-                lights[i] = (byteValue & 0xFu) | ((byteValue >> 4u) << 10u) | (uint(!isSolid) << 20u);
-            }
-        }
-    }
-    lightAoOut = vs_lightSmoothFrom(solid, lights, worldPos, normal);
-    return true;
-}
-// ===== end world light window, fragment half =============================================================
 #endif // VS_DYNAMIC_LIGHT
 
 #ifdef VS_SHIP_ON_SHIP
@@ -561,18 +536,27 @@ float vs_sosEmitterLight(vec3 worldPos) {
     return maxLight;
 }
 
+// VS_NO_SHIP_AO: a program for sides of ships that no other ship is in front of (ShipIndirectDraw).
+#ifndef VS_NO_SHIP_AO
 // Occluder index of the ship being drawn, whose own AO the mesher already baked.
+#ifdef VS_SHIP_INDIRECT
+flat in int v_VsSelfShipIndex;
+#define u_VsSelfShipIndex v_VsSelfShipIndex
+#else
 uniform int u_VsSelfShipIndex;
+#endif
 
 // Ship AO, both stages: see the include. This is its fragment stage.
 #import <valkyrienskies:include/vs_ship_ao.glsl>
+#endif
 #ifdef VS_FLOOD_GRID
 // ===== Flooded ship light ===============================================================================
 // Ship light on other ships, straight out of the compute flood (assets/valkyrienskies/shaders/compute), which
 // carries the emitters' light through the world's block grid and stops at ship voxels and terrain; and the world
 // light ships take away from this face (the deficit planes).
 #import <valkyrienskies:include/vs_flood_sections.glsl>
-// 0 when the flood could not be produced this frame; then there is no ship light from it at all.
+// 0 when the flood could not be produced this frame; then there is no ship light from it at all. 1 when it was but no
+// ship gives off any light, 2 when one does.
 uniform int u_VsFloodGridValid;
 
 #endif // VS_FLOOD_GRID
@@ -637,7 +621,7 @@ void main() {
         // Skip the world-light lookup entirely; fullbright = max lightmap, no AO, no directional shade.
         lightCoord = vec2(VS_UV_MAX);
         aoMultiplier = 1.0;
-    } else if (vs_lightSmoothWindowed(worldPos, worldN, vsLight)) {
+    } else if (vs_lightSmooth(worldPos, worldN, vsLight)) {
         // World-space lighting + AO at the ship's rendered location.
         // Block-light: max with baked so ship-internal torches still glow (they live in shipyard, the
         //   world engine doesn't see them here).
@@ -712,7 +696,8 @@ void main() {
         // past, which is why ship-to-ship light flickered where terrain did not: measured on a dragged
         // ship, single-frame steps of 153/255 on receiver pixels against a still-frame floor of 1.
         // Offsetting by half a block puts all eight taps in the air the light is actually in.
-        float sosFlood = vsf_floodTrilinear(sosWorldPos + worldN * 0.5);
+        // 2 when some ship gives off light; there is none to read otherwise.
+        float sosFlood = u_VsFloodGridValid > 1 ? vsf_floodShip(sosWorldPos, worldN) : 0.0;
         float sosLight = u_VsFloodGridValid != 0 ? max(sosFlood, 0.0) : 0.0;
 #else
         // No compute support: fall back to the unoccluded emitter falloff, as this path always was.
@@ -725,7 +710,9 @@ void main() {
 
         // Ship-to-ship AO from every OTHER ship's voxels. This ship's own AO is already baked into the
         // mesh, so the vertex shader leaves its voxels out.
+#ifndef VS_NO_SHIP_AO
         sosShipAo = receivesAo ? vsao_shipAo(sosWorldPos, worldN, u_VsSelfShipIndex) : 1.0;
+#endif
     }
 #endif
 

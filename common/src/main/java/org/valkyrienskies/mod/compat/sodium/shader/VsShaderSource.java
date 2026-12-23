@@ -28,6 +28,11 @@ public final class VsShaderSource {
     /** Sodium 0.5-era (Sodium 0.5 on Fabric, Embeddium on Forge) and Sodium 0.9. */
     public static final String SODIUM_05 = "VS_SODIUM_05";
     public static final String SODIUM_09 = "VS_SODIUM_09";
+    /**
+     * System property naming defines (space separated) to add to every VS chunk program: lets autotest scripts compare
+     * variants of a shader within one launch, where frame times are comparable.
+     */
+    public static final String DEFINES_PROPERTY = "vs.shader.defines";
     private static final Set<String> GENERATIONS = Set.of(SODIUM_05, SODIUM_09);
 
     private static final Pattern IFDEF = Pattern.compile("^\\s*#\\s*(ifdef|ifndef)\\s+(\\w+)\\s*(?://.*)?$");
@@ -48,7 +53,12 @@ public final class VsShaderSource {
      */
     public static String load(final String path, final String generation) {
         if (!GENERATIONS.contains(generation)) throw new IllegalArgumentException("Unknown generation " + generation);
-        return process(read(path), path, generation);
+        final String source = process(read(path), path, generation);
+        final String defines = System.getProperty(DEFINES_PROPERTY, "");
+        if (defines.isBlank()) return source;
+        final int body = source.indexOf('\n', source.indexOf("#version")) + 1;
+        return source.substring(0, body) + "#define " + String.join("\n#define ", defines.trim().split("\\s+")) + "\n"
+            + source.substring(body);
     }
 
     /**
@@ -59,6 +69,17 @@ public final class VsShaderSource {
      */
     public static String load(final String path) {
         return process(read(path), path, null);
+    }
+
+    /**
+     * A loaded program's source for drawing many ships at once (ShipIndirectDraw): the GLSL version and extension its
+     * storage buffer and base instance need, and VS_SHIP_INDIRECT.
+     */
+    public static String indirect(final String source) {
+        final int start = source.indexOf("#version"), end = source.indexOf('\n', start);
+        if (start < 0) throw new IllegalArgumentException("VS shader without a #version");
+        return source.substring(0, start) + "#version 430 core\n#extension GL_ARB_shader_draw_parameters : require\n"
+            + "#define VS_SHIP_INDIRECT" + source.substring(end);
     }
 
     private static String process(final String source, final String path, final String generation) {
