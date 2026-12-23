@@ -40,7 +40,7 @@ import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
-import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
+import org.valkyrienskies.mod.compat.SodiumDispatch;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck;
 
@@ -632,7 +632,7 @@ public final class DistantShips {
                 return vanilla.vs$hasCompiledShipGeometry(loadedShip);
             }
             if (sodium) {
-                return SodiumCompat.hasCompiledShipGeometry(loadedShip);
+                return SodiumDispatch.hasCompiledShipGeometry(loadedShip);
             }
         }
         final long id = loadedShip.getId();

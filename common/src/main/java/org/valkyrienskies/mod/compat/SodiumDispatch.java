@@ -50,6 +50,15 @@ public final class SodiumDispatch {
         };
     }
 
+    /** Whether a ship in view has any mesh to draw yet. */
+    public static boolean hasCompiledShipGeometry(final ClientShip ship) {
+        return switch (generation()) {
+            case LEGACY -> org.valkyrienskies.mod.compat.sodium.SodiumCompat.hasCompiledShipGeometry(ship);
+            case MODERN -> org.valkyrienskies.mod.compat.sodium09.SodiumCompat.hasCompiledShipGeometry(ship);
+            case NONE -> throw new IllegalStateException("VS renderer is SODIUM but no Sodium generation is loaded");
+        };
+    }
+
     /** Drops the ship programs and light storages, after a config or level change. */
     public static void deleteStorages() {
         switch (generation()) {

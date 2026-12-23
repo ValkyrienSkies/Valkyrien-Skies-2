@@ -675,6 +675,25 @@ public class SodiumCompat {
                 && !duck.vs$isShipChunkVisible(x, y, z));
     }
 
+    /** 0.9's {@code compat.sodium.SodiumCompat#hasCompiledShipGeometry}. */
+    public static boolean hasCompiledShipGeometry(final ClientShip ship) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        if (renderer == null || !(((SodiumWorldRendererAccessor) renderer).vs$getRenderSectionManager()
+            instanceof final RenderSectionManagerDuck duck)) {
+            return false;
+        }
+        final ShipRenderLists list = duck.vs$getShipRenderLists().get(ship);
+        if (list == null) {
+            return false;
+        }
+        for (final TerrainRenderPass pass : DefaultTerrainRenderPasses.ALL) {
+            if (hasRenderableGeometryForPass(list, pass)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void markShipSectionCacheDirty(final ClientShip ship) {
         final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
         if (renderer == null) {
