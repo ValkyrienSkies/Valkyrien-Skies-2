@@ -15,6 +15,7 @@ import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.render.ShipImage;
 import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
@@ -51,7 +52,8 @@ public final class VsDynamicLight {
     private static VsShipOccluderList shipOccluderList;
     private static final ShipGeometryCache<double[]> EMITTERS = new ShipGeometryCache<>();
     private static final ShipLightFrameCache WORLD_LIGHT_FRAME = new ShipLightFrameCache();
-    private static final java.util.ArrayList<ClientShip> WORLD_LIGHT_SHIPS = new java.util.ArrayList<>();
+    private record WorldLightShip(ClientShip ship, ShipImage image) { }
+    private static final java.util.ArrayList<WorldLightShip> WORLD_LIGHT_SHIPS = new java.util.ArrayList<>();
     private static VsGpuLightFlood gpuLightFlood;
     /**
      * Per-ship voxel lists, shared by both paths. The block scan is the expensive half of projecting
@@ -262,7 +264,8 @@ public final class VsDynamicLight {
                 if (!dimension.equals(ship.getChunkClaimDimension())) continue;
                 final double[] positions = EMITTERS.get(ship.getId(), ship.getShipAABB(),
                     ship.getActiveChunksSet(), () -> VsShipEmitterList.scanShipEmitters(level, ship));
-                list.appendShipEmitters(ship, positions);
+                if (positions.length == 0) continue;
+                for (final ShipImage image : ShipImage.of(level, ship)) list.appendShipEmitters(image, positions);
             }
         }
         EMITTERS.endFrame();
@@ -305,12 +308,12 @@ public final class VsDynamicLight {
      * <p>Nothing here touches Sodium, so both the 0.5-era and the 0.9 compat layers call straight into
      * it rather than each keeping their own copy of the traversal.
      *
-     * @param filter decides which ships contribute this frame; {@code null} means all of them. The
-     *               Sodium-generation-specific callers pass a frustum test built from their own
-     *               viewport type, which is the only part of this that differs between them.
+     * @param filter decides by its world box which ships contribute this frame, or which pieces of a split one;
+     *               {@code null} means all of them. The Sodium-generation-specific callers pass a frustum test built
+     *               from their own viewport type, which is the only part of this that differs between them.
      */
     public static void populateWorldFromShipsForFrame(final ClientLevel level,
-        final Predicate<ClientShip> filter) {
+        final Predicate<AABBdc> filter) {
         if (!VSGameConfig.CLIENT.isShipToWorldLightingEnabled() || level == null) {
             return;
         }
@@ -334,12 +337,12 @@ public final class VsDynamicLight {
         WORLD_LIGHT_SHIPS.clear();
         WORLD_LIGHT_FRAME.begin(level, storage, revision);
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
-            if (filter != null && !filter.test(ship)) {
-                continue;
+            for (final ShipImage image : ShipImage.of(level, ship)) {
+                if (filter != null && (image.bounds() == null || !filter.test(image.bounds()))) continue;
+                WORLD_LIGHT_SHIPS.add(new WorldLightShip(ship, image));
+                WORLD_LIGHT_FRAME.add(ship, ship.getId(), ship.getShipAABB(), image.shipToWorld(), image.planes(),
+                    ship.getActiveChunksSet());
             }
-            WORLD_LIGHT_SHIPS.add(ship);
-            WORLD_LIGHT_FRAME.add(ship, ship.getId(), ship.getShipAABB(),
-                ship.getRenderTransform().getShipToWorld(), ship.getActiveChunksSet());
         }
         if (WORLD_LIGHT_FRAME.finish() && storage.canReuseUnchangedFrame() && revision == lightingRevision()) {
             refreshAoLod(occluders);
@@ -354,8 +357,9 @@ public final class VsDynamicLight {
         // Every ship's hull goes into the grid before any light is flooded through it. Flooding ship by ship let a
         // ship's light through every hull marked after it, so whether one ship blocked another's light came down to
         // the order the ships were listed in.
-        for (final ClientShip ship : WORLD_LIGHT_SHIPS) {
-            storage.markShipVoxels(level, ship, cache, null, occluders);
+        for (final WorldLightShip lit : WORLD_LIGHT_SHIPS) {
+            storage.markShipVoxels(level, lit.ship(), lit.image(), cache, null, occluders,
+                occluders.indexForShip(lit.ship().getId(), ShipImage.count(level, lit.ship())) + lit.image().index());
         }
         storage.runQueuedBfs(level);
         cache.pruneUnused();
@@ -395,18 +399,25 @@ public final class VsDynamicLight {
         storage.beginSettleTick(level.getGameTime(), level.getLightEngine().hasLightWork());
         if (VSGameConfig.CLIENT.getDynamicShipLighting()) {
             for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
-                final AABBdc aabb = ship.getRenderAABB();
-                if (aabb == null) {
-                    continue;
-                }
-                if (storage.shipNeedsResettle(ship.getId())) {
-                    storage.markAabbDirty(
+                boolean asked = false, resettle = false;
+                for (final ShipImage image : ShipImage.of(level, ship)) {
+                    final AABBdc aabb = image.bounds();
+                    if (aabb == null) {
+                        continue;
+                    }
+                    if (!asked) {
+                        asked = true;
+                        resettle = storage.shipNeedsResettle(ship.getId());
+                    }
+                    if (resettle) {
+                        storage.markAabbDirty(
+                            aabb.minX(), aabb.minY(), aabb.minZ(),
+                            aabb.maxX(), aabb.maxY(), aabb.maxZ());
+                    }
+                    VsShipLightStorage.addSections(LIGHT_BOXES,
                         aabb.minX(), aabb.minY(), aabb.minZ(),
                         aabb.maxX(), aabb.maxY(), aabb.maxZ());
                 }
-                VsShipLightStorage.addSections(LIGHT_BOXES,
-                    aabb.minX(), aabb.minY(), aabb.minZ(),
-                    aabb.maxX(), aabb.maxY(), aabb.maxZ());
             }
         }
         if (gpuFlood) {
@@ -435,13 +446,15 @@ public final class VsDynamicLight {
         final VsShipBiomeColorStorage storage = getBiomeStorage();
         storage.beginFrame();
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
-            final AABBdc aabb = ship.getRenderAABB();
-            if (aabb == null) {
-                continue;
+            for (final ShipImage image : ShipImage.of(level, ship)) {
+                final AABBdc aabb = image.bounds();
+                if (aabb == null) {
+                    continue;
+                }
+                storage.requestSectionsInAabb(level,
+                    aabb.minX(), aabb.minY(), aabb.minZ(),
+                    aabb.maxX(), aabb.maxY(), aabb.maxZ());
             }
-            storage.requestSectionsInAabb(level,
-                aabb.minX(), aabb.minY(), aabb.minZ(),
-                aabb.maxX(), aabb.maxY(), aabb.maxZ());
         }
         storage.pruneUnused();
         storage.upload();

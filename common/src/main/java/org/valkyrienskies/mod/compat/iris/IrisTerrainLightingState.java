@@ -3,7 +3,9 @@ package org.valkyrienskies.mod.compat.iris;
 import java.nio.FloatBuffer;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
@@ -19,6 +21,7 @@ public final class IrisTerrainLightingState {
     }
 
     public static void bind(final int program) {
+        bindCuts(program);
         final int emitters = GL20.glGetUniformLocation(program, "u_VsShipEmitters");
         final int occluders = GL20.glGetUniformLocation(program, "u_VsShipOccluders");
         final int lightSections = GL20.glGetUniformLocation(program, "u_VsLightSections");
@@ -102,6 +105,57 @@ public final class IrisTerrainLightingState {
         if (shipLight && occluders >= 0) {
             SodiumCompat.getShipOccluderList().bind(SodiumCompat.SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
         }
+    }
+
+    private static int cutsOn;
+    private static boolean warnedOfCuts;
+
+    /** Cuts the ship being drawn where its piece ends, if it is going through a portal; see IrisTerrainLightingShader.cut. */
+    private static void bindCuts(final int program) {
+        endCuts();
+        final int count = GL20.glGetUniformLocation(program, "u_VsCutCount");
+        // Where the fragments are dropped it is this, and not GL's clip distances, that says whether to.
+        if (count >= 0) GL20.glUniform1i(count, 0);
+        final var piece = SodiumCompat.isRenderingShip() ? SodiumCompat.currentPiece() : null;
+        if (piece == null || piece.getClippingPlanes().isEmpty()) return;
+        final var matrix = SodiumCompat.currentLocalToWorld();
+        final int[] origin = SodiumCompat.currentRenderOrigin();
+        if (count < 0 || matrix == null || origin == null) return;
+        final var planes = piece.getClippingPlanes();
+        if (planes.size() > IrisTerrainLightingShader.MAX_CUTS && !warnedOfCuts) {
+            warnedOfCuts = true;
+            org.slf4j.LoggerFactory.getLogger("VS2").error("A ship is cut by {} portals at once; under a shader pack it is "
+                + "only cut by {} of them", planes.size(), IrisTerrainLightingShader.MAX_CUTS);
+        }
+        final int cutCount = Math.min(planes.size(), IrisTerrainLightingShader.MAX_CUTS);
+        final int fromOrigin = GL20.glGetUniformLocation(program, "u_VsCameraFromOrigin");
+        if (fromOrigin >= 0) {
+            final var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+            GL20.glUniform3f(fromOrigin, (float) (camera.x - origin[0]), (float) (camera.y - origin[1]),
+                (float) (camera.z - origin[2]));
+        }
+        // Only for a program that writes the clip distances: they are undefined otherwise.
+        else cutsOn = cutCount;
+        final float[] cuts = new float[cutCount * 4];
+        for (int i = 0; i < cutCount; i++) {
+            final var plane = planes.get(i);
+            cuts[i * 4] = (float) plane.x();
+            cuts[i * 4 + 1] = (float) plane.y();
+            cuts[i * 4 + 2] = (float) plane.z();
+            cuts[i * 4 + 3] =
+                (float) (plane.w() + plane.x() * origin[0] + plane.y() * origin[1] + plane.z() * origin[2]);
+            if (fromOrigin < 0) GL11.glEnable(GL30.GL_CLIP_DISTANCE0 + i);
+        }
+        GL20.glUniform1i(count, cutCount);
+        GL20.glUniform4fv(GL20.glGetUniformLocation(program, "u_VsCuts"), cuts);
+        MATRIX.clear();
+        GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "u_VsLocalToWorld"), false, matrix.get(MATRIX));
+    }
+
+    /** After a ship's draw: nothing else is cut. */
+    public static void endCuts() {
+        for (int i = 0; i < cutsOn; i++) GL11.glDisable(GL30.GL_CLIP_DISTANCE0 + i);
+        cutsOn = 0;
     }
 
     private static void setInt(final int program, final String name, final int value) {

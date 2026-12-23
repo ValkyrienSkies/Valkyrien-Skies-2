@@ -139,6 +139,14 @@ public final class VsComputeProgram {
         }
     }
 
+    /** An array of vec4, the first {@code count} of them. */
+    public void setVec4s(final String name, final float[] values, final int count) {
+        if (count == 0) return;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            GL20.glUniform4fv(location(name), stack.mallocFloat(count * 4).put(values, 0, count * 4).flip());
+        }
+    }
+
     /**
      * -1 (an inactive or optimised-out uniform) is a legal target for {@code glUniform*} and is
      * silently ignored, so callers never have to know which passes actually use which uniform.

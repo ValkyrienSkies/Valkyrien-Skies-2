@@ -14,13 +14,14 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import net.minecraft.world.level.LevelAccessor;
 
 import org.joml.Matrix4dc;
+import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 import org.joml.primitives.AABBdc;
 import org.joml.primitives.AABBic;
 
 import org.valkyrienskies.core.api.ships.ClientShip;
-import org.valkyrienskies.core.api.ships.properties.ShipTransform;
+import org.valkyrienskies.mod.common.render.ShipImage;
 
 /**
  * Per-frame list of every ship voxel that emits light, packed as
@@ -157,12 +158,13 @@ public class VsShipEmitterList {
         });
         return out.isEmpty() ? NO_EMITTERS : out.toDoubleArray();
     }
-    public void appendShipEmitters(final ClientShip ship, final double[] shipyardEmitters) {
+
+    /** Appends the emitters of a ship, in shipyard coordinates, that this image of it has. */
+    public void appendShipEmitters(final ShipImage image, final double[] shipyardEmitters) {
         if (shipyardEmitters.length == 0 || count >= MAX_EMITTERS) return;
 
-        final ShipTransform xform = ship.getRenderTransform();
-        final Matrix4dc shipToWorld = xform.getShipToWorld();
-        final Quaterniondc rot = xform.getRotation();
+        final Matrix4dc shipToWorld = image.shipToWorld();
+        final Quaterniondc rot = shipToWorld.getNormalizedRotation(new Quaterniond());
         final float qx = (float) rot.x();
         final float qy = (float) rot.y();
         final float qz = (float) rot.z();
@@ -172,6 +174,7 @@ public class VsShipEmitterList {
             if (count >= MAX_EMITTERS) return;
             scratch.set(shipyardEmitters[i], shipyardEmitters[i + 1], shipyardEmitters[i + 2]);
             shipToWorld.transformPosition(scratch);
+            if (!image.keeps(scratch.x, scratch.y, scratch.z)) continue;
             appendEmitter(scratch.x, scratch.y, scratch.z, (int) shipyardEmitters[i + 3], qx, qy, qz, qw);
         }
     }

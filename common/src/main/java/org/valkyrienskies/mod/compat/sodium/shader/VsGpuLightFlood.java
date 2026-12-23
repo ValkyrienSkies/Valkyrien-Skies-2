@@ -13,6 +13,7 @@ import net.minecraft.world.phys.Vec3;
 
 import org.joml.Matrix3f;
 import org.joml.Matrix4dc;
+import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 import org.joml.primitives.AABBdc;
@@ -29,7 +30,7 @@ import org.slf4j.LoggerFactory;
 
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
-import org.valkyrienskies.core.api.ships.properties.ShipTransform;
+import org.valkyrienskies.mod.common.render.ShipImage;
 
 /**
  * GPU replacement for {@link VsWorldFromShipLightStorage}'s CPU stamp + BFS.
@@ -89,7 +90,11 @@ public final class VsGpuLightFlood {
     private static final int CORE_SOLID_INTS = 128;   // 4096 bits
     private static final int SECTION_SIZE_INTS = VsWorldFromShipLightStorage.SECTION_SIZE_INTS;
 
-    /** One ship's contribution to the stamp pass. */
+    /** The most cuts a piece of a split ship can have; VS_MAX_CUTS in vs_light_cuts.glsl. One portal makes one. */
+    private static final int MAX_CUTS = 16;
+    private boolean warnedOfCuts;
+
+    /** One ship's contribution to the stamp pass, or one piece's of a ship going through a portal. */
     private static final class ShipDispatch {
         final Matrix3f rotation = new Matrix3f();
         float posRelX;
@@ -108,6 +113,9 @@ public final class VsGpuLightFlood {
         long exitSourcePtr;
         int firstExit;
         int exitCount;
+        /** The cuts of a split ship's piece, relative to the render origin. */
+        float[] cuts;
+        int cutCount;
     }
 
 
@@ -146,6 +154,7 @@ public final class VsGpuLightFlood {
     private final IntArrayList slotPositions = new IntArrayList();
     private final DoubleArrayList floodRegions = new DoubleArrayList();
     private final Vector3d scratchCorner = new Vector3d();
+    private final Quaterniond scratchRotation = new Quaterniond();
 
     private int activeSections = 0;
     private int floodIterations = 0;
@@ -206,7 +215,7 @@ public final class VsGpuLightFlood {
      * allocate the sections the flood needs, and stage everything the compute passes will read.
      */
     public void prepare(final ClientLevel level, final Iterable<ClientShip> ships,
-        final Predicate<ClientShip> filter, final VsShipVoxelCache voxelCache,
+        final Predicate<AABBdc> filter, final VsShipVoxelCache voxelCache,
         final VsWorldFromShipLightStorage storage, final VsShipEmitterList emitters,
         final VsShipOccluderList occluders) {
         readyToDispatch = false;
@@ -234,56 +243,59 @@ public final class VsGpuLightFlood {
         int maxLight = 0;
 
         for (final ClientShip ship : ships) {
-            if (filter != null && !filter.test(ship)) {
-                continue;
+            VsShipVoxelCache.ShipVoxels voxels = null;
+            // Every image of a ship reads the one copy of its voxels.
+            int firstVoxel = 0, firstExit = 0, firstIndex = 0;
+            for (final ShipImage image : ShipImage.of(level, ship)) {
+                final AABBdc box = image.bounds();
+                if (box == null || (filter != null && !filter.test(box))) {
+                    continue;
+                }
+                if (voxels == null) {
+                    voxels = voxelCache.get(level, ship);
+                    if (voxels == null || voxels.count() == 0) {
+                        break;
+                    }
+                    firstVoxel = totalVoxels;
+                    firstExit = totalExits;
+                    firstIndex = occluders.indexForShip(ship.getId(), ShipImage.count(level, ship));
+                    totalVoxels += voxels.count();
+                    totalExits += voxels.exitCount();
+                    signature = (signature ^ ship.getId()) * 1099511628211L;
+                    signature = (signature ^ voxels.count()) * 1099511628211L;
+                    maxLight = Math.max(maxLight, voxels.maxExitLevel());
+                }
+                final Matrix4dc shipToWorld = image.shipToWorld();
+
+                // shipToWorld is affine, so transforming the AABB-min voxel centre once here in double
+                // precision and adding the rotated integer offset per voxel on the GPU is exact — and it
+                // keeps the GPU's floats camera-relative, where they have plenty of precision.
+                scratchCorner.set(voxels.minX() + 0.5, voxels.minY() + 0.5, voxels.minZ() + 0.5);
+                shipToWorld.transformPosition(scratchCorner);
+
+                final ShipDispatch dispatch = new ShipDispatch();
+                fillRotation(shipToWorld, dispatch.rotation);
+                dispatch.posRelX = (float) (scratchCorner.x - renderOriginX);
+                dispatch.posRelY = (float) (scratchCorner.y - renderOriginY);
+                dispatch.posRelZ = (float) (scratchCorner.z - renderOriginZ);
+                dispatch.originX = scratchCorner.x;
+                dispatch.originY = scratchCorner.y;
+                dispatch.originZ = scratchCorner.z;
+                dispatch.firstVoxel = firstVoxel;
+                dispatch.voxelCount = voxels.count();
+                dispatch.sourcePtr = voxels.pointer();
+                dispatch.exitSourcePtr = voxels.exitPointer();
+                dispatch.exitCount = voxels.exitCount();
+                dispatch.firstExit = firstExit;
+                fillCuts(image, dispatch);
+                dispatches.add(dispatch);
+
+                // Sections holding the ship's own voxels: solid bits, occluder strength, emitter seeds.
+                VsShipLightStorage.addSections(bounds,
+                    box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
+
+                appendListsAndFloodRegion(image, voxels, dispatch, emitters, occluders, firstIndex + image.index());
             }
-            final AABBdc renderAabb = ship.getRenderAABB();
-            if (renderAabb == null) {
-                continue;
-            }
-            final VsShipVoxelCache.ShipVoxels voxels = voxelCache.get(level, ship);
-            if (voxels == null || voxels.count() == 0) {
-                continue;
-            }
-
-            final ShipTransform transform = ship.getRenderTransform();
-            final Matrix4dc shipToWorld = transform.getShipToWorld();
-
-            // shipToWorld is affine, so transforming the AABB-min voxel centre once here in double
-            // precision and adding the rotated integer offset per voxel on the GPU is exact — and it
-            // keeps the GPU's floats camera-relative, where they have plenty of precision.
-            scratchCorner.set(voxels.minX() + 0.5, voxels.minY() + 0.5, voxels.minZ() + 0.5);
-            shipToWorld.transformPosition(scratchCorner);
-
-            final ShipDispatch dispatch = new ShipDispatch();
-            fillRotation(shipToWorld, dispatch.rotation);
-            dispatch.posRelX = (float) (scratchCorner.x - renderOriginX);
-            dispatch.posRelY = (float) (scratchCorner.y - renderOriginY);
-            dispatch.posRelZ = (float) (scratchCorner.z - renderOriginZ);
-            dispatch.originX = scratchCorner.x;
-            dispatch.originY = scratchCorner.y;
-            dispatch.originZ = scratchCorner.z;
-            dispatch.firstVoxel = totalVoxels;
-            dispatch.voxelCount = voxels.count();
-            dispatch.sourcePtr = voxels.pointer();
-
-            dispatch.exitSourcePtr = voxels.exitPointer();
-            dispatch.exitCount = voxels.exitCount();
-            dispatch.firstExit = totalExits;
-            dispatches.add(dispatch);
-
-            totalVoxels += voxels.count();
-            totalExits += voxels.exitCount();
-            signature = (signature ^ ship.getId()) * 1099511628211L;
-            signature = (signature ^ voxels.count()) * 1099511628211L;
-            maxLight = Math.max(maxLight, voxels.maxExitLevel());
-
-            // Sections holding the ship's own voxels: solid bits, occluder strength, emitter seeds.
-            VsShipLightStorage.addSections(bounds,
-                renderAabb.minX(), renderAabb.minY(), renderAabb.minZ(),
-                renderAabb.maxX(), renderAabb.maxY(), renderAabb.maxZ());
-
-            appendListsAndFloodRegion(ship, transform, voxels, dispatch, emitters, occluders);
         }
 
         // Exactly the light's own reach: the flood is the light now, not a mask that has to outrun a
@@ -364,18 +376,16 @@ public final class VsGpuLightFlood {
      * shaders read for the continuous, sub-block-precise part of the lighting) and grows the flood
      * region to cover every emitter's reach.
      */
-    private void appendListsAndFloodRegion(final ClientShip ship,
-        final ShipTransform transform, final VsShipVoxelCache.ShipVoxels voxels,
+    private void appendListsAndFloodRegion(final ShipImage image, final VsShipVoxelCache.ShipVoxels voxels,
         final ShipDispatch dispatch, final VsShipEmitterList emitters,
-        final VsShipOccluderList occluders) {
+        final VsShipOccluderList occluders, final int shipIndex) {
 
-        final Quaterniondc rotation = transform.getRotation();
+        final Quaterniondc rotation = image.shipToWorld().getNormalizedRotation(scratchRotation);
         final float qx = (float) rotation.x();
         final float qy = (float) rotation.y();
         final float qz = (float) rotation.z();
         final float qw = (float) rotation.w();
 
-        final int shipIndex = occluders.indexForShip(ship.getId());
         final Matrix3f m = dispatch.rotation;
         final double originX = dispatch.originX;
         final double originY = dispatch.originY;
@@ -385,6 +395,7 @@ public final class VsGpuLightFlood {
         // the occluder list holds 1024 voxels in all, and walking every block of every large ship each frame for it was
         // most of the render thread's time.
         final long base = voxels.pointer();
+        final boolean cut = image.isCut();
         for (int i = 0; i < voxels.count() && (emitters != null || !occluders.isFull()); i++) {
             final long entry = base + (long) i * VsShipVoxelCache.BYTES_PER_VOXEL;
             final int word0 = MemoryUtil.memGetInt(entry);
@@ -399,6 +410,7 @@ public final class VsGpuLightFlood {
             final double wy = m.m01 * dx + m.m11 * dy + m.m21 * dz + originY;
             final double wz = m.m02 * dx + m.m12 * dy + m.m22 * dz + originZ;
 
+            if (cut && !image.keeps(wx, wy, wz)) continue;
             if (castsAo) {
                 occluders.appendOccluder(wx, wy, wz, shipIndex, qx, qy, qz, qw);
             }
@@ -408,7 +420,7 @@ public final class VsGpuLightFlood {
         // The flood now starts at the ship's EXIT CELLS, which sit on its outer surface rather than at
         // its emitters, so the region has to be grown from the hull outward. Expanding the render AABB
         // by the brightest exit level covers every cell any of them can reach.
-        final AABBdc renderAabb = ship.getRenderAABB();
+        final AABBdc renderAabb = image.bounds();
         // A hull blocks world light within vanilla's full reach of it, lit or not.
         if (renderAabb == null || (voxels.exitCount() == 0 && !worldChannel)) {
             return;
@@ -435,6 +447,31 @@ public final class VsGpuLightFlood {
         floodRegions.add(floodMaxZ);
 
         VsShipLightStorage.addSections(bounds, floodMinX, floodMinY, floodMinZ, floodMaxX, floodMaxY, floodMaxZ);
+    }
+
+    private void fillCuts(final ShipImage image, final ShipDispatch dispatch) {
+        final var planes = image.planes();
+        if (planes.size() > MAX_CUTS && !warnedOfCuts) {
+            warnedOfCuts = true;
+            LoggerFactory.getLogger("VS2").error("A ship is cut by {} portals at once; its light and shadow in the world "
+                + "only follow {} of them", planes.size(), MAX_CUTS);
+        }
+        dispatch.cutCount = Math.min(planes.size(), MAX_CUTS);
+        if (dispatch.cutCount == 0) return;
+        dispatch.cuts = new float[dispatch.cutCount * 4];
+        for (int i = 0; i < dispatch.cutCount; i++) {
+            final var plane = planes.get(i);
+            dispatch.cuts[i * 4] = (float) plane.x();
+            dispatch.cuts[i * 4 + 1] = (float) plane.y();
+            dispatch.cuts[i * 4 + 2] = (float) plane.z();
+            dispatch.cuts[i * 4 + 3] = (float) (plane.w()
+                + plane.x() * renderOriginX + plane.y() * renderOriginY + plane.z() * renderOriginZ);
+        }
+    }
+
+    private static void setCuts(final VsComputeProgram program, final ShipDispatch dispatch) {
+        program.set("u_CutCount", dispatch.cutCount);
+        program.setVec4s("u_Cuts", dispatch.cuts, dispatch.cutCount);
     }
 
     private static void fillRotation(final Matrix4dc shipToWorld, final Matrix3f out) {
@@ -489,6 +526,7 @@ public final class VsGpuLightFlood {
             stampProgram.set("u_PosRel", dispatch.posRelX, dispatch.posRelY, dispatch.posRelZ);
             stampProgram.set("u_FirstVoxel", dispatch.firstVoxel);
             stampProgram.set("u_VoxelCount", dispatch.voxelCount);
+            setCuts(stampProgram, dispatch);
             stampProgram.dispatch(dispatch.voxelCount);
         }
         barrier();
@@ -503,6 +541,7 @@ public final class VsGpuLightFlood {
             seedProgram.set("u_PosRel", dispatch.posRelX, dispatch.posRelY, dispatch.posRelZ);
             seedProgram.set("u_FirstVoxel", dispatch.firstExit);
             seedProgram.set("u_VoxelCount", dispatch.exitCount);
+            setCuts(seedProgram, dispatch);
             if (dispatch.exitCount > 0) {
                 seedProgram.dispatch(dispatch.exitCount);
             }

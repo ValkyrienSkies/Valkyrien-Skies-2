@@ -143,6 +143,8 @@ public class VsShipOccluderList {
      * the shader skips voxels whose index matches the ship being drawn.
      */
     private final Long2IntMap shipIndices = new Long2IntOpenHashMap();
+    /** The next index to give out. A ship in several pieces takes one for each, so its pieces shade one another. */
+    private int nextIndex;
     /** {@link #facesShaded} of each ship, for the voxels last uploaded. */
     private final Long2IntOpenHashMap facesByShip = new Long2IntOpenHashMap();
     private final Quaterniond scratchQuat = new Quaterniond();
@@ -165,10 +167,11 @@ public class VsShipOccluderList {
     public void beginFrame() {
         count = 0;
         runCount = 0;
+        nextIndex = 0;
         shipIndices.clear();
     }
 
-    /** This ship's index if it contributed occluders this frame, else -1. Never assigns. */
+    /** This ship's index if it contributed occluders this frame, else -1. Never assigns. A split ship's pieces follow on. */
     public int indexOfShip(final long shipId) {
         return shipIndices.getOrDefault(shipId, -1);
     }
@@ -233,13 +236,19 @@ public class VsShipOccluderList {
         return faces;
     }
 
-    /** Dense per-frame index for a ship, assigned on first use. */
+    /** Dense per-frame index for a ship drawn whole, assigned on first use. */
     public int indexForShip(final long shipId) {
+        return indexForShip(shipId, 1);
+    }
+
+    /** The first of {@code images} per-frame indices for a ship, one per place it shows up in, assigned on first use. */
+    public int indexForShip(final long shipId, final int images) {
         final int existing = shipIndices.getOrDefault(shipId, -1);
         if (existing >= 0) {
             return existing;
         }
-        final int assigned = shipIndices.size();
+        final int assigned = nextIndex;
+        nextIndex += images;
         shipIndices.put(shipId, assigned);
         return assigned;
     }

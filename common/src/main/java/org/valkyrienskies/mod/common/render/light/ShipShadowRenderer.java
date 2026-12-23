@@ -21,6 +21,7 @@ import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.render.ShipImage;
 
 public final class ShipShadowRenderer {
     private static final ShipShadowInstances INSTANCES = new ShipShadowInstances();
@@ -63,16 +64,18 @@ public final class ShipShadowRenderer {
                 ship.getActiveChunksSet(), level.getGameTime(), Geometry::dynamic,
                 () -> collectGeometry(level, ship));
             final List<AABBd> boxes = geometry.boxes();
-            FRAME.add(ship.getId(), boxes, ship.getRenderTransform().getShipToWorld());
             final AABBd bounds = geometry.bounds();
-            if (bounds != null && !boxes.isEmpty()) {
-                for (int corner = 0; corner < 8; corner++) {
-                    ship.getRenderTransform().getShipToWorld().transformPosition(CENTER.set(
-                        (corner & 1) == 0 ? bounds.minX : bounds.maxX,
-                        (corner & 2) == 0 ? bounds.minY : bounds.maxY,
-                        (corner & 4) == 0 ? bounds.minZ : bounds.maxZ));
-                    minY = Math.min(minY, CENTER.y);
-                    maxY = Math.max(maxY, CENTER.y);
+            for (final ShipImage image : ShipImage.of(level, ship)) {
+                FRAME.add(ship.getId(), boxes, image.shipToWorld(), image.planes());
+                if (bounds != null && !boxes.isEmpty()) {
+                    for (int corner = 0; corner < 8; corner++) {
+                        image.shipToWorld().transformPosition(CENTER.set(
+                            (corner & 1) == 0 ? bounds.minX : bounds.maxX,
+                            (corner & 2) == 0 ? bounds.minY : bounds.maxY,
+                            (corner & 4) == 0 ? bounds.minZ : bounds.maxZ));
+                        minY = Math.min(minY, CENTER.y);
+                        maxY = Math.max(maxY, CENTER.y);
+                    }
                 }
             }
         }
@@ -86,7 +89,7 @@ public final class ShipShadowRenderer {
         final boolean originChanged = oldX != LAYOUT.originX || oldY != LAYOUT.originY || oldZ != LAYOUT.originZ;
         if (!frameChanged && !layoutChanged && ready) return;
         if (!frameChanged && !originChanged && ready) {
-            MAP.renderLocal(null, null, count, LAYOUT);
+            MAP.renderLocal(null, null, count, LAYOUT, INSTANCES.maxCuts());
             return;
         }
         final boolean geometryChanged = FRAME.geometryChanged() || !ready;
@@ -98,7 +101,8 @@ public final class ShipShadowRenderer {
             ready = false;
             return;
         }
-        MAP.renderLocal(geometryChanged ? INSTANCES.boxes() : null, INSTANCES.transforms(), count, LAYOUT);
+        MAP.renderLocal(geometryChanged ? INSTANCES.boxes() : null, INSTANCES.transforms(), count, LAYOUT,
+            INSTANCES.maxCuts());
         ready = true;
     }
 

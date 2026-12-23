@@ -74,6 +74,7 @@ import org.valkyrienskies.mod.common.render.batched.ShipSectionMesh;
 import org.valkyrienskies.mod.common.render.light.ShipShadowRenderer;
 import org.valkyrienskies.mod.common.render.batched.ShipRenderFrustum;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
+import org.valkyrienskies.mod.common.render.ShipImage;
 import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.mixin.mod_compat.sodium.ShaderChunkRendererAccessor;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
@@ -86,6 +87,7 @@ import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.flywheel.FlywheelDynLightCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
+import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingState;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShaderSource;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipBiomeColorStorage;
@@ -137,6 +139,11 @@ public class SodiumCompat {
     private static ShipMaterialStack currentMaterials;
     private static final Vector3d materialOrigin = new Vector3d();
     private static int previousMaterialTexture = -1;
+
+    /** The piece of a split ship being drawn, or null. */
+    public static ShipPhysicalPiece currentPiece() {
+        return currentPiece;
+    }
 
     public static TerrainRenderPass drawingPass(TerrainRenderPass source) {
         if (maskMode != 0) return MASK_PASS;
@@ -256,7 +263,7 @@ public class SodiumCompat {
 
     public static void populateWorldFromShipsForFrame(final ClientLevel level, final Viewport viewport) {
         VsDynamicLight.populateWorldFromShipsForFrame(level,
-            ship -> isShipRelevantToWorldFromShipFrame(ship, viewport));
+            viewport == null ? null : box -> isExpandedAabbVisible(viewport, box, WORLD_FROM_SHIP_VISIBILITY_PADDING));
     }
 
     public static void populateLightSectionStorage(final ClientLevel level) {
@@ -269,13 +276,6 @@ public class SodiumCompat {
 
     public static void dispatchGpuLightFlood() {
         VsDynamicLight.dispatchGpuLightFlood();
-    }
-
-    private static boolean isShipRelevantToWorldFromShipFrame(ClientShip ship, Viewport viewport) {
-        if (viewport == null) return true;
-        final AABBdc aabb = ship.getRenderAABB();
-        if (aabb == null) return false;
-        return isExpandedAabbVisible(viewport, aabb, WORLD_FROM_SHIP_VISIBILITY_PADDING);
     }
 
     private static boolean isExpandedAabbVisible(Viewport viewport, AABBdc aabb, double padding) {
@@ -456,9 +456,12 @@ public class SodiumCompat {
         return currentShipOccluders;
     }
 
-    private static void pushShipOccluders(final ClientShip ship, final boolean whole) {
+    /** @param piece which piece of a split ship is being drawn, or -1 for a whole one */
+    private static void pushShipOccluders(final ClientShip ship, final int piece) {
         final var occluders = getShipOccluderList();
-        final int index = occluders.indexOfShip(ship.getId());
+        final boolean whole = piece < 0;
+        final int first = occluders.indexOfShip(ship.getId());
+        final int index = whole || first < 0 ? first : first + piece;
         pushSelfShipIndex(index);
         // A piece of a split ship is not where the ship's own transform puts it.
         currentShipAoFaces = whole ? occluders.facesShaded(ship, index) : 63;
@@ -835,7 +838,7 @@ public class SodiumCompat {
             var piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
             if (piece != null && !ShipRenderViews.isWithinShipRenderDistance(piece.getWorldBounds(), x, y, z)) continue;
             drawShipImage(renderSectionManager, matrices, pass, x, y, z, commandList, ship, renderList, materials,
-                storage, biomeStorageLocal, piece);
+                storage, biomeStorageLocal, piece, i);
         }
     }
 
@@ -934,7 +937,7 @@ public class SodiumCompat {
                     for (final TerrainRenderPass source : DefaultTerrainRenderPasses.ALL) {
                         if (!hasRenderableGeometryForPass(list, source)) continue;
                         drawShipImage(manager, matrices, source, x, y, z, commandList, ship, list, stack,
-                            storage, biomeStorageLocal, null);
+                            storage, biomeStorageLocal, null, -1);
                         drew = true;
                     }
                     continue;
@@ -945,7 +948,7 @@ public class SodiumCompat {
                 // No piece: a portrait is of the ship in its shipyard, so it is drawn whole, once, through the
                 // ship's own transform, not as the separate images a split ship shows in the world.
                 drawShipImage(manager, matrices, pass, x, y, z, commandList, ship, list, stack, storage,
-                    biomeStorageLocal, null);
+                    biomeStorageLocal, null, -1);
                 if (portraitDebugOn()) portraitDebug("after " + pass);
                 drew = true;
             }
@@ -972,7 +975,7 @@ public class SodiumCompat {
     private static void drawShipImage(RenderSectionManager renderSectionManager, ChunkRenderMatrices matrices,
         TerrainRenderPass pass, double x, double y, double z, CommandList commandList, ClientShip ship,
         SortedRenderLists renderList, ShipMaterialStack materials, VsShipLightStorage storage,
-        VsShipBiomeColorStorage biomeStorageLocal, ShipPhysicalPiece piece) {
+        VsShipBiomeColorStorage biomeStorageLocal, ShipPhysicalPiece piece, int pieceIndex) {
         if (maskMode == 0) VSGameEvents.INSTANCE.getRenderShipSodium().emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
         final ShipTransform shipTransform = ship.getRenderTransform();
 
@@ -1036,7 +1039,7 @@ public class SodiumCompat {
         pushRenderOrigin(originX, originY, originZ);
         // The mesher baked this ship's own AO already; without its index the shaders would add its voxels' on top.
         // Only while the list is in use: it is deleted every frame otherwise, and asking would build it again.
-        if (VSGameConfig.CLIENT.isShipToWorldLightingEnabled()) pushShipOccluders(ship, piece == null);
+        if (VSGameConfig.CLIENT.isShipToWorldLightingEnabled()) pushShipOccluders(ship, piece == null ? -1 : pieceIndex);
         else pushSelfShipIndex(-1);
         IS_RENDERING_SHIP.set(true);
 
@@ -1067,6 +1070,7 @@ public class SodiumCompat {
                 new CameraTransform(cameraShipSpace.x(), cameraShipSpace.y(), cameraShipSpace.z()));
         } finally {
             currentPiece = null;
+            if (piece != null) IrisTerrainLightingState.endCuts();
             NativeShipPieces.restore(previousPlaneTexture);
             previousPlaneTexture = -1;
             ShipMaterialUniforms.restoreTable(previousMaterialTexture, ShipMaterialUniforms.TERRAIN_TEXTURE_UNIT);
@@ -1164,7 +1168,10 @@ public class SodiumCompat {
         if (list == null) return null;
         final var matrices = new ChunkRenderMatrices(terrain.getProjection(), terrain.getModelView());
         final var materials = ShipRenderViews.materialsFor(ship);
-        return target.render(terrain, ship.getRenderAABB(), () -> {
+        // Around every piece of a split ship, not just the one its own box is about.
+        final AABBdc box = ShipImage.bounds(Minecraft.getInstance().level, ship);
+        if (box == null) return null;
+        return target.render(terrain, box, () -> {
             try (var bindings = new ShipMaskBindings(true, true)) {
                 final int atlas = RenderSystem.getShaderTexture(0);
                 final int lightmap = RenderSystem.getShaderTexture(2);

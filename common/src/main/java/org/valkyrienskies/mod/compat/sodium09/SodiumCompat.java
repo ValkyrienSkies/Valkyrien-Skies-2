@@ -198,7 +198,7 @@ public class SodiumCompat {
 
     public static void populateWorldFromShipsForFrame(final ClientLevel level, final Viewport viewport) {
         VsDynamicLight.populateWorldFromShipsForFrame(level,
-            ship -> isShipRelevantToWorldFromShipFrame(ship, viewport));
+            viewport == null ? null : box -> isExpandedAabbVisible(viewport, box, WORLD_FROM_SHIP_VISIBILITY_PADDING));
     }
 
     public static void populateLightSectionStorage(final ClientLevel level) {
@@ -211,17 +211,6 @@ public class SodiumCompat {
 
     public static void dispatchGpuLightFlood() {
         VsDynamicLight.dispatchGpuLightFlood();
-    }
-
-    private static boolean isShipRelevantToWorldFromShipFrame(final ClientShip ship, final Viewport viewport) {
-        if (viewport == null) {
-            return true;
-        }
-        final AABBdc aabb = ship.getRenderAABB();
-        if (aabb == null) {
-            return false;
-        }
-        return isExpandedAabbVisible(viewport, aabb, WORLD_FROM_SHIP_VISIBILITY_PADDING);
     }
 
     /**

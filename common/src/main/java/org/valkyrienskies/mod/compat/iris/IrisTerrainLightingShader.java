@@ -441,6 +441,93 @@ public final class IrisTerrainLightingShader {
     public record Program(String vertex, String tessControl, String tessEval, String geometry, String fragment) {
     }
 
+    /** How many cuts {@link #cut} takes. One portal makes one. Clip distances use up varyings, so no more than needed. */
+    public static final int MAX_CUTS = 4;
+    private static final String CUT_MARKER = "vs_irisUncutMain";
+
+    /**
+     * A vertex shader that cuts a ship going through a portal where its piece ends (IrisTerrainLightingState.bind sets the
+     * uniforms). By clip distances, so that no fragment shader needs to know, the pack's shadow program included. They
+     * only cut while GL_CLIP_DISTANCEi is on. For a program with nothing between its vertex and fragment stages, which
+     * would have to pass them on.
+     *
+     * @return null for a source this cannot be added to
+     */
+    public static String cut(final String source) {
+        if (!canPatchVertex(source)) return null;
+        final String code = stripComments(source);
+        if (code.contains("gl_ClipDistance") || code.contains("gl_PerVertex") || code.contains(CUT_MARKER)
+            || !code.contains("_get_draw_translation") || !code.contains("u_RegionOffset")) return null;
+        final Matcher main = MAIN.matcher(code);
+        if (!main.find()) return null;
+        final int open = code.indexOf('{', main.start());
+        return code.substring(0, main.start()) + "void " + CUT_MARKER + "() " + code.substring(open) + """
+
+            """ + (code.contains("mat4 u_VsLocalToWorld;") ? "" : "uniform mat4 u_VsLocalToWorld;\n") + """
+            uniform int u_VsCutCount;
+            uniform vec4 u_VsCuts[%1$d];
+            out float gl_ClipDistance[%1$d];
+
+            void main() {
+                %2$s();
+                vec3 vsFromOrigin = (u_VsLocalToWorld
+                    * vec4(_vert_position + _get_draw_translation(_draw_id) + u_RegionOffset, 1.0)).xyz;
+                for (int i = 0; i < %1$d; i++) {
+                    gl_ClipDistance[i] = i < u_VsCutCount ? dot(u_VsCuts[i].xyz, vsFromOrigin) + u_VsCuts[i].w : 1.0;
+                }
+            }
+            """.formatted(MAX_CUTS, CUT_MARKER);
+    }
+
+    /**
+     * {@link #cut} for a program that has stages between, whose clip distances would end at the vertex shader: drops the
+     * fragments instead, by the position the per-fragment ship AO brings along through every stage.
+     *
+     * @return null for a source without it
+     */
+    static String cutFragments(final String source) {
+        final Matcher main = MAIN.matcher(source);
+        if (!source.contains("in vec4 vs_irisTerrainWorldFromCamera;") || source.contains(CUT_MARKER)
+            || !main.find()) return null;
+        return source.substring(0, main.start()) + "void " + CUT_MARKER + "() "
+            + source.substring(source.indexOf('{', main.start())) + """
+
+            uniform int u_VsCutCount;
+            uniform vec4 u_VsCuts[%1$d];
+            uniform vec3 u_VsCameraFromOrigin;
+
+            void main() {
+                for (int i = 0; i < u_VsCutCount; i++) {
+                    if (dot(u_VsCuts[i].xyz, vs_irisTerrainWorldFromCamera.xyz + u_VsCameraFromOrigin) + u_VsCuts[i].w < 0.0) discard;
+                }
+                %2$s();
+            }
+            """.formatted(MAX_CUTS, CUT_MARKER);
+    }
+
+    private static Program withCuts(final Program program) {
+        if (program.tessControl() != null || program.tessEval() != null || program.geometry() != null) {
+            final String fragment = cutFragments(program.fragment());
+            return fragment == null ? null : new Program(program.vertex(), program.tessControl(), program.tessEval(),
+                program.geometry(), fragment);
+        }
+        final String vertex = cut(program.vertex());
+        return vertex == null ? null
+            : new Program(vertex, null, null, null, program.fragment());
+    }
+
+    /**
+     * The program with {@link #cut} in, or as it is with a note why not. Unlike the AO the driver is always asked: going
+     * without only means a ship half through a portal is drawn whole at both ends.
+     */
+    public static Patched patchCuts(final Program program, final Function<Program, String> linkFailure) {
+        if (program.vertex() == null || program.fragment() == null) return new Patched(program, null);
+        final Program cut = withCuts(program);
+        final String failure = cut == null ? "there is no place for it in its shaders" : linkFailure.apply(cut);
+        return failure == null ? new Patched(cut, null) : new Patched(program,
+            "a ship going through a portal is drawn whole at both ends, as this cannot be made to cut it: " + failure);
+    }
+
     /** What {@link #patchProgram} did, for the log: null when nothing to report. */
     public record Patched(Program program, String note) {
     }

@@ -106,6 +106,35 @@ public abstract class MixinIrisTerrainLightingPipeline {
     @ModifyReturnValue(method = "getTranslucentFragmentShaderSource", at = @At("RETURN"))
     private Optional<String> vs$translucentFragment(final Optional<String> source) { return vs$part(source, 2, 4); }
 
+    // ----- shadow: VS lights nothing in it, but a ship going through a portal is cut here as well
+    @Shadow public abstract Optional<String> getShadowVertexShaderSource();
+    @Shadow public abstract Optional<String> getShadowTessControlShaderSource();
+    @Shadow public abstract Optional<String> getShadowTessEvalShaderSource();
+    @Shadow public abstract Optional<String> getShadowGeometryShaderSource();
+    @Shadow public abstract Optional<String> getShadowFragmentShaderSource();
+
+    @Unique private String vs$rawShadow, vs$cutShadow;
+
+    @ModifyReturnValue(method = "getShadowVertexShaderSource", at = @At("RETURN"))
+    private Optional<String> vs$shadowVertex(final Optional<String> source) {
+        if (source == null || source.isEmpty()) return source;
+        if (vs$rawShadow != source.get()) {
+            final Program raw = vs$read(source, getShadowTessControlShaderSource(), getShadowTessEvalShaderSource(),
+                getShadowGeometryShaderSource(), getShadowFragmentShaderSource());
+            if (raw == null) return source;
+            final Patched cut = IrisTerrainLightingShader.patchCuts(raw, IrisProgramLink::failure);
+            vs$note("shadow", cut.note());
+            vs$rawShadow = source.get();
+            vs$cutShadow = cut.program().vertex();
+        }
+        return Optional.of(vs$cutShadow);
+    }
+
+    @Unique
+    private static void vs$note(final String name, final String note) {
+        if (note != null && vs$noted.add(name + note)) vs$LOGGER.warn("Shader pack's {} program: {}", name, note);
+    }
+
     /** Stage {@code part} (vertex, tess control, tess eval, geometry, fragment) of program {@code index}, patched. */
     @Unique
     private Optional<String> vs$part(final Optional<String> source, final int index, final int part) {
@@ -153,13 +182,13 @@ public abstract class MixinIrisTerrainLightingPipeline {
             return vs$patched[index];
         }
         final Patched patched = IrisTerrainLightingShader.patchProgram(raw, dither, IrisProgramLink::failure);
-        if (patched.note() != null && vs$noted.add(vs$NAMES[index] + patched.note())) {
-            vs$LOGGER.warn("Shader pack's {} program: {}", vs$NAMES[index], patched.note());
-        }
+        vs$note(vs$NAMES[index], patched.note());
+        final Patched cut = IrisTerrainLightingShader.patchCuts(patched.program(), IrisProgramLink::failure);
+        vs$note(vs$NAMES[index], cut.note());
         vs$raw[index] = raw;
         vs$aoVariant[index] = variant;
-        vs$patched[index] = patched.program();
-        return patched.program();
+        vs$patched[index] = cut.program();
+        return cut.program();
     }
 
     @Unique

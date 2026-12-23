@@ -37,7 +37,7 @@ import org.joml.Vector3d;
 import org.joml.primitives.AABBic;
 
 import org.valkyrienskies.core.api.ships.ClientShip;
-import org.valkyrienskies.core.api.ships.properties.ShipTransform;
+import org.valkyrienskies.mod.common.render.ShipImage;
 
 /**
  * Stores ship voxels projected into the world's light grid for the inverse
@@ -199,7 +199,7 @@ public class VsWorldFromShipLightStorage {
     }
 
     /**
-     * Projects one ship's cached voxels into the world grid: solid bits, trilinear occluder strength
+     * Projects the cached voxels one image of a ship has into the world grid: solid bits, trilinear occluder strength
      * and the emitter seeds the BFS starts from, plus the per-frame emitter and occluder lists.
      *
      * <p>Voxels come from {@link VsShipVoxelCache} rather than being rescanned here. The block scan
@@ -207,20 +207,18 @@ public class VsWorldFromShipLightStorage {
      * turns this into pure transform math — and it shares one correct traversal with the GPU path
      * instead of keeping a second, subtly different copy.
      */
-    public void markShipVoxels(LevelAccessor level, ClientShip ship, VsShipVoxelCache cache,
-        VsShipEmitterList emitters, VsShipOccluderList occluders) {
+    public void markShipVoxels(LevelAccessor level, ClientShip ship, ShipImage image, VsShipVoxelCache cache,
+        VsShipEmitterList emitters, VsShipOccluderList occluders, int shipIndex) {
         final VsShipVoxelCache.ShipVoxels voxels = cache.get(level, ship);
         if (voxels == null || voxels.count() == 0) return;
 
-        ShipTransform xform = ship.getRenderTransform();
-        Matrix4dc shipToWorld = xform.getShipToWorld();
+        Matrix4dc shipToWorld = image.shipToWorld();
         shipToWorld.getNormalizedRotation(scratchQuat);
         final float qx = (float) scratchQuat.x;
         final float qy = (float) scratchQuat.y;
         final float qz = (float) scratchQuat.z;
         final float qw = (float) scratchQuat.w;
 
-        final int shipIndex = occluders != null ? occluders.indexForShip(ship.getId()) : 0;
         final long base = voxels.pointer();
         for (int i = 0; i < voxels.count(); i++) {
             final long entry = base + (long) i * VsShipVoxelCache.BYTES_PER_VOXEL;
@@ -237,6 +235,12 @@ public class VsWorldFromShipLightStorage {
             double cwx = scratchPos.x;
             double cwy = scratchPos.y;
             double cwz = scratchPos.z;
+            final boolean kept = image.keeps(cwx, cwy, cwz);
+            if (!kept) {
+                // The part of a block on this side of the cut still shades.
+                if (isSolid) splatOccluderStrength(cwx, cwy, cwz, image);
+                continue;
+            }
             // +1e-4 bias absorbs FP rounding error from the ship-to-
             // world matrix multiply. A clean integer ship transform
             // can produce e.g. 9.99999998 instead of exactly 10.0,
@@ -273,7 +277,7 @@ public class VsWorldFromShipLightStorage {
                 // sub-block, the weights redistribute smoothly —
                 // shadow on the ground tracks the motion instead of
                 // jumping at integer crossings.
-                splatOccluderStrength(cwx, cwy, cwz);
+                splatOccluderStrength(cwx, cwy, cwz, image);
             }
             if (occluders != null && (word1 & VsShipVoxelCache.AO_OCCLUDER_BIT) != 0) {
                 occluders.appendOccluder(cwx, cwy, cwz, shipIndex, qx, qy, qz, qw);
@@ -298,12 +302,6 @@ public class VsWorldFromShipLightStorage {
                 }
             }
         }
-    }
-
-    public void populateFromShip(LevelAccessor level, ClientShip ship, VsShipVoxelCache cache,
-        VsShipEmitterList emitters, VsShipOccluderList occluders) {
-        markShipVoxels(level, ship, cache, emitters, occluders);
-        runQueuedBfs(level);
     }
 
     public void runQueuedBfs(LevelAccessor level) {
@@ -464,7 +462,7 @@ public class VsWorldFromShipLightStorage {
      * default smooth-gradient interpolation — exactly what we want for
      * smooth rotation.
      */
-    private void splatOccluderStrength(double cwx, double cwy, double cwz) {
+    private void splatOccluderStrength(double cwx, double cwy, double cwz, ShipImage image) {
         // Voxel range [c-0.5, c+0.5] overlaps cells floor(c-0.5) and the next
         // one. wxLo is the cell with floor; wxHi is the cell above it.
         double bxF = cwx - 0.5;
@@ -480,14 +478,17 @@ public class VsWorldFromShipLightStorage {
         double fyLo = 1.0 - fyHi;
         double fzLo = 1.0 - fzHi;
 
-        writeOccluderAt(bx,     by,     bz,     fxLo * fyLo * fzLo);
-        writeOccluderAt(bx + 1, by,     bz,     fxHi * fyLo * fzLo);
-        writeOccluderAt(bx,     by + 1, bz,     fxLo * fyHi * fzLo);
-        writeOccluderAt(bx + 1, by + 1, bz,     fxHi * fyHi * fzLo);
-        writeOccluderAt(bx,     by,     bz + 1, fxLo * fyLo * fzHi);
-        writeOccluderAt(bx + 1, by,     bz + 1, fxHi * fyLo * fzHi);
-        writeOccluderAt(bx,     by + 1, bz + 1, fxLo * fyHi * fzHi);
-        writeOccluderAt(bx + 1, by + 1, bz + 1, fxHi * fyHi * fzHi);
+        for (int cell = 0; cell < 8; cell++) {
+            final int ox = cell & 1, oy = (cell >> 1) & 1, oz = cell >> 2;
+            final double sizeX = ox == 0 ? fxLo : fxHi, sizeY = oy == 0 ? fyLo : fyHi, sizeZ = oz == 0 ? fzLo : fzHi;
+            double weight = sizeX * sizeY * sizeZ;
+            // The cuts take their share of the voxel's overlap with this cell, which sits against the cells' shared faces.
+            if (weight > 0.0 && image.isCut()) {
+                weight *= image.keptShare(bx + 1 + (ox - 0.5) * sizeX, by + 1 + (oy - 0.5) * sizeY,
+                    bz + 1 + (oz - 0.5) * sizeZ, sizeX, sizeY, sizeZ);
+            }
+            writeOccluderAt(bx + ox, by + oy, bz + oz, weight);
+        }
     }
 
     /**

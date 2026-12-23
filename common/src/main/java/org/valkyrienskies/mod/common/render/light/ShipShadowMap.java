@@ -26,16 +26,17 @@ public final class ShipShadowMap implements AutoCloseable {
     private boolean localVertices;
 
     public void render(final ByteBuffer boxes, final int count, final ShipShadowMapLayout layout) {
-        render(boxes, null, count, layout, false);
+        render(boxes, null, count, layout, false, 0);
     }
 
+    /** @param cuts the most cuts any ship has; see ShipShadowInstances */
     public void renderLocal(final ByteBuffer boxes, final ByteBuffer matrices, final int count,
-        final ShipShadowMapLayout layout) {
-        render(boxes, matrices, count, layout, true);
+        final ShipShadowMapLayout layout, final int cuts) {
+        render(boxes, matrices, count, layout, true, cuts);
     }
 
     private void render(final ByteBuffer boxes, final ByteBuffer matrices, final int count,
-        final ShipShadowMapLayout layout, final boolean local) {
+        final ShipShadowMapLayout layout, final boolean local, final int cuts) {
         final int layers = boxes != null || matrices != null || texture == 0
             ? (1 << ShipShadowMapLayout.CASCADES) - 1 : layout.changedLayers;
         if (layers == 0) return;
@@ -71,6 +72,7 @@ public final class ShipShadowMap implements AutoCloseable {
                 glViewport(0, 0, ShipShadowMapLayout.RESOLUTION, ShipShadowMapLayout.RESOLUTION);
                 glEnable(GL_DEPTH_TEST);
                 for (int i = 1; i < caps.length; i++) glDisable(caps[i]);
+                for (int i = 0; i < cuts; i++) glEnable(GL_CLIP_DISTANCE0 + i);
                 glDepthFunc(GL_LESS);
                 glDepthMask(true);
                 glClearDepth(1.0);

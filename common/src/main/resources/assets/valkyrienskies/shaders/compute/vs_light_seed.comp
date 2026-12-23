@@ -17,6 +17,7 @@
 layout(local_size_x = 256) in;
 
 #include "vs_light_common.glsl"
+#include "vs_light_cuts.glsl"
 
 uniform mat3 u_Rot;
 uniform vec3 u_PosRel;
@@ -50,6 +51,9 @@ void main() {
     // ship's AABB. Subtract the 1 back out to get the shipyard offset the transform expects.
     vec3 delta = vec3(float(entry.x & 0xFFFFu), float(entry.x >> 16u), float(entry.y & 0xFFFFu)) - 1.0;
     vec3 centre = u_Rot * delta + u_PosRel;
+    // Light that left the ship beyond a cut left it on the portal's other side.
+    float strength = float(light * VS_LIGHT_SCALE) * vs_keptShare(centre, vec3(1.0));
+    if (strength <= 0.0) return;
 
     // An exit cell that sits inside terrain is not an exit: the ship's light cannot step out into a wall.
     // Refusing only the splat cells that are solid let it reach past the wall, since the splat also covers
@@ -63,7 +67,7 @@ void main() {
         ivec3 cell = base + ivec3(c & 1, (c >> 1) & 1, (c >> 2) & 1);
         vec3 toCentre = abs(centre - (vec3(cell) + 0.5));
         float d = toCentre.x + toCentre.y + toCentre.z;
-        float value = float(light * VS_LIGHT_SCALE) - d * float(VS_LIGHT_SCALE);
+        float value = strength - d * float(VS_LIGHT_SCALE);
         if (value <= 0.0) continue;
         vs_seed(cell, uint(round(value)));
     }

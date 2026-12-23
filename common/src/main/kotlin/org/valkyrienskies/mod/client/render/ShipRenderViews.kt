@@ -28,6 +28,7 @@ import org.valkyrienskies.mod.common.util.toMinecraft
 import org.valkyrienskies.mod.common.config.ShipRenderer
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.config.shipRenderer
+import org.valkyrienskies.mod.common.render.ShipImage
 import org.valkyrienskies.mod.common.render.ShipRenderConfig
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
@@ -45,8 +46,13 @@ object ShipRenderViews {
 
         fun visibleShips(): List<ClientShip> {
             val dimension = view.level.dimensionId
+            val split = splitShips()?.getSplitShipIds()
             return ships.get().filter { ship ->
-                ship !in hidden && ship.chunkClaimDimension == dimension && view.frustum.isVisible(ship.renderAABB.toMinecraft())
+                ship !in hidden && ship.chunkClaimDimension == dimension &&
+                    (view.frustum.isVisible(ship.renderAABB.toMinecraft()) || split != null && ship.id in split &&
+                        ShipImage.of(view.level, ship).any { image ->
+                            image.bounds?.let { view.frustum.isVisible(it.toMinecraft()) } == true
+                        })
             }
         }
     }
@@ -121,6 +127,11 @@ object ShipRenderViews {
         return VSClientGameUtils.distanceToAabbSq(aabb, camX, camY, camZ) <= limit * limit
     }
 
+    /** The ships, while any of them is in pieces on its way through a portal, else null. */
+    private fun splitShips(): VsiQueryableShipData<ClientShip>? =
+        (Minecraft.getInstance() as? IShipObjectWorldClientProvider)?.shipObjectWorld?.allShips
+            ?.takeIf { !it.getSplitShipIds().isEmpty() }
+
     private fun isBeyondShipRenderDistance(
         ship: ClientShip, camX: Double, camY: Double, camZ: Double, maxDistanceSq: Double,
         allShips: VsiQueryableShipData<ClientShip>?,
@@ -154,10 +165,7 @@ object ShipRenderViews {
                 val filters = if (predicates.isEmpty()) null else predicates.toTypedArray()
                 val cam = if (limit != null) view.camera.position else null
                 val maxDistanceSq = if (limit != null) limit.toDouble() * limit else 0.0
-                val allShips = if (limit != null) {
-                    (Minecraft.getInstance() as? IShipObjectWorldClientProvider)?.shipObjectWorld?.allShips
-                        ?.takeIf { !it.getSplitShipIds().isEmpty() }
-                } else null
+                val allShips = if (limit != null) splitShips() else null
                 val splitDimension = if (allShips != null) view.level.dimensionId else null
                 var hidden: HashSet<ClientShip>? = null
                 for (ship in ships.get()) {

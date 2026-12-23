@@ -92,6 +92,19 @@ class IrisTerrainLightingShaderTest {
     }
 
     @Test
+    fun `cuts ships by clip distances around whatever main there is`() {
+        val cut = IrisTerrainLightingShader.cut(IrisTerrainLightingShader.vertex(plainVertex, true))!!
+        assertTrue(cut.contains("void vs_irisUncutMain() {"))
+        assertEquals(1, Regex("""\bvoid main\(\)""").findAll(cut).count())
+        // The lighting patch declares the ship's matrix already; the shadow program, which it leaves alone, does not.
+        assertEquals(1, Regex("""\buniform mat4 u_VsLocalToWorld;""").findAll(cut).count())
+        val shadow = IrisTerrainLightingShader.cut(plainVertex)!!
+        assertEquals(1, Regex("""\buniform mat4 u_VsLocalToWorld;""").findAll(shadow).count())
+        // Never on top of a pack's own.
+        assertEquals(null, IrisTerrainLightingShader.cut(plainVertex + "\nout float gl_ClipDistance[1];"))
+    }
+
+    @Test
     fun `refuses vertex sources without Iris's _vert_init`() {
         assertFalse(IrisTerrainLightingShader.canPatchVertex("#version 330 core\nvoid main() {}\n"))
     }
