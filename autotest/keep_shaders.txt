@@ -1,0 +1,25 @@
+# Every pack's terrain programs as Iris hands them to Sodium, into forge/run/pack_shaders/, for tools/shader_check/packs.py.
+world motion_exact
+wait-level
+wait 40
+shaders pack BSL_v10.1.3.zip
+wait 40
+keep_shaders bsl
+shaders pack ComplementaryUnbound_r5.9.3.zip
+wait 40
+keep_shaders complementary
+shaders pack photon_v1.3b.zip
+wait 40
+keep_shaders photon
+shaders pack Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip
+wait 40
+keep_shaders bliss
+shaders pack AmethystShaders_2.4.zip
+wait 40
+keep_shaders amethyst
+shaders pack Eclipse-Shader
+wait 40
+keep_shaders eclipse
+shaders off
+wait 10
+quit

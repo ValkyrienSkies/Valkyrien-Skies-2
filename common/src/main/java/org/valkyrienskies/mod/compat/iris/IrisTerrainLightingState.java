@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.compat.iris;
 
 import java.nio.FloatBuffer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.util.Mth;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
@@ -67,25 +68,23 @@ public final class IrisTerrainLightingState {
         }
         final int renderOrigin = GL20.glGetUniformLocation(program, "u_VsRenderOrigin");
         if (renderOrigin >= 0) {
-            final int[] origin = SodiumCompat.currentRenderOrigin();
-            GL20.glUniform3i(renderOrigin, origin == null ? 0 : origin[0], origin == null ? 0 : origin[1],
-                origin == null ? 0 : origin[2]);
-        }
-        final int cameraPosition = GL20.glGetUniformLocation(program, "u_VsCameraPosition");
-        if (cameraPosition >= 0) {
+            // A ship's matrix comes with its origin; for terrain it is the block the camera is in.
             final var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-            GL20.glUniform3f(cameraPosition, (float) camera.x, (float) camera.y, (float) camera.z);
+            final int[] ofShip = ship ? SodiumCompat.currentRenderOrigin() : null;
+            final int x = ofShip != null ? ofShip[0] : Mth.floor(camera.x), y = ofShip != null ? ofShip[1] : Mth.floor(camera.y),
+                z = ofShip != null ? ofShip[2] : Mth.floor(camera.z);
+            GL20.glUniform3i(renderOrigin, x, y, z);
+            GL20.glUniform3f(GL20.glGetUniformLocation(program, "u_VsCameraFromOrigin"), (float) (camera.x - x),
+                (float) (camera.y - y), (float) (camera.z - z));
         }
 
         // The lists are deleted while ship-to-world lighting is off (VsDynamicLight.releaseDisabledResources), and
         // asking for one would make it again; a zero count keeps the shaders from reading the unit.
         final boolean shipLight = VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
-        // The flood is the ship light, as in the VS chunk shaders: 1 when it ran this frame, 0 when it exists but
-        // has nothing this frame (no ship light then), -1 when there is no compute flood and the emitter falloff
-        // stands in.
+        // As ShipThing and WorldThing set it for the VS chunk shaders; see include/vs_ship_shade.glsl.
         final boolean flood = VsDynamicLight.isGpuFloodActive();
-        setInt(program, "u_VsFloodGridValid",
-            !flood ? -1 : shipLight && VsDynamicLight.isFloodGridValid() && !VsDynamicLight.isWithoutFlood() ? 1 : 0);
+        setInt(program, "u_VsFloodGridValid", !shipLight || !VsDynamicLight.isFloodGridValid() ? 0
+            : VsDynamicLight.isWithoutFlood() ? -1 : ship && SodiumCompat.getShipEmitterList().size() > 0 ? 2 : 1);
         setInt(program, "u_VsWorldFromShipSections", SodiumCompat.WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT);
         setInt(program, "u_VsWorldFromShipLut", SodiumCompat.WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         if (shipLight && flood && (floodSections >= 0 || floodLut >= 0)) {
@@ -113,8 +112,9 @@ public final class IrisTerrainLightingState {
     /** Cuts the ship being drawn where its piece ends, if it is going through a portal; see IrisTerrainLightingShader.cut. */
     private static void bindCuts(final int program) {
         endCuts();
-        final int count = GL20.glGetUniformLocation(program, "u_VsCutCount");
         // Where the fragments are dropped it is this, and not GL's clip distances, that says whether to.
+        final int drops = GL20.glGetUniformLocation(program, "u_VsDropCount");
+        final int count = drops >= 0 ? drops : GL20.glGetUniformLocation(program, "u_VsCutCount");
         if (count >= 0) GL20.glUniform1i(count, 0);
         final var piece = SodiumCompat.isRenderingShip() ? SodiumCompat.currentPiece() : null;
         if (piece == null || piece.getClippingPlanes().isEmpty()) return;
@@ -128,14 +128,8 @@ public final class IrisTerrainLightingState {
                 + "only cut by {} of them", planes.size(), IrisTerrainLightingShader.MAX_CUTS);
         }
         final int cutCount = Math.min(planes.size(), IrisTerrainLightingShader.MAX_CUTS);
-        final int fromOrigin = GL20.glGetUniformLocation(program, "u_VsCameraFromOrigin");
-        if (fromOrigin >= 0) {
-            final var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-            GL20.glUniform3f(fromOrigin, (float) (camera.x - origin[0]), (float) (camera.y - origin[1]),
-                (float) (camera.z - origin[2]));
-        }
         // Only for a program that writes the clip distances: they are undefined otherwise.
-        else cutsOn = cutCount;
+        if (drops < 0) cutsOn = cutCount;
         final float[] cuts = new float[cutCount * 4];
         for (int i = 0; i < cutCount; i++) {
             final var plane = planes.get(i);
@@ -144,7 +138,7 @@ public final class IrisTerrainLightingState {
             cuts[i * 4 + 2] = (float) plane.z();
             cuts[i * 4 + 3] =
                 (float) (plane.w() + plane.x() * origin[0] + plane.y() * origin[1] + plane.z() * origin[2]);
-            if (fromOrigin < 0) GL11.glEnable(GL30.GL_CLIP_DISTANCE0 + i);
+            if (drops < 0) GL11.glEnable(GL30.GL_CLIP_DISTANCE0 + i);
         }
         GL20.glUniform1i(count, cutCount);
         GL20.glUniform4fv(GL20.glGetUniformLocation(program, "u_VsCuts"), cuts);

@@ -496,6 +496,20 @@ public final class VsAutoTestHarness {
                     throw new IllegalStateException("shaders: could not switch", e);
                 }
             }
+            // `keep_shaders <name>`: the pack's terrain programs as Iris hands them over, before VS patches them (it writes them out
+            // in a dev run), into pack_shaders/<name>/ for tools/shader_check/packs.py.
+            case "keep_shaders" -> {
+                final var to = minecraft.gameDirectory.toPath().resolve("pack_shaders").resolve(inst[1]);
+                try (var files = java.nio.file.Files.list(minecraft.gameDirectory.toPath().resolve("patched_shaders"))) {
+                    java.nio.file.Files.createDirectories(to);
+                    for (final var file : files.filter(f -> f.getFileName().toString().contains("_sodium")).toList()) {
+                        java.nio.file.Files.copy(file, to.resolve(file.getFileName().toString().substring(4)),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } catch (final IOException e) {
+                    throw new IllegalStateException("keep_shaders", e);
+                }
+            }
             case "look" -> {
                 minecraft.player.setYRot(Float.parseFloat(inst[1]));
                 minecraft.player.setXRot(Float.parseFloat(inst[2]));

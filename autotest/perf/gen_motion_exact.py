@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Writes autotest/motion_exact.txt (a ship's shadow, by day) and autotest/motion_lamp.txt (its lamps, by night)."""
+"""Writes autotest/motion_exact.txt (a ship's shadow, by day), motion_lamp.txt (its lamps, by night) and motion_packs.txt (both,
+under shader packs)."""
 
 HEAD = """# A moving ship has to look the same wherever it is. The camera goes with the ship, over a floor of one colour, so every shot of a
 # view must be the same picture, pixel for pixel: what differs is tied to the world's grid. perf/motion_check.py compares them.
@@ -63,6 +64,9 @@ def script(poses):
         for i, (x, z) in enumerate(STEPS):
             out.append(f"run move_ship {x} {FLOOR + gap - BOTTOM} {z}\nwait 6")
             out += [shot(f"m_{name}_{v}_{i}", at, x, z) for v, at in views(gap).items()]
+    # Sodium 0.9 fades in what it sees for the first time, and that is once the shaders are there.
+    first = next(i for i, part in enumerate(out) if "screenshot" in part)
+    out[first] = out[first].replace("wait 8", "wait 100", 1)
     return out
 
 
@@ -96,3 +100,26 @@ for v, (cx, y, cz, yaw, pitch) in views(3).items():
     out.append(shot(f"twin_ship_{v}", (cx, y, cz, yaw, pitch), 0, 0))
     out.append(shot(f"twin_world_{v}", (cx, y, cz, yaw, pitch), 140, 0).replace("wait 8", "wait 100", 1))
 open("autotest/motion_lamp.txt", "w").write("\n".join(out + ["quit"]) + "\n")
+
+# Under shader packs, made still by perf/still_packs.py, both in one: fewer places, and the shot without the ship.
+out = [HEAD.format(world="motion_packs", time="noon", build=f"{hull}\n{lamps}\n{box}",
+                   poses="poses: <pack>day and <pack>night, turned and tilted, over the floor by 2.5, its lamps on a side and under it. look_<pack>_<day|night>:\n"
+                         "#                         packs as they are, for the eye")]
+STEPS = STEPS[::2]
+def look(name):
+    return shot(f"look_{name}", (-8.5, FLOOR + 6.5, -9.5, -41, 38), 0, 0).replace("settle 6", "settle 40")
+def day_and_night(name, does):
+    parts = []
+    for time in ("day", "night"):
+        parts.append("cmd time set %s\nwait 60" % {"day": "noon", "night": "midnight"}[time])
+        parts += does(f"{name}{time}")
+    return parts
+for pack in ("bsl", "complementary"):
+    out.append(f"shaders pack still-{pack}.zip\nwait 40")
+    out += day_and_night(pack, lambda name: [part for part in script([(name, 2.5, TURNED)]) if "_back_" not in part])
+out.append("run move_ship 0 %s 0\nwait 6" % (FLOOR + 2.5 - BOTTOM))
+for pack, file in (("none", None), ("bsl", "BSL_v10.1.3.zip"), ("complementary", "ComplementaryUnbound_r5.9.3.zip"), ("photon", "photon_v1.3b.zip"),
+                   ("bliss", "Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip"), ("eclipse", "Eclipse-Shader")):
+    out.append(f"shaders pack {file}\nwait 40" if file else "shaders off\nwait 40")
+    out += day_and_night(pack + "_", lambda name: [look(name)])
+open("autotest/motion_packs.txt", "w").write("\n".join(out + ["quit"]) + "\n")

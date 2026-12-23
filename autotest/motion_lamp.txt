@@ -50,7 +50,7 @@ run move_ship 0 -7 0
 wait 6
 cmd tp @s -6.5000 -52.6200 -7.5000 -41 48
 look -41 48
-wait 8
+wait 100
 run frames settle 6
 screenshot m_lamp_out_0
 cmd tp @s 7.5000 -52.6200 8.5000 139 48

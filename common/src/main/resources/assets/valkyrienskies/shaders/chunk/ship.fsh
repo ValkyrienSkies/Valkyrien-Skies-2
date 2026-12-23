@@ -50,10 +50,6 @@ uniform float u_FogEnd;
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_ON_SHIP)
 uniform ivec3 u_VsRenderOrigin;
 #endif
-#ifdef VS_DYNAMIC_LIGHT
-uniform usamplerBuffer u_VsLightSections;
-uniform usamplerBuffer u_VsLightLut;
-#endif
 #ifdef VS_SHIP_ON_SHIP
 #ifndef VS_SODIUM_09
 // Use the shared shadow boxes when ships affect world lighting.
@@ -61,22 +57,7 @@ uniform usamplerBuffer u_VsLightLut;
 #ifdef VS_SHIP_SHADOW_MAP
 #import <valkyrienskies:include/ship_shadows.glsl>
 #endif
-#import <valkyrienskies:include/emitter_groups.glsl>
 #endif
-// Per-frame ship-emitter list. TWO RGBA32F texels per emitter:
-//   texel 2i:   vec4(worldX, worldY, worldZ, lightLevel)
-//   texel 2i+1: vec4(qx, qy, qz, qw)   ship-to-world rotation quaternion
-// Manhattan distance is taken in the emitter's owning-ship local frame (offset rotated by q^-1) so the
-// octahedral light bubble rotates with the hull.
-uniform samplerBuffer u_VsShipEmitters;
-uniform int u_VsShipEmitterCount;
-
-// Inverse-rotate v by quaternion q (apply q^-1 = (-q.xyz, q.w) to v) so the SDF / distance metrics line
-// up with the owning ship's axes.
-vec3 vs_sosQuatRotateInv(vec4 q, vec3 v) {
-    vec3 qNeg = -q.xyz;
-    return v + 2.0 * cross(qNeg, cross(qNeg, v) + q.w * v);
-}
 #endif
 
 #ifdef VS_TERRAIN_MASK
@@ -189,369 +170,8 @@ vec4 vs_sampleRGSS(sampler2D source, vec2 uv, vec2 pixelSize) {
 const float VS_UV_MIN = 1.0 / 32.0;
 const float VS_UV_MAX = 31.0 / 32.0;
 
-#ifdef VS_DYNAMIC_LIGHT
-// ===== Flywheel-style smooth light + AO ======================================
-// Layout matches Flywheel's light_lut.glsl: each section is
-//   [solid bits (732 B = 183 ints)] [light bytes (5832 B = 1458 ints)]
-// for a total of 6564 bytes / 1641 ints per section. Solid bit + light byte at the same in-section
-// position N use the same offset formula below.
-const uint VS_BLOCKS_PER_SECTION = 18u * 18u * 18u;
-const uint VS_LIGHT_SIZE_BYTES = VS_BLOCKS_PER_SECTION;
-const uint VS_SOLID_SIZE_BYTES = ((VS_BLOCKS_PER_SECTION + 31u) / 32u) * 4u;
-const uint VS_SOLID_START_INTS = 0u;
-const uint VS_LIGHT_START_INTS = VS_SOLID_SIZE_BYTES / 4u;
-const uint VS_SECTION_SIZE_INTS = (VS_SOLID_SIZE_BYTES + VS_LIGHT_SIZE_BYTES) / 4u;
-
-const uint VS_COMPLETELY_SOLID = 0x7FFFFFFu;
-const float VS_EPSILON = 1e-5;
-const uint VS_LOWER_10_BITS = 0x3FFu;
-const uint VS_UPPER_10_BITS = 0xFFF00000u;
-const float VS_LIGHT_NORMALIZER = 1.0 / 16.0;
-
-uint vs_indexLut(uint i) { return texelFetch(u_VsLightLut, int(i)).r; }
-uint vs_indexLight(uint i) { return texelFetch(u_VsLightSections, int(i)).r; }
-
-bool vs_nextLut(uint base, int coord, out uint next) {
-    int start = int(vs_indexLut(base));
-    uint size = vs_indexLut(base + 1u);
-    int idx = coord - start;
-    if (idx < 0 || idx >= int(size)) return true;
-    next = vs_indexLut(base + 2u + uint(idx));
-    return false;
-}
-
-bool vs_chunkCoordToSectionIndex(ivec3 sectionPos, out uint index) {
-    uint first;
-    if (vs_nextLut(0u, sectionPos.y, first) || first == 0u) return true;
-    uint second;
-    if (vs_nextLut(first, sectionPos.x, second) || second == 0u) return true;
-    uint sectionIndex;
-    if (vs_nextLut(second, sectionPos.z, sectionIndex) || sectionIndex == 0u) return true;
-    index = sectionIndex - 1u;
-    return false;
-}
-
-uvec2 vs_lightAt(uint sectionOffset, uvec3 blockInSectionPos) {
-    uint byteOffset = blockInSectionPos.x + blockInSectionPos.z * 18u + blockInSectionPos.y * 18u * 18u;
-    uint uintOffset = byteOffset >> 2u;
-    uint bitOffset = (byteOffset & 3u) << 3u;
-    uint raw = vs_indexLight(sectionOffset + VS_LIGHT_START_INTS + uintOffset);
-    uint b = (raw >> bitOffset) & 0xFu;
-    uint s = (raw >> (bitOffset + 4u)) & 0xFu;
-    return uvec2(b, s);
-}
-
-bool vs_isSolid(uint sectionOffset, uvec3 blockInSectionPos) {
-    uint bitOffset = blockInSectionPos.x + blockInSectionPos.z * 18u + blockInSectionPos.y * 18u * 18u;
-    uint uintOffset = bitOffset >> 5u;
-    uint bitInWordOffset = bitOffset & 31u;
-    uint word = vs_indexLight(sectionOffset + VS_SOLID_START_INTS + uintOffset);
-    return (word & (1u << bitInWordOffset)) != 0u;
-}
-
-uint vs_fetchSolid3x3x3(uint sectionOffset, ivec3 blockInSectionPos) {
-#ifndef VS_SODIUM_09
-    uint base = uint(blockInSectionPos.x - 1)
-        + uint(blockInSectionPos.z - 1) * 18u + uint(blockInSectionPos.y - 1) * 324u;
-#endif
-    uint ret = 0u;
-#ifdef VS_SODIUM_09
-    #define VS_FETCH_SOLID(x, y, z, i) { \
-        bool flag = vs_isSolid(sectionOffset, uvec3(blockInSectionPos + ivec3(x, y, z))); \
-        ret |= uint(flag) << uint(i); \
-#else
-    // One word supplies three adjacent bits, except at a word boundary.
-    #define VS_FETCH_SOLID_ROW(_y, _z, i) { \
-        uint cell = base + uint(_y) * 324u + uint(_z) * 18u; \
-        uint word = sectionOffset + VS_SOLID_START_INTS + (cell >> 5u); \
-        uint shift = cell & 31u; \
-        uint row = vs_indexLight(word) >> shift; \
-        if (shift > 29u) row |= vs_indexLight(word + 1u) << (32u - shift); \
-        ret |= (row & 7u) << uint(i); \
-#endif
-    }
-#ifdef VS_SODIUM_09
-    VS_FETCH_SOLID(-1, -1, -1, 0)  VS_FETCH_SOLID(0, -1, -1, 1)  VS_FETCH_SOLID(1, -1, -1, 2)
-    VS_FETCH_SOLID(-1, -1,  0, 3)  VS_FETCH_SOLID(0, -1,  0, 4)  VS_FETCH_SOLID(1, -1,  0, 5)
-    VS_FETCH_SOLID(-1, -1,  1, 6)  VS_FETCH_SOLID(0, -1,  1, 7)  VS_FETCH_SOLID(1, -1,  1, 8)
-    VS_FETCH_SOLID(-1,  0, -1, 9)  VS_FETCH_SOLID(0,  0, -1,10)  VS_FETCH_SOLID(1,  0, -1,11)
-    VS_FETCH_SOLID(-1,  0,  0,12)  VS_FETCH_SOLID(0,  0,  0,13)  VS_FETCH_SOLID(1,  0,  0,14)
-    VS_FETCH_SOLID(-1,  0,  1,15)  VS_FETCH_SOLID(0,  0,  1,16)  VS_FETCH_SOLID(1,  0,  1,17)
-    VS_FETCH_SOLID(-1,  1, -1,18)  VS_FETCH_SOLID(0,  1, -1,19)  VS_FETCH_SOLID(1,  1, -1,20)
-    VS_FETCH_SOLID(-1,  1,  0,21)  VS_FETCH_SOLID(0,  1,  0,22)  VS_FETCH_SOLID(1,  1,  0,23)
-    VS_FETCH_SOLID(-1,  1,  1,24)  VS_FETCH_SOLID(0,  1,  1,25)  VS_FETCH_SOLID(1,  1,  1,26)
-#else
-    VS_FETCH_SOLID_ROW(0, 0, 0)  VS_FETCH_SOLID_ROW(0, 1, 3)  VS_FETCH_SOLID_ROW(0, 2, 6)
-    VS_FETCH_SOLID_ROW(1, 0, 9)  VS_FETCH_SOLID_ROW(1, 1,12)  VS_FETCH_SOLID_ROW(1, 2,15)
-    VS_FETCH_SOLID_ROW(2, 0,18)  VS_FETCH_SOLID_ROW(2, 1,21)  VS_FETCH_SOLID_ROW(2, 2,24)
-#endif
-    return ret;
-}
-
-uint[27] vs_fetchLight3x3x3(uint sectionOffset, ivec3 blockInSectionPos, uint solidMask) {
-    uint[27] lights;
-#ifdef VS_SODIUM_09
-    #define VS_FETCH_LIGHT(_x, _y, _z, i) { \
-        uvec2 light = vs_lightAt(sectionOffset, uvec3(blockInSectionPos + ivec3(_x, _y, _z))); \
-        lights[i] = (light.x) | ((light.y) << 10u) | (uint((solidMask & (1u << uint(i))) == 0u) << 20u); \
-#else
-    uint base = uint(blockInSectionPos.x - 1)
-        + uint(blockInSectionPos.z - 1) * 18u + uint(blockInSectionPos.y - 1) * 324u;
-    // Read a second word only when these three bytes cross a word boundary.
-    #define VS_FETCH_LIGHT_ROW(_y, _z, i) { \
-        uint cell = base + uint(_y) * 324u + uint(_z) * 18u; \
-        uint word = sectionOffset + VS_LIGHT_START_INTS + (cell >> 2u); \
-        uint first = vs_indexLight(word); \
-        uint byteInWord = cell & 3u; \
-        uvec3 row; \
-        if (byteInWord < 2u) { \
-            row = uvec3(first) >> (uvec3(byteInWord) + uvec3(0u, 1u, 2u)) * 8u; \
-        } else { \
-            uint second = vs_indexLight(word + 1u); \
-            row = byteInWord == 2u ? uvec3(first >> 16u, first >> 24u, second) \
-                : uvec3(first >> 24u, second, second >> 8u); \
-        } \
-        row &= uvec3(255u); \
-        lights[uint(i)] = (row.x & 15u) | ((row.x & 240u) << 6u) \
-            | (uint((solidMask & (1u << uint(i))) == 0u) << 20u); \
-        lights[uint(i) + 1u] = (row.y & 15u) | ((row.y & 240u) << 6u) \
-            | (uint((solidMask & (1u << (uint(i) + 1u))) == 0u) << 20u); \
-        lights[uint(i) + 2u] = (row.z & 15u) | ((row.z & 240u) << 6u) \
-            | (uint((solidMask & (1u << (uint(i) + 2u))) == 0u) << 20u); \
-#endif
-    }
-#ifdef VS_SODIUM_09
-    VS_FETCH_LIGHT(-1, -1, -1, 0)  VS_FETCH_LIGHT(0, -1, -1, 1)  VS_FETCH_LIGHT(1, -1, -1, 2)
-    VS_FETCH_LIGHT(-1, -1,  0, 3)  VS_FETCH_LIGHT(0, -1,  0, 4)  VS_FETCH_LIGHT(1, -1,  0, 5)
-    VS_FETCH_LIGHT(-1, -1,  1, 6)  VS_FETCH_LIGHT(0, -1,  1, 7)  VS_FETCH_LIGHT(1, -1,  1, 8)
-    VS_FETCH_LIGHT(-1,  0, -1, 9)  VS_FETCH_LIGHT(0,  0, -1,10)  VS_FETCH_LIGHT(1,  0, -1,11)
-    VS_FETCH_LIGHT(-1,  0,  0,12)  VS_FETCH_LIGHT(0,  0,  0,13)  VS_FETCH_LIGHT(1,  0,  0,14)
-    VS_FETCH_LIGHT(-1,  0,  1,15)  VS_FETCH_LIGHT(0,  0,  1,16)  VS_FETCH_LIGHT(1,  0,  1,17)
-    VS_FETCH_LIGHT(-1,  1, -1,18)  VS_FETCH_LIGHT(0,  1, -1,19)  VS_FETCH_LIGHT(1,  1, -1,20)
-    VS_FETCH_LIGHT(-1,  1,  0,21)  VS_FETCH_LIGHT(0,  1,  0,22)  VS_FETCH_LIGHT(1,  1,  0,23)
-    VS_FETCH_LIGHT(-1,  1,  1,24)  VS_FETCH_LIGHT(0,  1,  1,25)  VS_FETCH_LIGHT(1,  1,  1,26)
-#else
-    VS_FETCH_LIGHT_ROW(0, 0, 0)  VS_FETCH_LIGHT_ROW(0, 1, 3)  VS_FETCH_LIGHT_ROW(0, 2, 6)
-    VS_FETCH_LIGHT_ROW(1, 0, 9)  VS_FETCH_LIGHT_ROW(1, 1,12)  VS_FETCH_LIGHT_ROW(1, 2,15)
-    VS_FETCH_LIGHT_ROW(2, 0,18)  VS_FETCH_LIGHT_ROW(2, 1,21)  VS_FETCH_LIGHT_ROW(2, 2,24)
-#endif
-    return lights;
-}
-
-#ifndef VS_SODIUM_09
-// Whether the 27 light bytes around a block are all the same, and which. Stops at the first row that is not.
-bool vs_uniformLight3x3x3(uint sectionOffset, ivec3 blockInSectionPos, out uint light) {
-    uint base = sectionOffset + VS_LIGHT_START_INTS;
-    uint first = uint(blockInSectionPos.x - 1)
-        + uint(blockInSectionPos.z - 1) * 18u + uint(blockInSectionPos.y - 1) * 324u;
-    light = (vs_indexLight(base + (first >> 2u)) >> ((first & 3u) << 3u)) & 255u;
-    uint wanted = light * 0x010101u;
-    for (uint i = 0u; i < 9u; i++) {
-        uint cell = first + (i / 3u) * 324u + (i % 3u) * 18u;
-        uint shift = (cell & 3u) << 3u;
-        uint row = vs_indexLight(base + (cell >> 2u)) >> shift;
-        if (shift > 8u) row |= vs_indexLight(base + (cell >> 2u) + 1u) << (32u - shift);
-        if ((row & 0xFFFFFFu) != wanted) return false;
-    }
-    return true;
-}
-#endif
-
-#define vs_index3x3x3(x, y, z) ((x) + (z) * 3u + (y) * 9u)
-#define vs_validCountToAo(validCount) (1.0 - (4.0 - (validCount)) * 0.2)
-
-vec3 vs_lightForDirection(uint[27] lights, vec3 interpolant,
-                          uint c00, uint c01, uint c10, uint c11,
-                          uint oppositeMask) {
-    uint[8] summed;
-    #define VS_SUM_CORNER(_x, _y, _z, i) { \
-        uint corner = vs_index3x3x3(_x, _y, _z); \
-        summed[i] = lights[c00 + corner] + lights[c01 + corner] + lights[c10 + corner] + lights[c11 + corner]; \
-    }
-    VS_SUM_CORNER(0u, 0u, 0u, 0)
-    VS_SUM_CORNER(1u, 0u, 0u, 1)
-    VS_SUM_CORNER(0u, 0u, 1u, 2)
-    VS_SUM_CORNER(1u, 0u, 1u, 3)
-    VS_SUM_CORNER(0u, 1u, 0u, 4)
-    VS_SUM_CORNER(1u, 1u, 0u, 5)
-    VS_SUM_CORNER(0u, 1u, 1u, 6)
-    VS_SUM_CORNER(1u, 1u, 1u, 7)
-
-    vec3[8] adjusted;
-    // Every index below is a constant: the corner across the face is i ^ oppositeMask, picked from the three
-    // masks there are, and the normalizer from its five values. Read from tables by a runtime index, they lived
-    // in local memory, and every ship fragment paid for that whether it took this path or not.
-    #define VS_OPPOSITE(i) (oppositeMask == 1u ? summed[(i) ^ 1] : oppositeMask == 2u ? summed[(i) ^ 2] : summed[(i) ^ 4])
-    #define VS_NORMALIZER(n) ((n) == 1u ? 1.0 : (n) == 2u ? 1.0/2.0 : (n) == 3u ? 1.0/3.0 : (n) == 4u ? 1.0/4.0 : 0.0)
-
-    #define VS_ADJUST_CORNER(i) { \
-        uint corner = (summed[i] & VS_UPPER_10_BITS) == 0u ? VS_OPPOSITE(i) : summed[i]; \
-        uint validCount = corner >> 20u; \
-        adjusted[i].xy = vec2(corner & VS_LOWER_10_BITS, (corner >> 10u) & VS_LOWER_10_BITS) * VS_NORMALIZER(validCount); \
-        adjusted[i].z = float(validCount); \
-    }
-    VS_ADJUST_CORNER(0) VS_ADJUST_CORNER(1) VS_ADJUST_CORNER(2) VS_ADJUST_CORNER(3)
-    VS_ADJUST_CORNER(4) VS_ADJUST_CORNER(5) VS_ADJUST_CORNER(6) VS_ADJUST_CORNER(7)
-
-    vec3 light00 = mix(adjusted[0], adjusted[1], interpolant.x);
-    vec3 light01 = mix(adjusted[2], adjusted[3], interpolant.x);
-    vec3 light10 = mix(adjusted[4], adjusted[5], interpolant.x);
-    vec3 light11 = mix(adjusted[6], adjusted[7], interpolant.x);
-    vec3 light0 = mix(light00, light01, interpolant.z);
-    vec3 light1 = mix(light10, light11, interpolant.z);
-    vec3 light = mix(light0, light1, interpolant.y);
-
-    light.xy = clamp(light.xy * VS_LIGHT_NORMALIZER + VS_LIGHT_COORD_OFFSET, VS_UV_MIN, VS_UV_MAX);
-    light.z = vs_validCountToAo(light.z);
-    return light;
-}
-
-struct VsLightAo {
-    vec2 light;
-    float ao;
-};
-
-// Single-block world-light lookup at worldPos. Used as a fallback so we can still get the correct
-// sky-light (e.g. 0 in a cave) when the smooth lookup can't run — without this, callers fall back to the
-// shipyard's baked sky-light, which is ~max because the shipyard is an open-sky void.
-bool vs_lightFlat(vec3 worldPos, out vec2 light) {
-    ivec3 blockPos = ivec3(floor(worldPos));
-    uint sectionIndex;
-    if (vs_chunkCoordToSectionIndex(blockPos >> 4, sectionIndex)) {
-        return false;
-    }
-    uint sectionOffset = sectionIndex * VS_SECTION_SIZE_INTS;
-    ivec3 blockInSectionPos = (blockPos & 0xF) + 1;
-    uvec2 raw = vs_lightAt(sectionOffset, uvec3(blockInSectionPos));
-    light = clamp(vec2(raw) * VS_LIGHT_NORMALIZER + VS_LIGHT_COORD_OFFSET, VS_UV_MIN, VS_UV_MAX);
-    return true;
-}
-
-// The smooth light and AO at worldPos from its 27-block neighbourhood. False when no tracked section holds it.
-bool vs_lightSmooth(vec3 worldPos, vec3 normal, out VsLightAo lightAoOut) {
-    ivec3 blockPos = ivec3(floor(worldPos));
-    uint lightSectionIndex;
-    if (vs_chunkCoordToSectionIndex(blockPos >> 4, lightSectionIndex)) {
-        return false;
-    }
-    uint sectionOffset = lightSectionIndex * VS_SECTION_SIZE_INTS;
-    ivec3 blockInSectionPos = (blockPos & 0xF) + 1;
-
-    uint solid = vs_fetchSolid3x3x3(sectionOffset, blockInSectionPos);
-    if (solid == VS_COMPLETELY_SOLID) {
-        lightAoOut.light = vec2(VS_UV_MIN);
-        lightAoOut.ao = vs_validCountToAo(0.0);
-        return true;
-    }
-#ifndef VS_SODIUM_09
-    // In the open all 27 blocks are air under the same light, and every average of them is that light.
-    uint flatLight;
-    if (solid == 0u && vs_uniformLight3x3x3(sectionOffset, blockInSectionPos, flatLight)) {
-        lightAoOut.light = clamp(vec2(flatLight & 15u, flatLight >> 4u) * VS_LIGHT_NORMALIZER + VS_LIGHT_COORD_OFFSET, VS_UV_MIN, VS_UV_MAX);
-        lightAoOut.ao = 1.0;
-        return true;
-    }
-#endif
-    uint[27] lights = vs_fetchLight3x3x3(sectionOffset, blockInSectionPos, solid);
-    vec3 interpolant = fract(worldPos);
-
-    vec3 lightX;
-    if (normal.x > VS_EPSILON) {
-        lightX = vs_lightForDirection(lights, interpolant,
-            vs_index3x3x3(1u, 0u, 0u), vs_index3x3x3(1u, 0u, 1u),
-            vs_index3x3x3(1u, 1u, 0u), vs_index3x3x3(1u, 1u, 1u), 1u);
-    } else if (normal.x < -VS_EPSILON) {
-        lightX = vs_lightForDirection(lights, interpolant,
-            vs_index3x3x3(0u, 0u, 0u), vs_index3x3x3(0u, 0u, 1u),
-            vs_index3x3x3(0u, 1u, 0u), vs_index3x3x3(0u, 1u, 1u), 1u);
-    } else {
-        lightX = vec3(0.0);
-    }
-
-    vec3 lightZ;
-    if (normal.z > VS_EPSILON) {
-        lightZ = vs_lightForDirection(lights, interpolant,
-            vs_index3x3x3(0u, 0u, 1u), vs_index3x3x3(0u, 1u, 1u),
-            vs_index3x3x3(1u, 0u, 1u), vs_index3x3x3(1u, 1u, 1u), 2u);
-    } else if (normal.z < -VS_EPSILON) {
-        lightZ = vs_lightForDirection(lights, interpolant,
-            vs_index3x3x3(0u, 0u, 0u), vs_index3x3x3(0u, 1u, 0u),
-            vs_index3x3x3(1u, 0u, 0u), vs_index3x3x3(1u, 1u, 0u), 2u);
-    } else {
-        lightZ = vec3(0.0);
-    }
-
-    vec3 lightY;
-    if (normal.y > VS_EPSILON) {
-        lightY = vs_lightForDirection(lights, interpolant,
-            vs_index3x3x3(0u, 1u, 0u), vs_index3x3x3(0u, 1u, 1u),
-            vs_index3x3x3(1u, 1u, 0u), vs_index3x3x3(1u, 1u, 1u), 4u);
-    } else if (normal.y < -VS_EPSILON) {
-        lightY = vs_lightForDirection(lights, interpolant,
-            vs_index3x3x3(0u, 0u, 0u), vs_index3x3x3(0u, 0u, 1u),
-            vs_index3x3x3(1u, 0u, 0u), vs_index3x3x3(1u, 0u, 1u), 4u);
-    } else {
-        lightY = vec3(0.0);
-    }
-
-    vec3 n2 = normal * normal;
-    vec3 lightAo = lightX * n2.x + lightY * n2.y + lightZ * n2.z;
-    lightAoOut.light = lightAo.xy;
-    lightAoOut.ao = lightAo.z;
-    return true;
-}
-#endif // VS_DYNAMIC_LIGHT
 
 #ifdef VS_SHIP_ON_SHIP
-// ===== Ship-on-ship: distance-attenuated emitter list ====================
-// Loop bound for the per-fragment emitter scan. Should be <= VsShipEmitterList.MAX_EMITTERS; 128 covers
-// most real ship setups.
-const int VS_SOS_EMITTER_LOOP_CAP = 128;
-
-// Max distance-attenuated contribution from any ship emitter (incl. own ship) at this fragment's world
-// position. Manhattan falloff is taken in the emitter's owning-ship frame so the octahedral light bubble
-// rotates with the hull.
-float vs_sosEmitterLight(vec3 worldPos) {
-    float maxLight = 0.0;
-    int n = min(u_VsShipEmitterCount, VS_SOS_EMITTER_LOOP_CAP);
-#ifdef VS_SODIUM_09
-    for (int i = 0; i < n; i++) {
-        vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-        vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-        vec3 offset_ship = vs_sosQuatRotateInv(q, worldPos - e.xyz);
-        float dist = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-        float light = max(0.0, e.w - dist);
-        maxLight = max(maxLight, light);
-#else
-    if (n <= 0) return maxLight;
-    int mode = vs_emitterBoundsMode(u_VsShipEmitters, worldPos, n);
-    if (mode < 0) return maxLight;
-    if (mode == 0) {
-        for (int i = 0; i < n; i++) {
-            vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-            vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-            vec3 offset_ship = vs_sosQuatRotateInv(q, worldPos - e.xyz);
-            float dist = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-            float light = max(0.0, e.w - dist);
-            maxLight = max(maxLight, light);
-        }
-        return maxLight;
-    }
-    for (int first = 0; first < n; first += 8) {
-        if (vs_emitterGroupOutside(u_VsShipEmitters, worldPos, first / 8)) continue;
-        for (int i = first; i < min(first + 8, n); i++) {
-            vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-            vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-            vec3 offset_ship = vs_sosQuatRotateInv(q, worldPos - e.xyz);
-            float dist = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-            float light = max(0.0, e.w - dist);
-            maxLight = max(maxLight, light);
-        }
-#endif
-    }
-    return maxLight;
-}
-
 // VS_NO_SHIP_AO: a program for sides of ships that no other ship is in front of (ShipIndirectDraw).
 #ifndef VS_NO_SHIP_AO
 // Occluder index of the ship being drawn, whose own AO the mesher already baked.
@@ -572,19 +192,16 @@ in vec3 v_VsShadeFlood;
 #import <valkyrienskies:include/vs_ship_ao.glsl>
 #endif
 #ifdef VS_FLOOD_GRID
-// ===== Flooded ship light ===============================================================================
-// Ship light on other ships, straight out of the compute flood (assets/valkyrienskies/shaders/compute), which
-// carries the emitters' light through the world's block grid and stops at ship voxels and terrain; and the world
-// light ships take away from this face (the deficit planes).
+// Ships' shadow and lamps: the fragment half. See the include.
 #import <valkyrienskies:include/vs_flood_sections.glsl>
 #import <valkyrienskies:include/vs_ship_shade.glsl>
-// 0 when the flood could not be produced this frame; then there is no ship light from it at all. 1 when it was but no
-// ship gives off any light, 2 when one does.
-uniform int u_VsFloodGridValid;
-
 #endif // VS_FLOOD_GRID
-
 #endif // VS_SHIP_ON_SHIP
+
+#if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_ON_SHIP)
+#define VS_LIGHT_SHIP
+#import <valkyrienskies:include/ship_light.glsl>
+#endif
 
 // (No biome helpers in the FSH — biome lookup happens per-vertex in the VSH and arrives via the
 // v_VertexBiomeTint varying. The FSH just multiplies it.)
@@ -640,118 +257,40 @@ void main() {
     bool receivesAo = v_IsShaded == 1;
 
     vec2 lightCoord;
-    float aoMultiplier;
-#if defined(VS_SHIP_ON_SHIP) && defined(VS_FLOOD_GRID)
-    // The sky light ships take away from here, were all of it here, and the light other ships' lamps give.
-    vec2 vsShips = u_VsFloodGridValid != 0 ? vsf_shipsLight(v_CameraRelWorldPos, u_VsRenderOrigin, worldN, 15.0) : vec2(0.0);
-#endif
-#ifdef VS_DYNAMIC_LIGHT
-    // Absolute world position of the fragment (camera-relative + integer origin).
-    vec3 worldPos = v_CameraRelWorldPos + vec3(u_VsRenderOrigin);
-    // Default-init so the compiler can prove the values are defined when we skip the smooth-fetch branch
-    // (vs_lightSmooth doesn't write its out param on early-return paths).
-    VsLightAo vsLight;
-    // World light a ship's hull keeps from this face, as UV: the flood's deficit half a block out of it (see the
-    // world FSH). Taken off the world-sampled light only; the ship's own baked torches are its own.
-    vec2 vsShipDeficit = vec2(0.0);
-#if defined(VS_SHIP_ON_SHIP) && defined(VS_FLOOD_GRID)
-    // The ships' own boxes, and the flood where a vertex found something else in the way (include/vs_ship_shade.glsl).
-    vec2 vsFlooded = u_VsFloodGridValid != 0 && vsf_asksFlood()
-        ? vsf_deficitShip(worldPos, worldN) : vec2(0.0);
-    vsShipDeficit.x = vsFlooded.x / 16.0;
-    // Once it is known how much sky light there is to take away.
-    #define VS_SKY_DEFICIT(sky) if (u_VsFloodGridValid != 0) vsShipDeficit.y = \
-        mix(max(((sky) - VS_LIGHT_COORD_OFFSET) * 16.0 + vsShips.x - 15.0, 0.0), vsFlooded.y, v_VsShadeFlood.x) / 16.0;
-#else
-    #define VS_SKY_DEFICIT(sky)
-#endif
-    vsLight.light = vec2(0.0);
-    vsLight.ao = 1.0;
+    // The baked colour's AO is the ship's own.
+    float aoMultiplier = v_Color.a;
+    float sosShipAo = 1.0;
+    float vsWorldBlock = 0.0;
+    float vsShipsBlock = 0.0;
     if (isFullbright) {
-        // Skip the world-light lookup entirely; fullbright = max lightmap, no AO, no directional shade.
-        lightCoord = vec2(VS_UV_MAX);
-        aoMultiplier = 1.0;
-    } else if (vs_lightSmooth(worldPos, worldN, vsLight)) {
-        VS_SKY_DEFICIT(vsLight.light.y)
-        // World-space lighting + AO at the ship's rendered location.
-        // Block-light: max with baked so ship-internal torches still glow (they live in shipyard, the
-        //   world engine doesn't see them here).
-        // Sky-light: take from world (baked sky is from shipyard, irrelevant to the ship's actual
-        //   location).
-        // AO: combine world-external AO with the ship-internal AO baked into v_Color.a by the mesher.
-        lightCoord = vec2(
-            max(max(vsLight.light.x - vsShipDeficit.x, VS_UV_MIN), v_BakedLightCoord.x),
-            max(vsLight.light.y - vsShipDeficit.y, VS_UV_MIN)
-        );
-        aoMultiplier = receivesAo ? vsLight.ao * v_Color.a : 1.0;
-    } else {
-        // Fallback when the smooth lookup misses (section not tracked yet).
-        vec2 flatLight;
-        if (vs_lightFlat(worldPos, flatLight)) {
-            VS_SKY_DEFICIT(flatLight.y)
-            lightCoord = vec2(
-                max(max(flatLight.x - vsShipDeficit.x, VS_UV_MIN), v_BakedLightCoord.x),
-                max(flatLight.y - vsShipDeficit.y, VS_UV_MIN)
-            );
-        } else {
-            lightCoord = clamp(v_BakedLightCoord, VS_UV_MIN, VS_UV_MAX);
-        }
-        aoMultiplier = v_Color.a;
-    }
-#else
-    // Dynamic lighting disabled: just use the shipyard-baked lightmap. Caves and torches in the world
-    // will not affect the ship; the shipyard's open-sky bake means everything looks brightly lit even
-    // underground.
-    if (isFullbright) {
+        // Fullbright = max lightmap, no AO, no directional shade.
         lightCoord = vec2(VS_UV_MAX);
         aoMultiplier = 1.0;
     } else {
-        lightCoord = clamp(v_BakedLightCoord, VS_UV_MIN, VS_UV_MAX);
-        aoMultiplier = v_Color.a;
-    }
+        lightCoord = v_BakedLightCoord;
+#if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_ON_SHIP)
+        float worldAo;
+        vec2 ships = vec2(0.0);
+#ifdef VS_SHIP_ON_SHIP
+        ships = vs_lightOfShips(15.0, v_CameraRelWorldPos, u_VsRenderOrigin, worldN);
 #endif
+        lightCoord = vs_shipLight((v_BakedLightCoord - VS_LIGHT_COORD_OFFSET) * 16.0, ships, v_CameraRelWorldPos, u_VsRenderOrigin,
+            worldN, true, worldAo, vsWorldBlock, vsShipsBlock) / 16.0 + VS_LIGHT_COORD_OFFSET;
+        if (worldAo >= 0.0) aoMultiplier = receivesAo ? worldAo * v_Color.a : 1.0;
+#endif
+        lightCoord = clamp(lightCoord, VS_UV_MIN, VS_UV_MAX);
+#if defined(VS_SHIP_ON_SHIP) && !defined(VS_NO_SHIP_AO)
+        // Ship-to-ship AO from every OTHER ship's voxels. This ship's own AO is already baked into the
+        // mesh, so the vertex shader leaves its voxels out.
+        if (receivesAo) sosShipAo = vsao_shipAo(v_CameraRelWorldPos + vec3(u_VsRenderOrigin), worldN, u_VsSelfShipIndex);
+#endif
+    }
 
     // BlockColors-baked vertex tint multiplied by the rasterizer-blended world-biome tint sampled
     // per-vertex in the VSH. v_VertexBiomeTint is vec3(1.0) for non-biome quads, so this is a no-op
     // there. For biome-tinted quads the mesher mixin already white-d out v_Color.rgb so the multiply
     // yields just the world-biome color smoothly blended across the quad's vertices.
     vec3 vertTint = v_Color.rgb * v_VertexBiomeTint;
-
-#ifdef VS_SHIP_ON_SHIP
-    // Ship-on-ship: the world-from-ship storage holds every ship's voxels projected into world coords
-    // (and dilated emitter values). Reading it at this fragment's world block lets nearby ships shadow /
-    // illuminate this ship's surface. Skipped for fullbright quads (already at max lightmap) and reuses
-    // the same world-position varyings as VS_DYNAMIC_LIGHT.
-    float sosShipAo = 1.0;
-    float vsDbgSosLight = 0.0;
-    if (!isFullbright) {
-        // Ship emitters anywhere (own ship + other ships). The emitter list stores world-space FLOAT
-        // coords, so as a ship slides sub-block the distance from each fragment varies continuously —
-        // the lit area tracks ship motion without any block-grid quantization.
-        vec3 sosWorldPos = v_CameraRelWorldPos + vec3(u_VsRenderOrigin);
-#ifdef VS_FLOOD_GRID
-        // Another ship's lamps on this one: from that ship's own box, and the flood where something is in the way. This ship's
-        // own light is baked into it. 2 when some ship gives off light; the flood has none to read otherwise.
-        float sosLight = vsShips.y;
-        if (u_VsFloodGridValid > 1 && v_VsShadeFlood.y > 0.0) {
-            sosLight = mix(sosLight, max(vsf_floodShip(sosWorldPos, worldN), 0.0), v_VsShadeFlood.y);
-        }
-#else
-        // No compute support: fall back to the unoccluded emitter falloff, as this path always was.
-        float sosLight = vs_sosEmitterLight(sosWorldPos);
-#endif
-        vsDbgSosLight = sosLight;
-        if (sosLight > 0.0) {
-            lightCoord.x = max(lightCoord.x, sosLight / 16.0 + VS_LIGHT_COORD_OFFSET);
-        }
-
-        // Ship-to-ship AO from every OTHER ship's voxels. This ship's own AO is already baked into the
-        // mesh, so the vertex shader leaves its voxels out.
-#ifndef VS_NO_SHIP_AO
-        sosShipAo = receivesAo ? vsao_shipAo(sosWorldPos, worldN, u_VsSelfShipIndex) : 1.0;
-#endif
-    }
-#endif
 
     vec4 lightSample = texture(u_LightTex, lightCoord);
 #ifndef VS_SODIUM_09
@@ -819,12 +358,8 @@ void main() {
     // drop the texture reads above and sodium's bindUniform then throws on the missing sampler. The
     // 1e-4 term keeps them all live.
     {
-        float dbgBaked = max(0.0, v_BakedLightCoord.x * 16.0 - 0.5);
-#ifdef VS_DYNAMIC_LIGHT
-        float dbgWorld = max(0.0, vsLight.light.x * 16.0 - 0.5);
-#else
-        float dbgWorld = 0.0;
-#endif
+        float dbgBaked = max(0.0, (v_BakedLightCoord.x - VS_LIGHT_COORD_OFFSET) * 16.0);
+        float dbgWorld = vsWorldBlock;
         // Constant blue marks "this fragment is a ship chunk". Without it an unlit hull paints pure
         // black and is indistinguishable from the night sky behind it, so a shot showing no leak and a
         // shot with the ship out of frame look identical -- which is exactly how the first attempt at
@@ -833,7 +368,7 @@ void main() {
         // Mode 4 isolates the two ship-on-ship terms so a drag can say which one is unstable:
         // RED = the ship-to-ship LIGHT received, GREEN = the ship-to-ship AO applied to it.
 #ifdef VS_SHIP_ON_SHIP
-        fragColor = vec4(clamp(vsDbgSosLight / 15.0, 0.0, 1.0),
+        fragColor = vec4(clamp(vsShipsBlock / 15.0, 0.0, 1.0),
                          clamp(sosShipAo, 0.0, 1.0),
                          0.20, 1.0) + fragColor * 1.0e-4;
 #else

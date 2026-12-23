@@ -77,7 +77,8 @@ kill_client() {
     pkill -9 -f -- "$CLIENT_PATTERN" 2>/dev/null || true
 }
 
-setsid gamescope -W "${AUTOTEST_W:-1600}" -H "${AUTOTEST_H:-900}" --backend headless -- \
+# Without the desktop's WAYLAND_DISPLAY: gamescope quits when that session is gone, which the headless backend does not need.
+setsid env -u WAYLAND_DISPLAY gamescope -W "${AUTOTEST_W:-1600}" -H "${AUTOTEST_H:-900}" --backend headless -- \
     ${AUTOTEST_WRAP:-} ./gradlew ":forge:runClient" -Pvs_autotest="$SCRIPT" ${AUTOTEST_GRADLE_ARGS:-} \
     --console=plain &
 LAUNCHER_PID=$!

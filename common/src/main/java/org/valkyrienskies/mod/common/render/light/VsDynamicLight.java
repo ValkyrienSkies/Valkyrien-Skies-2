@@ -128,23 +128,19 @@ public final class VsDynamicLight {
         if (!RenderSystem.isOnRenderThread()) {
             return gpuFloodActive;
         }
-        final boolean active = VSGameConfig.CLIENT.isShipToWorldLightingEnabled()
-            && (VSGameConfig.CLIENT.getGpuDynamicLightFlood() || !org.valkyrienskies.mod.common.render.ShipRenderConfig.shaderPackActive())
-            && VsComputeSupport.isAvailable()
-            && !getGpuLightFlood().isBroken();
+        final boolean active = VSGameConfig.CLIENT.isShipToWorldLightingEnabled() && canUseCompute();
         gpuFloodActive = active;
         return active;
     }
 
-    /**
-     * Whether the flood grid is authoritative this frame, i.e. whether the shaders may treat "no section
-     * here" as "no ship light here". False on the CPU path and whenever the compute passes were skipped.
-     */
+    /** Whether ships' light can be worked out in compute shaders at all, whatever the settings. Render thread only. */
+    public static boolean canUseCompute() {
+        return VsComputeSupport.isAvailable() && !getGpuLightFlood().isBroken();
+    }
+
     /**
      * Whether ships' light is this frame only what each ship makes of it alone, on its own grid (VsShipShade), without the flood
-     * through the world around them: gpuDynamicLightFlood is off, or there are more ships than the flood can take. Only the
-     * VS chunk shaders can do with that. Under a shader pack the setting means the CPU's flood instead, for which
-     * {@link #isGpuFloodActive} is false.
+     * through the world around them: gpuDynamicLightFlood is off, or there are more ships than the flood can take.
      */
     public static boolean isWithoutFlood() {
         return isGpuFloodActive() && getGpuLightFlood().isWithoutFlood();
@@ -158,6 +154,10 @@ public final class VsDynamicLight {
         return isGpuFloodActive() && VSGameConfig.CLIENT.getShipsBlockWorldLight();
     }
 
+    /**
+     * Whether the flood grid is authoritative this frame, i.e. whether the shaders may treat "no section
+     * here" as "no ship light here". False on the CPU path and whenever the compute passes were skipped.
+     */
     public static boolean isFloodGridValid() {
         return isGpuFloodActive() && getGpuLightFlood().isGridValid();
     }

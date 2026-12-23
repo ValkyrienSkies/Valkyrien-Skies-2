@@ -39,7 +39,7 @@ run move_ship 0 -7.5 0
 wait 6
 cmd tp @s -6.5000 -53.1200 -7.5000 -41 48
 look -41 48
-wait 8
+wait 100
 run frames settle 6
 screenshot m_grid_out_0
 cmd tp @s 7.5000 -53.1200 8.5000 139 48

@@ -78,12 +78,12 @@ public final class VsShaderSource {
 
     /**
      * The source at {@code assets/valkyrienskies/shaders/<path>}, its VS imports inlined, for code that is not
-     * Sodium's (shader packs' terrain programs, through IrisTerrainLightingShader).
+     * Sodium's: shader packs' terrain programs, through IrisTerrainLightingShader. Those are only there with Sodium 0.5.
      *
-     * @throws IllegalStateException on a missing file, or a generation conditional, which has no answer here
+     * @throws IllegalStateException on a missing file or unbalanced generation conditionals
      */
     public static String load(final String path) {
-        return process(read(VS + path), path, null, Map.of(), Set.of());
+        return process(read(VS + path), path, SODIUM_05, Map.of(), Set.of());
     }
 
     /**

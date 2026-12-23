@@ -16,7 +16,6 @@
 #ifdef VS_SHIP_SHADOW_MAP
 #import <valkyrienskies:include/ship_shadows.glsl>
 #endif
-#import <valkyrienskies:include/emitter_groups.glsl>
 #endif
 #import <sodium:include/fog.glsl>
 #import <valkyrienskies:include/light_coord.glsl>
@@ -52,22 +51,6 @@ uniform float u_FogEnd;
 #endif
 
 uniform ivec3 u_VsRenderOrigin;
-// Buffer texture (RGBA32F) — TWO texels per ship emitter:
-//   texel 2i:   vec4(worldX, worldY, worldZ, lightLevel)
-//   texel 2i+1: vec4(qx, qy, qz, qw)   ship-to-world rotation quaternion
-// The quaternion's inverse rotates the world-frame fragment-to-emitter offset into the emitter's owning
-// ship local frame, so the Manhattan light bubble visibly rotates with the hull.
-#ifndef VS_FLOOD_GRID
-uniform samplerBuffer u_VsShipEmitters;
-uniform int u_VsShipEmitterCount;
-#endif
-
-// Inverse-rotate v by quaternion q (i.e., apply q^-1 = (-q.xyz, q.w) to v). Used to express world-frame
-// offsets in the owning ship's local frame so the SDF / distance metrics line up with the ship's axes.
-vec3 vs_quatRotateInv(vec4 q, vec3 v) {
-    vec3 qNeg = -q.xyz;
-    return v + 2.0 * cross(qNeg, cross(qNeg, v) + q.w * v);
-}
 
 out vec4 fragColor;
 
@@ -143,71 +126,13 @@ vec4 ws_sampleRGSS(sampler2D source, vec2 uv, vec2 pixelSize) {
 // Ship AO, both stages: see the include. This is its fragment stage.
 #import <valkyrienskies:include/vs_ship_ao.glsl>
 
-// Loop bound for the per-fragment emitter scan. Should match VsShipEmitterList.MAX_EMITTERS — 1024
-// entries fit but is excessive per fragment; 128 is plenty for typical scenes (ships rarely have that
-// many torches in the inner radius). Excess emitters in the buffer beyond this cap are silently ignored
-// at fragment time.
-const int VS_EMITTER_LOOP_CAP = 128;
-
-// Distance-attenuated max ship-emitter contribution at this fragment's world position, as a Manhattan
-// falloff measured in the emitter's OWN SHIP frame, so the octahedral light bubble turns with the hull.
-//
-// It is tempting to measure this in world axes instead, on the reasoning that light which has left the
-// ship travels the world grid — and that does make the field agree with the flood, which is a world-grid
-// BFS. But it also pins the bubble to the world axes while the ship turns underneath it, which reads as
-// the lighting sliding off the ship. The bubble turning with the hull is the intended look.
-//
-// Keeping the ship frame means this field and the flood no longer agree in open air, so the gate below
-// cannot be a min() against it. See the gate for how the two are reconciled.//
-// Returns BOTH metrics. .x is the ship-frame value, the brightness actually drawn. .y is the same
-// falloff measured in world axes -- not drawn, but it is the metric the flood uses, so it is what the
-// flood's output has to be judged against. The gate below needs both.
-#ifndef VS_FLOOD_GRID
-vec2 vs_shipEmitterLight(vec3 worldPos) {
-    float maxShip = 0.0;
-    float maxWorld = 0.0;
-    int n = min(u_VsShipEmitterCount, VS_EMITTER_LOOP_CAP);
-#ifdef VS_SODIUM_09
-    for (int i = 0; i < n; i++) {
-        vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-        vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-        vec3 offset = worldPos - e.xyz;
-        vec3 offset_ship = vs_quatRotateInv(q, offset);
-        float distShip = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-        float distWorld = abs(offset.x) + abs(offset.y) + abs(offset.z);
-        maxShip = max(maxShip, max(0.0, e.w - distShip));
-        maxWorld = max(maxWorld, max(0.0, e.w - distWorld));
-#else
-    if (n <= 0) return vec2(0.0);
-    // Group bounds are world AABBs grown by the light level; outside one, both metrics are zero too.
-    int mode = vs_emitterBoundsMode(u_VsShipEmitters, worldPos, n);
-    if (mode < 0) return vec2(0.0);
-    for (int first = 0; first < n; first += 8) {
-        if (mode != 0 && vs_emitterGroupOutside(u_VsShipEmitters, worldPos, first / 8)) continue;
-        for (int i = first; i < min(first + 8, n); i++) {
-            vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-            vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-            vec3 offset = worldPos - e.xyz;
-            vec3 offset_ship = vs_quatRotateInv(q, offset);
-            float distShip = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-            float distWorld = abs(offset.x) + abs(offset.y) + abs(offset.z);
-            maxShip = max(maxShip, max(0.0, e.w - distShip));
-            maxWorld = max(maxWorld, max(0.0, e.w - distWorld));
-        }
-#endif
-    }
-    return vec2(maxShip, maxWorld);
-}
-#endif
-
+// Ships' shadow and lamps on world terrain: the fragment half. See the includes.
 #ifdef VS_FLOOD_GRID
-// Ships' shadow and lamps on world terrain: the fragment half. See the include.
-// 0 when the flood could not be produced this frame; then there is no ship light at all, rather than what a grid nothing
-// refreshed has.
-uniform int u_VsFloodGridValid;
 #import <valkyrienskies:include/vs_flood_sections.glsl>
 #import <valkyrienskies:include/vs_ship_shade.glsl>
 #endif
+#define VS_LIGHT_TERRAIN
+#import <valkyrienskies:include/ship_light.glsl>
 
 void main() {
 #ifdef VS_SODIUM_09
@@ -228,42 +153,11 @@ void main() {
     }
 #endif
 
-    vec2 lightCoord = v_LightCoord;
-    vec3 worldPos = v_CameraRelWorldPos + vec3(u_VsRenderOrigin);
-#ifdef VS_FLOOD_GRID
-    // World and sky light that a ship's hull keeps from here: vanilla's light engine cannot see ships, so the
-    // flood re-propagates both with them in the way and this is how far below vanilla that lands. Subtracted from
-    // vanilla's own smooth light, so nothing changes wherever no ship blocks anything.
-    float shipLight = 0.0;
-    if (u_VsFloodGridValid != 0) {
-        vec2 vsShips = vsf_shipsLight(v_CameraRelWorldPos, u_VsRenderOrigin, v_WorldNormal, (lightCoord.y - VS_LIGHT_COORD_OFFSET) * 16.0);
-        shipLight = vsShips.y;
-        vec2 vsDeficit = vec2(0.0, vsShips.x);
-        if (vsf_asksFlood()) {
-            // From the cells in front of the face only, smoothed as vanilla smooths light (see vsf_deficitVanilla).
-            vec2 vsFlooded = vsf_deficitVanilla(worldPos, v_WorldNormal);
-            vsDeficit = vec2(vsFlooded.x, mix(vsDeficit.y, vsFlooded.y, v_VsShadeFlood.x));
-        }
-        if (v_VsShadeFlood.y > 0.0) shipLight = mix(shipLight, max(vsf_floodTrilinear(worldPos), 0.0), v_VsShadeFlood.y);
-        lightCoord = max(lightCoord - vsDeficit / 16.0, vec2(0.5 / 16.0));
-    }
-#endif
-
-    // Ship light goes in as whichever is brighter, like any other block light. From the ships' own boxes and the flood, above;
-    // without compute shaders from the list of emitters.
-#ifndef VS_FLOOD_GRID
-    // No compute support: the CPU path still supplies only the emitter list, so fall back to the
-    // distance falloff. Unoccluded, as it always was on this path.
-    float shipLight = vs_shipEmitterLight(worldPos).x;
-#endif
-#ifdef VS_DEBUG_FLOOD
-    float vsf_debugApplied = shipLight;
-    float vsf_debugFlood = shipLight;
-#endif
-    if (shipLight > 0.0) {
-        float shipLightUv = shipLight / 16.0 + VS_LIGHT_COORD_OFFSET;
-        lightCoord.x = max(lightCoord.x, shipLightUv);
-    }
+    float shipLight;
+    vec2 worldLight = (v_LightCoord - VS_LIGHT_COORD_OFFSET) * 16.0;
+    vec2 ships = vs_lightOfShips(worldLight.y, v_CameraRelWorldPos, u_VsRenderOrigin, v_WorldNormal);
+    vec2 lightCoord = vs_terrainLight(worldLight, ships, v_CameraRelWorldPos, u_VsRenderOrigin,
+        v_WorldNormal, shipLight) / 16.0 + VS_LIGHT_COORD_OFFSET;
 
 #ifdef VS_SODIUM_09
     vec4 lightSample = texture(u_LightTex, clamp(lightCoord, vec2(WS_UV_MIN), vec2(WS_UV_MAX)));
@@ -272,7 +166,8 @@ void main() {
     vec4 lightSample = texture(u_LightTex, clamp(lightCoord, vec2(WS_UV_MIN), vec2(WS_UV_MAX)));
 #else
     vec4 lightSample = vs_shipShadowLight(u_LightTex,
-        clamp(lightCoord, vec2(WS_UV_MIN), vec2(WS_UV_MAX)), worldPos + v_WorldNormal * 0.04, v_WorldNormal);
+        clamp(lightCoord, vec2(WS_UV_MIN), vec2(WS_UV_MAX)),
+        v_CameraRelWorldPos + vec3(u_VsRenderOrigin) + v_WorldNormal * 0.04, v_WorldNormal);
 #endif
 #endif
 
@@ -326,23 +221,23 @@ void main() {
     // dead-code-eliminate the earlier texture reads, and sodium's bindUniform then throws
     // "No uniform exists with name: u_BlockTex" at link time. The 1e-4 term keeps them all live.
     {
-        float dbgFlood = max(vsf_debugFlood, 0.0);
+        float dbgFlood = max(shipLight, 0.0);
 #if VS_DEBUG_FLOOD == 2
         // Mode 2 — accuracy against vanilla. RED = the vanilla block-light level already baked into this
         // fragment's lightmap UV, GREEN = the flooded ship light. Put a world glowstone beside a ship one at the
         // same height and the two fields should have the same shape and magnitude: agreement reads yellow,
         // red-only is light the flood failed to reproduce, green-only is light it invented.
-        float dbgVanilla = max(0.0, v_LightCoord.x * 16.0 - 0.5);
+        float dbgVanilla = max(0.0, (v_LightCoord.x - VS_LIGHT_COORD_OFFSET) * 16.0);
         fragColor = vec4(clamp(dbgVanilla / 15.0, 0.0, 1.0),
                          clamp(dbgFlood / 15.0, 0.0, 1.0),
                          0.0, 1.0) + fragColor * 1.0e-4;
 #else
         // Mode 1 — leak hunt. GREEN = light the flood justifies, RED = light applied on top of that
         // (the leak), BLUE = fragment outside every tracked section so the gate cannot act at all.
-        float dbgLeak = max(0.0, vsf_debugApplied - dbgFlood);
+        float dbgLeak = max(0.0, shipLight - dbgFlood);
         fragColor = vec4(clamp(dbgLeak / 8.0, 0.0, 1.0),
                          clamp(dbgFlood / 15.0, 0.0, 1.0),
-                         (vsf_debugFlood < 0.0 && vsf_debugApplied > 0.0) ? 1.0 : 0.0,
+                         (shipLight < 0.0 && shipLight > 0.0) ? 1.0 : 0.0,
                          1.0) + fragColor * 1.0e-4;
 #endif
     }

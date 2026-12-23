@@ -1,6 +1,8 @@
 package org.valkyrienskies.mod.mixin.mod_compat.iris;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -11,9 +13,11 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.compat.iris.IrisProgramLink;
 import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingShader;
 import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingShader.Patched;
+import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingShader.Plan;
 import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingShader.Program;
 
 /**
@@ -53,8 +57,8 @@ public abstract class MixinIrisTerrainLightingPipeline {
     @Unique private final Program[] vs$raw = new Program[3];
     @Unique private final Program[] vs$patched = new Program[3];
     /**
-     * The ship AO variant each program was patched for (VSGameConfig.shipAoMerging, and whether its distance tiers
-     * dither): the patch bakes it in, so a change re-patches.
+     * The variant each program was patched for (VSGameConfig.shipAoMerging, whether ship AO's distance tiers dither, and
+     * whether there are compute shaders for ships' light): the patch bakes it in, so a change re-patches.
      */
     @Unique private final String[] vs$aoVariant = new String[3];
 
@@ -153,10 +157,53 @@ public abstract class MixinIrisTerrainLightingPipeline {
 
     @Unique
     private Program vs$program(final int index) {
-        final Program raw;
+        final Program raw = vs$raw(index);
+        // Oculus 1.8 hands out null getters while it builds the pipeline: nothing to patch yet.
+        if (raw == null) return null;
+        final boolean dither = IrisTerrainLightingShader.dithersLod();
+        final boolean compute = VsDynamicLight.canUseCompute();
+        final String variant = org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT.getShipAoMerging()
+            + (dither ? "/dither" : "/crossfade") + (compute ? "/compute" : "");
+        if (vs$isPatched(index, raw, variant)) return vs$patched[index];
+        // All three together, so that the driver works on them at the same time: each takes it seconds.
+        final Program[] raws = new Program[3];
+        final Plan[] plans = new Plan[3];
+        final List<Program> best = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            raws[i] = i == index ? raw : vs$raw(i);
+            if (raws[i] == null || vs$isPatched(i, raws[i], variant)) continue;
+            plans[i] = IrisTerrainLightingShader.plan(raws[i], compute, dither, IrisProgramLink::run);
+            if (plans[i] == null) continue;
+            if (plans[i].best() != null) best.add(plans[i].best());
+            // Water programs often have too many varyings of their own.
+            if (i == 2 && plans[i].second() != null) best.add(plans[i].second());
+        }
+        IrisProgramLink.begin(best);
+        for (int i = 0; i < 3; i++) {
+            if (raws[i] == null || vs$isPatched(i, raws[i], variant)) continue;
+            final Patched patched = plans[i] == null ? new Patched(raws[i], null) : plans[i].patch(IrisProgramLink::failure);
+            vs$note(vs$NAMES[i], patched.note());
+            vs$raw[i] = raws[i];
+            vs$aoVariant[i] = variant;
+            vs$patched[i] = patched.program();
+        }
+        IrisProgramLink.drop();
+        return vs$patched[index];
+    }
+
+    @Unique
+    private boolean vs$isPatched(final int index, final Program raw, final String variant) {
+        final Program cached = vs$raw[index];
+        return cached != null && variant.equals(vs$aoVariant[index]) && cached.vertex() == raw.vertex()
+            && cached.tessControl() == raw.tessControl() && cached.tessEval() == raw.tessEval()
+            && cached.geometry() == raw.geometry() && cached.fragment() == raw.fragment();
+    }
+
+    @Unique
+    private Program vs$raw(final int index) {
         vs$readingRaw = true;
         try {
-            raw = switch (index) {
+            return switch (index) {
                 case 0 -> vs$read(getTerrainSolidVertexShaderSource(), getTerrainSolidTessControlShaderSource(),
                     getTerrainSolidTessEvalShaderSource(), getTerrainSolidGeometryShaderSource(),
                     getTerrainSolidFragmentShaderSource());
@@ -170,25 +217,6 @@ public abstract class MixinIrisTerrainLightingPipeline {
         } finally {
             vs$readingRaw = false;
         }
-        // Oculus 1.8 hands out null getters while it builds the pipeline: nothing to patch yet.
-        if (raw == null) return null;
-        final Program cached = vs$raw[index];
-        final boolean dither = IrisTerrainLightingShader.dithersLod();
-        final String variant = org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT.getShipAoMerging()
-            + (dither ? "/dither" : "/crossfade");
-        if (cached != null && variant.equals(vs$aoVariant[index]) && cached.vertex() == raw.vertex() && cached.tessControl() == raw.tessControl()
-            && cached.tessEval() == raw.tessEval() && cached.geometry() == raw.geometry()
-            && cached.fragment() == raw.fragment()) {
-            return vs$patched[index];
-        }
-        final Patched patched = IrisTerrainLightingShader.patchProgram(raw, dither, IrisProgramLink::failure);
-        vs$note(vs$NAMES[index], patched.note());
-        final Patched cut = IrisTerrainLightingShader.patchCuts(patched.program(), IrisProgramLink::failure);
-        vs$note(vs$NAMES[index], cut.note());
-        vs$raw[index] = raw;
-        vs$aoVariant[index] = variant;
-        vs$patched[index] = cut.program();
-        return cut.program();
     }
 
     @Unique

@@ -115,12 +115,16 @@ float vsf_boxShade(uvec2 box, uint map, vec4 turn, vec3 p) {
     vec3 size = vec3(vsf_boxDims(box));
     vec3 up = vsf_turn(turn, vec3(0.0, 1.0, 0.0));
     float t = vsf_upInto(p, up, vec3(0.0), size);
-    if (t < 0.0) return dot(p - 0.5 * size, up) < 0.0 ? vsf_mapShade(box, map, up, p) : 0.0;
     float below = clamp(t * 0.5, 0.0, 1.0);
-    if (below >= 1.0) return vsf_mapShade(box, map, up, p);
-    float shade = vsf_boxLight(int(box.y & VSF_BOX_START), vsf_boxDims(box), clamp(p + up * t, vec3(0.0), size));
-    shade = shade < 0.0 ? 15.0 : shade;
-    return below > 0.0 ? mix(shade, vsf_mapShade(box, map, up, p), below) : shade;
+    if (t < 0.0) {
+        if (dot(p - 0.5 * size, up) >= 0.0) return 0.0;
+        below = 1.0;
+    }
+    // Each called in one place: the driver takes a function's time for every one.
+    float shade = below > 0.0 ? vsf_mapShade(box, map, up, p) : 0.0;
+    if (below >= 1.0) return shade;
+    float inBox = vsf_boxLight(int(box.y & VSF_BOX_START), vsf_boxDims(box), clamp(p + up * t, vec3(0.0), size));
+    return mix(inBox < 0.0 ? 15.0 : inBox, shade, below);
 }
 
 // The lamps' box has a second plane, what the ship's own hull keeps of their light.
@@ -167,15 +171,27 @@ vec3 vsf_inBox(VsfShip ship, vec3 rel, ivec3 renderOrigin, vec3 normal) {
     return vsf_turn(ship.turn, rel + vec3(renderOrigin - ship.origin) + normal * 0.5) * ship.move.w + ship.move.xyz;
 }
 
-#ifdef VS_SHADE_VERTEX
+// 0 when neither the boxes nor the flood could be produced this frame; then ships take no light away and give none, rather than what
+// a grid nothing refreshed has. -1: the boxes only, no flood. 1, or in a ship's program 2 when some ship gives off light: both.
 uniform int u_VsFloodGridValid;
+
+#ifdef VS_SHADE_VERTEX
 // The ships that matter here: where their records are, 28 bits, with the flags below on top, 0 for none. A varying costs every
 // triangle on screen, and all that is in the records came over in seven of them once, at a quarter of the time a fleet took.
+// VS_SHADE_NO_VARYINGS: for a program that has no room for any and lights its vertices; both halves are the vertex stage's then.
+#ifdef VS_SHADE_NO_VARYINGS
+uvec4 v_VsShadeShips;
+#else
 flat out uvec4 v_VsShadeShips;
+#endif
 // How far to go by the flood instead: for the sky (.x), for lamps (.y). An includer short of varyings declares it itself, before this,
 // with a component more for something else, and defines VS_SHADE_FLOOD_DECLARED.
 #ifndef VS_SHADE_FLOOD_DECLARED
+#ifdef VS_SHADE_NO_VARYINGS
+vec2 v_VsShadeFlood;
+#else
 out vec2 v_VsShadeFlood;
+#endif
 #endif
 
 // What the flood lost of ships' light to anything in its way, hulls and terrain, at a point, in levels.
@@ -231,6 +247,7 @@ bool vsf_anyBlockDeficit(uint offset, ivec3 cell, vec3 worldPos, vec3 normal) {
 void vsf_emitShade(vec3 rel, ivec3 renderOrigin, vec3 normal, float vanilla, int selfShip) {
     v_VsShadeShips = uvec4(0u);
     v_VsShadeFlood.xy = vec2(0.0);
+    if (u_VsFloodGridValid == 0) return;
     ivec3 cell = ivec3(floor(rel + normal * 0.5)) + renderOrigin;
     uint offset;
     if (!vsf_section(cell >> 4, offset)) return;
@@ -317,6 +334,9 @@ flat in uvec4 v_VsShadeShips;
 #ifndef VS_SHADE_FLOOD_DECLARED
 in vec2 v_VsShadeFlood;
 #endif
+#endif
+
+#if !defined(VS_SHADE_VERTEX) || defined(VS_SHADE_NO_VARYINGS)
 
 // Whether the flood has anything to say here about the light ships take away.
 bool vsf_asksFlood() {

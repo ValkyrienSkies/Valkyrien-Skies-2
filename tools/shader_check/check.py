@@ -164,7 +164,7 @@ def main():
             open(os.path.join(dump, safe + ".frag"), "w").write(open(f).read())
         pairs += [v, f]; names[v] = name
     # Linking is nearly all of the time and each program is independent, so share them between processes.
-    jobs = min(8, os.cpu_count() or 1, max(1, len(names)))
+    jobs = min(max(8, (os.cpu_count() or 1) * 2 // 3), os.cpu_count() or 1, max(1, len(names)))
     shards = [sum((pairs[i:i + 2] for i in range(2 * j, len(pairs), 2 * jobs)), []) for j in range(jobs)]
     procs = [subprocess.Popen([os.path.join(HERE, "linkcheck")] + shard, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True, env=env) for shard in shards]
