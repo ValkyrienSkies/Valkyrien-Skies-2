@@ -6,7 +6,7 @@ uniform usamplerBuffer u_VsWorldFromShipSections;
 uniform usamplerBuffer u_VsWorldFromShipLut;
 
 // Must match VsWorldFromShipLightStorage's packed layout.
-const uint VSF_SECTION_SIZE_INTS = 5286u; // solid bits, ship light, world light deficit (VsWorldFromShipLightStorage)
+const uint VSF_SECTION_SIZE_INTS = 6027u; // solid bits, ship light, world light deficit (VsWorldFromShipLightStorage)
 const uint VSF_DEFICIT_START_INTS = 1641u;
 const uint VSF_SKY_DEFICIT_START_INTS = 3099u;
 const uint VSF_COVERAGE_START_INTS = 4557u;
@@ -94,7 +94,7 @@ float vsf_floodTrilinear(vec3 worldPos) {
 }
 
 // One cell of the deficit planes: the block (.x) and sky (.y) light ships take away there, in levels, and how
-// blocked the cell is -- 1 for terrain, else by the ship hull's share of it. False when no tracked section holds it.
+// blocked the cell is -- 2 for terrain, else up to 1 by the ship hull's share of it. False when no tracked section holds it.
 bool vsf_deficitCell(ivec3 cell, out vec2 deficit, out float blocked) {
     deficit = vec2(0.0);
     blocked = 0.0;
@@ -103,7 +103,7 @@ bool vsf_deficitCell(ivec3 cell, out vec2 deficit, out float blocked) {
     ivec3 inSection = (cell & 15) + 1;
     uint bit = uint(inSection.x) + uint(inSection.z) * 18u + uint(inSection.y) * 324u;
     if (vsf_solidAt(offset, inSection)) {
-        blocked = 1.0;
+        blocked = 2.0;
         return true;
     }
     uint shift = (bit & 3u) << 3u;
@@ -119,6 +119,13 @@ bool vsf_deficitCell(ivec3 cell, out vec2 deficit, out float blocked) {
     return true;
 }
 
+// The weights of three cells in a row for a point f of the way through the middle one: like vanilla's, (1 - f, 1, f) / 2, which
+// is what averaging a corner's cells and blending between corners comes to, but without its kinks at every block's edge.
+// Those lined up into a grid of creases across a ship's shadow, which stood still while the ship moved.
+vec3 vsf_smoothWeights(float f) {
+    return vec3(0.5 * (1.0 - f) * (1.0 - f), 0.5 + f * (1.0 - f), 0.5 * f * f);
+}
+
 // One face corner's average of the four cells touching it: the face's own front cell, the side cell along each
 // face axis, and the diagonal cell, which is left out (the side cell stands in) when both sides are blocked.
 vec2 vsf_deficitCorner(vec2 centre, vec2 sideI, float blockedI, vec2 sideJ, float blockedJ, vec2 diagonal) {
@@ -132,12 +139,22 @@ vec2 vsf_deficitCorner(vec2 centre, vec2 sideI, float blockedI, vec2 sideJ, floa
 // neighbour) and the diagonal cell left out when both sides are blocked, and the face blends between its
 // corners. Smoothing is linear, so vanilla's smooth light less this is vanilla's smoothing of the light that ships
 // leave -- the same shading a world block in the ship's place would give, not a sharper or wider one.
+//
+// That goes for light with no hull right at the face. Sky light, and all light where hull reaches in front of the face,
+// is a weighted mean of the same cells instead (vsf_smoothWeights), with every weight continuous across the faces' edges:
+// over open ground vanilla's own sky light is flat, so there is nothing to match but the shadow of the ship, which moves
+// and is not lined up with the blocks. Under a hull, as on the water a ship floats in, all nine cells are blocked, and
+// standing in with the front cell's value gave every block of the surface its own flat shade, with hard edges between.
+// Terrain never counts. Hull counts by how much of what is over the point is hull: beside a hull, what is inside it says
+// nothing about the light here, but under it, that is the shadow.
 vec2 vsf_deficitVanilla(vec3 worldPos, vec3 normal) {
     vec3 a = abs(normal);
     int axis = a.x >= a.y && a.x >= a.z ? 0 : (a.y >= a.z ? 1 : 2);
     int iAxis = axis == 0 ? 1 : 0;
     int jAxis = axis == 2 ? 1 : 2;
-    ivec3 front = ivec3(floor(worldPos + normal * 0.5));
+    // The cell in front of the face, or the one the face is in when that is not on its edge, as for the surface of water:
+    // where a hull sits right over it, that is where the light under the hull is. Vanilla takes light from there as well.
+    ivec3 front = ivec3(floor(worldPos + normal * 0.03));
     ivec3 ei = ivec3(0);
     ivec3 ej = ivec3(0);
     ei[iAxis] = 1;
@@ -159,6 +176,29 @@ vec2 vsf_deficitVanilla(vec3 worldPos, vec3 normal) {
     any = vsf_deficitCell(front + ej, vzp, bzp) || any;
     any = vsf_deficitCell(front + ei + ej, vpp, bpp) || any;
     if (!any) return vec2(0.0);
+    vec3 wi = vsf_smoothWeights(f.x), wj = vsf_smoothWeights(f.y);
+    // Openness of each cell to light in general: none in terrain. Named by j, then i.
+    vec3 airM = vec3(lessThan(vec3(bmm, bzm, bpm), vec3(1.5)));
+    vec3 airZ = vec3(lessThan(vec3(bmz, bzz, bpz), vec3(1.5)));
+    vec3 airP = vec3(lessThan(vec3(bmp, bzp, bpp), vec3(1.5)));
+    vec3 hullM = airM * vec3(bmm, bzm, bpm), hullZ = airZ * vec3(bmz, bzz, bpz), hullP = airP * vec3(bmp, bzp, bpp);
+    float air = wj.x * dot(wi, airM) + wj.y * dot(wi, airZ) + wj.z * dot(wi, airP);
+    float hull = air > 0.0 ? (wj.x * dot(wi, hullM) + wj.y * dot(wi, hullZ) + wj.z * dot(wi, hullP)) / air : 0.0;
+    float beside = 1.0 - smoothstep(0.5, 1.0, hull);
+    vec3 openM = airM - beside * hullM, openZ = airZ - beside * hullZ, openP = airP - beside * hullP;
+    // A diagonal cell counts only as far as one of the cells beside it is open: light does not come around a corner.
+    openM.x *= max(openM.y, openZ.x); openM.z *= max(openM.y, openZ.z);
+    openP.x *= max(openP.y, openZ.x); openP.z *= max(openP.y, openZ.z);
+    openM *= wi * wj.x; openZ *= wi * wj.y; openP *= wi * wj.z;
+    float open = dot(openM + openZ + openP, vec3(1.0));
+    vec2 smoothed = open <= 0.0 ? vzz : (vmm * openM.x + vzm * openM.y + vpm * openM.z + vmz * openZ.x + vzz * openZ.y
+        + vpz * openZ.z + vmp * openP.x + vzp * openP.y + vpp * openP.z) / open;
+    // Block light changes over to that as hull comes near.
+    float byHull = smoothstep(0.0, 0.25, hull);
+    if (byHull >= 1.0) return smoothed;
+
+    bmm = min(bmm, 1.0); bzm = min(bzm, 1.0); bpm = min(bpm, 1.0); bmz = min(bmz, 1.0); bzz = min(bzz, 1.0);
+    bpz = min(bpz, 1.0); bmp = min(bmp, 1.0); bzp = min(bzp, 1.0); bpp = min(bpp, 1.0);
     vec2 centre = vzz;
     if (bzz > 0.0) {
         // The front cell itself is partly hull, as it is all along a turned ship's own faces: the open cell beyond it
@@ -181,7 +221,8 @@ vec2 vsf_deficitVanilla(vec3 worldPos, vec3 normal) {
     vec2 c10 = vsf_deficitCorner(centre, vpz, bpz, vzm, bzm, vpm);
     vec2 c01 = vsf_deficitCorner(centre, vmz, bmz, vzp, bzp, vmp);
     vec2 c11 = vsf_deficitCorner(centre, vpz, bpz, vzp, bzp, vpp);
-    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+    float block = mix(mix(c00.x, c10.x, f.x), mix(c01.x, c11.x, f.x), f.y);
+    return vec2(mix(block, smoothed.x, byHull), smoothed.y);
 }
 
 // Three cells in a row along x, of a plane that packs `bits` to a cell, from cell k of a section on.
@@ -204,8 +245,7 @@ const float VSF_BLOCKED_WEIGHT = 0.01;
 // there. A turned or shifted ship's face runs through cells at an angle, and each time it passed into another front
 // cell the light jumped, in hard-edged wedges across the ship's walls. So nothing here is picked. It is one weighted
 // mean over the cells around the point half a block out of the face, every weight continuous in where that point is:
-//   * vanilla's smoothing, (1 - f, 1, f) / 2 along each axis, which is what averaging a face corner's cells and
-//     blending between the corners comes to;
+//   * vsf_smoothWeights along each axis;
 //   * none for cells behind the face, so what is on the other side of a wall stays there;
 //   * none for terrain, and next to none for hull, as for world faces.
 vec2 vsf_deficitShip(vec3 worldPos, vec3 normal) {
@@ -230,9 +270,9 @@ vec2 vsf_deficitShip(vec3 worldPos, vec3 normal) {
     if ((found.x | found.y) == 0u) return vec2(0.0);
 
     vec3 f = p - vec3(cell);
-    vec3 wx = 0.5 * vec3(1.0 - f.x, 1.0, f.x);
-    vec3 wy = 0.5 * vec3(1.0 - f.y, 1.0, f.y);
-    vec3 wz = 0.5 * vec3(1.0 - f.z, 1.0, f.z);
+    vec3 wx = vsf_smoothWeights(f.x);
+    vec3 wy = vsf_smoothWeights(f.y);
+    vec3 wz = vsf_smoothWeights(f.z);
     float ahead = dot(vec3(cell) + 0.5 - worldPos, normal) + 0.5;
     vec2 acc = vec2(0.0);
     float weight = 0.0;

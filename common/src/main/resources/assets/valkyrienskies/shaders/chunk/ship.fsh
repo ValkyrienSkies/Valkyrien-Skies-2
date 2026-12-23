@@ -25,9 +25,11 @@ in vec2 v_BakedLightCoord;   // _vert_tex_light_coord (baked from shipyard stora
 #ifdef VS_SODIUM_09
 flat in uint v_Material;
 #endif
-flat in int v_ResolverType;  // 0 none, 1 grass, 2 foliage, 3 water
-flat in int v_IsShaded;      // 0 unshaded (skip directional shade), 1 shaded
-flat in int v_IsFullbright;  // 1 if the quad was tagged emissive in its source model JSON
+// One varying for the three: the busiest programs have none to spare.
+flat in ivec3 v_QuadFlags;
+#define v_ResolverType v_QuadFlags.x  // 0 none, 1 grass, 2 foliage, 3 water
+#define v_IsShaded v_QuadFlags.y      // 0 unshaded (skip directional shade), 1 shaded
+#define v_IsFullbright v_QuadFlags.z  // 1 if the quad was tagged emissive in its source model JSON
 in vec3 v_VertexBiomeTint;   // rasterizer-blended world biome RGB, vec3(1.0) on non-biome quads
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_ON_SHIP)
 in vec3 v_CameraRelWorldPos; // camera-relative WORLD pos; +u_VsRenderOrigin == absolute world pos
@@ -183,6 +185,7 @@ vec4 vs_sampleRGSS(sampler2D source, vec2 uv, vec2 pixelSize) {
 // reason). Outside the VS_DYNAMIC_LIGHT block because the off-path still
 // needs to clamp v_BakedLightCoord with these bounds.
 #endif
+#import <valkyrienskies:include/light_coord.glsl>
 const float VS_UV_MIN = 1.0 / 32.0;
 const float VS_UV_MAX = 31.0 / 32.0;
 
@@ -398,7 +401,7 @@ vec3 vs_lightForDirection(uint[27] lights, vec3 interpolant,
     vec3 light1 = mix(light10, light11, interpolant.z);
     vec3 light = mix(light0, light1, interpolant.y);
 
-    light.xy = clamp(light.xy * VS_LIGHT_NORMALIZER, VS_UV_MIN, VS_UV_MAX);
+    light.xy = clamp(light.xy * VS_LIGHT_NORMALIZER + VS_LIGHT_COORD_OFFSET, VS_UV_MIN, VS_UV_MAX);
     light.z = vs_validCountToAo(light.z);
     return light;
 }
@@ -420,7 +423,7 @@ bool vs_lightFlat(vec3 worldPos, out vec2 light) {
     uint sectionOffset = sectionIndex * VS_SECTION_SIZE_INTS;
     ivec3 blockInSectionPos = (blockPos & 0xF) + 1;
     uvec2 raw = vs_lightAt(sectionOffset, uvec3(blockInSectionPos));
-    light = clamp(vec2(raw) * VS_LIGHT_NORMALIZER, VS_UV_MIN, VS_UV_MAX);
+    light = clamp(vec2(raw) * VS_LIGHT_NORMALIZER + VS_LIGHT_COORD_OFFSET, VS_UV_MIN, VS_UV_MAX);
     return true;
 }
 
@@ -444,7 +447,7 @@ bool vs_lightSmooth(vec3 worldPos, vec3 normal, out VsLightAo lightAoOut) {
     // In the open all 27 blocks are air under the same light, and every average of them is that light.
     uint flatLight;
     if (solid == 0u && vs_uniformLight3x3x3(sectionOffset, blockInSectionPos, flatLight)) {
-        lightAoOut.light = clamp(vec2(flatLight & 15u, flatLight >> 4u) * VS_LIGHT_NORMALIZER, VS_UV_MIN, VS_UV_MAX);
+        lightAoOut.light = clamp(vec2(flatLight & 15u, flatLight >> 4u) * VS_LIGHT_NORMALIZER + VS_LIGHT_COORD_OFFSET, VS_UV_MIN, VS_UV_MAX);
         lightAoOut.ao = 1.0;
         return true;
     }
@@ -560,6 +563,12 @@ uniform int u_VsSelfShipIndex;
 #endif
 
 // Ship AO, both stages: see the include. This is its fragment stage.
+#ifdef VS_FLOOD_GRID
+// The AO of a vertex goes in the spare component of the ships' light's; see include/vs_ship_shade.glsl.
+in vec3 v_VsShadeFlood;
+#define VS_SHADE_FLOOD_DECLARED
+#define v_VsAoVertex v_VsShadeFlood.z
+#endif
 #import <valkyrienskies:include/vs_ship_ao.glsl>
 #endif
 #ifdef VS_FLOOD_GRID
@@ -568,6 +577,7 @@ uniform int u_VsSelfShipIndex;
 // carries the emitters' light through the world's block grid and stops at ship voxels and terrain; and the world
 // light ships take away from this face (the deficit planes).
 #import <valkyrienskies:include/vs_flood_sections.glsl>
+#import <valkyrienskies:include/vs_ship_shade.glsl>
 // 0 when the flood could not be produced this frame; then there is no ship light from it at all. 1 when it was but no
 // ship gives off any light, 2 when one does.
 uniform int u_VsFloodGridValid;
@@ -631,6 +641,10 @@ void main() {
 
     vec2 lightCoord;
     float aoMultiplier;
+#if defined(VS_SHIP_ON_SHIP) && defined(VS_FLOOD_GRID)
+    // The sky light ships take away from here, were all of it here, and the light other ships' lamps give.
+    vec2 vsShips = u_VsFloodGridValid != 0 ? vsf_shipsLight(v_CameraRelWorldPos, u_VsRenderOrigin, worldN, 15.0) : vec2(0.0);
+#endif
 #ifdef VS_DYNAMIC_LIGHT
     // Absolute world position of the fragment (camera-relative + integer origin).
     vec3 worldPos = v_CameraRelWorldPos + vec3(u_VsRenderOrigin);
@@ -641,7 +655,15 @@ void main() {
     // world FSH). Taken off the world-sampled light only; the ship's own baked torches are its own.
     vec2 vsShipDeficit = vec2(0.0);
 #if defined(VS_SHIP_ON_SHIP) && defined(VS_FLOOD_GRID)
-    if (u_VsFloodGridValid != 0) vsShipDeficit = vsf_deficitShip(worldPos, worldN) / 16.0;
+    // The ships' own boxes, and the flood where a vertex found something else in the way (include/vs_ship_shade.glsl).
+    vec2 vsFlooded = u_VsFloodGridValid != 0 && vsf_asksFlood()
+        ? vsf_deficitShip(worldPos, worldN) : vec2(0.0);
+    vsShipDeficit.x = vsFlooded.x / 16.0;
+    // Once it is known how much sky light there is to take away.
+    #define VS_SKY_DEFICIT(sky) if (u_VsFloodGridValid != 0) vsShipDeficit.y = \
+        mix(max(((sky) - VS_LIGHT_COORD_OFFSET) * 16.0 + vsShips.x - 15.0, 0.0), vsFlooded.y, v_VsShadeFlood.x) / 16.0;
+#else
+    #define VS_SKY_DEFICIT(sky)
 #endif
     vsLight.light = vec2(0.0);
     vsLight.ao = 1.0;
@@ -650,6 +672,7 @@ void main() {
         lightCoord = vec2(VS_UV_MAX);
         aoMultiplier = 1.0;
     } else if (vs_lightSmooth(worldPos, worldN, vsLight)) {
+        VS_SKY_DEFICIT(vsLight.light.y)
         // World-space lighting + AO at the ship's rendered location.
         // Block-light: max with baked so ship-internal torches still glow (they live in shipyard, the
         //   world engine doesn't see them here).
@@ -665,6 +688,7 @@ void main() {
         // Fallback when the smooth lookup misses (section not tracked yet).
         vec2 flatLight;
         if (vs_lightFlat(worldPos, flatLight)) {
+            VS_SKY_DEFICIT(flatLight.y)
             lightCoord = vec2(
                 max(max(flatLight.x - vsShipDeficit.x, VS_UV_MIN), v_BakedLightCoord.x),
                 max(flatLight.y - vsShipDeficit.y, VS_UV_MIN)
@@ -706,34 +730,19 @@ void main() {
         // the lit area tracks ship motion without any block-grid quantization.
         vec3 sosWorldPos = v_CameraRelWorldPos + vec3(u_VsRenderOrigin);
 #ifdef VS_FLOOD_GRID
-        // Ship light on another ship's surface, straight out of the flood -- the same field, sampled
-        // the same way, that lights world terrain.
-        //
-        // This used to be the per-fragment emitter falloff clamped by the flood, and it inherited every
-        // failure of that hybrid: the falloff is Manhattan in the EMITTER's ship frame while the flood
-        // counts in world axes, so the clamp cut a rotated ship's light along a straight line, and the
-        // falloff itself has no idea a hull is in the way. With the flood carrying 16ths of a level
-        // there is nothing left to reconcile: propagation exactly as vanilla does it, occlusion
-        // included, sampled with sub-block precision.
-        // Sampled half a block OUT along the surface normal, not at the surface itself.
-        //
-        // The sampler drops taps that the packed SOLID bitmap marks as blocker, and that bitmap is
-        // terrain only -- ships contribute coverage instead. So on a ship surface nothing excludes the
-        // taps that fall inside the ship's own body, and the value a face reads is a blend of the air
-        // in front of it and the interior behind it. The interior part swings as another ship moves
-        // past, which is why ship-to-ship light flickered where terrain did not: measured on a dragged
-        // ship, single-frame steps of 153/255 on receiver pixels against a still-frame floor of 1.
-        // Offsetting by half a block puts all eight taps in the air the light is actually in.
-        // 2 when some ship gives off light; there is none to read otherwise.
-        float sosFlood = u_VsFloodGridValid > 1 ? vsf_floodShip(sosWorldPos, worldN) : 0.0;
-        float sosLight = u_VsFloodGridValid != 0 ? max(sosFlood, 0.0) : 0.0;
+        // Another ship's lamps on this one: from that ship's own box, and the flood where something is in the way. This ship's
+        // own light is baked into it. 2 when some ship gives off light; the flood has none to read otherwise.
+        float sosLight = vsShips.y;
+        if (u_VsFloodGridValid > 1 && v_VsShadeFlood.y > 0.0) {
+            sosLight = mix(sosLight, max(vsf_floodShip(sosWorldPos, worldN), 0.0), v_VsShadeFlood.y);
+        }
 #else
         // No compute support: fall back to the unoccluded emitter falloff, as this path always was.
         float sosLight = vs_sosEmitterLight(sosWorldPos);
 #endif
         vsDbgSosLight = sosLight;
         if (sosLight > 0.0) {
-            lightCoord.x = max(lightCoord.x, (sosLight + 0.5) / 16.0);
+            lightCoord.x = max(lightCoord.x, sosLight / 16.0 + VS_LIGHT_COORD_OFFSET);
         }
 
         // Ship-to-ship AO from every OTHER ship's voxels. This ship's own AO is already baked into the

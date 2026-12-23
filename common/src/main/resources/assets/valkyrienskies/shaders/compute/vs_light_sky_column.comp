@@ -10,8 +10,10 @@
 // top of the region instead, starting at vanilla's level there. It never exceeds vanilla's level on the way, so
 // whatever vanilla already dims (water, leaves) stays as vanilla has it.
 //
-// One thread per column of a section with no live section above it, walking down through every live section
-// below. Runs after the ship seeds, which leave the sky lane zero, and before the world seed pass; it is the only
+// One thread per column of a section with no live section above it that has world light, walking down through every
+// live section below. A section can be live without: one a ship has just left is kept for some frames, while its world
+// light goes at once. Taken for the top it read as no sky at all, and everything under it went dark.
+// Runs after the ship seeds, which leave the sky lane zero, and before the world seed pass; it is the only
 // writer of its column's cells.
 
 layout(local_size_x = 256) in;
@@ -40,7 +42,8 @@ void main() {
     uint si = gid >> 8u;
     uint column = gid & 255u;
     ivec3 sectionPos = vs_slotPos[si].yzw;
-    if (vs_findSection(sectionPos + ivec3(0, 1, 0)) >= 0) return;
+    ivec3 above = sectionPos + ivec3(0, 1, 0);
+    if (vs_findWorldSection(sectionPos) < 0 || (vs_findSection(above) >= 0 && vs_findWorldSection(above) >= 0)) return;
 
     ivec3 block = (sectionPos << 4) + ivec3(int(column & 15u), 15, int(column >> 4u));
     bool known;
@@ -50,7 +53,9 @@ void main() {
     uvec2 closed = uvec2(0u);
     for (int vi = vs_voxelIndexAt(block); vi >= 0 && level > 0u; block.y--, vi = vs_voxelIndexAt(block)) {
         if (vs_isSolidAt(vi)) break;
-        level = min(level, vs_vanillaSkyLight(block, known));
+        uint vanilla = vs_vanillaSkyLight(block, known);
+        if (!known) break;
+        level = min(level, vanilla);
         uint at = uint(vi) * VS_OCCL_STRIDE + 1u;
         closed |= uvec2(vs_occl[at], vs_occl[at + 1u]);
         if ((closed.x & closed.y) == 0xFFFFFFFFu) break;

@@ -189,7 +189,7 @@ object VSGameConfig {
         @ConfigEntry(description = "How ship AO passes from per-pixel to per-vertex at shipAoPixelDistance. DITHER mixes the two pixel by pixel with a pattern that changes every frame, and needs a shader pack with temporal anti-aliasing to smooth it. CROSSFADE switches regions of the world as the camera moves away or closer and fades them over a few frames. AUTO picks DITHER under a shader pack that uses temporal anti-aliasing and CROSSFADE otherwise. Changes rebuild the chunk shaders; under a shader pack, reload the pack.")
         var shipAoLodTransition = ShipAoLodTransition.AUTO
 
-        @ConfigEntry(description = "Draw ship shadows on terrain and other ships with a top-down shadow map. Only used where the GPU light flood cannot carry sky light (shipsBlockWorldLight off, or no OpenGL 4.3): the flood shades what ships cover from the sky the way vanilla's sky light would, and replaces this. Disable this to skip the shadow map pass.")
+        @ConfigEntry(description = "Draw ship shadows on terrain and other ships with a top-down shadow map. Only used with shipsBlockWorldLight off or without OpenGL 4.3: otherwise ships shade what they cover from the sky the way vanilla's sky light would, and that replaces this. Disable this to skip the shadow map pass.")
         var shipShadows = false
 
         fun isShipToWorldShaderEnabled(): Boolean =
@@ -216,7 +216,7 @@ object VSGameConfig {
                 "over every loaded ship each tick. Turn it off if you want to test performance without it running. This setting does not affect servers"
         )
         var computeDragDebugInfo = true
-        @ConfigEntry(description = "Flood ship-to-world light on the GPU with compute shaders instead of on the CPU. Runs every frame instead of every 15th, and lets hulls and terrain actually block ship light. Requires OpenGL 4.3; falls back to the CPU flood automatically when unavailable.")
+        @ConfigEntry(description = "Flood light through the world around ships on the GPU every frame, so that terrain and other ships block a ship's light and shadow. Off, every ship lights and shades the world as if nothing else were in the way, which costs less. Requires OpenGL 4.3; without it, or with this off under a shader pack, a slower flood on the CPU carries the light of ships only.")
         var gpuDynamicLightFlood = true
 
         @ConfigEntry(description = "Let ships block world light: a torch boxed in by a ship's hull stops lighting the terrain and ship surfaces outside it, and a ship overhead shades what is under it from the sky. Re-floods world block and sky light around every ship on the GPU each frame. Needs the GPU light flood (gpuDynamicLightFlood) and ship-to-world lighting.")

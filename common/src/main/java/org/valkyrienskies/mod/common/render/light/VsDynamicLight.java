@@ -129,7 +129,7 @@ public final class VsDynamicLight {
             return gpuFloodActive;
         }
         final boolean active = VSGameConfig.CLIENT.isShipToWorldLightingEnabled()
-            && VSGameConfig.CLIENT.getGpuDynamicLightFlood()
+            && (VSGameConfig.CLIENT.getGpuDynamicLightFlood() || !org.valkyrienskies.mod.common.render.ShipRenderConfig.shaderPackActive())
             && VsComputeSupport.isAvailable()
             && !getGpuLightFlood().isBroken();
         gpuFloodActive = active;
@@ -140,6 +140,16 @@ public final class VsDynamicLight {
      * Whether the flood grid is authoritative this frame, i.e. whether the shaders may treat "no section
      * here" as "no ship light here". False on the CPU path and whenever the compute passes were skipped.
      */
+    /**
+     * Whether ships' light is this frame only what each ship makes of it alone, on its own grid (VsShipShade), without the flood
+     * through the world around them: gpuDynamicLightFlood is off, or there are more ships than the flood can take. Only the
+     * VS chunk shaders can do with that. Under a shader pack the setting means the CPU's flood instead, for which
+     * {@link #isGpuFloodActive} is false.
+     */
+    public static boolean isWithoutFlood() {
+        return isGpuFloodActive() && getGpuLightFlood().isWithoutFlood();
+    }
+
     /**
      * Whether the GPU flood carries sky light with ships in the way (shipsBlockWorldLight). It then shades what ships
      * cover from the sky the way vanilla's own sky light would, which supersedes the top-down ship shadow map.

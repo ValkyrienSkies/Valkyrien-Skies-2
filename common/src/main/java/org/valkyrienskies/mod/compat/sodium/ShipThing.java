@@ -180,9 +180,9 @@ public class ShipThing extends ChunkShaderInterface {
     }
 
     /** @param lit whether any ship gives off light; the shader skips reading ship light otherwise */
-    public void setFloodGridValid(final boolean valid, final boolean lit) {
+    public void setFloodGridValid(final boolean valid, final boolean lit, final boolean flooded) {
         if (this.uniformFloodGridValid != null) {
-            this.uniformFloodGridValid.setInt(!valid ? 0 : lit ? 2 : 1);
+            this.uniformFloodGridValid.setInt(!valid ? 0 : !flooded ? -1 : lit ? 2 : 1);
         }
     }
 

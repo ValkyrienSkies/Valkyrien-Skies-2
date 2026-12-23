@@ -356,8 +356,16 @@ public class VsShipLightStorage {
      * Upload changed sections and (if needed) the LUT to the GPU.
      * Must be called on the render thread.
      */
+    /** Goes up whenever what the GPU has of this changes. */
+    private long revision;
+
+    public long revision() {
+        return revision;
+    }
+
     public void upload() {
         ensureGlObjects();
+        if (!changed.isEmpty() || lutDirty || currentSectionsByteSize != capacity * SECTION_SIZE_BYTES) revision++;
 
         final int needed = capacity * SECTION_SIZE_BYTES;
         if (currentSectionsByteSize != needed) {

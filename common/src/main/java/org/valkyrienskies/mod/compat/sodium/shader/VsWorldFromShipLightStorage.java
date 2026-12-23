@@ -80,7 +80,11 @@ public class VsWorldFromShipLightStorage {
      */
     public static final int COVERAGE_START_BYTES = SKY_DEFICIT_START_BYTES + BLOCKS_PER_SECTION;
     public static final int COVERAGE_SIZE_BYTES = BLOCKS_PER_SECTION / 2;
-    public static final int SECTION_SIZE_BYTES = COVERAGE_START_BYTES + COVERAGE_SIZE_BYTES; // 21144
+    /** Then the ships that can shade the section: where VsShipShade put them in this buffer, 0 for none. */
+    public static final int SHIPS_START_BYTES = COVERAGE_START_BYTES + COVERAGE_SIZE_BYTES;
+    /** Then what hulls and terrain keep of ships' light, in levels, a nibble per block. */
+    public static final int LOST_START_BYTES = SHIPS_START_BYTES + VsShipShade.SHIPS_PER_SECTION * 4;
+    public static final int SECTION_SIZE_BYTES = LOST_START_BYTES + BLOCKS_PER_SECTION / 2; // 24108
     public static final int SECTION_SIZE_INTS = SECTION_SIZE_BYTES / 4;
 
     private static final int DEFAULT_CAPACITY = 64;
@@ -764,6 +768,15 @@ public class VsWorldFromShipLightStorage {
         }
     }
 
+    /** Whether a section was asked for this frame, rather than kept for a while from before. */
+    public boolean isRequested(final int x, final int y, final int z) {
+        return requestedThisFrame.contains(SectionPos.asLong(x, y, z));
+    }
+
+    public void addRequested(final it.unimi.dsi.fastutil.longs.LongSet to) {
+        to.addAll(requestedThisFrame);
+    }
+
     /** Sections asked for so far this frame. */
     public int requestedSections() {
         return requestedThisFrame.size();
@@ -796,10 +809,29 @@ public class VsWorldFromShipLightStorage {
      * CPU arena.
      */
     public void uploadForGpu() {
+        uploadForGpu(0);
+    }
+
+    private int gpuTailCapacity, gpuGeneration;
+
+    /** The int in the section buffer that the room behind the sections starts at; see {@link #uploadForGpu(int)}. */
+    public int gpuTail() {
+        return gpuSlots * SECTION_SIZE_INTS;
+    }
+
+    /** Changes whenever the section buffer lost its contents. */
+    public int gpuGeneration() {
+        return gpuGeneration;
+    }
+
+    /** {@link #uploadForGpu()} with room for {@code tailInts} more ints behind the sections. */
+    public void uploadForGpu(final int tailInts) {
         ensureGlObjects();
         updateGpuSlots();
-        final int needed = gpuSlots * SECTION_SIZE_BYTES;
+        if (tailInts > gpuTailCapacity) gpuTailCapacity = tailInts + tailInts / 2;
+        final int needed = gpuSlots * SECTION_SIZE_BYTES + gpuTailCapacity * 4;
         if (currentSectionsByteSize != needed) {
+            gpuGeneration++;
             GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, sectionsBuffer);
             GL15.nglBufferData(GL31.GL_TEXTURE_BUFFER, needed, MemoryUtil.NULL, GL15.GL_DYNAMIC_DRAW);
             GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
@@ -851,6 +883,11 @@ public class VsWorldFromShipLightStorage {
      * stale sections held for a fraction of a second.
      */
     private static final int SECTION_LINGER_FRAMES = 30;
+
+    /** Whether any section is only here for {@link #SECTION_LINGER_FRAMES}: the next {@link #pruneUnused} calls let it go. */
+    public boolean hasLingeringSections() {
+        return !unusedFrames.isEmpty();
+    }
 
     public void pruneUnused() {
         lastSectionIndex = INVALID;

@@ -24,7 +24,9 @@ const uint VS_DEFICIT_START_INTS       = 1641u;
 const uint VS_SKY_DEFICIT_START_INTS   = 3099u;      // 1641 + 5832/4
 // Then ship hull coverage, a nibble per voxel (8 per int), for the samplers to weight their taps by.
 const uint VS_COVERAGE_START_INTS      = 4557u;      // 3099 + 5832/4
-const uint VS_FLOOD_SECTION_SIZE_INTS  = 5286u;      // 4557 + 5832/8
+const uint VS_SHIPS_START_INTS         = 5286u;      // 4557 + 5832/8
+const uint VS_LOST_START_INTS          = 5298u;      // after the ships that can shade it (VsShipShade)
+const uint VS_FLOOD_SECTION_SIZE_INTS  = 6027u;      // 5298 + 5832/8
 
 const uint VS_CORE_VOXELS     = 4096u;               // 16^3
 const uint VS_CORE_SOLID_INTS = 128u;                // 4096 / 32
@@ -45,13 +47,25 @@ const uint VS_LIGHT_SCALE = 16u;
 // by more than an eighth, so the hull of a ship sitting there read as almost empty.
 const uint VS_COVERAGE_FULL = 64u;
 
-// vs_occl holds three ints per cell: the hull volume above, then the cell's sky mask (vs_light_stamp.comp), which of
+// vs_occl holds six ints per cell: the hull volume above, then the cell's sky mask (vs_light_stamp.comp), which of
 // its 8x8 vertical sub-columns a ship's hull closes to the sky. Direct sky light needs the hull's footprint seen from
 // above, and volume cannot give it: a tall hull overlapping a cell column by a quarter and a deck filling a quarter
 // of one cell's height read the same, and only the second one shuts the sky out.
-const uint VS_OCCL_STRIDE = 3u;
+//
+// Then two ints of fill, which of the cell's 4x4x4 parts are inside hull (bit x + 4z + 16y), and the ways light has into the
+// cell that this leaves (vs_light_world_seed.comp): bit d for light from the neighbour at VS_STEPS[d].
+//
+// World and sky light go by those: through a cell for one level, as in vanilla, wherever there is a way past the hull,
+// and not at all where there is none. So the shadow of a ship is the one its blocks would cast on the grid, moved. They
+// used to pay for the hull volume in the cell, as ship light does below, and in the gap between a hull and the ground,
+// where every cell is partly hull, the ground was black, block by block and changing with every bit the ship moved.
+const uint VS_OCCL_STRIDE = 6u;
+const uint VS_OCCL_FILL = 3u;
+const uint VS_OCCL_WAYS = 5u;
+const ivec3 VS_STEPS[6] = ivec3[6](ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0),
+                                   ivec3(0, 0, 1), ivec3(0, 0, -1));
 
-// What crossing a cell costs light, in 16ths of a level, for the hull volume in it: VS_COVERAGE_COST per 64th above
+// What crossing a cell costs a ship's own light, in 16ths of a level, for the hull volume in it: VS_COVERAGE_COST per 64th above
 // VS_COVERAGE_FREE. Linear, so what light pays for going through a hull is the hull volume on its path. A one-block
 // hull plate half a block off the grid fills two cells by half each, and must stop light all the same; a threshold
 // ("only cells more than half filled are wall") let it through free, which is how another ship's hull failed to
@@ -64,28 +78,25 @@ const uint VS_OCCL_STRIDE = 3u;
 const uint VS_COVERAGE_FREE = 8u;
 const uint VS_COVERAGE_COST = 6u;
 
-// Every working light value carries three channels, flooded under the same rules, 10 bits each: SHIP light
-// (bits 0-9), and, re-propagated with ship hulls in the way, WORLD block light (10-19, vs_light_world_seed.comp)
-// and SKY light (20-29, vs_light_sky_column.comp). Every value stays below 256, so no lane can borrow from or
-// carry into another.
-const uint VS_LANE_MASK = 0x3FFu;
-const uint VS_WORLD_LANE = 10u;
-const uint VS_SKY_LANE = 20u;
+// Every working light value carries four channels, a byte each: SHIP light (bits 0-7), and, re-propagated with ship hulls in the
+// way, WORLD block light (8-15, vs_light_world_seed.comp) and SKY light (16-23, vs_light_sky_column.comp); and ship light again
+// as it would be with nothing in its way, FREE (24-31), which tells how much of it hulls and terrain keep from a place.
+// Every value stays below 256, so no lane can borrow from or carry into another.
+const uint VS_LANE_MASK = 0xFFu;
+const uint VS_WORLD_LANE = 8u;
+const uint VS_SKY_LANE = 16u;
+const uint VS_FREE_LANE = 24u;
 
 uint vs_laneSub(uint v, uint cost) {
-    uint ship = v & VS_LANE_MASK;
-    uint world = (v >> VS_WORLD_LANE) & VS_LANE_MASK;
-    uint sky = (v >> VS_SKY_LANE) & VS_LANE_MASK;
-    ship = ship < cost ? 0u : ship - cost;
-    world = world < cost ? 0u : world - cost;
-    sky = sky < cost ? 0u : sky - cost;
-    return ship | (world << VS_WORLD_LANE) | (sky << VS_SKY_LANE);
+    uvec4 lanes = (uvec4(v) >> uvec4(0u, VS_WORLD_LANE, VS_SKY_LANE, VS_FREE_LANE)) & VS_LANE_MASK;
+    lanes -= min(lanes, uvec4(cost));
+    return lanes.x | (lanes.y << VS_WORLD_LANE) | (lanes.z << VS_SKY_LANE) | (lanes.w << VS_FREE_LANE);
 }
 
 uint vs_laneMax(uint a, uint b) {
-    return max(a & VS_LANE_MASK, b & VS_LANE_MASK)
-        | (max((a >> VS_WORLD_LANE) & VS_LANE_MASK, (b >> VS_WORLD_LANE) & VS_LANE_MASK) << VS_WORLD_LANE)
-        | (max((a >> VS_SKY_LANE) & VS_LANE_MASK, (b >> VS_SKY_LANE) & VS_LANE_MASK) << VS_SKY_LANE);
+    uvec4 shift = uvec4(0u, VS_WORLD_LANE, VS_SKY_LANE, VS_FREE_LANE);
+    uvec4 lanes = max((uvec4(a) >> shift) & VS_LANE_MASK, (uvec4(b) >> shift) & VS_LANE_MASK);
+    return lanes.x | (lanes.y << VS_WORLD_LANE) | (lanes.z << VS_SKY_LANE) | (lanes.w << VS_FREE_LANE);
 }
 
 layout(std430, binding = 0) buffer VsLightSrc { uint vs_lightSrc[]; };
@@ -96,7 +107,8 @@ layout(std430, binding = 4) readonly buffer VsLut      { uint vs_lut[]; };
 layout(std430, binding = 5) writeonly buffer VsSections { uint vs_sections[]; };
 layout(std430, binding = 6) readonly buffer VsWorldLut      { uint vs_worldLut[]; };
 layout(std430, binding = 7) readonly buffer VsWorldSections { uint vs_worldSections[]; };
-// One entry per section live this frame: (arenaSlot, sectionX, sectionY, sectionZ).
+// One entry per section live this frame: (arenaSlot, sectionX, sectionY, sectionZ). Then three more each: the ships that
+// can shade it, as VsShipShade lists them.
 layout(std430, binding = 8) readonly buffer VsSlotPos { ivec4 vs_slotPos[]; };
 layout(std430, binding = 9) readonly buffer VsVoxels  { uvec2 vs_voxels[]; };
 

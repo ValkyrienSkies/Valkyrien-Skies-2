@@ -36,7 +36,8 @@ void vs_seed(ivec3 cellRel, uint value) {
     // neighbours read it without a solid check, so the wall shone out of its far side. The bake has run, so
     // every solid bit is in place by now.
     if (vi < 0 || vs_isSolidAt(vi)) return;
-    atomicMax(vs_lightSrc[vi], value);
+    // In both of its channels; the others are still empty, so the larger value is the larger in each.
+    atomicMax(vs_lightSrc[vi], value | (value << VS_FREE_LANE));
 }
 
 void main() {

@@ -51,9 +51,10 @@ public class WorldThing extends ChunkShaderInterface {
             ? context.bindUniform("u_VsFloodGridValid", GlUniformInt::new) : null;
     }
 
-    public void setFloodGridValid(final boolean valid) {
+    /** {@code flooded}: false when there is only each ship's own light (VsDynamicLight.isWithoutFlood). */
+    public void setFloodGridValid(final boolean valid, final boolean flooded) {
         if (this.uniformFloodGridValid != null) {
-            this.uniformFloodGridValid.setInt(valid ? 1 : 0);
+            this.uniformFloodGridValid.setInt(!valid ? 0 : flooded ? 1 : -1);
         }
     }
 

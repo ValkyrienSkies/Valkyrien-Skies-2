@@ -408,7 +408,7 @@ public class SodiumCompat {
         shipInterface.setWorldFromShipSamplers(
             WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         shipInterface.setFloodGridValid(lighting && VsDynamicLight.isFloodGridValid(),
-            lighting && getShipEmitterList().size() > 0);
+            lighting && getShipEmitterList().size() > 0, !VsDynamicLight.isWithoutFlood());
     }
 
     /** Stores transform for the next render() call on the current thread. */
@@ -1346,7 +1346,7 @@ public class SodiumCompat {
         wt.setShipOccluders(SHIP_OCCLUDER_LIST_TEXTURE_UNIT, lighting ? getShipOccluderList().size() : 0);
         wt.setWorldFromShipSamplers(
             WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
-        wt.setFloodGridValid(lighting && VsDynamicLight.isFloodGridValid());
+        wt.setFloodGridValid(lighting && VsDynamicLight.isFloodGridValid(), !VsDynamicLight.isWithoutFlood());
     }
 
     /**

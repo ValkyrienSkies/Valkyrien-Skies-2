@@ -88,6 +88,13 @@ public final class VsShipVoxelCache {
         long solidPtr;
         int solidInts;
         /**
+         * What of each cell of the same box light cannot cross, a byte each: a bit per face in the order of {@link #FACES},
+         * and {@link #HULL} for a solid block. Vanilla's light stops at a full face of a block's shape, not only at whole
+         * blocks: a slab keeps the sky off what is under it, and a stair off what is behind.
+         */
+        long facesPtr;
+        int facesBytes;
+        /**
          * Cells where this ship's light reaches open air, in the same 8-byte packing as the voxel
          * list. These, not the emitters, are what seeds the world flood: by the time light is here it
          * has already been through the hull in the grid the hull is exact in, so the world side never
@@ -184,6 +191,12 @@ public final class VsShipVoxelCache {
             solidInts = neededInts;
         }
 
+        private void ensureFacesCapacity(final int needed) {
+            if (facesBytes >= needed) return;
+            facesPtr = MemoryUtil.nmemRealloc(facesPtr, needed);
+            facesBytes = needed;
+        }
+
         private void ensureExitCapacity(final int needed) {
             if (exitCapacity >= needed) {
                 return;
@@ -209,6 +222,11 @@ public final class VsShipVoxelCache {
                 solidPtr = 0L;
             }
             solidInts = 0;
+            if (facesPtr != 0L) {
+                MemoryUtil.nmemFree(facesPtr);
+                facesPtr = 0L;
+            }
+            facesBytes = 0;
             capacity = 0;
             count = 0;
         }
@@ -323,6 +341,23 @@ public final class VsShipVoxelCache {
         return voxels;
     }
 
+    static final int HULL = 64;
+    /** East, west, up, down, south, north: the order of the flood shaders' steps. */
+    private static final net.minecraft.core.Direction[] FACES = {net.minecraft.core.Direction.EAST,
+        net.minecraft.core.Direction.WEST, net.minecraft.core.Direction.UP, net.minecraft.core.Direction.DOWN,
+        net.minecraft.core.Direction.SOUTH, net.minecraft.core.Direction.NORTH};
+
+    /** The faces of a block that is not solid that light does not cross, by vanilla's rule (LightEngine.shapeOccludes). */
+    private static int closedFaces(final BlockState state, final LevelAccessor level, final BlockPos pos) {
+        if (!state.canOcclude() || !state.useShapeForLightOcclusion()) return 0;
+        int closed = 0;
+        for (int i = 0; i < FACES.length; i++) {
+            if (net.minecraft.world.phys.shapes.Shapes.faceShapeOccludes(state.getFaceOcclusionShape(level, pos, FACES[i]),
+                net.minecraft.world.phys.shapes.Shapes.empty())) closed |= 1 << i;
+        }
+        return closed;
+    }
+
     /**
      * Walks the ship's shipyard-space AABB and records every solid or light-emitting voxel.
      *
@@ -363,6 +398,8 @@ public final class VsShipVoxelCache {
         final int solidInts = (int) ((volume + 31L) >> 5);
         voxels.ensureSolidCapacity(solidInts);
         MemoryUtil.memSet(voxels.solidPtr, 0, (long) solidInts * Integer.BYTES);
+        voxels.ensureFacesCapacity((int) volume);
+        MemoryUtil.memSet(voxels.facesPtr, 0, volume);
 
         final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         // A ship always has blocks, so seeing none at all means the shipyard data wasn't readable
@@ -381,6 +418,11 @@ public final class VsShipVoxelCache {
                     nonAirSeen++;
                     final boolean isSolid = state.canOcclude()
                         && Block.isShapeFullBlock(state.getOcclusionShape(level, pos));
+                    final int faces = isSolid ? HULL | 63 : closedFaces(state, level, pos);
+                    if (faces != 0) {
+                        MemoryUtil.memPutByte(voxels.facesPtr
+                            + (((long) (sy - yMin) * voxels.sizeZ) + sz - zMin) * voxels.sizeX + sx - xMin, (byte) faces);
+                    }
                     final int light = state.getLightEmission() & 0xF;
                     final boolean ao = castsAo(state, level, pos);
                     if (!isSolid && light == 0 && !ao) {

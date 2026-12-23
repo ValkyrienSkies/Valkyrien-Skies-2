@@ -611,7 +611,7 @@ public class SodiumCompat {
         shipInterface.setWorldFromShipSamplers(
             WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         shipInterface.setFloodGridValid(VsDynamicLight.isFloodGridValid(),
-            getShipEmitterList().size() > 0);
+            getShipEmitterList().size() > 0, !VsDynamicLight.isWithoutFlood());
         shipInterface.setShipAoFaces(currentShipAoFaces);
         shipInterface.setSelfShipIndex(CURRENT_SELF_SHIP_INDEX.get());
     }
@@ -638,7 +638,7 @@ public class SodiumCompat {
         wt.setShipOccluders(SHIP_OCCLUDER_LIST_TEXTURE_UNIT, getShipOccluderList().size());
         wt.setWorldFromShipSamplers(
             WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
-        wt.setFloodGridValid(VsDynamicLight.isFloodGridValid());
+        wt.setFloodGridValid(VsDynamicLight.isFloodGridValid(), !VsDynamicLight.isWithoutFlood());
     }
 
     // --- Per-ship state handed to the begin() redirect ---------------------

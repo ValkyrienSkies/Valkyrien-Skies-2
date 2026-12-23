@@ -84,9 +84,11 @@ flat out vec3 v_WorldNormal;
 //   alpha bits 0-2: AO level (0..5 mapped to 0/0.2/0.4/0.6/0.8/1.0; 6 AO already in the colour; 7 no AO)
 //   alpha bits 3-5: face slot (0 DOWN, 1 UP, 2 N, 3 S, 4 W, 5 E, 6 UNSHADED, 7 FULLBRIGHT)
 //   alpha bits 6-7: resolverType (0 none, 1 grass, 2 foliage, 3 water)
-flat out int v_ResolverType;
-flat out int v_IsShaded;
-flat out int v_IsFullbright;
+// One varying for the three: the busiest programs have none to spare.
+flat out ivec3 v_QuadFlags;
+#define v_ResolverType v_QuadFlags.x
+#define v_IsShaded v_QuadFlags.y
+#define v_IsFullbright v_QuadFlags.z
 // Rasterizer-blended world-biome RGB sampled at each vertex. vec3(1.0) for non-biome quads so the FSH
 // multiply is a no-op.
 out vec3 v_VertexBiomeTint;
@@ -244,7 +246,21 @@ uniform int u_VsShipAoFaces;
 
 // Ship AO, both stages: see the include. This is its vertex stage.
 #define VS_AO_VERTEX
+#ifdef VS_FLOOD_GRID
+// The AO of a vertex goes in the spare component of the ships' light's; see include/vs_ship_shade.glsl.
+out vec3 v_VsShadeFlood;
+#define VS_SHADE_FLOOD_DECLARED
+#define v_VsAoVertex v_VsShadeFlood.z
+#endif
 #import <valkyrienskies:include/vs_ship_ao.glsl>
+#endif
+
+#if defined(VS_SHIP_ON_SHIP) && defined(VS_FLOOD_GRID)
+// Ships' shadow and lamps: the vertex half. See the include.
+#import <valkyrienskies:include/vs_flood_sections.glsl>
+#define VS_SHADE_VERTEX
+#define VSF_DEFICIT_AT vsf_deficitShip
+#import <valkyrienskies:include/vs_ship_shade.glsl>
 #endif
 
 void main() {
@@ -354,6 +370,16 @@ void main() {
 #if defined(VS_SHIP_ON_SHIP) && !defined(VS_NO_SHIP_AO)
     vsao_emit(faceSlot < 6u && aoLevel < 6u && ((u_VsShipAoFaces >> faceSlot) & 1) != 0, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal,
               u_VsSelfShipIndex);
+#endif
+
+#if defined(VS_SHIP_ON_SHIP) && defined(VS_FLOOD_GRID)
+    // As if all of the sky were here. Where the world has less, the flood takes less away than that, and gets the say.
+    vsf_emitShade(v_CameraRelWorldPos, u_VsRenderOrigin, v_WorldNormal, 15.0,
+#if defined(VS_SHIP_INDIRECT) || !defined(VS_NO_SHIP_AO)
+        u_VsSelfShipIndex);
+#else
+        -1);
+#endif
 #endif
 
 #ifdef VS_DYNAMIC_BIOME

@@ -221,7 +221,7 @@ public final class IrisTerrainLightingShader {
                 // block grid, and has its own rule for that, the VS ship FSH's.
                 vec2 vsDeficit = u_VsFloodGridValid <= 0 ? vec2(0.0)
                     : u_VsRenderingShip != 0 ? vsf_deficitShip(vsWorldPos, vsWorldNormal)
-                    : vs_irisFloodDeficitTrilinear(vsWorldPos + vsWorldNormal * 0.5);
+                    : vs_irisFloodDeficitTrilinear(vs_irisLightPoint(vsWorldPos, vsWorldNormal));
                 float vsWorldBlock = 0.0;
                 if (u_VsRenderingShip != 0 && u_VsDynamicShipLighting != 0) {
                     vec2 vsWorldLight;

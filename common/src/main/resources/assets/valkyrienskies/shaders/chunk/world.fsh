@@ -19,6 +19,7 @@
 #import <valkyrienskies:include/emitter_groups.glsl>
 #endif
 #import <sodium:include/fog.glsl>
+#import <valkyrienskies:include/light_coord.glsl>
 #ifdef VS_SODIUM_09
 #import <sodium:include/globals.glsl>
 #import <sodium:include/chunk_material.glsl>
@@ -200,71 +201,12 @@ vec2 vs_shipEmitterLight(vec3 worldPos) {
 #endif
 
 #ifdef VS_FLOOD_GRID
-// ===== Flooded ship light, fragment half =================================================================
-// Ship light on world terrain, straight out of the compute flood. The vertex shader fetched the 4x4x4
-// window of flood taps around the provoking vertex; this rebuilds from it the trilinear sample the fragment
-// used to fetch itself, and reads no buffers.
-
-// 0 when the flood could not be produced this frame; the caller then applies no ship light at all rather
-// than reading a grid nothing refreshed.
+// Ships' shadow and lamps on world terrain: the fragment half. See the include.
+// 0 when the flood could not be produced this frame; then there is no ship light at all, rather than what a grid nothing
+// refreshed has.
 uniform int u_VsFloodGridValid;
-
-flat in uvec4 v_VsFloodLight[4];
-// The flood's sections, for the deficit planes only: the vertex half passes ship light over in a window, but
-// the deficit window did not fit in the varyings, so this samples it where v_VsFloodMeta.w says it is nonzero.
 #import <valkyrienskies:include/vs_flood_sections.glsl>
-flat in uvec4 v_VsFloodMeta;
-flat in ivec3 v_VsFloodOrigin;
-
-// Trilinearly sampled flooded light, or -1 when this fragment sits outside every tracked section.
-// The caller must leave the emitter field alone in that case rather than gate it to zero: "no data"
-// means the flood simply never covered here, not that the spot is dark.
-// Word k / 4 of the vertex half's 4x4x4 light window, picked with selects: copied into an array and indexed by
-// k, the window went to local memory, and every terrain fragment near a ship paid for it.
-uint vsf_floodWord(int k) {
-    uvec4 row = k < 16 ? v_VsFloodLight[0] : k < 32 ? v_VsFloodLight[1] : k < 48 ? v_VsFloodLight[2] : v_VsFloodLight[3];
-    int i = (k >> 2) & 3;
-    return i == 0 ? row.x : i == 1 ? row.y : i == 2 ? row.z : row.w;
-}
-
-float vsf_floodWindowTrilinear(vec3 worldPos) {
-    vec3 p = worldPos - 0.5;              // grid values live at cell centres
-    ivec3 base = ivec3(floor(p));
-    vec3 f = p - vec3(base);
-    ivec3 origin = v_VsFloodOrigin;
-
-    // The base tap's section decides "no data", as it did when this was fetched per fragment. The clamp
-    // only matters for a fragment that rounding nudged a hair outside the window.
-    ivec3 s = (clamp(base, origin, origin + 3) >> 4) - (origin >> 4);
-    if ((v_VsFloodMeta.z & (1u << uint(s.x + 2 * s.y + 4 * s.z))) == 0u) return -1.0;
-
-    // SOLID taps are dropped and the rest renormalised. A fragment sits ON a block face, so half its
-    // taps land inside the block behind it; averaging those in would halve the value at every lit
-    // surface and the gate would then eat light that belongs there. Excluding them by the blocker
-    // bitmap — rather than by "the tap read zero", which was the earlier rule — keeps genuinely dark
-    // air taps in the average, so light still falls off and still stops at walls. Dropping zero taps
-    // instead let a single lit tap carry a shadowed fragment, which leaked light around corners.
-    float acc = 0.0;
-    float weight = 0.0;
-    for (int i = 0; i < 8; i++) {
-        ivec3 step = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-        vec3 w3 = mix(vec3(1.0) - f, f, vec3(step));
-        float w = w3.x * w3.y * w3.z;
-        if (w <= 0.0) continue;
-        ivec3 t = base + step - origin;
-        // Outside the window: only geometry that reaches past its own block lands here.
-        if (any(lessThan(t, ivec3(0))) || any(greaterThan(t, ivec3(3)))) continue;
-        int k = t.x + 4 * t.y + 16 * t.z;
-        if ((((k >> 5) == 0 ? v_VsFloodMeta.x : v_VsFloodMeta.y) & (1u << uint(k & 31))) != 0u) continue;
-        uint raw = (vsf_floodWord(k) >> uint((k & 3) * 8)) & 0xFFu;
-        acc += w * float(raw) * (1.0 / 16.0);
-        weight += w;
-    }
-    // Every tap opaque: the fragment is buried, so there is no light here.
-    return weight > 0.0 ? acc / weight : 0.0;
-}
-
-// ===== end flooded ship light, fragment half =============================================================
+#import <valkyrienskies:include/vs_ship_shade.glsl>
 #endif
 
 void main() {
@@ -292,49 +234,34 @@ void main() {
     // World and sky light that a ship's hull keeps from here: vanilla's light engine cannot see ships, so the
     // flood re-propagates both with them in the way and this is how far below vanilla that lands. Subtracted from
     // vanilla's own smooth light, so nothing changes wherever no ship blocks anything.
+    float shipLight = 0.0;
     if (u_VsFloodGridValid != 0) {
-        // From the cells in front of the face only, smoothed as vanilla smooths light (see vsf_deficitVanilla).
-        // Sampled on the face, the blend reached into cells behind it, and where one was an air pocket a ship had
-        // sealed, its (correct) darkness bled out through faces that never saw it.
-        // Zero unless the vertex half found deficit around this triangle (v_VsFloodMeta.w).
-        vec2 vsDeficit = v_VsFloodMeta.w != 0u ? vsf_deficitVanilla(worldPos, v_WorldNormal) : vec2(0.0);
+        vec2 vsShips = vsf_shipsLight(v_CameraRelWorldPos, u_VsRenderOrigin, v_WorldNormal, (lightCoord.y - VS_LIGHT_COORD_OFFSET) * 16.0);
+        shipLight = vsShips.y;
+        vec2 vsDeficit = vec2(0.0, vsShips.x);
+        if (vsf_asksFlood()) {
+            // From the cells in front of the face only, smoothed as vanilla smooths light (see vsf_deficitVanilla).
+            vec2 vsFlooded = vsf_deficitVanilla(worldPos, v_WorldNormal);
+            vsDeficit = vec2(vsFlooded.x, mix(vsDeficit.y, vsFlooded.y, v_VsShadeFlood.x));
+        }
+        if (v_VsShadeFlood.y > 0.0) shipLight = mix(shipLight, max(vsf_floodTrilinear(worldPos), 0.0), v_VsShadeFlood.y);
         lightCoord = max(lightCoord - vsDeficit / 16.0, vec2(0.5 / 16.0));
     }
 #endif
 
-    // Ship emitters: max-merge their distance-attenuated contribution into the block-light UV.
-    // Sub-block-precise because the emitter coords are floats.
-    // Ship light on world terrain, straight out of the flood.
-    //
-    // This used to be a hybrid: a per-fragment distance falloff evaluated from a list of emitters,
-    // clamped or gated by the flood. That existed only because the flood was quantised to whole light
-    // levels and so moved in block steps, and every attempt to reconcile the two metrics traded one
-    // artefact for another -- the emitter falloff is Manhattan in the SHIP's frame while the flood
-    // counts in world axes, so a gate either cut a rotated ship's pool along a straight line or leaked
-    // unoccluded light past the radius where the two disagreed.
-    //
-    // With the field carrying 16ths of a level there is nothing left to reconcile. The flood is the
-    // light: propagation exactly as vanilla does it -- a 6-neighbour BFS, one level per block, hard
-    // occlusion -- sampled with sub-block precision so it slides with the ship instead of snapping to
-    // the world grid. Occlusion and falloff now come from one field that agrees with itself.
-#ifdef VS_FLOOD_GRID
-    float shipFlood = vsf_floodWindowTrilinear(worldPos);
-    // u_VsFloodGridValid still guards the one case the grid cannot speak for: a frame where the flood
-    // did not run at all. With the flood now the sole source of ship light, "no data" has to mean no
-    // light rather than falling back to something else.
-    float shipLight = u_VsFloodGridValid != 0 ? max(shipFlood, 0.0) : 0.0;
-#else
+    // Ship light goes in as whichever is brighter, like any other block light. From the ships' own boxes and the flood, above;
+    // without compute shaders from the list of emitters.
+#ifndef VS_FLOOD_GRID
     // No compute support: the CPU path still supplies only the emitter list, so fall back to the
     // distance falloff. Unoccluded, as it always was on this path.
     float shipLight = vs_shipEmitterLight(worldPos).x;
 #endif
 #ifdef VS_DEBUG_FLOOD
     float vsf_debugApplied = shipLight;
-    float vsf_debugFlood = shipFlood;
+    float vsf_debugFlood = shipLight;
 #endif
     if (shipLight > 0.0) {
-        // MC packs block-light at U = (lightLevel + 0.5) / 16.
-        float shipLightUv = (shipLight + 0.5) / 16.0;
+        float shipLightUv = shipLight / 16.0 + VS_LIGHT_COORD_OFFSET;
         lightCoord.x = max(lightCoord.x, shipLightUv);
     }
 

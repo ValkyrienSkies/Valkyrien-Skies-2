@@ -107,134 +107,12 @@ vec3 vs_faceSlotToWorldNormal(uint slot) {
 #import <valkyrienskies:include/vs_ship_ao.glsl>
 
 #ifdef VS_FLOOD_GRID
-// ===== Flooded ship light, vertex half ===================================================================
-// The compute passes under assets/valkyrienskies/shaders/compute flood ship light through the world's block
-// grid, stopping at ship voxels and terrain, into a section buffer of light bytes (16ths of a level) plus a
-// blocker bitmap. The fragment shader samples that trilinearly. It used to fetch its eight taps itself; now
-// the provoking vertex fetches a 4x4x4 window of them and hands it over flat. A world quad never leaves its
-// block, so every point of a triangle is within one block of the provoking vertex on each axis, and every
-// tap any of its fragments can use lies in floor(vertex - 1.5) + [0, 3]. The fragment then rebuilds exactly
-// the sample it used to fetch.
-uniform usamplerBuffer u_VsWorldFromShipSections;
-uniform usamplerBuffer u_VsWorldFromShipLut;
-
-// Must match VsWorldFromShipLightStorage's packed layout.
-const uint VSF_SECTION_SIZE_INTS = 5286u; // solid bits, ship light, world light deficit (VsWorldFromShipLightStorage)
-const uint VSF_DEFICIT_START_INTS = 1641u;
-const uint VSF_SKY_DEFICIT_START_INTS = 3099u;
-const uint VSF_LIGHT_START_INTS = 183u;
-
-// Light byte of window tap k = x + 4y + 16z, counted from v_VsFloodOrigin: byte (k & 3) of component
-// ((k >> 2) & 3) of element (k >> 4).
-flat out uvec4 v_VsFloodLight[4];
-// .xy: bit k set when tap k is dropped, because it is a blocker or its section is untracked.
-// .z:  bit (sx + 2sy + 4sz) set when the window's section at offset s in {0,1}^3 from v_VsFloodOrigin >> 4
-//      is tracked.
-flat out uvec4 v_VsFloodMeta;
-// The window's min corner, in absolute world block coordinates.
-flat out ivec3 v_VsFloodOrigin;
-
-bool vsf_nextLut(uint base, int coord, out uint next) {
-    int start = int(texelFetch(u_VsWorldFromShipLut, int(base)).r);
-    uint size = texelFetch(u_VsWorldFromShipLut, int(base) + 1).r;
-    int idx = coord - start;
-    if (idx < 0 || idx >= int(size)) return true;
-    next = texelFetch(u_VsWorldFromShipLut, int(base + 2u + uint(idx))).r;
-    return false;
-}
-
-bool vsf_section(ivec3 sectionPos, out uint sectionOffset) {
-    uint first;
-    if (vsf_nextLut(0u, sectionPos.y, first) || first == 0u) return false;
-    uint second;
-    if (vsf_nextLut(first, sectionPos.x, second) || second == 0u) return false;
-    uint index;
-    if (vsf_nextLut(second, sectionPos.z, index) || index == 0u) return false;
-    sectionOffset = (index - 1u) * VSF_SECTION_SIZE_INTS;
-    return true;
-}
-
-/** True when the packed blocker bitmap marks this voxel opaque (a ship voxel or world terrain). */
-bool vsf_solidAt(uint sectionOffset, ivec3 blockInSection) {
-    uint bitOffset = uint(blockInSection.x)
-        + uint(blockInSection.z) * 18u
-        + uint(blockInSection.y) * 324u;
-    uint word = texelFetch(u_VsWorldFromShipSections, int(sectionOffset + (bitOffset >> 5u))).r;
-    return (word & (1u << (bitOffset & 31u))) != 0u;
-}
-
-// The whole byte, in 16ths of a level. A 4-bit read here was the grid lock: the field could only take 16
-// values, so its contours snapped to cell boundaries and the lit pattern jumped a block at a time as a ship
-// drifted.
-uint vsf_lightByteAt(uint sectionOffset, ivec3 blockInSection) {
-    uint byteOffset = uint(blockInSection.x)
-        + uint(blockInSection.z) * 18u
-        + uint(blockInSection.y) * 324u;
-    uint raw = texelFetch(u_VsWorldFromShipSections,
-        int(sectionOffset + VSF_LIGHT_START_INTS + (byteOffset >> 2u))).r;
-    return (raw >> ((byteOffset & 3u) << 3u)) & 0xFFu;
-}
-
-// The world block light (plane VSF_DEFICIT_START_INTS) or sky light (VSF_SKY_DEFICIT_START_INTS) ships take away
-// there, in 16ths of a level (VsWorldFromShipLightStorage).
-uint vsf_deficitByteAt(uint sectionOffset, ivec3 blockInSection, uint plane) {
-    uint byteOffset = uint(blockInSection.x)
-        + uint(blockInSection.z) * 18u
-        + uint(blockInSection.y) * 324u;
-    uint raw = texelFetch(u_VsWorldFromShipSections,
-        int(sectionOffset + plane + (byteOffset >> 2u))).r;
-    return (raw >> ((byteOffset & 3u) << 3u)) & 0xFFu;
-}
-
-// Writes the flood window for this vertex. worldPos is absolute.
-void vsf_emit(vec3 worldPos) {
-    ivec3 origin = ivec3(floor(worldPos - 1.5));
-    ivec3 firstSection = origin >> 4;
-    ivec3 lastSection = (origin + 3) >> 4;
-    uvec4 light[4] = uvec4[4](uvec4(0u), uvec4(0u), uvec4(0u), uvec4(0u));
-    uint anyDeficit = 0u;
-    uvec2 dropped = uvec2(0xFFFFFFFFu);
-    uint tracked = 0u;
-
-    // At most two sections per axis, and usually one.
-    for (int sz = firstSection.z; sz <= lastSection.z; sz++) {
-        for (int sy = firstSection.y; sy <= lastSection.y; sy++) {
-            for (int sx = firstSection.x; sx <= lastSection.x; sx++) {
-                ivec3 section = ivec3(sx, sy, sz);
-                uint sectionOffset;
-                if (!vsf_section(section, sectionOffset)) continue;
-                ivec3 s = section - firstSection;
-                tracked |= 1u << uint(s.x + 2 * s.y + 4 * s.z);
-
-                ivec3 lo = max(origin, section * 16);
-                ivec3 hi = min(origin + 3, section * 16 + 15);
-                for (int z = lo.z; z <= hi.z; z++) {
-                    for (int y = lo.y; y <= hi.y; y++) {
-                        for (int x = lo.x; x <= hi.x; x++) {
-                            ivec3 inSection = (ivec3(x, y, z) & 15) + 1;
-                            if (vsf_solidAt(sectionOffset, inSection)) continue;
-                            int k = (x - origin.x) + 4 * (y - origin.y) + 16 * (z - origin.z);
-                            dropped[k >> 5] &= ~(1u << uint(k & 31));
-                            light[k >> 4][(k >> 2) & 3] |= vsf_lightByteAt(sectionOffset, inSection) << uint((k & 3) * 8);
-                            anyDeficit |= vsf_deficitByteAt(sectionOffset, inSection, VSF_DEFICIT_START_INTS)
-                                | vsf_deficitByteAt(sectionOffset, inSection, VSF_SKY_DEFICIT_START_INTS);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    v_VsFloodLight[0] = light[0];
-    v_VsFloodLight[1] = light[1];
-    v_VsFloodLight[2] = light[2];
-    v_VsFloodLight[3] = light[3];
-    // .w: whether any of the window's taps has world or sky light a ship takes away. The fragment half samples the
-    // deficit plane itself only then -- passing its window too did not fit in the varyings.
-    v_VsFloodMeta = uvec4(dropped, tracked, anyDeficit != 0u ? 1u : 0u);
-    v_VsFloodOrigin = origin;
-}
-// ===== end flooded ship light, vertex half ===============================================================
+// Ships' shadow and lamps: the vertex half. See the include.
+#import <valkyrienskies:include/vs_flood_sections.glsl>
+#import <valkyrienskies:include/light_coord.glsl>
+#define VS_SHADE_VERTEX
+#define VSF_DEFICIT_AT vsf_deficitVanilla
+#import <valkyrienskies:include/vs_ship_shade.glsl>
 #endif
 
 void main() {
@@ -283,9 +161,6 @@ void main() {
     // (VsVertexFlagPacker.AO_LEVEL_IN_COLOR). 3: shaded by its face, no ship AO.
     v_IsShaded = (faceSlot < 6u) ? (aoLevel == 7u ? 2 : (aoLevel == 6u ? 3 : 1)) : 0;
     vsao_emit(faceSlot < 6u && aoLevel < 6u, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal, -1);
-#ifdef VS_FLOOD_GRID
-    vsf_emit(v_CameraRelWorldPos + vec3(u_VsRenderOrigin));
-#endif
 
     // _vert_tex_light_coord is already normalised to [0, 1] by chunk_vertex.glsl; we sample u_LightTex
     // per-fragment in the FSH rather than here, so it goes across as-is.
@@ -295,6 +170,9 @@ void main() {
     v_LightCoord = vec2(_vert_tex_light_coord) / 256.0;
 #else
     v_LightCoord = _vert_tex_light_coord;
+#endif
+#ifdef VS_FLOOD_GRID
+    vsf_emitShade(v_CameraRelWorldPos, u_VsRenderOrigin, v_WorldNormal, (v_LightCoord.y - VS_LIGHT_COORD_OFFSET) * 16.0, -1);
 #endif
 #ifdef VS_EMBEDDIUM
     v_TexCoord = _vert_tex_diffuse_coord;

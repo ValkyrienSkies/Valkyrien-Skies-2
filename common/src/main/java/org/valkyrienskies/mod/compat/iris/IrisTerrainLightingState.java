@@ -85,7 +85,7 @@ public final class IrisTerrainLightingState {
         // stands in.
         final boolean flood = VsDynamicLight.isGpuFloodActive();
         setInt(program, "u_VsFloodGridValid",
-            !flood ? -1 : shipLight && VsDynamicLight.isFloodGridValid() ? 1 : 0);
+            !flood ? -1 : shipLight && VsDynamicLight.isFloodGridValid() && !VsDynamicLight.isWithoutFlood() ? 1 : 0);
         setInt(program, "u_VsWorldFromShipSections", SodiumCompat.WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT);
         setInt(program, "u_VsWorldFromShipLut", SodiumCompat.WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         if (shipLight && flood && (floodSections >= 0 || floodLut >= 0)) {

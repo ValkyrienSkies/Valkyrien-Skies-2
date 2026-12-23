@@ -1,0 +1,32 @@
+#version 430
+
+// One step of a ship's shade spreading: every cell not of hull gets at least its brightest neighbour's light less a level.
+
+layout(local_size_x = 256) in;
+#include "vs_shade_common.glsl"
+
+void main() {
+    ivec2 tile = vs_shadeTiles[gl_WorkGroupID.x];
+    VsShade s = vs_shades[tile.x];
+    int i = tile.y + int(gl_LocalInvocationID.x);
+    if (i >= s.dims.x * s.dims.y * s.dims.z) return;
+    int at = s.starts.x + i;
+    uint light = vs_shadeSrc[at];
+    if (light != VS_SHADE_HULL) {
+        ivec3 cell = vs_shadeCell(i, s.dims.xyz);
+        uint block = vs_shadeBlock(s, cell);
+        ivec3 stride = ivec3(1, s.dims.x * s.dims.z, s.dims.x);
+        for (int axis = 0; axis < 3; axis++) {
+            for (int side = -1; side <= 1; side += 2) {
+                int c = cell[axis] + side;
+                if (c < 0 || c >= s.dims[axis]) continue;
+                uint near = vs_shadeSrc[at + side * stride[axis]];
+                if (near == VS_SHADE_HULL || near <= light + 16u || (block & vs_faceBit(axis, side)) != 0u) continue;
+                ivec3 from = cell;
+                from[axis] = c;
+                if ((vs_shadeBlock(s, from) & vs_faceBit(axis, -side)) == 0u) light = near - 16u;
+            }
+        }
+    }
+    vs_shadeDst[at] = light;
+}

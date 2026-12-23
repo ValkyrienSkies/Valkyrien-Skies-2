@@ -95,6 +95,35 @@ void vs_writeSkyMask(vec3 centre) {
     }
 }
 
+// Marks the parts of the cells around it that are inside the voxel; see VS_OCCL_FILL.
+void vs_writeFill(vec3 centre) {
+    mat3 toVoxel = inverse(u_Rot);
+    vec3 halfSize = 0.5 * (abs(u_Rot[0]) + abs(u_Rot[1]) + abs(u_Rot[2]));
+    ivec3 first = ivec3(floor(centre - halfSize));
+    ivec3 last = ivec3(floor(centre + halfSize));
+    for (int y = first.y; y <= last.y; y++) for (int z = first.z; z <= last.z; z++) for (int x = first.x; x <= last.x; x++) {
+        uvec2 fill = uvec2(0u);
+        vec3 corner = toVoxel * (vec3(x, y, z) + 0.125 - centre);
+        for (uint i = 0u; i < 64u; i++) {
+            vec3 part = vec3(uvec3(i & 3u, i >> 4u, (i >> 2u) & 3u)) * 0.25;
+            vec3 at = abs(corner + toVoxel * part);
+            // A hair over half, as for the sky mask: no seams between the voxels of a turned ship.
+            if (max(at.x, max(at.y, at.z)) > 0.501) continue;
+            bool cutAway = false;
+            for (int cut = 0; cut < u_CutCount; cut++) {
+                if (dot(u_Cuts[cut].xyz, vec3(x, y, z) + 0.125 + part) + u_Cuts[cut].w < 0.0) cutAway = true;
+            }
+            if (!cutAway) fill[i >> 5u] |= 1u << (i & 31u);
+        }
+        if ((fill.x | fill.y) == 0u) continue;
+        int vi = vs_voxelIndexAt(ivec3(x, y, z) + u_RenderOrigin);
+        if (vi < 0) continue;
+        uint at = uint(vi) * VS_OCCL_STRIDE + VS_OCCL_FILL;
+        if (fill.x != 0u) atomicOr(vs_occl[at], fill.x);
+        if (fill.y != 0u) atomicOr(vs_occl[at + 1u], fill.y);
+    }
+}
+
 void vs_seed(ivec3 cellRel, uint light) {
     int vi = vs_voxelIndexAt(cellRel + u_RenderOrigin);
     if (vi < 0) return;
@@ -134,6 +163,7 @@ void main() {
             vs_writeOccluder(base + cell, weight);
         }
         vs_writeSkyMask(centre);
+        vs_writeFill(centre);
     }
 
 }

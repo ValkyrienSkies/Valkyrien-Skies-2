@@ -1,0 +1,54 @@
+#version 430
+
+// A ship's shadow as everything below it has it: a level map that goes with the ship, of the sky light it keeps from each cell.
+// Under a ship light comes in from the sides at every height alike, so the shade is by how far a place is from the edge of the
+// ship's outline from above, however deep it lies, and that needs no third dimension. A level ship's map has the ship's
+// own blocks for cells, and is what vanilla makes of them. On a tilted one it has none of the box's own edges, which the
+// shade taken from the box had: hard lines across the shadow, that moved as the ship turned.
+//
+// u_Step: 0 the light that falls straight past the ship, 1 one step of it spreading, 2 the averages at the corners between
+// cells, as the chunk shaders read them.
+
+layout(local_size_x = 256) in;
+#include "vs_shade_common.glsl"
+layout(std430, binding = 5) writeonly buffer VsSections { uint vs_sections[]; };
+uniform int u_Step;
+
+uint vs_flatAt(VsShade s, ivec2 c) {
+    if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, s.flatMap.xy))) return VS_SHADE_FULL;
+    return vs_shadeSrc[s.flatMap.z + c.x + s.flatMap.x * c.y];
+}
+
+void main() {
+    ivec2 tile = vs_shadeTiles[gl_WorkGroupID.x];
+    VsShade s = vs_shades[tile.x];
+    int i = tile.y + int(gl_LocalInvocationID.x);
+    if (u_Step == 2) {
+        ivec2 corners = s.flatMap.xy + 1;
+        if (i * 4 >= corners.x * corners.y) return;
+        uint packed_ = 0u;
+        for (int b = 0; b < 4; b++) {
+            int k = i * 4 + b;
+            if (k >= corners.x * corners.y) break;
+            ivec2 c = ivec2(k % corners.x, k / corners.x);
+            uint light = vs_flatAt(s, c) + vs_flatAt(s, c - ivec2(1, 0)) + vs_flatAt(s, c - ivec2(0, 1)) + vs_flatAt(s, c - 1);
+            packed_ |= ((4u * VS_SHADE_FULL - light + 2u) / 4u) << (8 * b);
+        }
+        vs_sections[s.flatMap.w + i] = packed_;
+        return;
+    }
+    if (i >= s.flatMap.x * s.flatMap.y) return;
+    ivec2 c = ivec2(i % s.flatMap.x, i / s.flatMap.x);
+    int at = s.flatMap.z + i;
+    if (u_Step == 0) {
+        vec3 size = vec3(s.dims.xyz);
+        vec2 p = vec2(c) + 0.5 - 0.5 * vec2(s.flatMap.xy);
+        // From under the whole box.
+        vec3 from = 0.5 * size + s.flatX.xyz * p.x + s.flatY.xyz * p.y - s.up.xyz * (0.5 * dot(abs(s.up.xyz), size) + 1.0);
+        vs_shadeSrc[at] = uint(round(vs_direct(s, from, s.flatX.xyz, s.flatY.xyz)));
+        return;
+    }
+    uint near = max(max(vs_flatAt(s, c + ivec2(1, 0)), vs_flatAt(s, c - ivec2(1, 0))),
+        max(vs_flatAt(s, c + ivec2(0, 1)), vs_flatAt(s, c - ivec2(0, 1))));
+    vs_shadeDst[at] = max(vs_shadeSrc[at], max(near, 16u) - 16u);
+}

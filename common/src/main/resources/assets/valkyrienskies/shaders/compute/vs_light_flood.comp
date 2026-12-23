@@ -6,6 +6,7 @@
 //
 // Repeating this `maxEmitterLevel - 1` times reproduces the CPU BFS exactly — light decrements by
 // one per block and dies at 0, so no cell can be reached in more steps than its brightest source.
+// (Sky light also goes diagonally; see main.)
 // Each thread owns one destination voxel and only ever READS the source buffer, so the sweep needs
 // no atomics; the Java side ping-pongs the two buffers between dispatches.
 //
@@ -14,33 +15,40 @@
 //   TERRAIN is a solid bit. It is world-aligned and static, so one cell is exactly one block and it
 //   can never shift or flicker. It hard-blocks.
 //
-//   SHIP HULL is fractional COVERAGE, the hull volume in each cell. A ship's blocks do not line up
-//   with world cells, and forcing them to a bit is what made a drifting ship pop: occupancy flipped
-//   for a whole cell at once. Coverage moves continuously with the ship, so it attenuates
-//   continuously, in proportion to the hull volume light crosses (vs_coverageCost): a whole block's
-//   worth of hull stops light dead, however the block straddles the grid.
+//   SHIP HULL does not line up with world cells, and forcing it to a bit is what made a drifting ship pop: occupancy
+//   flipped for a whole cell at once. The world's light goes by the ways past the hull that each cell has left, at
+//   vanilla's one level a block (VS_OCCL_WAYS). A ship's own light pays for the hull volume in the cells it crosses
+//   (vs_coverageCost), which moves continuously with the ship: a whole block's worth of hull stops it dead, however
+//   the block straddles the grid.
 
 layout(local_size_x = 256) in;
 
 #include "vs_light_common.glsl"
 
 uniform int u_ActiveCount;
+// Whether any ship gives off light.
+uniform int u_Lamps;
 
-uint vs_neighbourLight(ivec3 sectionPos, int slot, ivec3 c, uint cost) {
-    int vi;
-    if (all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(16)))) {
-        vi = slot * int(VS_CORE_VOXELS) + int(vs_coreIndex(c));
-    } else {
-        vi = vs_voxelIndexAt((sectionPos << 4) + c);
-        if (vi < 0) return 0u;
-    }
-    // No solid check on the SOURCE. An opaque cell blocks light by never gaining any — its dst is
-    // pinned to its own seed below, so a plain wall sits at 0 forever and can never pass anything on.
-    // Rejecting solid sources here as well also silenced solid EMITTERS: a glowstone's own cell is
-    // marked solid by the stamp, so the seed sat there and lit nothing, which read in game as
-    // ship-to-world light being completely dead. Vanilla lights a glowstone's neighbours at 14.
-    // Both channels at once, lane by lane (see vs_light_common.glsl).
-    return vs_laneSub(vs_lightSrc[vi], cost);
+// A step along a block's diagonal, sqrt(2) blocks.
+const uint VS_DIAGONAL_COST = 23u;
+const uint VS_WORLD_LANES = (VS_LANE_MASK << VS_WORLD_LANE) | (VS_LANE_MASK << VS_SKY_LANE);
+const uint VS_FREE = VS_LANE_MASK << VS_FREE_LANE;
+
+// Working index of a cell near this section: within it, or through the LUT.
+int vs_indexNear(ivec3 sectionPos, int slot, ivec3 c) {
+    if (all(greaterThanEqual(c, ivec3(0))) && all(lessThan(c, ivec3(16)))) return slot * int(VS_CORE_VOXELS) + int(vs_coreIndex(c));
+    return vs_voxelIndexAt((sectionPos << 4) + c);
+}
+
+// Sky light from the cell diagonally past the neighbour at VS_STEPS[a] in direction VS_STEPS[b], through that neighbour.
+uint vs_diagonalSky(ivec3 sectionPos, int slot, ivec3 c, uint ways, int a, int b) {
+    if ((ways & (1u << a)) == 0u) return 0u;
+    int side = vs_indexNear(sectionPos, slot, c + VS_STEPS[a]);
+    if (side < 0 || vs_isSolidAt(side) || (vs_occl[uint(side) * VS_OCCL_STRIDE + VS_OCCL_WAYS] & (1u << b)) == 0u) return 0u;
+    int vi = vs_indexNear(sectionPos, slot, c + VS_STEPS[a] + VS_STEPS[b]);
+    if (vi < 0) return 0u;
+    uint sky = (vs_lightSrc[vi] >> VS_SKY_LANE) & VS_LANE_MASK;
+    return sky > VS_DIAGONAL_COST ? sky - VS_DIAGONAL_COST : 0u;
 }
 
 void main() {
@@ -58,16 +66,39 @@ void main() {
     uint best = vs_lightSrc[self];
 
     if ((vs_solid[uint(slot) * VS_CORE_SOLID_INTS + (v >> 5u)] & (1u << (v & 31u))) == 0u) {
-        // Cost of entering this cell: one level of travel, plus whatever the hull fills it with.
-        uint cost = VS_LIGHT_SCALE + vs_coverageCost(self);
         ivec3 c = vs_coreCoords(v);
-        uint in0 = vs_neighbourLight(sectionPos, slot, c + ivec3(1, 0, 0), cost);
-        uint in1 = vs_neighbourLight(sectionPos, slot, c - ivec3(1, 0, 0), cost);
-        uint in2 = vs_neighbourLight(sectionPos, slot, c + ivec3(0, 1, 0), cost);
-        uint in3 = vs_neighbourLight(sectionPos, slot, c - ivec3(0, 1, 0), cost);
-        uint in4 = vs_neighbourLight(sectionPos, slot, c + ivec3(0, 0, 1), cost);
-        uint in5 = vs_neighbourLight(sectionPos, slot, c - ivec3(0, 0, 1), cost);
-        best = vs_laneMax(best, vs_laneMax(vs_laneMax(vs_laneMax(in0, in1), vs_laneMax(in2, in3)), vs_laneMax(in4, in5)));
+        // A ship's own light pays one level of travel and for the hull in the cell; the world's comes in where there is a way.
+        uint shipCost = VS_LIGHT_SCALE + vs_coverageCost(self);
+        uint ways = vs_occl[self * VS_OCCL_STRIDE + VS_OCCL_WAYS];
+        for (int d = 0; d < 6; d++) {
+            int vi = vs_indexNear(sectionPos, slot, c + VS_STEPS[d]);
+            if (vi < 0) continue;
+            // Not checked for being solid: an opaque cell never gains any light, so a wall passes none on, while a solid
+            // emitter's cell holds its own seed and has to.
+            uint light = vs_lightSrc[vi];
+            uint world = (ways & (1u << d)) != 0u ? vs_laneSub(light & VS_WORLD_LANES, VS_LIGHT_SCALE) : 0u;
+            best = vs_laneMax(best, vs_laneSub(light & VS_LANE_MASK, shipCost) | world | vs_laneSub(light & VS_FREE, VS_LIGHT_SCALE));
+        }
+
+        // Under a ship the sky's light comes in from the side, and counting that in steps along the world's axes gave a turned
+        // ship's shadow a twist: the way in is longer the more its side is turned from an axis. So the sky's light goes
+        // diagonally as well, at what that is long. It can only end up brighter than vanilla's for it, which counts as no
+        // shadow. Block light keeps vanilla's diamonds.
+        uint sky = (best >> VS_SKY_LANE) & VS_LANE_MASK;
+        if (sky < 14u * VS_LIGHT_SCALE) {
+            for (int a = 0; a < 2; a++) for (int b = 4; b < 6; b++) {
+                sky = max(sky, vs_diagonalSky(sectionPos, slot, c, ways, a, b));
+                sky = max(sky, vs_diagonalSky(sectionPos, slot, c, ways, b, a));
+            }
+            best = (best & ~(VS_LANE_MASK << VS_SKY_LANE)) | (sky << VS_SKY_LANE);
+        }
+    } else if (u_Lamps != 0) {
+        // Terrain stops all but the light that nothing stops.
+        ivec3 c = vs_coreCoords(v);
+        for (int d = 0; d < 6; d++) {
+            int vi = vs_indexNear(sectionPos, slot, c + VS_STEPS[d]);
+            if (vi >= 0) best = vs_laneMax(best, vs_laneSub(vs_lightSrc[vi] & VS_FREE, VS_LIGHT_SCALE));
+        }
     }
 
     vs_lightDst[self] = best;

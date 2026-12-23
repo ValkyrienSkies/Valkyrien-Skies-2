@@ -1,0 +1,37 @@
+#version 430
+
+// A ship's lamplight as the chunk shaders read it (vs_ship_shade.glsl): averages at the corners between the box's cells, over the
+// cells not of hull, a byte each, 255 where all are hull; and behind them a second plane, what the hull keeps of it.
+
+layout(local_size_x = 256) in;
+#include "vs_shade_common.glsl"
+layout(std430, binding = 5) writeonly buffer VsSections { uint vs_sections[]; };
+
+void main() {
+    ivec2 tile = vs_shadeTiles[gl_WorkGroupID.x];
+    VsShade s = vs_shades[tile.x];
+    int word = tile.y + int(gl_LocalInvocationID.x);
+    ivec3 corners = s.dims.xyz + 1;
+    int count = corners.x * corners.y * corners.z;
+    if (word * 4 >= count) return;
+    uint lights = 0u, losses = 0u;
+    for (int b = 0; b < 4; b++) {
+        int i = word * 4 + b;
+        if (i >= count) break;
+        ivec3 corner = vs_shadeCell(i, corners);
+        uint sum = 0u, lost = 0u, open = 0u;
+        for (int k = 0; k < 8; k++) {
+            ivec3 cell = corner - ivec3(k & 1, (k >> 1) & 1, k >> 2);
+            if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, s.dims.xyz))) continue;
+            uint light = vs_shadeSrc[s.starts.x + vs_shadeIndex(cell, s.dims.xyz)];
+            if ((light & VS_LAMP_HULL) != 0u) continue;
+            sum += light & 0xFFu;
+            lost += ((light >> 8u) & 0xFFu) - (light & 0xFFu);
+            open++;
+        }
+        lights |= (open == 0u ? 255u : (sum + open / 2u) / open) << (8 * b);
+        losses |= (open == 0u ? 255u : (lost + open / 2u) / open) << (8 * b);
+    }
+    vs_sections[s.starts.y + word] = lights;
+    vs_sections[s.starts.y + (count + 3) / 4 + word] = losses;
+}
