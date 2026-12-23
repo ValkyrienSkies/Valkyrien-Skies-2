@@ -67,13 +67,14 @@ public final class IrisTerrainLightingShader {
      */
     private static final String PACKED_VERTEX_AO = "#define v_VsAoVertex vs_irisTerrainWorldFromCamera.w\n";
 
-    // The per-vertex fallback's AO: the include's per-vertex tier at every distance.
+    // The per-vertex fallback's AO: the include's per-vertex tier at every distance, crowd or not.
     private static final String PER_VERTEX_AO = """
         // Ship AO in [0.4, 1] at a vertex, as the VS chunk shaders' per-vertex tier works it out.
         float vs_irisShipAo(vec3 worldPos, vec3 normal, int selfShip) {
             ivec3 slotRun;
             bvec3 slotContended;
-            vsao_pickSlots(worldPos, normal, selfShip, slotRun, slotContended);
+            bool crowdNear;
+            vsao_pickSlots(worldPos, normal, selfShip, slotRun, slotContended, crowdNear);
             return any(greaterThanEqual(slotRun, ivec3(0))) ? vsao_vertexAo(worldPos, normal, selfShip, slotRun) : 1.0;
         }
         """;

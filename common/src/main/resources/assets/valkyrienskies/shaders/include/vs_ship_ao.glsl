@@ -31,11 +31,13 @@
 // like one big one. Any ship that can shade a triangle is in reach of all three of its vertices, so each
 // vertex either chose it or flagged its slot, and the flag is never missed.
 //
-// Distance tiers (VSGameConfig.shipAoPixelDistance, shipAoMergeDistance). Near the camera all of the above runs per
-// pixel. Farther out the vertex works out the whole AO at its own position, crowd included, and the fragment only
-// interpolates it, the way vanilla's smooth AO is per vertex; a face there covers few pixels, so the creases inside
-// it are not missed. Past the merge distance the vertex counts only its three slot ships. Between the first two
-// tiers there is a transition, picked per program:
+// Distance tiers (VSGameConfig.shipAoPixelDistance, shipAoMergeDistance), for crowds only: triangles with a flagged
+// vertex. Near the camera all of the above runs per pixel. Farther out the vertex works out a crowd's whole AO at its
+// own position, and the fragment only interpolates it, the way vanilla's smooth AO is per vertex. Past the merge
+// distance the vertex counts only its three slot ships. Everything else is per pixel at any distance: the slots are
+// cheap, and shade worked out at the receiver's corners is tied to them, so it changed shape and lagged behind as the
+// ship moved over the ground, like a shadow dragged along. Between the first two tiers there is a transition, picked
+// per program:
 //   * VS_AO_LOD_DITHER, under a shader pack with temporal anti-aliasing: across a band, each pixel takes one tier or
 //     the other at random, with the vertex tier's odds rising across it and the pattern changing every frame. The
 //     pack's TAA averages it into a blend, and nothing is computed twice.
@@ -424,7 +426,7 @@ flat out vec4 v_VsAoOrigin[VSAO_SLOTS];
 // .xyz: face normal in the slot ship's frame. .w: how that layer shifts per row and per column, in 64ths,
 // packed as (row + 64) + 256 * (col + 64).
 flat out vec4 v_VsAoNormal[VSAO_SLOTS];
-// The whole AO multiplier at this vertex, for the fragments in the per-vertex tier; 1 where none of the
+// The whole AO multiplier at this vertex, for a crowd's fragments in the per-vertex tier; 1 where none of the
 // triangle's fragments are. An includer short of varyings defines v_VsAoVertex as a spare component of one of its own.
 #ifndef v_VsAoVertex
 out float v_VsAoVertex;
@@ -491,18 +493,24 @@ void vsao_buildSlot(int run, bool contended, int count, vec3 worldPos, vec3 worl
 }
 
 // The nearest run of each slot within VSAO_REACH of this vertex, or -1, and whether another run of the slot was in
-// reach too.
+// reach too. crowdNear: whether any vertex of a triangle through this one may have such a slot, i.e. two runs of one
+// slot are within VSAO_REACH plus the triangle's size.
 //
 // Only runs with something in front of the face count. A voxel shades the face from the slab up to 1.5 in front of its
 // plane, which all of a flat face shares, so a run whose AABB misses the slab shades no point of it and every vertex
 // leaves it out alike. Most ships within reach of a face are behind it: the rest of the pile it belongs to.
-void vsao_pickSlots(vec3 worldPos, vec3 worldNormal, int selfShip, out ivec3 slotRun, out bvec3 slotContended) {
+void vsao_pickSlots(vec3 worldPos, vec3 worldNormal, int selfShip, out ivec3 slotRun, out bvec3 slotContended,
+                    out bool crowdNear) {
+    const float NEAR = VSAO_REACH + VSAO_TRIANGLE_REACH;
     slotRun = ivec3(-1);
     slotContended = bvec3(false);
+    crowdNear = false;
+    bvec3 slotNear = bvec3(false);
     vec3 slotDistSq = vec3(VSAO_REACH * VSAO_REACH);
     int count = u_VsShipOccluderCount;
     vec4 lo = texelFetch(u_VsShipOccluders, count * 2);
     vec3 hi = texelFetch(u_VsShipOccluders, count * 2 + 1).xyz;
+    // Without a ship in reach here there is nothing to shade this vertex, whatever its neighbours have.
     if (vsao_gapSq(worldPos, lo.xyz, hi) >= VSAO_REACH * VSAO_REACH) return;
     int runs = min(int(lo.w), VSAO_LOOP_CAP);
     for (int r = 0; r < runs; r++) {
@@ -510,13 +518,16 @@ void vsao_pickSlots(vec3 worldPos, vec3 worldNormal, int selfShip, out ivec3 slo
         vec4 runHi = texelFetch(u_VsShipOccluders, count * 2 + 3 + r * 2);
         int k = int(runHi.w) >> 16;
         float distSq = vsao_gapSq(worldPos, runLo.xyz, runHi.xyz);
-        if (k >= VSAO_SLOTS || distSq >= VSAO_REACH * VSAO_REACH) continue;
+        if (k >= VSAO_SLOTS || distSq >= NEAR * NEAR) continue;
         float slabMid = dot(0.5 * (runLo.xyz + runHi.xyz) - worldPos, worldNormal);
         float slabHalf = dot(0.5 * (runHi.xyz - runLo.xyz), abs(worldNormal));
         // The margin is for ships level with the face, which rounding would put in front of it at some vertices and not at
         // others; a voxel that close to the plane weighs nothing (fn in vsao_addVoxel).
         if (slabMid + slabHalf <= 0.002 || slabMid - slabHalf >= 1.498) continue;
         if (int(texelFetch(u_VsShipOccluders, int(runLo.w) * 2).w) == selfShip) continue;
+        if (slotNear[k]) crowdNear = true;
+        slotNear[k] = true;
+        if (distSq >= VSAO_REACH * VSAO_REACH) continue;
         if (slotRun[k] >= 0) slotContended[k] = true;
         if (distSq >= slotDistSq[k]) continue;
         slotDistSq[k] = distSq;
@@ -572,22 +583,30 @@ bvec2 vsao_lodNeeds(vec3 worldPos) {
 void vsao_emit(bool shaded, vec3 worldPos, vec3 worldNormal, int selfShip) {
     ivec3 slotRun = ivec3(-1);
     bvec3 slotContended = bvec3(false);
-    bvec2 needs = bvec2(false);
+    bvec2 needs = bvec2(true, false);
+    bool crowdNear = false;
     int count = u_VsShipOccluderCount;
     if (shaded && count > 0) {
-        vsao_pickSlots(worldPos, worldNormal, selfShip, slotRun, slotContended);
-        needs = vsao_lodNeeds(worldPos);
+        vsao_pickSlots(worldPos, worldNormal, selfShip, slotRun, slotContended, crowdNear);
+        // Where one vertex of a triangle is flagged, crowdNear holds at all three, so each has its AO worked out.
+        if (crowdNear) needs = vsao_lodNeeds(worldPos);
     }
     v_VsAoVertex = needs.y && any(greaterThanEqual(slotRun, ivec3(0)))
         ? vsao_vertexAo(worldPos, worldNormal, selfShip, slotRun) : 1.0;
-    // Past the per-pixel tier the fragments read no slots.
-    if (!needs.x) slotRun = ivec3(-1);
+    // A flagged vertex makes a crowd of every triangle it is in, and past the per-pixel tier those read no slots, only the
+    // flag.
+    bool flagOnly = !needs.x && any(slotContended);
+    if (flagOnly) slotRun = ivec3(-1);
     vsao_buildSlot(slotRun.x, slotContended.x, count, worldPos, worldNormal,
                    v_VsAoManhattan[0], v_VsAoCells[0], v_VsAoOrigin[0], v_VsAoNormal[0]);
     vsao_buildSlot(slotRun.y, slotContended.y, count, worldPos, worldNormal,
                    v_VsAoManhattan[1], v_VsAoCells[1], v_VsAoOrigin[1], v_VsAoNormal[1]);
     vsao_buildSlot(slotRun.z, slotContended.z, count, worldPos, worldNormal,
                    v_VsAoManhattan[2], v_VsAoCells[2], v_VsAoOrigin[2], v_VsAoNormal[2]);
+    if (flagOnly) {
+        v_VsAoManhattan[0].w = 1.0;
+        v_VsAoCells[0].w |= 0x80000000u;
+    }
 }
 #endif
 
@@ -660,7 +679,10 @@ float vsao_shipAo(vec3 worldPos, vec3 normal, int selfShip) {
     // No ship in reach at any vertex: most of what is on screen.
     if ((v_VsAoCells[0].w | v_VsAoCells[1].w | v_VsAoCells[2].w) < 4096u && v_VsAoVertex >= 0.9999
         && v_VsAoManhattan[0].w + v_VsAoManhattan[1].w + v_VsAoManhattan[2].w <= 0.0) return 1.0;
-    float lod = vsao_lodWeight(worldPos);
+    // Only crowds have tiers: a flag at any of the three vertices (its own bit where interpolation leaves none).
+    bool crowd = v_VsAoManhattan[0].w + v_VsAoManhattan[1].w + v_VsAoManhattan[2].w > 0.0
+        || ((v_VsAoCells[0].w | v_VsAoCells[1].w | v_VsAoCells[2].w) & 0x80000000u) != 0u;
+    float lod = crowd ? vsao_lodWeight(worldPos) : 0.0;
     if (lod >= 1.0) return v_VsAoVertex;
     float pixel = vsao_pixelAo(worldPos, normal, selfShip);
     return lod <= 0.0 ? pixel : mix(pixel, v_VsAoVertex, lod);

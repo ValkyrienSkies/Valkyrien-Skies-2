@@ -10,6 +10,8 @@ for n in lwjgl-3.3.1.jar lwjgl-3.3.1-natives-linux.jar lwjgl-opengl-3.3.1.jar "f
          joml-primitives-1.10.0.jar "datafixerupper-6*.jar" "guava-3*.jar" "failureaccess-1*.jar" "slf4j-api-2*.jar" \
          "logging-1*.jar" "commons-lang3-3*.jar"; do CP="$CP:$(c -name "$n")"; done
 CP="$CP:$(ls ~/.m2/repository/org/valkyrienskies/core/api/*/api-*[0-9a-f].jar | head -1)"
+# What those two use of the rest of the mod, as Gradle last compiled it.
+CP="$CP:$REPO/common/build/classes/java/main"
 echo "CP=\"$CP\"" > java/cp.env
 mkdir -p java/cls
 /usr/lib/jvm/java-17-openjdk/bin/javac -encoding UTF-8 -proc:none -nowarn -d java/cls -cp "$CP" \
