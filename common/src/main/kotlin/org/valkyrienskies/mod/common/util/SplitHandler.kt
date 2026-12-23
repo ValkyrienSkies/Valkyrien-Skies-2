@@ -13,6 +13,8 @@ import org.valkyrienskies.mod.common.assembly.ShipAssembler
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.compat.LoadedMods
+import org.valkyrienskies.mod.compat.create.steamEngineConnections
 import org.valkyrienskies.mod.util.logger
 import java.util.Collections
 import java.util.function.Consumer
@@ -64,7 +66,8 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
         }
         if (allBlocks.size <= 1) return
 
-        val components = connectedComponents(allBlocks, getOffsets(doEdges, doCorners))
+        val links = if (LoadedMods.create) steamEngineConnections(level, loadedShip, allBlocks) else emptyMap()
+        val components = connectedComponents(allBlocks, links)
         SPLITLOGGER.logger.debug("[split-debug] BFS: ${components.size} component(s) from ${allBlocks.size} blocks")
         if (components.size <= 1) return // still one connected piece -> no split
 
@@ -94,7 +97,10 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
         }
     }
 
-    private fun connectedComponents(blocks: Set<BlockPos>, offsets: List<Vec3i>): MutableList<MutableSet<BlockPos>> {
+    internal fun connectedComponents(
+        blocks: Set<BlockPos>, links: Map<BlockPos, List<BlockPos>>
+    ): MutableList<MutableSet<BlockPos>> {
+        val offsets = getOffsets(doEdges, doCorners)
         val remaining = HashSet(blocks)
         val components = ArrayList<MutableSet<BlockPos>>()
         while (remaining.isNotEmpty()) {
@@ -109,6 +115,12 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
                     if (remaining.remove(nb)) {
                         comp.add(nb)
                         stack.addLast(nb)
+                    }
+                }
+                for (linked in links[cur].orEmpty()) {
+                    if (remaining.remove(linked)) {
+                        comp.add(linked)
+                        stack.addLast(linked)
                     }
                 }
             }
