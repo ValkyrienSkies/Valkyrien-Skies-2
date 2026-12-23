@@ -577,6 +577,7 @@
     "mod_compat.sodium09.GLRenderDeviceAccessor",
     "mod_compat.sodium09.MixinChunkTracker",
     "mod_compat.sodium09.MixinDefaultChunkRenderer",
+    "mod_compat.sodium09.MixinLevelRenderer",
     "mod_compat.sodium09.MixinRenderSection",
     "mod_compat.sodium09.MixinRenderSectionManager",
     "mod_compat.sodium09.MixinSodiumWorldRenderer",

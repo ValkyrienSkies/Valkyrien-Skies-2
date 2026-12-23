@@ -6,6 +6,8 @@ import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkShaderOptions;
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.DefaultShaderInterface;
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.ShaderBindingContext;
 import org.joml.Matrix4fc;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 import org.valkyrienskies.mod.compat.sodium09.shader.GlUniformInt3v;
 import org.valkyrienskies.mod.common.render.batched.ShipMaterialUniforms;
 
@@ -66,14 +68,19 @@ public class ShipThing extends DefaultShaderInterface {
         final boolean shipOnShip = (features & SodiumCompat.FEATURE_SHIP_ON_SHIP) != 0;
         final boolean floodGrid = (features & SodiumCompat.FEATURE_FLOOD_GRID) != 0;
 
-        final boolean needsTransform = light || shade || shipOnShip;
-        final boolean needsLocalToCameraRel = light || biome || shipOnShip;
+        final boolean shipAo = shipOnShip && (features & SodiumCompat.FEATURE_NO_SHIP_AO) == 0;
+        // Drawn many at once, a ship has its own values in ShipIndirectDraw's buffer.
+        final boolean indirect = (features & SodiumCompat.FEATURE_INDIRECT) != 0;
+
+        final boolean needsTransform = !indirect && (light || shade || shipOnShip);
+        final boolean needsOrigin = light || biome || shipOnShip;
+        final boolean needsLocalToCameraRel = !indirect && needsOrigin;
 
         this.uniformTransformMatrix = needsTransform
             ? context.bindUniform("u_TransformMatrix", GlUniformMatrix4f::new) : null;
         this.uniformLocalToCameraRel = needsLocalToCameraRel
             ? context.bindUniform("u_LocalToCameraRel", GlUniformMatrix4f::new) : null;
-        this.uniformRenderOrigin = needsLocalToCameraRel
+        this.uniformRenderOrigin = needsOrigin
             ? context.bindUniform("u_VsRenderOrigin", GlUniformInt3v::new) : null;
 
         this.uniformLightSections = light ? context.bindUniform("u_VsLightSections", GlUniformInt::new) : null;
@@ -90,12 +97,12 @@ public class ShipThing extends DefaultShaderInterface {
             sosEmitterList ? context.bindUniform("u_VsShipEmitters", GlUniformInt::new) : null;
         this.uniformShipEmitterCount =
             sosEmitterList ? context.bindUniform("u_VsShipEmitterCount", GlUniformInt::new) : null;
-        this.uniformShipOccluders = shipOnShip ? context.bindUniform("u_VsShipOccluders", GlUniformInt::new) : null;
+        this.uniformShipOccluders = shipAo ? context.bindUniform("u_VsShipOccluders", GlUniformInt::new) : null;
         this.uniformShipOccluderCount =
-            shipOnShip ? context.bindUniform("u_VsShipOccluderCount", GlUniformInt::new) : null;
-        this.uniformShipAoFaces = shipOnShip
+            shipAo ? context.bindUniform("u_VsShipOccluderCount", GlUniformInt::new) : null;
+        this.uniformShipAoFaces = shipOnShip && !indirect
             ? context.bindUniform("u_VsShipAoFaces", GlUniformInt::new) : null;
-        this.uniformSelfShipIndex = shipOnShip
+        this.uniformSelfShipIndex = shipOnShip && !indirect
             ? context.bindUniform("u_VsSelfShipIndex", GlUniformInt::new) : null;
         this.uniformWorldFromShipSections =
             floodGrid ? context.bindUniform("u_VsWorldFromShipSections", GlUniformInt::new) : null;
@@ -104,6 +111,24 @@ public class ShipThing extends DefaultShaderInterface {
         this.uniformFloodGridValid = floodGrid
             ? context.bindUniform("u_VsFloodGridValid", GlUniformInt::new) : null;
     }
+
+    /**
+     * What Sodium sets for each region (setRegionData), for a program that draws many ships: these are only what is added to
+     * the values in ShipIndirectDraw's buffer. The offset is from the camera's block to the camera; see u_RegionOffset in
+     * chunk/ship.vsh.
+     */
+    void setPassRegion(final int program, final float x, final float y, final float z) {
+        if (regionOffset < 0) {
+            regionOffset = GL20.glGetUniformLocation(program, "u_RegionOffset");
+            regionId = GL20.glGetUniformLocation(program, "u_RegionID");
+            currentTime = GL20.glGetUniformLocation(program, "u_CurrentTime");
+        }
+        GL20.glUniform3f(regionOffset, x, y, z);
+        GL30.glUniform1ui(regionId, 0);
+        GL20.glUniform1i(currentTime, 0);
+    }
+
+    private int regionOffset = -1, regionId, currentTime;
 
     public void setTransformMatrix(final Matrix4fc matrix) {
         if (this.uniformTransformMatrix != null) {

@@ -24,6 +24,7 @@ import net.caffeinemc.mods.sodium.client.render.chunk.data.SectionRenderDataUnsa
 import net.caffeinemc.mods.sodium.client.render.chunk.lists.ChunkRenderList;
 import net.caffeinemc.mods.sodium.client.render.chunk.map.ChunkStatus;
 import net.caffeinemc.mods.sodium.client.render.chunk.map.ChunkTrackerHolder;
+import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkFogMode;
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkShaderBindingPoints;
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkShaderInterface;
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkShaderOptions;
@@ -53,6 +54,7 @@ import org.valkyrienskies.mod.client.render.ShipMaskTerrain;
 import org.valkyrienskies.mod.client.render.ShipMaterialStack;
 import org.valkyrienskies.mod.client.render.ShipMaterials;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
+import org.valkyrienskies.mod.common.VSClientGameUtils;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.ShipAoLodTransition;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
@@ -70,17 +72,17 @@ import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents.ShipRenderEventSodium;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.compat.LoadedMods;
-import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
 import org.valkyrienskies.mod.compat.VSRenderer;
-import org.valkyrienskies.mod.compat.flywheel.FlywheelDynLightCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShaderSource;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipBiomeColorStorage;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipDrawList;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipEmitterList;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipLightStorage;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShipOccluderList;
 import org.valkyrienskies.mod.compat.sodium.shader.VsWorldFromShipLightStorage;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
+import org.valkyrienskies.mod.mixin.mod_compat.sodium09.ShaderChunkRendererAccessor;
 import org.valkyrienskies.mod.mixin.mod_compat.sodium09.SodiumWorldRendererAccessor;
 import org.valkyrienskies.mod.mixin.mod_compat.sodium09.UniformBufferManagerAccessor;
 import org.valkyrienskies.mod.mixinducks.mod_compat.sodium09.RenderSectionManagerDuck;
@@ -148,6 +150,12 @@ public class SodiumCompat {
     private static final int FEATURE_MATERIAL = 1 << 16;
     private static final int FEATURE_MASK = 1 << 17;
     private static final int FEATURE_PIECE = 1 << 18;
+    /** Many ships in one draw, their transforms in a buffer; see {@link ShipIndirectDraw}. */
+    static final int FEATURE_INDIRECT = 1 << 19;
+    /** With FEATURE_INDIRECT: the draws are of sides no other ship is in front of, so the program has no ship AO. */
+    static final int FEATURE_NO_SHIP_AO = 1 << 20;
+    /** The program getOrCreateShipProgram is asked for: 0, or the two features above. */
+    private static int togetherFeatures;
 
     /** What the ship being drawn has besides its transform; see drawShip. None of it for a ship drawn whole and plain. */
     private static ShipMaterialStack currentMaterials;
@@ -236,6 +244,14 @@ public class SodiumCompat {
     }
 
     public static void deleteStorages() {
+        if (RenderSystem.isOnRenderThread()) {
+            final boolean entered = enterManagedCode();
+            try (CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
+                ShipIndirectDraw.delete(commandList);
+            } finally {
+                if (entered) RenderDevice.exitManagedCode();
+            }
+        }
         VsDynamicLight.deleteStorages();
     }
 
@@ -324,7 +340,7 @@ public class SodiumCompat {
     @SuppressWarnings("unchecked")
     public static GlProgram<ChunkShaderInterface> getOrCreateShipProgram(final ChunkShaderOptions options) {
         int features = computeFeatureBits() | (currentMaterials == null ? 0 : FEATURE_MATERIAL)
-            | (maskMode == 0 ? 0 : FEATURE_MASK) | (currentPiece == null ? 0 : FEATURE_PIECE);
+            | (maskMode == 0 ? 0 : FEATURE_MASK) | (currentPiece == null ? 0 : FEATURE_PIECE) | togetherFeatures;
         if (VSGameConfig.CLIENT.getDebugFloodPaint() >= 3) {
             features |= FEATURE_DEBUG_SHIP_LIGHT;
         }
@@ -377,8 +393,9 @@ public class SodiumCompat {
 
         final Map<String, String> includes = (features & FEATURE_MATERIAL) == 0 ? Map.of()
             : ShipMaterials.terrainInclude(Minecraft.getInstance().getResourceManager());
-        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants, Map.of());
-        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants, includes);
+        final boolean indirect = (features & FEATURE_INDIRECT) != 0;
+        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants, Map.of(), indirect);
+        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants, includes, indirect);
 
         try {
             return GlProgram.builder(new ResourceLocation("valkyrienskies", "chunk_shader"))
@@ -400,8 +417,8 @@ public class SodiumCompat {
         final ChunkShaderOptions options, final int features) {
         final ShaderConstants constants = createShaderConstants(options, features);
 
-        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants, Map.of());
-        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants, Map.of());
+        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants, Map.of(), false);
+        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants, Map.of(), false);
 
         try {
             return GlProgram.builder(new ResourceLocation("valkyrienskies", "world_chunk_shader"))
@@ -425,9 +442,10 @@ public class SodiumCompat {
      * Sodium's parser (the program's defines, Sodium's own imports).
      */
     private static GlShader loadVsShader(final ShaderType type, final String path,
-        final ShaderConstants constants, final Map<String, String> includes) {
+        final ShaderConstants constants, final Map<String, String> includes, final boolean indirect) {
+        final String source = VsShaderSource.load(path, VsShaderSource.SODIUM_09, includes);
         return new GlShader(type, new ResourceLocation("valkyrienskies", path),
-            ShaderParser.parseShader(VsShaderSource.load(path, VsShaderSource.SODIUM_09, includes), constants));
+            ShaderParser.parseShader(indirect ? VsShaderSource.indirect(source) : source, constants));
     }
 
     /**
@@ -479,6 +497,9 @@ public class SodiumCompat {
         }
         if ((features & FEATURE_AO_LOD_DITHER) != 0) {
             builder.add("VS_AO_LOD_DITHER");
+        }
+        if ((features & FEATURE_NO_SHIP_AO) != 0) {
+            builder.add("VS_NO_SHIP_AO");
         }
         if ((features & FEATURE_PIECE) != 0) {
             builder.add("VS_NATIVE_PIECE");
@@ -543,7 +564,8 @@ public class SodiumCompat {
         shipInterface.setBiomeLutSampler(BIOME_LUT_TEXTURE_UNIT);
         shipInterface.setShipEmitters(SHIP_EMITTER_LIST_TEXTURE_UNIT, getShipEmitterList().size());
         shipInterface.setShipOccluders(SHIP_OCCLUDER_LIST_TEXTURE_UNIT,
-            VSGameConfig.CLIENT.isShipToWorldLightingEnabled() ? currentShipOccluders : 0);
+            !VSGameConfig.CLIENT.isShipToWorldLightingEnabled() ? 0
+                : togetherFeatures != 0 ? getShipOccluderList().size() : currentShipOccluders);
         shipInterface.setWorldFromShipSamplers(
             WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         shipInterface.setFloodGridValid(VsDynamicLight.isFloodGridValid(),
@@ -772,6 +794,26 @@ public class SodiumCompat {
 
     // --- Rendering ---------------------------------------------------------
 
+    /** Whether {@link #renderShipsFirst} drew this frame's opaque ships already. */
+    private static boolean shipsDrawnFirst;
+
+    /**
+     * Before the terrain's opaque layers: draws the ships' own, so that the terrain they hide is not shaded. Terrain near a
+     * ship takes its AO, its shadow and its light, and is the dearest there is. Left to {@link #renderShips}, after the
+     * terrain, where the order can matter to someone else: shader packs, Distant Horizons' fade, and overlay listeners.
+     */
+    public static void renderShipsFirst(final SodiumWorldRenderer renderer, final RenderSectionManager manager,
+        final RenderType layer, final ChunkRenderMatrices matrices, final double x, final double y, final double z) {
+        if (layer != RenderType.solid()) return;
+        shipsDrawnFirst = false;
+        if (ShipRenderConfig.shaderPackActive() || ShipRenderViews.hasOverlayListeners()
+            || LoadedMods.getDistantHorizons()) return;
+        advanceFrameToken();
+        renderShipsForPass(renderer, manager, matrices, DefaultTerrainRenderPasses.SOLID, x, y, z);
+        renderShipsForPass(renderer, manager, matrices, DefaultTerrainRenderPasses.CUTOUT, x, y, z);
+        shipsDrawnFirst = true;
+    }
+
     /**
      * Entry point from the {@code drawChunkLayer} tail. {@code renderer} is the sodium world renderer
      * whose private per-frame GPU state (uniform buffer, fog, translucency-sorting flag) the ship draws
@@ -780,33 +822,15 @@ public class SodiumCompat {
     public static void renderShips(final SodiumWorldRenderer renderer, final RenderSectionManager manager,
         final RenderType renderLayer, final ChunkRenderMatrices matrices, final double x, final double y,
         final double z) {
+        // Ship light is rebuilt before the frame, in MixinLevelRenderer, whichever renderer draws the ships.
         advanceFrameToken();
 
-        final Minecraft minecraft = Minecraft.getInstance();
-        final ClientLevel level = minecraft.level;
-
-        minecraft.getProfiler().push("vs_dynamic_lighting");
-        // The CPU BFS is expensive enough that it only runs every 15th frame — visible as ship
-        // lights lagging the hull. The compute flood is cheap enough to run every frame, so it
-        // isn't throttled.
-        // (be aware this is frames, not ticks)
-        try {
-            if (VsDynamicLight.isGpuFloodActive() || frameToken % 15 == 0) {
-                populateWorldFromShipsForFrame(level);
-                populateLightSectionStorage(level);
-                populateBiomeSectionStorage(level);
-                dispatchGpuLightFlood();
-                if (LoadedMods.getFlywheel() != FlywheelVersion.NONE) {
-                    FlywheelDynLightCompat.updateDynamicLightingForFlywheel(level);
-                }
-            }
-        } finally {
-            minecraft.getProfiler().pop();
-        }
-
         if (renderLayer == RenderType.solid()) {
-            renderShipsForPass(renderer, manager, matrices, DefaultTerrainRenderPasses.SOLID, x, y, z);
-            renderShipsForPass(renderer, manager, matrices, DefaultTerrainRenderPasses.CUTOUT, x, y, z);
+            if (!shipsDrawnFirst) {
+                renderShipsForPass(renderer, manager, matrices, DefaultTerrainRenderPasses.SOLID, x, y, z);
+                renderShipsForPass(renderer, manager, matrices, DefaultTerrainRenderPasses.CUTOUT, x, y, z);
+            }
+            shipsDrawnFirst = false;
         } else if (renderLayer == RenderType.translucent()) {
             renderShipsForPass(renderer, manager, matrices, DefaultTerrainRenderPasses.TRANSLUCENT, x, y, z);
         }
@@ -935,7 +959,8 @@ public class SodiumCompat {
                 continue;
             }
             renderableShips.add(new PassShip(ship, entry.getValue(), materials, materials == null
-                && NativeShipPieces.pieces(Minecraft.getInstance().level, ship.getId()).isEmpty()));
+                && NativeShipPieces.pieces(Minecraft.getInstance().level, ship.getId()).isEmpty(),
+                VSClientGameUtils.distanceToAabbSq(ship.getRenderAABB(), x, y, z)));
         }
         if (renderableShips.isEmpty()) {
             return;
@@ -944,9 +969,25 @@ public class SodiumCompat {
             renderableShips.sort((a, b) -> Double.compare(
                 b.ship.getRenderTransform().getPosition().distanceSquared(x, y, z),
                 a.ship.getRenderTransform().getPosition().distanceSquared(x, y, z)));
+        } else if (pass.isTranslucent()) {
+            // What blends goes over what is behind it.
+            renderableShips.sort((a, b) -> Double.compare(b.distance, a.distance));
+        } else {
+            // Nearest first, so what a ship hides is not shaded before it: in a pile most faces are hidden, and those between
+            // the ships are the ones with the most ship AO to work out.
+            renderableShips.sort((a, b) -> Double.compare(a.distance, b.distance));
         }
 
         final DefaultChunkRenderer chunkRenderer = (DefaultChunkRenderer) manager.getChunkRenderer();
+        // The world's matrices: written already unless this comes before its first layer.
+        uniforms.update(commandList, matrices, fog);
+        if (!pass.isTranslucent() && renderableShips.size() > 1 && !ShipRenderConfig.shaderPackActive()) {
+            drawTogether(chunkRenderer, uniforms, fog, matrices, pass, x, y, z, commandList, renderableShips, storage,
+                biomeStorage);
+            if (renderableShips.isEmpty()) {
+                return;
+            }
+        }
         final DrawScratch scratch = new DrawScratch();
 
         for (int i = 0; i < renderableShips.size(); i++) {
@@ -972,7 +1013,97 @@ public class SodiumCompat {
     }
 
     /** A ship of one pass. Plain: drawn whole, with nothing but the ship program's own uniforms. */
-    private record PassShip(ClientShip ship, ShipRenderLists list, ShipMaterialStack materials, boolean plain) {
+    private record PassShip(ClientShip ship, ShipRenderLists list, ShipMaterialStack materials, boolean plain,
+        double distance) {
+    }
+
+    /**
+     * Draws the ships that can be with one call ({@link ShipIndirectDraw}) and takes them off the list. Those are the ones
+     * drawn whole, with the plain ship program and the pass's fog; none while something listens for each ship's draw,
+     * which then has to be a draw of its own. Not for the translucent pass, whose quads are sorted, with indices per ship.
+     */
+    private static void drawTogether(final DefaultChunkRenderer chunkRenderer, final UniformBufferManager uniforms,
+        final FogParameters fog, final ChunkRenderMatrices matrices, final TerrainRenderPass pass, final double x,
+        final double y, final double z, final CommandList commandList, final List<PassShip> ships,
+        final VsShipLightStorage storage, final VsShipBiomeColorStorage biomeStorage) {
+        if (!VsShipDrawList.isAvailable() || !anyShipShaderFeatureEnabled()
+            || VSGameConfig.CLIENT.getDebugFloodPaint() >= 3
+            || VSGameEvents.INSTANCE.getRenderShipSodium().getHasListeners()
+            || VSGameEvents.INSTANCE.getPostRenderShipSodium().getHasListeners()) return;
+        final int originX = (int) Math.floor(x), originY = (int) Math.floor(y), originZ = (int) Math.floor(z);
+        final boolean lighting = VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
+        final Vector3d camera = new Vector3d();
+        final Matrix4d toCameraRel = new Matrix4d();
+        ShipIndirectDraw.begin();
+        for (final Iterator<PassShip> it = ships.iterator(); it.hasNext();) {
+            final PassShip ship = it.next();
+            final ShipTransform transform = ship.ship.getRenderTransform();
+            if (transform.getShipToWorldScaling().x() != 1.0 || !ship.plain) continue;
+            transform.getWorldToShip().transformPosition(camera.set(x, y, z));
+            // As drawShip's localToCameraRel: ship space around the camera to the world around the camera's block.
+            toCameraRel.identity().translate(-originX, -originY, -originZ).mul(transform.getShipToWorld()).translate(camera);
+            int index = -1;
+            int faces = 0;
+            if (lighting) {
+                index = getShipOccluderList().indexOfShip(ship.ship.getId());
+                faces = getShipOccluderList().facesShaded(ship.ship, index);
+            }
+            ShipIndirectDraw.ship(toCameraRel, index, faces);
+            ShipIndirectDraw.add(ship.list, pass, new CameraTransform(camera.x, camera.y, camera.z));
+            it.remove();
+        }
+        final ShaderChunkRendererAccessor accessor = (ShaderChunkRendererAccessor) chunkRenderer;
+        final ChunkShaderOptions options = new ChunkShaderOptions(ChunkFogMode.SMOOTH, pass, accessor.getVertexType());
+        ShipIndirectDraw.upload(commandList, accessor.getVertexType().getVertexFormat());
+        bindLists(storage, biomeStorage);
+        pushRenderOrigin(originX, originY, originZ);
+        boolean drew = false;
+        try {
+            // The sides no ship is in front of go first: they are the outside of a pile, and hide most of the sides that are
+            // shaded, which cost the most to draw.
+            for (int list = VsShipDrawList.PLAIN; list >= VsShipDrawList.SHADED; list--) {
+                if (ShipIndirectDraw.isEmpty(list)) continue;
+                togetherFeatures = list == VsShipDrawList.SHADED ? FEATURE_INDIRECT : FEATURE_INDIRECT | FEATURE_NO_SHIP_AO;
+                final GlProgram<ChunkShaderInterface> program = getOrCreateShipProgram(options);
+                accessor.setActiveProgram(program);
+                if (!drew) pass.startDrawing();
+                drew = true;
+                program.bind();
+                program.getInterface().setupState(pass, fog, uniforms.getUniformBuffer(),
+                    uniforms.getSectionTimeInfoTexture(commandList));
+                setupShipShaderState(program, null);
+                ((ShipThing) program.getInterface()).setPassRegion(program.handle(), (float) (originX - x),
+                    (float) (originY - y), (float) (originZ - z));
+                ShipIndirectDraw.draw(commandList, list);
+            }
+        } finally {
+            togetherFeatures = 0;
+            if (drew) {
+                accessor.invokeEnd(pass);
+                programEnded();
+            }
+        }
+    }
+
+    /**
+     * Binds what the ship programs' samplers read, unless another draw of this layer has. The same set as
+     * MixinDefaultChunkRenderer's branches: they share recordListsBound() state, so whichever runs first is the only one that
+     * binds, and anything missing here would be left unbound for both.
+     */
+    private static void bindLists(final VsShipLightStorage storage, final VsShipBiomeColorStorage biomeStorage) {
+        if (!needsListRebind()) return;
+        if (storage != null) {
+            storage.bind(LIGHT_SECTIONS_TEXTURE_UNIT, LIGHT_LUT_TEXTURE_UNIT);
+        }
+        if (biomeStorage != null) {
+            biomeStorage.bind(BIOME_SECTIONS_TEXTURE_UNIT, BIOME_LUT_TEXTURE_UNIT);
+        }
+        if (VSGameConfig.CLIENT.getDynamicShipToWorldLighting()) {
+            getShipEmitterList().bind(SHIP_EMITTER_LIST_TEXTURE_UNIT);
+            getShipOccluderList().bind(SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
+            getWorldFromShipStorage().bind(WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
+        }
+        recordListsBound();
     }
 
     /** One ship's geometry of one pass, once for each place it shows up in: a ship going through a portal has several. */
@@ -1073,27 +1204,8 @@ public class SodiumCompat {
         else pushSelfShipIndex(-1);
         IS_RENDERING_SHIP.set(true);
 
-        // Bind the world-light + biome-color buffer textures so the ship shader can sample them.
-        // Bound only when the corresponding feature is enabled, and only once per frame — these are
-        // the same GL buffer textures for every ship this frame.
-        if (needsListRebind()) {
-            if (storage != null) {
-                storage.bind(LIGHT_SECTIONS_TEXTURE_UNIT, LIGHT_LUT_TEXTURE_UNIT);
-            }
-            if (biomeStorage != null) {
-                biomeStorage.bind(BIOME_SECTIONS_TEXTURE_UNIT, BIOME_LUT_TEXTURE_UNIT);
-            }
-            if (VSGameConfig.CLIENT.getDynamicShipToWorldLighting()) {
-                // Must bind the same set as MixinDefaultChunkRenderer's branches: they share
-                // recordListsBound() state, so whichever runs first in a frame is the only one
-                // that binds, and anything missing here would be left unbound for both.
-                getShipEmitterList().bind(SHIP_EMITTER_LIST_TEXTURE_UNIT);
-                getShipOccluderList().bind(SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
-                getWorldFromShipStorage().bind(
-                    WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
-            }
-            recordListsBound();
-        }
+        // The same GL buffer textures for every ship, so only once per layer.
+        bindLists(storage, biomeStorage);
 
         setLastShipInBatch(lastInBatch);
 

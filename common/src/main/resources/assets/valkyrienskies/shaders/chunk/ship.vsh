@@ -124,7 +124,7 @@ uniform vec3 u_RegionOffset;
 struct VsShipDraw {
     vec4 toCameraRel[3];    // the rows of u_LocalToCameraRel
     vec4 regionOffset;      // .xyz: u_RegionOffset
-    ivec4 ship;             // u_VsSelfShipIndex, u_VsShipAoFaces
+    ivec4 ship;             // u_VsSelfShipIndex, u_VsShipAoFaces; on Sodium 0.9 also what to add to u_RegionID and u_CurrentTime
 };
 layout(std430, binding = 6) readonly buffer VsShipDraws { VsShipDraw vs_shipDraws[]; };
 flat out int v_VsSelfShipIndex;
@@ -281,8 +281,15 @@ void main() {
     // Section fade-in. Computed unconditionally: u_SectionTimeInfo, u_CurrentTime and u_RegionID are
     // bound as required uniforms by DefaultShaderInterface, and GLSL would strip any of them that no
     // live code path reads, which makes the bind throw at link time.
-    int chunkFade = texelFetch(u_SectionTimeInfo, int((u_RegionID * 256u) + _draw_id)).r;
-    float fade = clamp(float(u_CurrentTime - chunkFade) * u_FadePeriodInv, 0.0, 1.0);
+#ifdef VS_SHIP_INDIRECT
+    uint region = u_RegionID + uint(shipDraw.ship.z);
+    int now = u_CurrentTime + shipDraw.ship.w;
+#else
+    uint region = u_RegionID;
+    int now = u_CurrentTime;
+#endif
+    int chunkFade = texelFetch(u_SectionTimeInfo, int((region * 256u) + _draw_id)).r;
+    float fade = clamp(float(now - chunkFade) * u_FadePeriodInv, 0.0, 1.0);
     v_FadeFactor = (chunkFade < 0) ? 1.0 : fade;
 #else
 #ifdef USE_FOG

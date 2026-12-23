@@ -587,17 +587,17 @@ public final class VsAutoTestHarness {
             // compare <label> <rounds> <frames> <name=DEFINE+DEFINE|name=>...
             case "compare" -> FrameTimer.compare(inst[2], Integer.parseInt(inst[3]), Integer.parseInt(inst[4]),
                 java.util.Arrays.copyOfRange(inst, 5, inst.length));
-            // ship_indirect on|off: whether ships are drawn together (ShipIndirectDraw), as if the GL context could not.
+            // ship_indirect on|off: whether ships are drawn together (VsShipDrawList), as if the GL context could not.
             case "ship_indirect" -> {
                 try {
-                    final var field = org.valkyrienskies.mod.compat.sodium.ShipIndirectDraw.class.getDeclaredField("available");
+                    final var field = org.valkyrienskies.mod.compat.sodium.shader.VsShipDrawList.class.getDeclaredField("available");
                     field.setAccessible(true);
                     field.set(null, "on".equalsIgnoreCase(inst[2]) ? null : Boolean.FALSE);
                 } catch (final ReflectiveOperationException e) {
                     throw new IllegalStateException("ship_indirect", e);
                 }
                 LOGGER.info("[autotest] ship_indirect {}: {}", inst[2],
-                    org.valkyrienskies.mod.compat.sodium.ShipIndirectDraw.isAvailable());
+                    org.valkyrienskies.mod.compat.sodium.shader.VsShipDrawList.isAvailable());
             }
             case "shader_defines" -> shaderDefines(inst.length > 2 ? join(inst, 2) : "");
             case "ship_field" -> spawnShipField(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
@@ -912,6 +912,15 @@ public final class VsAutoTestHarness {
         });
     }
 
+    /** The SodiumCompat of the Sodium that is loaded. */
+    private static Class<?> sodiumCompat() {
+        return switch (org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin.getSodiumGeneration()) {
+            case LEGACY -> org.valkyrienskies.mod.compat.sodium.SodiumCompat.class;
+            case MODERN -> org.valkyrienskies.mod.compat.sodium09.SodiumCompat.class;
+            case NONE -> throw new IllegalStateException("needs Sodium");
+        };
+    }
+
     /** Switches now, not in the next frame, and keeps the chunk programs a switch would delete: they take long to build. */
     @SuppressWarnings("unchecked")
     private static void switchRenderer(final Minecraft minecraft, final org.valkyrienskies.mod.common.config.ShipRenderer renderer) {
@@ -919,7 +928,7 @@ public final class VsAutoTestHarness {
         try {
             final List<java.util.Map<Object, Object>> live = new ArrayList<>(), kept = new ArrayList<>();
             for (final String name : new String[] {"cachedPrograms", "cachedWorldPrograms"}) {
-                final var field = org.valkyrienskies.mod.compat.sodium.SodiumCompat.class.getDeclaredField(name);
+                final var field = sodiumCompat().getDeclaredField(name);
                 field.setAccessible(true);
                 final var programs = (java.util.Map<Object, Object>) field.get(null);
                 live.add(programs);
@@ -944,7 +953,7 @@ public final class VsAutoTestHarness {
     @SuppressWarnings("unchecked")
     private static void shaderDefines(final String defines) {
         try {
-            final var field = org.valkyrienskies.mod.compat.sodium.SodiumCompat.class.getDeclaredField("cachedPrograms");
+            final var field = sodiumCompat().getDeclaredField("cachedPrograms");
             field.setAccessible(true);
             final var programs = (java.util.Map<Object, Object>) field.get(null);
             SHIP_PROGRAMS.put(shaderDefines, new java.util.HashMap<>(programs));

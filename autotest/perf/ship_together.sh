@@ -3,9 +3,10 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 D=autotest/perf/results/scripts/ship_together
+OPTIONS=forge/run/options.txt
+cp "$OPTIONS" "$OPTIONS.keep"
+trap 'mv "$OPTIONS.keep" "$OPTIONS"' EXIT
+# They move between two shots.
+sed -i 's/^renderClouds:.*/renderClouds:"false"/' "$OPTIONS"
 ./autotest/perf/run_script.sh ship_together autotest/ship_together.txt ship_together | grep -E 'run:|gl errors'
-rm -rf "$D/on" "$D/off"; mkdir -p "$D/on" "$D/off"
-for w in mixed turned grown fewer far; do
-    for m in on off; do cp "$D/g_${w}_$m.png" "$D/$m/$w.png"; done
-done
-python3 autotest/perf/shot_diff.py "$D/on" "$D/off" mixed.png turned.png grown.png fewer.png far.png
+python3 autotest/perf/shot_diff.py "$D" mixed turned grown fewer far

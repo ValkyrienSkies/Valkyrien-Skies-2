@@ -134,8 +134,8 @@ def programs(sources):
             fsh = sources[(SOURCE_GENERATION[gen], f"chunk/{role}.fsh")]
             for defines in feature_sets(gen, role):
                 yield f"{gen}/{role}[{' '.join(defines)}]", gen, vsh, fsh, GENERATIONS[gen]["base"] + defines
-                # Ships drawn many at once (ShipIndirectDraw), on the 0.5 generation only.
-                if role == "ship" and gen != "sodium09" and any(d in defines for d in (
+                # Ships drawn many at once (ShipIndirectDraw).
+                if role == "ship" and any(d in defines for d in (
                         "VS_DYNAMIC_LIGHT", "VS_DYNAMIC_SHADE", "VS_DYNAMIC_BIOME", "VS_SHIP_ON_SHIP")):
                     together = defines + ["VS_SHIP_INDIRECT"]
                     yield f"{gen}/{role}[{' '.join(together)}]", gen, vsh, fsh, GENERATIONS[gen]["base"] + together
