@@ -9,7 +9,7 @@ import net.minecraft.network.chat.Component.translatable
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.mod.common.command.arguments.ShipArgument
 import org.valkyrienskies.mod.common.config.VSGameConfig
-import org.valkyrienskies.mod.common.util.SplittingDisablerAttachment
+import org.valkyrienskies.mod.common.util.splitSettings
 
 object SplittingCommand {
     private const val SET_SPLITTING_MESSAGE = "command.valkyrienskies.set_splitting"
@@ -20,15 +20,13 @@ object SplittingCommand {
             .then(argument("ships", ShipArgument.ships())
                 .then(argument("enable", BoolArgumentType.bool())
                     .executes {
-                        val ships = ShipArgument.getShips(it, "ships")
+                        val ships = ShipArgument.getShips(it, "ships").filterIsInstance<LoadedServerShip>()
+                        if (ships.isEmpty()) return@executes 0
                         val enable = BoolArgumentType.getBool(it, "enable")
                         ships.forEach { ship ->
-                            if (ship is LoadedServerShip) {
-                                ship.setAttachment(SplittingDisablerAttachment(enable))
-                            }
+                            val settings = ship.splitSettings()
+                            if (enable) settings.enableSplitting() else settings.disableSplitting()
                         }
-
-                        if (ships.isEmpty()) return@executes 0
 
                         it.source.sendSuccess(
                             {

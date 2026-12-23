@@ -47,17 +47,16 @@ class ShipWelderItem(properties: Properties) : VSItem(properties.stacksTo(1)) {
             message("selected")
             return InteractionResult.CONSUME
         }
+        stack.removeTagKey(SELECTION)
         val target = level.shipObjectWorld.loadedShips.getById(selection.getLong("ship"))
         val targetPos = BlockPos.of(selection.getLong("pos"))
         val face = Direction.values().firstOrNull { it.name == selection.getString("face") }
         if (selection.getString("dimension") != level.dimension().location().toString() || target == null || face == null ||
             level.getLoadedShipManagingPos(targetPos)?.id != target.id) {
-            stack.removeTagKey(SELECTION)
             message("stale")
             return InteractionResult.CONSUME
         }
         val refusal = ShipWelder.start(level, player.uuid, target, targetPos, face, ship, ctx.clickedPos, ctx.clickedFace)
-        if (refusal == null) stack.removeTagKey(SELECTION)
         message(refusal ?: "pulling")
         return InteractionResult.CONSUME
     }

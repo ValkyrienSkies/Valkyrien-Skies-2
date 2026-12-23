@@ -4,7 +4,6 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.Vec3i
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
-import org.valkyrienskies.core.api.attachment.getAttachment
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
@@ -16,6 +15,7 @@ import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.util.logger
+import java.util.Collections
 import java.util.function.Consumer
 
 @OptIn(GameTickOnly::class)
@@ -67,7 +67,8 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
     fun split(level: Level, shipId: ShipId, after: Consumer<ServerShip>? = null) {
         if (level !is ServerLevel) return
         val loadedShip: LoadedServerShip = level.shipObjectWorld.loadedShips.getById(shipId) ?: return
-        if (loadedShip.getAttachment<SplittingDisablerAttachment>()?.canSplit() == false) return
+        val settings = loadedShip.splitSettings()
+        if (!settings.canSplit()) return
 
         val allBlocks = collectShipBlocks(level, loadedShip) ?: run {
             // Give missing chunks time to load before the next scan.
@@ -95,9 +96,8 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
             }
         }
         val retained = SplitOwnership.retainedComponent(components, anchors)
-        java.util.Collections.swap(components, 0, retained)
-        loadedShip.getAttachment(SplittingDisablerAttachment::class.java)?.disableSplitting()
-        try {
+        Collections.swap(components, 0, retained)
+        settings.hold().use {
             for (i in 1 until components.size) {
                 val comp = components[i]
                 if (comp.isEmpty()) continue
@@ -105,8 +105,6 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
                 SPLITLOGGER.logger.debug("[split-debug] split off new ship ${newShip.id} (${comp.size} blocks)")
                 after?.accept(newShip)
             }
-        } finally {
-            loadedShip.getAttachment(SplittingDisablerAttachment::class.java)?.enableSplitting()
         }
     }
 
