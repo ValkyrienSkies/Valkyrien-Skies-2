@@ -33,6 +33,11 @@ import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 
 @Mixin(DefaultChunkRenderer.class)
 public abstract class MixinDefaultChunkRenderer {
+    @Inject(method = "<init>", at = @At("RETURN"), remap = false)
+    private void vs$startPrograms(final CallbackInfo ci) {
+        SodiumCompat.startPrograms(((ShaderChunkRendererAccessor) this).getVertexType());
+    }
+
     @Shadow
     @Final
     private MultiDrawBatch batch;

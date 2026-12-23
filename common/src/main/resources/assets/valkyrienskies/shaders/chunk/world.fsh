@@ -12,7 +12,10 @@
 // One source for every Sodium generation; see the world vertex shader for what differs.
 
 #ifndef VS_SODIUM_09
+// The shadow map stands in where the flood does not carry sky light; a program without it builds in a tenth of the time.
+#ifdef VS_SHIP_SHADOW_MAP
 #import <valkyrienskies:include/ship_shadows.glsl>
+#endif
 #import <valkyrienskies:include/emitter_groups.glsl>
 #endif
 #import <sodium:include/fog.glsl>
@@ -338,8 +341,12 @@ void main() {
 #ifdef VS_SODIUM_09
     vec4 lightSample = texture(u_LightTex, clamp(lightCoord, vec2(WS_UV_MIN), vec2(WS_UV_MAX)));
 #else
+#ifndef VS_SHIP_SHADOW_MAP
+    vec4 lightSample = texture(u_LightTex, clamp(lightCoord, vec2(WS_UV_MIN), vec2(WS_UV_MAX)));
+#else
     vec4 lightSample = vs_shipShadowLight(u_LightTex,
         clamp(lightCoord, vec2(WS_UV_MIN), vec2(WS_UV_MAX)), worldPos + v_WorldNormal * 0.04, v_WorldNormal);
+#endif
 #endif
 
     // Tint x lightmap. AO and shade are applied below as a single combined multiplier so vanilla world

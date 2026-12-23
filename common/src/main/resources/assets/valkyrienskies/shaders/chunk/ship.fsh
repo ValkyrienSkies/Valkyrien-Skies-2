@@ -55,7 +55,10 @@ uniform usamplerBuffer u_VsLightLut;
 #ifdef VS_SHIP_ON_SHIP
 #ifndef VS_SODIUM_09
 // Use the shared shadow boxes when ships affect world lighting.
+// The shadow map stands in where the flood does not carry sky light; a program without it builds in a tenth of the time.
+#ifdef VS_SHIP_SHADOW_MAP
 #import <valkyrienskies:include/ship_shadows.glsl>
+#endif
 #import <valkyrienskies:include/emitter_groups.glsl>
 #endif
 // Per-frame ship-emitter list. TWO RGBA32F texels per emitter:
@@ -743,7 +746,7 @@ void main() {
 
     vec4 lightSample = texture(u_LightTex, lightCoord);
 #ifndef VS_SODIUM_09
-#ifdef VS_SHIP_ON_SHIP
+#if defined(VS_SHIP_ON_SHIP) && defined(VS_SHIP_SHADOW_MAP)
     if (!isFullbright) {
         lightSample = vs_shipShadowLight(u_LightTex, lightCoord,
             v_CameraRelWorldPos + vec3(u_VsRenderOrigin) + worldN * 0.04, worldN);

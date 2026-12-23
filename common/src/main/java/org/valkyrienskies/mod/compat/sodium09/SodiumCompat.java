@@ -1,5 +1,9 @@
 package org.valkyrienskies.mod.compat.sodium09;
 
+import org.valkyrienskies.mod.compat.sodium.shader.VsProgramBuild;
+import net.caffeinemc.mods.sodium.client.render.chunk.vertex.format.ChunkVertexType;
+import net.caffeinemc.mods.sodium.client.render.chunk.shader.ShaderBindingContext;
+import java.util.function.Function;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.ArrayList;
@@ -10,10 +14,8 @@ import java.util.Map;
 import net.caffeinemc.mods.sodium.client.gl.device.CommandList;
 import net.caffeinemc.mods.sodium.client.gl.device.RenderDevice;
 import net.caffeinemc.mods.sodium.client.gl.shader.GlProgram;
-import net.caffeinemc.mods.sodium.client.gl.shader.GlShader;
 import net.caffeinemc.mods.sodium.client.gl.shader.ShaderConstants;
 import net.caffeinemc.mods.sodium.client.gl.shader.ShaderParser;
-import net.caffeinemc.mods.sodium.client.gl.shader.ShaderType;
 import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
 import net.caffeinemc.mods.sodium.client.render.chunk.ChunkRenderMatrices;
 import net.caffeinemc.mods.sodium.client.render.chunk.DefaultChunkRenderer;
@@ -197,6 +199,8 @@ public class SodiumCompat {
 
     private static final Map<ShaderCacheKey, GlProgram<ShipThing>> cachedPrograms = new HashMap<>();
     private static final Map<ShaderCacheKey, GlProgram<WorldThing>> cachedWorldPrograms = new HashMap<>();
+    /** Programs the driver is building; see {@link #startPrograms}. */
+    private static final Map<ShaderCacheKey, VsProgramBuild> shipBuilds = new HashMap<>(), worldBuilds = new HashMap<>();
 
     private static final ThreadLocal<Matrix4f> CURRENT_TRANSFORM = new ThreadLocal<>();
     private static final ThreadLocal<Matrix4f> CURRENT_LOCAL_TO_WORLD = new ThreadLocal<>();
@@ -344,10 +348,10 @@ public class SodiumCompat {
         if (VSGameConfig.CLIENT.getDebugFloodPaint() >= 3) {
             features |= FEATURE_DEBUG_SHIP_LIGHT;
         }
-        final ShaderCacheKey key = new ShaderCacheKey(options, features);
+        final ShaderCacheKey key = new ShaderCacheKey(programOptions(options), features);
         GlProgram<ShipThing> program = cachedPrograms.get(key);
         if (program == null) {
-            program = createShipShader("chunk/ship", options, features);
+            program = finishShipProgram(key);
             cachedPrograms.put(key, program);
         }
         return (GlProgram<ChunkShaderInterface>) (Object) program;
@@ -355,6 +359,16 @@ public class SodiumCompat {
 
     @SuppressWarnings("unchecked")
     public static GlProgram<ChunkShaderInterface> getOrCreateWorldProgram(final ChunkShaderOptions options) {
+        final ShaderCacheKey key = new ShaderCacheKey(programOptions(options), worldFeatureBits());
+        GlProgram<WorldThing> program = cachedWorldPrograms.get(key);
+        if (program == null) {
+            program = finishWorldProgram(key);
+            cachedWorldPrograms.put(key, program);
+        }
+        return (GlProgram<ChunkShaderInterface>) (Object) program;
+    }
+
+    private static int worldFeatureBits() {
         // The world shader has one VS feature of its own — the flood-grid gate — so it needs the same
         // (options, features) cache key the ship shader uses, not options alone.
         int features = VsDynamicLight.isGpuFloodActive() ? FEATURE_FLOOD_GRID : 0;
@@ -366,14 +380,7 @@ public class SodiumCompat {
                 features |= FEATURE_DEBUG_FLOOD_2;
             }
         }
-        features |= aoFeatures();
-        final ShaderCacheKey key = new ShaderCacheKey(options, features);
-        GlProgram<WorldThing> program = cachedWorldPrograms.get(key);
-        if (program == null) {
-            program = createWorldShader("chunk/world", options, features);
-            cachedWorldPrograms.put(key, program);
-        }
-        return (GlProgram<ChunkShaderInterface>) (Object) program;
+        return features | aoFeatures();
     }
 
     /**
@@ -387,53 +394,89 @@ public class SodiumCompat {
         return VSGameConfig.CLIENT.getDynamicShipToWorldLighting();
     }
 
-    private static GlProgram<ShipThing> createShipShader(final String path, final ChunkShaderOptions options,
-        final int features) {
-        final ShaderConstants constants = createShaderConstants(options, features);
+    private static final String[] CHUNK_ATTRIBUTE_NAMES = {"a_Position", "a_Color", "a_TexCoord", "a_LightAndData"};
+    private static final int[] CHUNK_ATTRIBUTE_LOCATIONS = {ChunkShaderBindingPoints.ATTRIBUTE_POSITION,
+        ChunkShaderBindingPoints.ATTRIBUTE_COLOR, ChunkShaderBindingPoints.ATTRIBUTE_TEXTURE,
+        ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX};
 
+    private static VsProgramBuild startShipProgram(final ChunkShaderOptions options, final int features) {
+        final ShaderConstants constants = createShaderConstants(options, features);
         final Map<String, String> includes = (features & FEATURE_MATERIAL) == 0 ? Map.of()
             : ShipMaterials.terrainInclude(Minecraft.getInstance().getResourceManager());
         final boolean indirect = (features & FEATURE_INDIRECT) != 0;
-        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants, Map.of(), indirect);
-        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants, includes, indirect);
+        return VsProgramBuild.start("chunk/ship", vsShaderSource("chunk/ship.vsh", constants, Map.of(), indirect),
+            vsShaderSource("chunk/ship.fsh", constants, includes, indirect),
+            CHUNK_ATTRIBUTE_NAMES, CHUNK_ATTRIBUTE_LOCATIONS, ChunkShaderBindingPoints.FRAG_COLOR);
+    }
 
-        try {
-            return GlProgram.builder(new ResourceLocation("valkyrienskies", "chunk_shader"))
-                .attachShader(vertShader)
-                .attachShader(fragShader)
-                .bindAttribute("a_Position", ChunkShaderBindingPoints.ATTRIBUTE_POSITION)
-                .bindAttribute("a_Color", ChunkShaderBindingPoints.ATTRIBUTE_COLOR)
-                .bindAttribute("a_TexCoord", ChunkShaderBindingPoints.ATTRIBUTE_TEXTURE)
-                .bindAttribute("a_LightAndData", ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX)
-                .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR)
-                .link(shader -> new ShipThing(shader, options, features));
-        } finally {
-            vertShader.delete();
-            fragShader.delete();
+    private static VsProgramBuild startWorldProgram(final ChunkShaderOptions options, final int features) {
+        final ShaderConstants constants = createShaderConstants(options, features);
+        return VsProgramBuild.start("chunk/world", vsShaderSource("chunk/world.vsh", constants, Map.of(), false),
+            vsShaderSource("chunk/world.fsh", constants, Map.of(), false),
+            CHUNK_ATTRIBUTE_NAMES, CHUNK_ATTRIBUTE_LOCATIONS, ChunkShaderBindingPoints.FRAG_COLOR);
+    }
+
+    // These return Sodium's own type: the dev launcher merges the types a variable can hold by loading them, and one
+    // generation's are missing when the other runs.
+    private static GlProgram<ShipThing> finishShipProgram(final ShaderCacheKey key) {
+        final VsProgramBuild started = shipBuilds.remove(key);
+        final VsProgramBuild build = started != null ? started : startShipProgram(key.options(), key.vsFeatureBits());
+        return new VsProgram<>(build.finish(),
+            shader -> new ShipThing(shader, key.options(), key.vsFeatureBits()));
+    }
+
+    private static GlProgram<WorldThing> finishWorldProgram(final ShaderCacheKey key) {
+        final VsProgramBuild started = worldBuilds.remove(key);
+        final VsProgramBuild build = started != null ? started : startWorldProgram(key.options(), key.vsFeatureBits());
+        return new VsProgram<>(build.finish(),
+            shader -> new WorldThing(shader, key.options(), key.vsFeatureBits()));
+    }
+
+    /** Sodium's program object around one of VS's. */
+    private static final class VsProgram<T> extends GlProgram<T> {
+        VsProgram(final int program, final Function<ShaderBindingContext, T> shaderInterface) {
+            super(program, shaderInterface);
         }
     }
 
-    private static GlProgram<WorldThing> createWorldShader(final String path,
-        final ChunkShaderOptions options, final int features) {
-        final ShaderConstants constants = createShaderConstants(options, features);
-
-        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants, Map.of(), false);
-        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants, Map.of(), false);
-
-        try {
-            return GlProgram.builder(new ResourceLocation("valkyrienskies", "world_chunk_shader"))
-                .attachShader(vertShader)
-                .attachShader(fragShader)
-                .bindAttribute("a_Position", ChunkShaderBindingPoints.ATTRIBUTE_POSITION)
-                .bindAttribute("a_Color", ChunkShaderBindingPoints.ATTRIBUTE_COLOR)
-                .bindAttribute("a_TexCoord", ChunkShaderBindingPoints.ATTRIBUTE_TEXTURE)
-                .bindAttribute("a_LightAndData", ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX)
-                .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR)
-                .link(shader -> new WorldThing(shader, options, features));
-        } finally {
-            vertShader.delete();
-            fragShader.delete();
+    /**
+     * Starts building every program that drawing the world and ships with today's settings takes, for a renderer of
+     * this vertex type, so that they are ready, or on their way, when they are first drawn with.
+     */
+    public static void startPrograms(final ChunkVertexType vertexType) {
+        if (ShipRenderConfig.shaderPackActive() || !VsProgramBuild.inParallel()) return;
+        for (final TerrainRenderPass pass : DefaultTerrainRenderPasses.ALL) {
+            final ChunkShaderOptions options = programOptions(
+                new ChunkShaderOptions(ChunkFogMode.SMOOTH, pass, vertexType));
+            if (shouldUseWorldFromShipShader()) startWorldProgram(new ShaderCacheKey(options, worldFeatureBits()));
+            final int ship = computeFeatureBits();
+            if ((ship & ~FEATURE_AO_BITS) == 0) continue;
+            if (pass.isTranslucent() || !VsShipDrawList.isAvailable()) {
+                startShipProgram(new ShaderCacheKey(options, ship));
+            } else {
+                startShipProgram(new ShaderCacheKey(options, ship | FEATURE_INDIRECT));
+                startShipProgram(new ShaderCacheKey(options, ship | FEATURE_INDIRECT | FEATURE_NO_SHIP_AO));
+            }
         }
+    }
+
+    private static void startWorldProgram(final ShaderCacheKey key) {
+        if (cachedWorldPrograms.containsKey(key)) return;
+        worldBuilds.computeIfAbsent(key, k -> startWorldProgram(k.options(), k.vsFeatureBits()));
+    }
+
+    private static void startShipProgram(final ShaderCacheKey key) {
+        if (cachedPrograms.containsKey(key)) return;
+        shipBuilds.computeIfAbsent(key, k -> startShipProgram(k.options(), k.vsFeatureBits()));
+    }
+
+    /**
+     * The options with a pass standing for all that ask the same of a program, which is only whether it discards: solid
+     * and translucent terrain draw with one program instead of each having the driver build the same one.
+     */
+    private static ChunkShaderOptions programOptions(final ChunkShaderOptions options) {
+        return new ChunkShaderOptions(options.fog(), options.pass().supportsFragmentDiscard()
+            ? DefaultTerrainRenderPasses.CUTOUT : DefaultTerrainRenderPasses.SOLID, options.vertexType());
     }
 
     /**
@@ -441,11 +484,10 @@ public class SodiumCompat {
      * settled, read through VS's own class loader: on Forge, Sodium's loader cannot see VS's resources) and then
      * Sodium's parser (the program's defines, Sodium's own imports).
      */
-    private static GlShader loadVsShader(final ShaderType type, final String path,
-        final ShaderConstants constants, final Map<String, String> includes, final boolean indirect) {
+    private static String vsShaderSource(final String path, final ShaderConstants constants,
+        final Map<String, String> includes, final boolean indirect) {
         final String source = VsShaderSource.load(path, VsShaderSource.SODIUM_09, includes);
-        return new GlShader(type, new ResourceLocation("valkyrienskies", path),
-            ShaderParser.parseShader(indirect ? VsShaderSource.indirect(source) : source, constants));
+        return ShaderParser.parseShader(indirect ? VsShaderSource.indirect(source) : source, constants).src();
     }
 
     /**

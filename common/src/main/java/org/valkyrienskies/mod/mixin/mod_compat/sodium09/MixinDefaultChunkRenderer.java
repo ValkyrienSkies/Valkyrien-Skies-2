@@ -11,7 +11,9 @@ import net.caffeinemc.mods.sodium.client.util.FogParameters;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
@@ -27,6 +29,11 @@ import org.valkyrienskies.mod.compat.sodium09.SodiumCompat;
  */
 @Mixin(value = DefaultChunkRenderer.class, remap = false)
 public abstract class MixinDefaultChunkRenderer {
+    @Inject(method = "<init>", at = @At("RETURN"))
+    private void vs$startPrograms(final CallbackInfo ci) {
+        SodiumCompat.startPrograms(((ShaderChunkRendererAccessor) this).getVertexType());
+    }
+
 
     @Redirect(
         method = "render",

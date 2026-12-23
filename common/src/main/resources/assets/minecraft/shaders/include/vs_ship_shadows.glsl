@@ -65,8 +65,13 @@ void vs_checkBlocker(vec2 uv, int layer, bool hasBottomLayer, float invMapSpan,
     }
 }
 
-// Each tap below is written out rather than read from a table in a loop: a const vec2[] indexed in a
-// loop is copied into local memory at the start of every fragment, filter or not.
+// The filter's 16 taps: a sunflower spiral over the unit disk. Worked out rather than read from a table: a const vec2[]
+// indexed in a loop is copied into local memory at the start of every fragment, filter or not. And looped over rather than
+// written out: the driver inlines every call, and with each tap a call of its own a program took it 20 seconds to build.
+vec2 vs_shadowDisk(int i) {
+    float angle = float(i) * 2.39996323;
+    return sqrt((float(i) + 0.5) / 16.0) * vec2(cos(angle), sin(angle));
+}
 
 // One disk-filter sample at offset `offset`, mirrored out of the receiver's face.
 float vs_shadowDiskTap(vec2 offset, vec2 outward, vec2 uv, float radius, float invMapSpan, bool horizontal,
@@ -153,22 +158,9 @@ float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
     if (blurGrowth <= 0.0) {
         float radius = min(8.0, softness);
         float sum = 0.0;
-    sum += vs_shadowDiskTap(vec2(0.17677670, 0.00000000), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(-0.22577219, 0.20682582), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(0.03455805, -0.39377118), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(0.28457122, 0.37117276), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(-0.52222319, -0.09237393), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(0.49469539, -0.31468471), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(-0.16546593, 0.61552500), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(-0.31556147, -0.60759440), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(0.68464216, 0.25003022), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(-0.71225609, 0.29400896), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(0.34335450, -0.73372862), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(0.25373024, 0.80893199), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(-0.76474589, -0.44318588), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(0.89713398, -0.19723239), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(-0.54750690, 0.77877223), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
-    sum += vs_shadowDiskTap(vec2(-0.12648677, -0.97608970), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
+        for (int i = 0; i < 16; i++) {
+            sum += vs_shadowDiskTap(vs_shadowDisk(i), outward, uv, radius, invMapSpan, horizontal, layer, receiverXZ, depth, slope, bias, beside);
+        }
         return sum / 16.0;
     }
 
@@ -185,71 +177,42 @@ float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
     // Dense inner ring (4 cardinal + 4 diagonal) guarantees catching any edge/corner within softness
     float innerRadius = min(maxSearch, clamp(softness, 0.35, 1.0));
     // Fixed disk samples avoid aligned filter rows at a moving silhouette.
-    vs_shadowBlockerTap(vec2(1.0, 0.0), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, innerRadius, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-1.0, 0.0), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, innerRadius, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.0, 1.0), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, innerRadius, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.0, -1.0), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, innerRadius, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.70710678, 0.70710678), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, innerRadius, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.70710678, 0.70710678), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, innerRadius, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.70710678, -0.70710678), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, innerRadius, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.70710678, -0.70710678), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, innerRadius, beside, rNear, rFar, foundNear, foundFar);
+    for (int i = 0; i < 8; i++) {
+        float angle = float(i) * 0.78539816;
+        vs_shadowBlockerTap(vec2(cos(angle), sin(angle)), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, innerRadius, beside, rNear, rFar, foundNear, foundFar);
+    }
 
     // Outer disk search up to maxSearch
-    vs_shadowBlockerTap(vec2(0.17677670, 0.00000000), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.22577219, 0.20682582), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.03455805, -0.39377118), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.28457122, 0.37117276), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.52222319, -0.09237393), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.49469539, -0.31468471), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.16546593, 0.61552500), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.31556147, -0.60759440), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.68464216, 0.25003022), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.71225609, 0.29400896), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.34335450, -0.73372862), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.25373024, 0.80893199), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.76474589, -0.44318588), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(0.89713398, -0.19723239), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.54750690, 0.77877223), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
-    vs_shadowBlockerTap(vec2(-0.12648677, -0.97608970), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
+    for (int i = 0; i < 16; i++) {
+        vs_shadowBlockerTap(vs_shadowDisk(i), outward, uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth, maxSearch, beside, rNear, rFar, foundNear, foundFar);
+    }
 
     if (!foundFar) return 1.0;
 
     bool useNear = foundNear;
     bool useFar = !foundNear || rFar > rNear + 0.25;
     float sum = 0.0;
-    sum += vs_shadowRayTap(vec2(0.17677670, 0.00000000), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(-0.22577219, 0.20682582), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(0.03455805, -0.39377118), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(0.28457122, 0.37117276), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(-0.52222319, -0.09237393), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(0.49469539, -0.31468471), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(-0.16546593, 0.61552500), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(-0.31556147, -0.60759440), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(0.68464216, 0.25003022), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(-0.71225609, 0.29400896), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(0.34335450, -0.73372862), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(0.25373024, 0.80893199), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(-0.76474589, -0.44318588), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(0.89713398, -0.19723239), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(-0.54750690, 0.77877223), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
-    sum += vs_shadowRayTap(vec2(-0.12648677, -0.97608970), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
+    for (int i = 0; i < 16; i++) {
+        sum += vs_shadowRayTap(vs_shadowDisk(i), outward, uv, layer, horizontal, receiverXZ, depth, slope, bias, rNear, rFar, useNear, useFar, invMapSpan, softness, blurGrowth, beside);
+    }
     return sum / 16.0;
 }
 
 float vs_shipSkyVisibility(vec3 worldPos, vec3 worldNormal) {
     vec3 pos = worldPos - u_VsShipShadowOrigin;
-    for (int layer = 0; layer < 3; layer++) {
+    float visibility = 0.0;
+    float left = 1.0;
+    // The finest map that holds the point, fading into the next one towards its edge; open sky past the last.
+    for (int layer = 0; layer < 3 && left > 0.0; layer++) {
         vec4 map = u_VsShipShadowCascades[layer];
         vec2 offset = abs(pos.xz - map.xy);
-        float edge = map.z - max(offset.x, offset.y);
         // Leave room for the filter before changing maps.
-        if (edge <= 9.0) continue;
-        float visibility = vs_shadowCascade(pos, worldNormal, layer);
-        if (edge >= 17.0) return visibility;
-        float next = layer < 2 ? vs_shadowCascade(pos, worldNormal, layer + 1) : 1.0;
-        return mix(next, visibility, smoothstep(9.0, 17.0, edge));
+        float share = left * smoothstep(9.0, 17.0, map.z - max(offset.x, offset.y));
+        if (share <= 0.0) continue;
+        visibility += share * vs_shadowCascade(pos, worldNormal, layer);
+        left -= share;
     }
-    return 1.0;
+    return visibility + left;
 }
 
 vec4 vs_shipShadowLight(sampler2D lightmap, vec2 lightCoord, vec3 worldPos, vec3 worldNormal) {

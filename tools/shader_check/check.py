@@ -99,6 +99,9 @@ def feature_sets(gen, role):
     else:
         sets = [[], ["VS_FLOOD_GRID"], ["VS_FLOOD_GRID", "VS_DEBUG_FLOOD=1"], ["VS_FLOOD_GRID", "VS_DEBUG_FLOOD=2"],
                 ["VS_FLOOD_GRID", "VS_DEBUG_SHIP_LIGHT=3"]]
+    # The shadow map, on the fullest set and without the flood, whose sky light replaces it.
+    if gen != "sodium09":
+        sets += [max(sets, key=len) + ["VS_SHIP_SHADOW_MAP"], (["VS_SHIP_ON_SHIP"] if role == "ship" else []) + ["VS_SHIP_SHADOW_MAP"]]
     # The AO variants on the program with every other feature on (they only touch ship AO); every other set with
     # the default AO.
     out = [list(f) for f in sets]

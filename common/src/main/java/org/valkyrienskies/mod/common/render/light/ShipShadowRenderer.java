@@ -174,6 +174,12 @@ public final class ShipShadowRenderer {
         return new Geometry(result, dynamic[0], shapeBounds);
     }
 
+    /** Whether the settings call for the shadow map, so that chunk programs have to read it (VS_SHIP_SHADOW_MAP). */
+    public static boolean isInUse() {
+        return VSGameConfig.CLIENT.getShipShadows() && VSGameConfig.CLIENT.getShipShadowStrength() > 0.0
+            && !VsDynamicLight.isSkyFlooded();
+    }
+
     public static boolean isActive() {
         return VSGameConfig.CLIENT.getShipShadows() && ready && !VsDynamicLight.isSkyFlooded()
             && VSGameConfig.CLIENT.getShipShadowStrength() > 0.0;
