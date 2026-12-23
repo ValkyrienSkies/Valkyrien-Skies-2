@@ -8,9 +8,8 @@ import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
 import org.valkyrienskies.core.api.util.GameTickOnly
-import org.valkyrienskies.core.api.world.properties.DimensionId
-import org.valkyrienskies.mod.common.assembly.ShipAssembler
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
+import org.valkyrienskies.mod.common.assembly.ShipAssembler
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
@@ -21,7 +20,7 @@ import java.util.function.Consumer
 @OptIn(GameTickOnly::class)
 class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean) {
 
-    private val splitQueue: HashMap<DimensionId, HashMap<ShipId, Int>> = hashMapOf()
+    private val splitQueue = SplitQueue()
     private val shipsWithSuppressedSplitRequests = HashMap<Level, MutableSet<ShipId>>()
 
     fun withoutQueuingSplits(level: ServerLevel, shipIds: Set<ShipId>, action: Runnable) {
@@ -42,38 +41,25 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
     fun queueSplit(level: Level, shipId: ShipId?) {
         if (shipId == null || shipsWithSuppressedSplitRequests[level]?.contains(shipId) == true) return
         SPLITLOGGER.logger.debug("[split-debug] queueSplit requested: ship=$shipId dim=${level.dimensionId}")
-        splitQueue[level.dimensionId]?.put(shipId, VSGameConfig.SERVER.defaultSplitGraceTimer) ?: run {
-            splitQueue[level.dimensionId] = hashMapOf(shipId to VSGameConfig.SERVER.defaultSplitGraceTimer)
-        }
+        splitQueue.queue(level.dimensionId, shipId, VSGameConfig.SERVER.defaultSplitGraceTimer)
     }
 
     fun tick(level: ServerLevel) {
-        if (splitQueue[level.dimensionId] != null && splitQueue[level.dimensionId]!!.isNotEmpty()) {
-            val splitsToProcess = HashSet<ShipId>()
-            for (splitIndex in splitQueue[level.dimensionId]!!.keys) {
-                if (splitQueue[level.dimensionId]!![splitIndex]!! <= 0) {
-                    splitsToProcess.add(splitIndex)
-                } else {
-                    splitQueue[level.dimensionId]!![splitIndex] = splitQueue[level.dimensionId]!![splitIndex]!! - 1
-                }
-            }
-            splitsToProcess.forEach {
-                splitQueue[level.dimensionId]!!.remove(it)
-                split(level, it)
-            }
-        }
+        for (shipId in splitQueue.tick(level.dimensionId)) split(level, shipId)
     }
 
     fun split(level: Level, shipId: ShipId, after: Consumer<ServerShip>? = null) {
         if (level !is ServerLevel) return
         val loadedShip: LoadedServerShip = level.shipObjectWorld.loadedShips.getById(shipId) ?: return
         val settings = loadedShip.splitSettings()
-        if (!settings.canSplit()) return
+        if (!settings.canSplit()) {
+            if (settings.isBusy && after == null) splitQueue.queue(level.dimensionId, shipId, 0)
+            return
+        }
 
         val allBlocks = collectShipBlocks(level, loadedShip) ?: run {
             // Give missing chunks time to load before the next scan.
-            splitQueue.getOrPut(level.dimensionId) { hashMapOf() }[shipId] =
-                maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer)
+            splitQueue.queue(level.dimensionId, shipId, maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer))
             return
         }
         if (allBlocks.size <= 1) return
