@@ -9,10 +9,10 @@ import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.compat.LoadedMods;
+import org.valkyrienskies.mod.compat.SodiumDispatch;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
-import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 
 /** Apply config changes before a render path can use old meshes or light data. */
@@ -59,7 +59,7 @@ public final class ShipRenderConfig {
             onRendererReload();
             if (configChanged || level == null) ShipBatchRenderer.INSTANCE.freeAll();
             if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM) {
-                SodiumCompat.deleteStorages();
+                SodiumDispatch.deleteStorages();
             } else {
                 VsDynamicLight.deleteStorages();
             }

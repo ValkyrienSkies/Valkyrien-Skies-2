@@ -50,6 +50,15 @@ public final class SodiumDispatch {
         };
     }
 
+    /** Drops the ship programs and light storages, after a config or level change. */
+    public static void deleteStorages() {
+        switch (generation()) {
+            case LEGACY -> org.valkyrienskies.mod.compat.sodium.SodiumCompat.deleteStorages();
+            case MODERN -> org.valkyrienskies.mod.compat.sodium09.SodiumCompat.deleteStorages();
+            case NONE -> throw new IllegalStateException("VS renderer is SODIUM but no Sodium generation is loaded");
+        }
+    }
+
     public static void markShipSectionCacheDirty(final ClientShip ship) {
         switch (generation()) {
             case LEGACY -> org.valkyrienskies.mod.compat.sodium.SodiumCompat.markShipSectionCacheDirty(ship);
