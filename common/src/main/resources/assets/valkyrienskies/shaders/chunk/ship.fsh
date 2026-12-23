@@ -599,10 +599,15 @@ void main() {
 #endif
 
 #ifdef VS_NATIVE_SHIP_COLOR
+#ifdef VS_SODIUM_09
+    // 0.9 has the AO in the colour, as vanilla's vertices do.
+    diffuseColor *= v_Color;
+#else
 #ifdef USE_VANILLA_COLOR_FORMAT
     diffuseColor *= v_Color;
 #else
     diffuseColor.rgb *= v_Color.rgb * v_Color.a;
+#endif
 #endif
 #else
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_DYNAMIC_SHADE) || defined(VS_SHIP_ON_SHIP)

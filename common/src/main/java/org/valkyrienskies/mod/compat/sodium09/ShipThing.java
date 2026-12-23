@@ -7,6 +7,7 @@ import net.caffeinemc.mods.sodium.client.render.chunk.shader.DefaultShaderInterf
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.ShaderBindingContext;
 import org.joml.Matrix4fc;
 import org.valkyrienskies.mod.compat.sodium09.shader.GlUniformInt3v;
+import org.valkyrienskies.mod.common.render.batched.ShipMaterialUniforms;
 
 /**
  * VS-specific chunk shader interface for Sodium 0.9.
@@ -23,6 +24,9 @@ import org.valkyrienskies.mod.compat.sodium09.shader.GlUniformInt3v;
  * what the shader was compiled with.
  */
 public class ShipThing extends DefaultShaderInterface {
+    /** The material uniforms, looked up the first time a ship with materials is drawn with this program. */
+    ShipMaterialUniforms materials;
+
     // Ship-to-world matrix; only needed when the shader transforms the per-quad face normal to world
     // space (i.e. when shading or world-light lookup is on).
     private final GlUniformMatrix4f uniformTransformMatrix;

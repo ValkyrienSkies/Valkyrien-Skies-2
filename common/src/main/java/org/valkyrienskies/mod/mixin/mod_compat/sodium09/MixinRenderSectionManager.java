@@ -1,8 +1,10 @@
 package org.valkyrienskies.mod.mixin.mod_compat.sodium09;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 import net.caffeinemc.mods.sodium.api.texture.SpriteUtil;
 import net.caffeinemc.mods.sodium.client.render.chunk.RenderSection;
 import net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager;
@@ -30,8 +32,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
+import org.valkyrienskies.mod.common.render.NativeShipPieces;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.compat.sodium09.ShipRenderLists;
@@ -138,6 +142,8 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
             this.vs$visibleShipSections.clear();
 
             final boolean shadersActive = LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
+            final AABBd imageBounds = new AABBd();
+            final Predicate<AABBd> visible = box -> vs$isAabbVisible(viewport, box);
             for (final ClientShip ship : loadedShips) {
                 final boolean useTerrainPath = ShipRendererKt.getUsesTerrainChunkRenderer(ship)
                     || (shadersActive && ShipRendererKt.getUsesBatchedRenderer(ship));
@@ -145,7 +151,9 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
                     continue;
                 }
                 final AABBdc shipAabb = ship.getRenderAABB();
-                if (shipAabb == null || !vs$isAabbVisible(viewport, shipAabb)) {
+                // A ship going through a portal is in several places; its own box is only about one of them.
+                final List<ShipPhysicalPiece> pieces = NativeShipPieces.pieces(minecraft.level, ship.getId());
+                if (pieces.isEmpty() && (shipAabb == null || !vs$isAabbVisible(viewport, shipAabb))) {
                     continue;
                 }
 
@@ -154,7 +162,7 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
                 final AABBd tempAabb = new AABBd();
 
                 for (final ShipSectionCandidate candidate : this.vs$getShipSectionCache(ship).sections) {
-                    if (!vs$isShipSectionVisible(viewport, shipToWorld, tempAabb,
+                    if (!vs$isShipSectionVisible(viewport, shipToWorld, pieces, visible, tempAabb, imageBounds,
                         candidate.x, candidate.y, candidate.z)) {
                         continue;
                     }
@@ -304,9 +312,11 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
 
     @Unique
     private static boolean vs$isShipSectionVisible(final Viewport viewport, final Matrix4dc shipToWorld,
-        final AABBd tempAabb, final int x, final int y, final int z) {
+        final List<ShipPhysicalPiece> pieces, final Predicate<AABBd> visible, final AABBd tempAabb,
+        final AABBd imageBounds, final int x, final int y, final int z) {
         tempAabb.setMin((x << 4) - 0.6, (y << 4) - 0.6, (z << 4) - 0.6);
         tempAabb.setMax((x << 4) + 15.6, (y << 4) + 15.6, (z << 4) + 15.6);
+        if (!pieces.isEmpty()) return NativeShipPieces.sectionVisible(pieces, tempAabb, imageBounds, visible);
         tempAabb.transform(shipToWorld);
         return vs$isAabbVisible(viewport, tempAabb);
     }

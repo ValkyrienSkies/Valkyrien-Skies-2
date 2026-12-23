@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import net.caffeinemc.mods.sodium.client.gl.device.CommandList;
 import net.caffeinemc.mods.sodium.client.gl.device.RenderDevice;
@@ -42,13 +43,28 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3d;
 import org.joml.primitives.AABBdc;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL20;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
 import org.valkyrienskies.core.api.ships.properties.ShipTransform;
+import org.valkyrienskies.mod.api.render.ShipGeometryMask;
+import org.valkyrienskies.mod.client.render.ShipMaskTerrain;
+import org.valkyrienskies.mod.client.render.ShipMaterialStack;
+import org.valkyrienskies.mod.client.render.ShipMaterials;
+import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.ShipAoLodTransition;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.render.NativeShipPieces;
+import org.valkyrienskies.mod.common.render.ShipImage;
+import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
+import org.valkyrienskies.mod.common.render.batched.ShipMaskBindings;
+import org.valkyrienskies.mod.common.render.batched.ShipMaskTarget;
+import org.valkyrienskies.mod.common.render.batched.ShipMaterialUniforms;
+import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames;
 import org.valkyrienskies.mod.common.render.batched.ShipSectionMesh;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents.ShipRenderEventSodium;
@@ -127,6 +143,37 @@ public class SodiumCompat {
     static final int FEATURE_AO_LOD_DITHER = 1024;
     /** The ship AO bits; they change the shader but are not a reason to swap in the VS ship shader. */
     static final int FEATURE_AO_BITS = FEATURE_NO_AO_MERGE | FEATURE_AO_MERGE_FAST | FEATURE_AO_LOD_DITHER;
+
+    /** The program also draws a material registered through the API, a ship's mask, or a piece of a split ship. */
+    private static final int FEATURE_MATERIAL = 1 << 16;
+    private static final int FEATURE_MASK = 1 << 17;
+    private static final int FEATURE_PIECE = 1 << 18;
+
+    /** What the ship being drawn has besides its transform; see drawShip. None of it for a ship drawn whole and plain. */
+    private static ShipMaterialStack currentMaterials;
+    private static final Vector3d materialOrigin = new Vector3d();
+    private static int previousMaterialTexture = -1;
+    private static ShipPhysicalPiece currentPiece;
+    private static final Vector3d pieceCamera = new Vector3d();
+    private static int previousPlaneTexture = -1;
+    /** 0 while drawing the world; 1 for a mask's opaque layers, 2 for what is as solid in it as the texture is. */
+    private static int maskMode;
+    /** Draws into the framebuffer and with the state the mask set up, where Sodium's passes bring their own. */
+    private static final TerrainRenderPass MASK_PASS = new TerrainRenderPass(RenderType.solid(), false, false) {
+        @Override
+        public void startDrawing() {
+        }
+
+        @Override
+        public void endDrawing() {
+        }
+    };
+
+    /** The pass whose GL state a draw of {@code source}'s geometry gets. */
+    public static TerrainRenderPass drawingPass(final TerrainRenderPass source) {
+        if (maskMode != 0) return MASK_PASS;
+        return currentMaterials != null && currentMaterials.getBlended() ? DefaultTerrainRenderPasses.TRANSLUCENT : source;
+    }
 
     /** The feature bits for VSGameConfig.shipAoMerging and shipAoLodTransition. */
     static int aoFeatures() {
@@ -270,12 +317,14 @@ public class SodiumCompat {
      * encoding and sodium's stock chunk shader renders ship blocks correctly.
      */
     public static boolean anyShipShaderFeatureEnabled() {
-        return (computeFeatureBits() & ~FEATURE_AO_BITS) != 0;
+        return currentPiece != null || maskMode != 0 || currentMaterials != null
+            || (computeFeatureBits() & ~FEATURE_AO_BITS) != 0;
     }
 
     @SuppressWarnings("unchecked")
     public static GlProgram<ChunkShaderInterface> getOrCreateShipProgram(final ChunkShaderOptions options) {
-        int features = computeFeatureBits();
+        int features = computeFeatureBits() | (currentMaterials == null ? 0 : FEATURE_MATERIAL)
+            | (maskMode == 0 ? 0 : FEATURE_MASK) | (currentPiece == null ? 0 : FEATURE_PIECE);
         if (VSGameConfig.CLIENT.getDebugFloodPaint() >= 3) {
             features |= FEATURE_DEBUG_SHIP_LIGHT;
         }
@@ -326,8 +375,10 @@ public class SodiumCompat {
         final int features) {
         final ShaderConstants constants = createShaderConstants(options, features);
 
-        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants);
-        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants);
+        final Map<String, String> includes = (features & FEATURE_MATERIAL) == 0 ? Map.of()
+            : ShipMaterials.terrainInclude(Minecraft.getInstance().getResourceManager());
+        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants, Map.of());
+        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants, includes);
 
         try {
             return GlProgram.builder(new ResourceLocation("valkyrienskies", "chunk_shader"))
@@ -349,8 +400,8 @@ public class SodiumCompat {
         final ChunkShaderOptions options, final int features) {
         final ShaderConstants constants = createShaderConstants(options, features);
 
-        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants);
-        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants);
+        final GlShader vertShader = loadVsShader(ShaderType.VERTEX, path + ".vsh", constants, Map.of());
+        final GlShader fragShader = loadVsShader(ShaderType.FRAGMENT, path + ".fsh", constants, Map.of());
 
         try {
             return GlProgram.builder(new ResourceLocation("valkyrienskies", "world_chunk_shader"))
@@ -374,9 +425,9 @@ public class SodiumCompat {
      * Sodium's parser (the program's defines, Sodium's own imports).
      */
     private static GlShader loadVsShader(final ShaderType type, final String path,
-        final ShaderConstants constants) {
+        final ShaderConstants constants, final Map<String, String> includes) {
         return new GlShader(type, new ResourceLocation("valkyrienskies", path),
-            ShaderParser.parseShader(VsShaderSource.load(path, VsShaderSource.SODIUM_09), constants));
+            ShaderParser.parseShader(VsShaderSource.load(path, VsShaderSource.SODIUM_09, includes), constants));
     }
 
     /**
@@ -429,6 +480,20 @@ public class SodiumCompat {
         if ((features & FEATURE_AO_LOD_DITHER) != 0) {
             builder.add("VS_AO_LOD_DITHER");
         }
+        if ((features & FEATURE_PIECE) != 0) {
+            builder.add("VS_NATIVE_PIECE");
+        }
+        if ((features & FEATURE_MASK) != 0) {
+            builder.add("VS_TERRAIN_MASK");
+        }
+        if ((features & FEATURE_MATERIAL) != 0) {
+            builder.add("VS_MATERIAL_TERRAIN");
+        }
+        // With no lighting feature on, the mesher packs nothing into the colours. The AO bits are options of ship AO,
+        // set whether or not there is any. For the world program, which has no such mode, the name means nothing.
+        if ((features & ~(FEATURE_MATERIAL | FEATURE_MASK | FEATURE_PIECE | FEATURE_AO_BITS)) == 0) {
+            builder.add("VS_NATIVE_SHIP_COLOR");
+        }
 
         return builder.build();
     }
@@ -436,6 +501,27 @@ public class SodiumCompat {
     public static void setupShipShaderState(final GlProgram<ChunkShaderInterface> program,
         final Matrix4fc transformMatrix) {
         final ShipThing shipInterface = (ShipThing) program.getInterface();
+
+        if (currentPiece != null) {
+            previousPlaneTexture = NativeShipPieces.bind(program.handle(), currentPiece, pieceCamera.x, pieceCamera.y,
+                pieceCamera.z);
+        }
+        if (maskMode != 0) {
+            GL20.glUniform1i(GL20.glGetUniformLocation(program.handle(), "vs_MaskMode"), maskMode);
+        }
+        if (currentMaterials != null) {
+            if (shipInterface.materials == null) shipInterface.materials = new ShipMaterialUniforms(program.handle());
+            final ShipMaterialUniforms uniforms = shipInterface.materials;
+            previousMaterialTexture =
+                uniforms.bindTable(currentMaterials.getTable(), ShipMaterialUniforms.TERRAIN_TEXTURE_UNIT);
+            uniforms.select(currentMaterials);
+            uniforms.origin((float) materialOrigin.x, (float) materialOrigin.y, (float) materialOrigin.z);
+            if (maskMode == 0 && currentMaterials.getBlended()) {
+                RenderSystem.enableBlend();
+                RenderSystem.defaultBlendFunc();
+                RenderSystem.depthMask(false);
+            }
+        }
 
         shipInterface.setTransformMatrix(transformMatrix != null ? transformMatrix : new Matrix4f().identity());
 
@@ -518,9 +604,12 @@ public class SodiumCompat {
         return currentShipOccluders;
     }
 
-    private static void pushShipOccluders(final ClientShip ship, final boolean whole) {
+    /** @param piece which piece of a split ship is being drawn, or -1 for a whole one */
+    private static void pushShipOccluders(final ClientShip ship, final int piece) {
         final var occluders = getShipOccluderList();
-        final int index = occluders.indexOfShip(ship.getId());
+        final boolean whole = piece < 0;
+        final int first = occluders.indexOfShip(ship.getId());
+        final int index = whole || first < 0 ? first : first + piece;
         pushSelfShipIndex(index);
         // A piece of a split ship is not where the ship's own transform puts it.
         currentShipAoFaces = whole ? occluders.facesShaded(ship, index) : 63;
@@ -704,6 +793,58 @@ public class SodiumCompat {
         }
 
         renderBatchedShips(renderLayer, matrices, x, y, z);
+
+        if (renderLayer == RenderType.solid() && ShipRenderViews.hasOverlayListeners()
+            && !ShipRenderConfig.shaderPackActive()) {
+            final PoseStack pose = new PoseStack();
+            pose.last().pose().set(matrices.modelView());
+            ShipRenderViews.recordNativeTerrain(pose, new Matrix4f(matrices.projection()), x, y, z,
+                (target, ship, terrain) -> geometryMask(renderer, manager, target, ship, terrain));
+        }
+    }
+
+    /** A ship's mask, for overlays: its visible sections once more, into the mask's own target. */
+    private static ShipGeometryMask geometryMask(final SodiumWorldRenderer renderer, final RenderSectionManager manager,
+        final ShipMaskTarget target, final ClientShip ship, final ShipMaskTerrain terrain) {
+        final SodiumWorldRendererAccessor rendererAccess = (SodiumWorldRendererAccessor) renderer;
+        final UniformBufferManager uniforms = rendererAccess.vs$getUniformBufferManager();
+        final ShipRenderLists list = ((RenderSectionManagerDuck) manager).vs$getShipRenderLists().get(ship);
+        // Around every piece of a split ship, not just the one its own box is about.
+        final AABBdc box = ShipImage.bounds(Minecraft.getInstance().level, ship);
+        if (uniforms == null || list == null || box == null) return null;
+        final ChunkRenderMatrices matrices = new ChunkRenderMatrices(terrain.getProjection(), terrain.getModelView());
+        final ShipMaterialStack materials = ShipRenderViews.materialsFor(ship);
+        final DefaultChunkRenderer chunkRenderer = (DefaultChunkRenderer) manager.getChunkRenderer();
+        return target.render(terrain, box, () -> {
+            final boolean entered = enterManagedCode();
+            forgetBoundState();
+            try (ShipMaskBindings bindings = new ShipMaskBindings(true, true);
+                CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
+                final DrawScratch scratch = new DrawScratch();
+                for (final TerrainRenderPass pass : DefaultTerrainRenderPasses.ALL) {
+                    if (!hasRenderableGeometryForPass(list, pass)) continue;
+                    maskMode = pass.isTranslucent() || (materials != null && materials.getBlended()) ? 2 : 1;
+                    drawShipPass(chunkRenderer, uniforms, FogParameters.NONE, rendererAccess.vs$getUseTranslucencySorting(),
+                        matrices, pass, terrain.getX(), terrain.getY(), terrain.getZ(), commandList, ship, list, materials,
+                        VSGameConfig.CLIENT.getDynamicShipLighting() ? getLightStorage() : null,
+                        VSGameConfig.CLIENT.getDynamicShipBiomeTinting() ? getBiomeStorage() : null, true, scratch);
+                }
+            } finally {
+                maskMode = 0;
+                forgetBoundState();
+                // Whatever pass the world draws next writes its own matrices instead of taking the mask's.
+                ((UniformBufferManagerAccessor) uniforms).vs$setHasUpdatedThisFrame(false);
+                if (entered) RenderDevice.exitManagedCode();
+            }
+        });
+    }
+
+    /** Switches Sodium's device on if nobody has. Whoever gets true switches it off again: that is not counted. */
+    private static boolean enterManagedCode() {
+        final boolean enter = !((org.valkyrienskies.mod.mixin.mod_compat.sodium09.GLRenderDeviceAccessor)
+            RenderDevice.INSTANCE).vs$isActive();
+        if (enter) RenderDevice.enterManagedCode();
+        return enter;
     }
 
     public static void renderBatchedShips(final RenderType renderLayer, final ChunkRenderMatrices matrices,
@@ -759,31 +900,77 @@ public class SodiumCompat {
         final VsShipLightStorage storage = dynamicLight ? getLightStorage() : null;
         final VsShipBiomeColorStorage biomeStorage = dynamicBiome ? getBiomeStorage() : null;
 
-        final ArrayList<ClientShip> renderableShips = new ArrayList<>();
-        final ArrayList<ShipRenderLists> renderableRenderLists = new ArrayList<>();
-        ((RenderSectionManagerDuck) manager).vs$getShipRenderLists().forEach((ship, renderList) -> {
-            if (hasRenderableGeometryForPass(renderList, pass)) {
-                renderableShips.add(ship);
-                renderableRenderLists.add(renderList);
+        final boolean materialsEnabled =
+            ShipRenderViews.getMaterialTable() != null && !ShipRenderConfig.shaderPackActive();
+        final ArrayList<PassShip> renderableShips = new ArrayList<>();
+        boolean sort = false;
+        for (final var entry : ((RenderSectionManagerDuck) manager).vs$getShipRenderLists().entrySet()) {
+            final ClientShip ship = entry.getKey();
+            if (!ShipRenderViews.shouldRenderShip(ship)) continue;
+            final ShipMaterialStack materials = materialsEnabled ? ShipRenderViews.materialsFor(ship) : null;
+            if (materials != null && materials.getBlended()) {
+                // All of it goes in the translucent pass, whichever pass its geometry is of.
+                if (pass != DefaultTerrainRenderPasses.TRANSLUCENT) continue;
+                sort = true;
+            } else if (!hasRenderableGeometryForPass(entry.getValue(), pass)) {
+                continue;
             }
-        });
+            renderableShips.add(new PassShip(ship, entry.getValue(), materials, materials == null
+                && NativeShipPieces.pieces(Minecraft.getInstance().level, ship.getId()).isEmpty()));
+        }
         if (renderableShips.isEmpty()) {
             return;
+        }
+        if (sort) {
+            renderableShips.sort((a, b) -> Double.compare(
+                b.ship.getRenderTransform().getPosition().distanceSquared(x, y, z),
+                a.ship.getRenderTransform().getPosition().distanceSquared(x, y, z)));
         }
 
         final DefaultChunkRenderer chunkRenderer = (DefaultChunkRenderer) manager.getChunkRenderer();
         final DrawScratch scratch = new DrawScratch();
 
         for (int i = 0; i < renderableShips.size(); i++) {
-            drawShip(chunkRenderer, uniforms, fog, indexedRendering, matrices, pass, x, y, z, commandList,
-                renderableShips.get(i), renderableRenderLists.get(i), storage, biomeStorage,
-                i == renderableShips.size() - 1, scratch);
+            final PassShip ship = renderableShips.get(i);
+            // Ships drawn plainly share one begin and end of the pass. The others have a program of their own.
+            final boolean last = i == renderableShips.size() - 1 || !ship.plain || !renderableShips.get(i + 1).plain;
+            if (ship.materials != null && ship.materials.getBlended()) {
+                for (final TerrainRenderPass source : DefaultTerrainRenderPasses.ALL) {
+                    if (source == pass || !hasRenderableGeometryForPass(ship.list, source)) continue;
+                    drawShipPass(chunkRenderer, uniforms, fog, indexedRendering, matrices, source, x, y, z, commandList,
+                        ship.ship, ship.list, ship.materials, storage, biomeStorage, true, scratch);
+                }
+                if (!hasRenderableGeometryForPass(ship.list, pass)) continue;
+            }
+            drawShipPass(chunkRenderer, uniforms, fog, indexedRendering, matrices, pass, x, y, z, commandList,
+                ship.ship, ship.list, ship.materials, storage, biomeStorage, last, scratch);
         }
 
         // Put the world's matrices back so the remaining passes of this frame — which call
         // UniformBufferManager#update but are latched out of it — don't render with the last ship's
         // model-view.
         writeGlobalUniforms(uniforms, commandList, matrices, fog);
+    }
+
+    /** A ship of one pass. Plain: drawn whole, with nothing but the ship program's own uniforms. */
+    private record PassShip(ClientShip ship, ShipRenderLists list, ShipMaterialStack materials, boolean plain) {
+    }
+
+    /** One ship's geometry of one pass, once for each place it shows up in: a ship going through a portal has several. */
+    private static void drawShipPass(final DefaultChunkRenderer chunkRenderer, final UniformBufferManager uniforms,
+        final FogParameters fog, final boolean indexedRendering, final ChunkRenderMatrices matrices,
+        final TerrainRenderPass pass, final double x, final double y, final double z, final CommandList commandList,
+        final ClientShip ship, final ShipRenderLists renderList, final ShipMaterialStack materials,
+        final VsShipLightStorage storage, final VsShipBiomeColorStorage biomeStorage, final boolean lastInBatch,
+        final DrawScratch scratch) {
+        final List<ShipPhysicalPiece> pieces =
+            NativeShipPieces.pieces(Minecraft.getInstance().level, ship.getId());
+        for (int i = 0; i < Math.max(1, pieces.size()); i++) {
+            final ShipPhysicalPiece piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
+            if (piece != null && !ShipRenderViews.isWithinShipRenderDistance(piece.getWorldBounds(), x, y, z)) continue;
+            drawShip(chunkRenderer, uniforms, fog, indexedRendering, matrices, pass, x, y, z, commandList, ship,
+                renderList, materials, storage, biomeStorage, lastInBatch, piece, i, scratch);
+        }
     }
 
     /** Matrices reused across the ships of one pass, so drawing a ship allocates nothing of its own. */
@@ -800,14 +987,19 @@ public class SodiumCompat {
     /**
      * One ship through the ship program, from a camera at (x, y, z) in world coordinates. The world pass
      * calls this for each visible ship; a ship portrait calls it with its own list and camera.
+     *
+     * @param piece the piece of a split ship to draw, or null for all of it where its transform puts it
      */
     private static void drawShip(final DefaultChunkRenderer chunkRenderer, final UniformBufferManager uniforms,
         final FogParameters fog, final boolean indexedRendering, final ChunkRenderMatrices matrices,
         final TerrainRenderPass pass, final double x, final double y, final double z, final CommandList commandList,
-        final ClientShip ship, final ShipRenderLists renderList, final VsShipLightStorage storage,
-        final VsShipBiomeColorStorage biomeStorage, final boolean lastInBatch, final DrawScratch scratch) {
-        VSGameEvents.INSTANCE.getRenderShipSodium()
-            .emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
+        final ClientShip ship, final ShipRenderLists renderList, final ShipMaterialStack materials,
+        final VsShipLightStorage storage, final VsShipBiomeColorStorage biomeStorage, final boolean lastInBatch,
+        final ShipPhysicalPiece piece, final int pieceIndex, final DrawScratch scratch) {
+        if (maskMode == 0) {
+            VSGameEvents.INSTANCE.getRenderShipSodium()
+                .emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
+        }
         final ShipTransform shipTransform = ship.getRenderTransform();
 
         final float distanceScaling = 1 / (float) shipTransform.getShipToWorldScaling().x();
@@ -820,8 +1012,9 @@ public class SodiumCompat {
         }
 
         scratch.cameraWorld.set(x, y, z);
-        shipTransform.getWorldToShip().transformPosition(scratch.cameraWorld, scratch.cameraShipSpace);
-        final Matrix4dc shipToWorld = shipTransform.getShipToWorld();
+        (piece == null ? shipTransform.getWorldToShip() : piece.getWorldToShip())
+            .transformPosition(scratch.cameraWorld, scratch.cameraShipSpace);
+        final Matrix4dc shipToWorld = piece == null ? shipTransform.getShipToWorld() : piece.getShipToWorld();
         scratch.newModelView
             .set(matrices.modelView())
             .translate(-x, -y, -z)
@@ -857,7 +1050,7 @@ public class SodiumCompat {
         scratch.localToWorld.set(scratch.localToCameraRel);
         pushLocalToWorld(scratch.localToWorld);
         pushRenderOrigin(originX, originY, originZ);
-        if (VSGameConfig.CLIENT.isShipToWorldLightingEnabled()) pushShipOccluders(ship, true);
+        if (VSGameConfig.CLIENT.isShipToWorldLightingEnabled()) pushShipOccluders(ship, piece == null ? -1 : pieceIndex);
         else pushSelfShipIndex(-1);
         IS_RENDERING_SHIP.set(true);
 
@@ -893,6 +1086,15 @@ public class SodiumCompat {
         // regions — the cache is keyed by region and pass only.
         renderList.invalidateCachedBatches(pass);
 
+        final boolean blended = maskMode == 0 && materials != null && materials.getBlended();
+        final boolean depthWrite = blended && GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        currentPiece = piece;
+        if (piece != null) pieceCamera.set(x, y, z);
+        currentMaterials = materials;
+        if (materials != null) {
+            materialOrigin.set(scratch.cameraShipSpace).sub(
+                ship.getChunkClaim().getXStart() << 4, 0, ship.getChunkClaim().getZStart() << 4);
+        }
         try {
             chunkRenderer.render(shipMatrices, commandList, renderList, pass,
                 new CameraTransform(scratch.cameraShipSpace.x(), scratch.cameraShipSpace.y(),
@@ -901,6 +1103,13 @@ public class SodiumCompat {
                 uniforms.getUniformBuffer(), uniforms.getSectionTimeInfoTexture(commandList));
         } finally {
             renderList.invalidateCachedBatches(pass);
+            currentPiece = null;
+            NativeShipPieces.restore(previousPlaneTexture);
+            previousPlaneTexture = -1;
+            currentMaterials = null;
+            ShipMaterialUniforms.restoreTable(previousMaterialTexture, ShipMaterialUniforms.TERRAIN_TEXTURE_UNIT);
+            previousMaterialTexture = -1;
+            if (blended) RenderSystem.depthMask(depthWrite);
             IS_RENDERING_SHIP.set(false);
             pushSelfShipIndex(-1);
             setLastShipInBatch(true);
@@ -911,8 +1120,10 @@ public class SodiumCompat {
             }
         }
 
-        VSGameEvents.INSTANCE.getPostRenderShipSodium()
-            .emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
+        if (maskMode == 0) {
+            VSGameEvents.INSTANCE.getPostRenderShipSodium()
+                .emit(new ShipRenderEventSodium(pass, matrices, x, y, z, ship, renderList));
+        }
     }
 
     /** Lightmap a portrait draws with in place of the world's, or -1; see {@link #renderShipPortrait}. */
@@ -973,10 +1184,12 @@ public class SodiumCompat {
         final ChunkRenderMatrices matrices = new ChunkRenderMatrices(projection, modelView);
         final DefaultChunkRenderer chunkRenderer = (DefaultChunkRenderer) manager.getChunkRenderer();
 
-        // exitManagedCode() switches the device off whoever switched it on, so enter only if nobody has.
-        final boolean entered =
-            !((org.valkyrienskies.mod.mixin.mod_compat.sodium09.GLRenderDeviceAccessor) RenderDevice.INSTANCE).vs$isActive();
-        if (entered) RenderDevice.enterManagedCode();
+        // Materials as the world pass picks them. A blended stack is drawn in the translucent pass, which an
+        // opaque-only portrait never reaches, so that one goes without.
+        final ShipMaterialStack materials = !opaqueOnly && ShipRenderViews.getMaterialTable() != null
+            && !ShipRenderConfig.shaderPackActive() ? ShipRenderViews.materialsFor(ship) : null;
+
+        final boolean entered = enterManagedCode();
         final int atlas = RenderSystem.getShaderTexture(0);
         final int lightmap = RenderSystem.getShaderTexture(2);
         forgetBoundState();
@@ -992,7 +1205,8 @@ public class SodiumCompat {
                 if (opaqueOnly && pass.isTranslucent()) continue;
                 if (!hasRenderableGeometryForPass(list, pass)) continue;
                 drawShip(chunkRenderer, uniforms, FogParameters.NONE, rendererAccess.vs$getUseTranslucencySorting(),
-                    matrices, pass, x, y, z, commandList, ship, list, storage, biomeStorage, true, scratch);
+                    matrices, pass, x, y, z, commandList, ship, list, materials, storage, biomeStorage, true, null, -1,
+                    scratch);
                 drew = true;
             }
         } finally {

@@ -118,6 +118,8 @@ def image_programs(sources, gen):
     everything = ["VS_DYNAMIC_LIGHT", "VS_DYNAMIC_BIOME", "VS_DYNAMIC_SHADE", "VS_SHIP_ON_SHIP", "VS_FLOOD_GRID"]
     for lit in (everything, everything[:-1], ["VS_DYNAMIC_SHADE"], ["VS_DYNAMIC_LIGHT"], ["VS_NATIVE_SHIP_COLOR"],
                 ["VS_NATIVE_SHIP_COLOR", "USE_VANILLA_COLOR_FORMAT"]):
+        # A 0.5 thing: 0.9 has only the one colour format.
+        if gen == "sodium09" and "USE_VANILLA_COLOR_FORMAT" in lit: continue
         for image in IMAGES:
             fsh = sources[(SOURCE_GENERATION[gen], "materials" if "VS_MATERIAL_TERRAIN" in image else "chunk/ship.fsh")]
             defines = lit + image
@@ -125,7 +127,7 @@ def image_programs(sources, gen):
 
 def programs(sources):
     for gen in GENERATIONS:
-        if gen != "sodium09": yield from image_programs(sources, gen)
+        yield from image_programs(sources, gen)
     for gen in GENERATIONS:
         for role in ("ship", "world"):
             vsh = sources[(SOURCE_GENERATION[gen], f"chunk/{role}.vsh")]

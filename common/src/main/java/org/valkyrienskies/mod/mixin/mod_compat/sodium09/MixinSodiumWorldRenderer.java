@@ -1,5 +1,8 @@
 package org.valkyrienskies.mod.mixin.mod_compat.sodium09;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.vertex.PoseStack;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.SortedSet;
@@ -34,12 +37,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
+import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager;
+import org.valkyrienskies.mod.common.render.NativeShipPieces;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
+import org.valkyrienskies.mod.common.render.batched.ShipPieceBuffers;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
-import org.valkyrienskies.mod.compat.sodium09.ShipRenderLists;
 import org.valkyrienskies.mod.compat.sodium09.SodiumCompat;
 import org.valkyrienskies.mod.mixinducks.mod_compat.sodium09.RenderSectionManagerDuck;
 
@@ -112,6 +117,36 @@ public abstract class MixinSodiumWorldRenderer {
         }
     }
 
+    /** A block entity of a ship going through a portal is drawn with each piece, cut where the piece is. */
+    @WrapOperation(
+        method = "renderBlockEntity",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;render("
+                + "Lnet/minecraft/world/level/block/entity/BlockEntity;FLcom/mojang/blaze3d/vertex/PoseStack;"
+                + "Lnet/minecraft/client/renderer/MultiBufferSource;)V"))
+    private static void vs$renderPieceBlockEntity(final BlockEntityRenderDispatcher dispatcher, final BlockEntity entity,
+        final float tick, final PoseStack pose, final MultiBufferSource source, final Operation<Void> original,
+        @Local(argsOnly = true, ordinal = 0) final double x, @Local(argsOnly = true, ordinal = 1) final double y,
+        @Local(argsOnly = true, ordinal = 2) final double z) {
+        final ClientLevel level = Minecraft.getInstance().level;
+        if (level != null && !VSGameUtilsKt.getAllShips(level).getSplitShipIds().isEmpty()) {
+            final ClientShip ship = VSGameUtilsKt.getLoadedShipManagingPos(level, entity.getBlockPos());
+            if (ship != null) {
+                final var pieces = NativeShipPieces.pieces(level, ship.getId());
+                if (!pieces.isEmpty()) {
+                    // The pose has the ship's own transform on it already.
+                    pose.popPose();
+                    pose.pushPose();
+                    ShipPieceBuffers.draw(pieces, entity.getBlockPos(), pose, new Vec3(x, y, z), source,
+                        (piecePose, clipped) -> original.call(dispatcher, entity, tick, piecePose, clipped));
+                    return;
+                }
+            }
+        }
+        original.call(dispatcher, entity, tick, pose, source);
+    }
+
     /**
      * Draws each ship's block entities after the world's.
      *
@@ -132,9 +167,12 @@ public abstract class MixinSodiumWorldRenderer {
         final double y = cameraPos.y();
         final double z = cameraPos.z();
 
-        for (final ShipRenderLists renderLists
-            : ((RenderSectionManagerDuck) this.renderSectionManager).vs$getShipRenderLists().values()) {
-            final var listIterator = renderLists.iterator(false);
+        for (final var entry
+            : ((RenderSectionManagerDuck) this.renderSectionManager).vs$getShipRenderLists().entrySet()) {
+            if (!ShipRenderViews.shouldRenderShip(entry.getKey())) {
+                continue;
+            }
+            final var listIterator = entry.getValue().iterator(false);
 
             while (listIterator.hasNext()) {
                 final ChunkRenderList renderList = listIterator.next();

@@ -56,7 +56,7 @@ public abstract class MixinDefaultChunkRenderer {
             accessor.setActiveProgram(SodiumCompat.getOrCreateShipProgram(options));
 
             if (SodiumCompat.needsShipProgramBind(renderPass)) {
-                renderPass.startDrawing();
+                SodiumCompat.drawingPass(renderPass).startDrawing();
                 accessor.getActiveProgram().bind();
                 SodiumCompat.recordShipProgramBound(renderPass);
             }
@@ -123,7 +123,7 @@ public abstract class MixinDefaultChunkRenderer {
             // together these collapse a per-ship begin/end pair into one real begin/end for the batch.
             return;
         }
-        ((ShaderChunkRendererAccessor) this).invokeEnd(renderPass);
+        ((ShaderChunkRendererAccessor) this).invokeEnd(SodiumCompat.drawingPass(renderPass));
         SodiumCompat.programEnded();
     }
 }
