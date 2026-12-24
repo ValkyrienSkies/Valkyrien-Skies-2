@@ -406,6 +406,8 @@
     "mod_compat.reachentityattributes.MixinReachEntityAttributes",
     "mod_compat.refurbished_furniture.MixinWrenchItem",
     "mod_compat.storagedrawers.MixinWorldUtils",
+    "mod_compat.supplementaries.MixinGlobeBlock",
+    "mod_compat.supplementaries.MixinGlobeDisplaySource",
     "mod_compat.theatrical.MixinBaseLightBlockEntity",
     "mod_compat.theatrical.MixinLightManager",
     "mod_compat.tis3d.MixinInfraredPacketEntity",
