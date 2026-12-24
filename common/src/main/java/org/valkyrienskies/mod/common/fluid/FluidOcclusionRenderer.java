@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Function;
@@ -18,6 +19,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.inventory.InventoryMenu;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4dc;
 import org.joml.Matrix4f;
 import org.joml.Vector3d;
@@ -326,7 +328,7 @@ public final class FluidOcclusionRenderer {
         }
 
         private boolean prepare(
-            final ClientLevel level,
+            final @Nullable ClientLevel level,
             final FluidTopologyClientCache.CachedSnapshot topology,
             final FloodedFluidClientCache.CachedSnapshot flooding,
             final boolean individualTexture
@@ -334,10 +336,15 @@ public final class FluidOcclusionRenderer {
             final Object newTopologyContent = topology.occlusionIdentity();
             final Object newFloodingContent = flooding == null ? null : flooding.occlusionIdentity();
             final long revision = topology.getSnapshot().getSourceRevision();
-            final boolean changed = newTopologyContent != topologyContent || revision != sourceRevision;
+            boolean changed = newTopologyContent != topologyContent;
+            if (level != null && (changed || revision != sourceRevision)) {
+                final long[] updatedHull = FluidOcclusionMaskData.transparentHull(level, topology);
+                changed |= !Arrays.equals(updatedHull, hull);
+                hull = updatedHull;
+                sourceRevision = revision;
+            }
             if (changed || newFloodingContent != floodingContent) {
                 try {
-                    if (changed && level != null) hull = FluidOcclusionMaskData.transparentHull(level, topology);
                     final FluidOcclusionMaskData rebuilt = FluidOcclusionMaskData.build(topology, flooding, hull);
                     // A fill change outside the domain can leave the final mask unchanged.
                     data = rebuilt != null && rebuilt.sameContent(data) ? data : rebuilt;
@@ -348,7 +355,6 @@ public final class FluidOcclusionRenderer {
                         LOGGER.warn("Skipping fluid-occlusion mask for ship {}: {}", shipId, oversized.getMessage());
                     }
                 }
-                sourceRevision = revision;
                 topologyContent = newTopologyContent;
                 floodingContent = newFloodingContent;
             }

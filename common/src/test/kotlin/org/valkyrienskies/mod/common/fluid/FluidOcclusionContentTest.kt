@@ -54,7 +54,7 @@ class FluidOcclusionContentTest {
                 assertEquals(19 + n, f.flooding!!.get(1, 0, 0)!!.fluidId)
                 assertSame(mask, f.data(), "pressure-only publication ${n + 1}")
             }
-            verify(exactly = 1) { FluidOcclusionMaskData.build(any(), any()) }
+            verify(exactly = 1) { FluidOcclusionMaskData.build(any(), any(), any()) }
         } finally { f.close(); unmockkStatic(FluidOcclusionMaskData::class) }
     }
 
@@ -193,7 +193,7 @@ internal class MaskContentFixture : AutoCloseable {
             VsiFluidFloodingSnapshot(7, "minecraft:overworld", sequence, sequence, sequence, publishedRows.size, publishedRows), true)
         topology = FluidTopologyClientCache.get(world, 7, pair)
         flooding = FloodedFluidClientCache.get(world, 7, pair)
-        return prepare.invoke(mask, topology, flooding, individualTexture) as Boolean
+        return prepare.invoke(mask, null, topology, flooding, individualTexture) as Boolean
     }
     fun data(): FluidOcclusionMaskData? = dataField.get(mask) as FluidOcclusionMaskData?
     fun assertFreshMask() {
