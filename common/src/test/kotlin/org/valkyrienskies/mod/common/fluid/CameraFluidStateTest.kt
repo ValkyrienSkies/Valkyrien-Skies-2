@@ -12,6 +12,7 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.Camera
 import net.minecraft.core.BlockPos
 import net.minecraft.server.Bootstrap
+import net.minecraft.tags.FluidTags
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.material.FluidState
 import net.minecraft.world.level.material.Fluids
@@ -101,6 +102,19 @@ class CameraFluidStateTest {
 
     private fun sample(point: Vec3 = cameraPosition, vanilla: FluidState = empty, fog: Boolean = true) =
         CameraFluidState.sample(level, world, point, vanilla, fog)
+
+    @Test
+    fun `a dry camera above the waterline still sees exterior water within the fog distance`() {
+        val water = mockk<FluidState>()
+        every { water.isEmpty } returns false
+        every { water.`is`(FluidTags.WATER) } returns true
+        val camera = BlockPos(-3, 66, 4)
+        every { level.getFluidState(any()) } answers { if (firstArg<BlockPos>().y == 18) water else empty }
+        assertTrue(ExteriorFluidFog.waterInRange(level, camera, empty))
+        assertFalse(ExteriorFluidFog.waterInRange(level, camera.above(), empty))
+        assertTrue(ExteriorFluidFog.waterInRange(level, camera, water))
+        assertFalse(ExteriorFluidFog.waterInRange(level, camera, Fluids.LAVA.defaultFluidState()))
+    }
 
     @Test
     fun `a real ship liquid remains visible in a dry domain and a half block masks only its solid part`() {

@@ -10,6 +10,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.material.FluidState;
 import org.joml.Matrix4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -59,12 +61,23 @@ public final class ExteriorFluidFog {
         final var camera = minecraft.gameRenderer.getMainCamera().getPosition();
         final var position = BlockPos.containing(camera);
         final var ambient = level.getFluidState(position);
-        if (!ambient.is(FluidTags.WATER) || camera.y - position.getY() >= ambient.getHeight(level, position)
-            || !CameraFluidState.sample(level, camera, ambient, true).dryDomain()) {
+        if (!CameraFluidState.sample(level, camera, ambient, true).dryDomain()
+            || !waterInRange(level, position, ambient)) {
             framePending = false;
             return false;
         }
         return true;
+    }
+
+    static boolean waterInRange(final BlockGetter level, final BlockPos camera, final FluidState ambient) {
+        if (!ambient.isEmpty()) return ambient.is(FluidTags.WATER);
+        final var below = camera.mutable();
+        for (int distance = 1; distance <= 48; distance++) {
+            below.setY(camera.getY() - distance);
+            final var fluid = level.getFluidState(below);
+            if (!fluid.isEmpty()) return fluid.is(FluidTags.WATER);
+        }
+        return false;
     }
 
     public static void setShader(final ShaderInstance value) { clear(); shader = value; }
@@ -183,9 +196,6 @@ public final class ExteriorFluidFog {
         framePending = false;
         final var camera = minecraft.gameRenderer.getMainCamera().getPosition();
         final var position = BlockPos.containing(camera);
-        final var ambient = level.getFluidState(position);
-        if (!ambient.is(FluidTags.WATER) || camera.y - position.getY() >= ambient.getHeight(level, position)
-            || !CameraFluidState.sample(level, camera, ambient, true).dryDomain()) return;
         final int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         final int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         final int previousArray = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
