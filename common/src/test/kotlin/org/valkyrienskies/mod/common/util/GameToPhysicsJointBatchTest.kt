@@ -87,6 +87,19 @@ class GameToPhysicsJointBatchTest {
     }
 
     @Test
+    fun cancelledDuringInsertionRemovesTheCreatedJoint() {
+        val pending = adapter.addJointsWhenReady(mapOf(0 to joint(null, 8L)))
+        bodies.add(8L)
+        every { physics.addJoint(any()) } answers {
+            pending.cancel(false)
+            45
+        }
+        tick()
+        tick()
+        verify(exactly = 1) { physics.removeJoint(45) }
+    }
+
+    @Test
     fun cancelledPasteCannotInsertIntoALaterWorldWithTheSameBodyIds() {
         val pending = adapter.addJointsWhenReady(mapOf(5 to joint(1L, 2L)))
         tick()

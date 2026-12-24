@@ -147,7 +147,9 @@ class GameToPhysicsAdapter {
                     if (id >= 0) put(oldId, id)
                 }
             }
-            callbackQueue.add { batch.result.complete(ids) }
+            callbackQueue.add {
+                if (!batch.result.complete(ids)) ids.values.forEach(::removeJoint)
+            }
         }
 
         updatedJoints.pollUntilEmpty { jointAndId ->
