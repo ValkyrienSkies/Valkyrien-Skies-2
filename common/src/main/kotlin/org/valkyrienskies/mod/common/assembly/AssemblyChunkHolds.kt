@@ -5,6 +5,8 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.world.level.ChunkPos
 
 internal class AssemblyChunkHolds {
+    enum class Destination { MISSING, LOADING, READY }
+
     private class Hold(val sources: List<ChunkPos>, val destinations: List<ChunkPos>, val started: Long)
 
     private val stops = Long2IntOpenHashMap()
@@ -31,9 +33,16 @@ internal class AssemblyChunkHolds {
         }
     }
 
-    fun releaseReady(now: Long, ready: (ChunkPos) -> Boolean, release: (ChunkPos) -> Unit) {
+    fun releaseReady(now: Long, state: (ChunkPos) -> Destination, release: (ChunkPos) -> Unit) {
         held.removeIf { hold ->
-            val done = now - hold.started >= HOLD_LIMIT_NANOS || hold.destinations.all(ready)
+            val age = now - hold.started
+            val done = age >= HOLD_LIMIT_NANOS || hold.destinations.all {
+                when (state(it)) {
+                    Destination.READY -> true
+                    Destination.MISSING -> age >= MISSING_SHIP_LIMIT_NANOS
+                    Destination.LOADING -> false
+                }
+            }
             if (done) releaseChunks(hold.sources, release)
             done
         }
@@ -60,6 +69,7 @@ internal class AssemblyChunkHolds {
     }
 
     private companion object {
-        const val HOLD_LIMIT_NANOS = 1_000_000_000L
+        const val MISSING_SHIP_LIMIT_NANOS = 1_000_000_000L
+        const val HOLD_LIMIT_NANOS = 3_000_000_000L
     }
 }

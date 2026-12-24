@@ -13,6 +13,7 @@ import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.properties.ChunkClaim
 import org.valkyrienskies.core.util.pollUntilEmpty
 import org.valkyrienskies.mod.api.vsApi
+import org.valkyrienskies.mod.common.assembly.AssemblyChunkHolds.Destination
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.isChunkInShipyard
@@ -320,14 +321,19 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
 
     private fun releaseDrawnHolds(level: ClientLevel?) {
         if (stalledChunks.size == 0) return
-        stalledChunks.releaseReady(System.nanoTime(), { level == null || canReleaseOldBlocks(level, it) }) {
+        stalledChunks.releaseReady(System.nanoTime(), { destinationState(level, it) }) {
             releaseChunk(level, it)
         }
     }
 
+    private fun destinationState(level: ClientLevel?, pos: ChunkPos): Destination {
+        if (level == null) return Destination.READY
+        val ship = level.getShipManagingPos(pos.x, pos.z) as? ClientShip ?: return Destination.MISSING
+        return if (canReleaseOldBlocks(level, pos, ship)) Destination.READY else Destination.LOADING
+    }
+
     // Other ship renderers have no readiness check, so for them the blocks' arrival counts
-    private fun canReleaseOldBlocks(level: ClientLevel, pos: ChunkPos): Boolean {
-        val ship = level.getShipManagingPos(pos.x, pos.z) as? ClientShip ?: return false
+    private fun canReleaseOldBlocks(level: ClientLevel, pos: ChunkPos, ship: ClientShip): Boolean {
         val chunk = (level.chunkSource as? ClientChunkCacheDuck)?.`vs$getShipChunks`()?.get(pos.toLong()) ?: return false
         if (chunk.sections.all { it.hasOnlyAir() }) return false
         val sodium = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM

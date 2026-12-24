@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.valkyrienskies.mod.common.assembly.AssemblyChunkHolds.Destination
 
 class AssemblyChunkHoldsTest {
     private val holds = AssemblyChunkHolds()
@@ -25,9 +26,9 @@ class AssemblyChunkHoldsTest {
         assertEquals(listOf(first), released)
         assertTrue(oldShip.toLong() in holds)
         assertFalse(first.toLong() in holds)
-        holds.releaseReady(11, { false }, released::add)
+        holds.releaseReady(11, { Destination.MISSING }, released::add)
         assertEquals(listOf(first), released)
-        holds.releaseReady(12, { it == first }, released::add)
+        holds.releaseReady(12, { if (it == first) Destination.READY else Destination.LOADING }, released::add)
         assertEquals(listOf(first, oldShip), released)
         assertEquals(0, holds.size)
     }
@@ -36,9 +37,9 @@ class AssemblyChunkHoldsTest {
     fun waitsForEveryDestinationInAMixedBatch() {
         move(world, first, oldShip, second)
         assertEquals(listOf(first, second), released)
-        holds.releaseReady(11, { it == first }, released::add)
+        holds.releaseReady(11, { if (it == first) Destination.READY else Destination.LOADING }, released::add)
         assertEquals(2, holds.size)
-        holds.releaseReady(12, { true }, released::add)
+        holds.releaseReady(12, { Destination.READY }, released::add)
         assertEquals(listOf(first, second, world, oldShip), released)
     }
 
@@ -46,9 +47,9 @@ class AssemblyChunkHoldsTest {
     fun overlappingSplitsKeepTheSourceUntilBothReplacementsAreReady() {
         move(oldShip, first)
         move(oldShip, second)
-        holds.releaseReady(12, { it == second }, released::add)
+        holds.releaseReady(12, { if (it == second) Destination.READY else Destination.LOADING }, released::add)
         assertEquals(listOf(first, second), released)
-        holds.releaseReady(13, { it == first }, released::add)
+        holds.releaseReady(13, { if (it == first) Destination.READY else Destination.LOADING }, released::add)
         assertEquals(listOf(first, second, oldShip), released)
         assertEquals(0, holds.size)
     }
@@ -57,24 +58,46 @@ class AssemblyChunkHoldsTest {
     fun aNewStopWhileWaitingPreventsPrematureRelease() {
         move(world, first)
         holds.stop(listOf(world, second)) { false }
-        holds.releaseReady(14, { true }, released::add)
+        holds.releaseReady(14, { Destination.READY }, released::add)
         assertTrue(world.toLong() in holds)
         holds.restart(listOf(world, second), 15, { it != world }, released::add)
-        holds.releaseReady(16, { true }, released::add)
+        holds.releaseReady(16, { Destination.READY }, released::add)
         assertEquals(listOf(first, second, world), released)
     }
 
     @Test
     fun missingShipTimesOutAndLevelChangeDropsUnfinishedMoves() {
         move(oldShip, first)
-        holds.releaseReady(1_000_000_009L, { false }, released::add)
+        holds.releaseReady(1_000_000_009L, { Destination.MISSING }, released::add)
         assertEquals(1, holds.size)
-        holds.releaseReady(1_000_000_010L, { false }, released::add)
+        holds.releaseReady(1_000_000_010L, { Destination.MISSING }, released::add)
         assertEquals(listOf(first, oldShip), released)
         move(oldShip, second)
         holds.clear()
-        holds.releaseReady(2_000_000_000L, { true }, released::add)
+        holds.releaseReady(2_000_000_000L, { Destination.READY }, released::add)
         assertEquals(listOf(first, oldShip, second), released)
+        assertEquals(0, holds.size)
+    }
+
+    @Test
+    fun knownShipCanFinishLoadingAfterTheMissingShipTimeout() {
+        move(world, first)
+        holds.releaseReady(1_500_000_010L, { Destination.LOADING }, released::add)
+        assertEquals(listOf(first), released)
+        holds.releaseReady(1_600_000_010L, { Destination.READY }, released::add)
+        assertEquals(listOf(first, world), released)
+        assertEquals(0, holds.size)
+    }
+
+    @Test
+    fun trackedButStalledShipCannotHoldUpdatesIndefinitely() {
+        move(oldShip, first, second)
+        holds.releaseReady(2_999_999_999L, {
+            if (it == first) Destination.MISSING else Destination.LOADING
+        }, released::add)
+        assertEquals(listOf(first, second), released)
+        holds.releaseReady(3_000_000_010L, { Destination.LOADING }, released::add)
+        assertEquals(listOf(first, second, oldShip), released)
         assertEquals(0, holds.size)
     }
 
