@@ -27,6 +27,7 @@
     "compat.ntm.MixinBlockMultiblockCore",
     "compat.tfc.MixinChunkData",
     "compat.thermalexpansion.MixinTileCoFH",
+    "compat.titanium.MixinRayTraceUtils",
     "compat.twilightforest.ChunkGeneratorTwilightMixin",
     "entity.MixinBoat",
     "entity.MixinContainerEntity",
