@@ -29,15 +29,15 @@ public abstract class MixinSoundPhysics {
     private static void beforeOnPlaySound(
         final double posX, final double posY, final double posZ, final int sourceID, final CallbackInfo ci) {
         final ClientLevel level = Minecraft.getInstance().level;
-        if (level == null) {
+        if (level == null || !VSGameUtilsKt.isBlockInShipyard(level, posX, posY, posZ)) {
             return;
         }
 
         if (VSGameUtilsKt.getShipManagingPos(level, posX, posY, posZ) instanceof final ClientShip ship) {
             final Vector3d inWorldPos = ship.getShipToWorld().transformPosition(new Vector3d(posX, posY, posZ));
             onPlaySound(inWorldPos.x, inWorldPos.y, inWorldPos.z, sourceID);
-            ci.cancel();
         }
+        ci.cancel();
     }
 
 }

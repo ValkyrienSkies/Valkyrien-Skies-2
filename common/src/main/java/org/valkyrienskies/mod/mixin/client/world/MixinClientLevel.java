@@ -331,15 +331,15 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
     private double vs$soundDelayDistance(Vec3 camera, double x, double y, double z,
         Operation<Double> original) {
         final var level = (ClientLevel) (Object) this;
+        final Ship ship = VSGameUtilsKt.getShipManagingPos(level, x, y, z);
+        if (ship == null) return original.call(camera, x, y, z);
         final var ships = VSGameUtilsKt.getAllShips(level);
         if (!ships.getSplitShipIds().isEmpty()) {
-            final var ship = VSGameUtilsKt.getLoadedShipManagingPos(level, x, y, z);
-            if (ship != null) {
-                final var p = ShipEffectLocations.nearestBlock(ships.getSplitPieces(ship.getId()), x, y, z, camera);
-                if (p != null) return camera.distanceToSqr(p.x, p.y, p.z);
-            }
+            final var nearest = ShipEffectLocations.nearestBlock(ships.getSplitPieces(ship.getId()), x, y, z, camera);
+            if (nearest != null) return original.call(camera, nearest.x, nearest.y, nearest.z);
         }
-        return original.call(camera, x, y, z);
+        final var world = VSGameUtilsKt.toWorldCoordinates(ship, x, y, z);
+        return original.call(camera, world.x, world.y, world.z);
     }
 
     @Redirect(
