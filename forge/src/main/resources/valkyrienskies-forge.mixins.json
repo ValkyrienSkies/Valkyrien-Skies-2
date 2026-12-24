@@ -16,6 +16,7 @@
     "compat.create.client.MixinSuperGlueSelectionRay67",
     "compat.create_stuff_additions.MixinGrapplinWhiskChainsLineProcedure",
     "compat.create_stuff_additions.MixinGrapplinWhiskItemInHandTickProcedure",
+    "compat.enderio.MixinConduitShape",
     "compat.immersivengineering.MixinBlockEntityInventory",
     "compat.integrateddynamics.MixinVoxelShapeComponents",
     "compat.mekanism.MixinRadiationManager",
@@ -44,6 +45,7 @@
     "world.level.block.FireMixin"
   ],
   "client": [
+    "client.MixinMinecraft",
     "client.render.MixinLevelRenderer",
     "client.render.MixinScreenEffectRenderer",
     "compat.connectiblechains.client.MixinChainKnotEntityRenderer",

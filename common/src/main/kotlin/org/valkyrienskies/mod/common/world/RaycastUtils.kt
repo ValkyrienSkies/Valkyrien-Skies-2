@@ -48,7 +48,7 @@ import java.util.function.Predicate
 
 private val logger = LogManager.getLogger("RaycastUtilsKt")
 
-private class MappedShipHit(world: Vec3, val local: BlockHitResult) :
+class MappedShipHit internal constructor(world: Vec3, val local: BlockHitResult) :
     BlockHitResult(world, local.direction, local.blockPos, local.isInside)
 
 @JvmOverloads

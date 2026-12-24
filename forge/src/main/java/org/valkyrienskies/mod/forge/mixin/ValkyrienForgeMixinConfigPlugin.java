@@ -9,6 +9,7 @@ import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+import org.valkyrienskies.mod.compat.create.GlueHookVersions;
 
 /**
  * Used to fix interact distance on forge 47.4.2 but also not break forge 47.4.0
@@ -28,7 +29,7 @@ public class ValkyrienForgeMixinConfigPlugin implements IMixinConfigPlugin {
                 new DefaultArtifactVersion(LoadingModList.get().getModFileById("create").versionString());
             final DefaultArtifactVersion createNewer = new DefaultArtifactVersion("6.0.7");
 
-            glueHooksEnabled = org.valkyrienskies.mod.compat.create.GlueHookVersions.enabled(createVersion.toString(), false);
+            glueHooksEnabled = GlueHookVersions.enabled(createVersion.toString(), false);
             is607orAbove = createVersion.compareTo(createNewer) >= 0;
         }
 
@@ -55,6 +56,9 @@ public class ValkyrienForgeMixinConfigPlugin implements IMixinConfigPlugin {
         }
         if (mixinClassName.contains("MixinEmbeddiumShaderModBridge")) {
             return LoadingModList.get().getModFileById("embeddium") != null;
+        }
+        if (mixinClassName.endsWith(".MixinConduitShape")) {
+            return LoadingModList.get().getModFileById("enderio") != null;
         }
 
         if (mixinClassName.endsWith(".MixinSuperGlueSelectionHandler67")) return glueHooksEnabled && is607orAbove;
