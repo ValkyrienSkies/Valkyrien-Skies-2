@@ -5,6 +5,8 @@
   "plugin": "org.valkyrienskies.mod.forge.mixin.ValkyrienForgeMixinConfigPlugin",
   "mixins": [
     "compat.ars_nouveau.MixinScryerCamera",
+    "compat.codechicken.MixinRayTracer",
+    "compat.codechicken.MixinBlockMultipart",
     "compat.connectiblechains.MixinChainCollisionEntity",
     "compat.connectiblechains.MixinChainKnotEntity",
     "compat.connectiblechains.MixinChainLink",

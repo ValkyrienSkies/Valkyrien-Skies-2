@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.mixin.client.world;
 
 import static org.valkyrienskies.mod.common.BlockStateInfo.isSortedRegistryInitialized;
 import static org.valkyrienskies.mod.common.ValkyrienSkiesMod.getApi;
+import static org.valkyrienskies.mod.common.ValkyrienSkiesMod.getPlatformUtils;
 import static org.valkyrienskies.mod.common.ValkyrienSkiesMod.getVsCore;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -230,6 +231,7 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         }
 
         this.level.onChunkLoaded(pos);
+        getPlatformUtils().onClientChunkLoad(worldChunk);
         final ClientShip loadedShip = VSGameUtilsKt.getLoadedShipManagingPos(this.level, x, z);
         if (loadedShip != null) {
             VsDynamicLight.invalidateShipEmitters(loadedShip.getId());
@@ -321,6 +323,7 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
             return null;
         }
         ((ClientChunkCacheDuck.StorageDuck) ((Object) (this.storage))).vs$decChunkCount();
+        getPlatformUtils().onClientChunkUnload(chunk);
         this.level.unload(chunk);
         if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() != VSRenderer.SODIUM) {
             ((IVSViewAreaMethods) ((LevelRendererAccessor) ((ClientLevelAccessor) level).getLevelRenderer()).getViewArea())
