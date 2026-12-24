@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.common.fluid;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -82,10 +84,11 @@ public final class ShipFluidStateQueries {
 
     /** Shipyard positions stay local; ordinary positions query the ships at that world cell. */
     public static @Nullable Cell at(final Level level, final BlockPos pos) {
-        if (shipWorld(level) == null) return null;
+        final VsiShipWorld world = shipWorld(level);
+        if (world == null || world.getAllShips().isEmpty()) return null;
         final Ship owner = VSGameUtilsKt.getShipManagingPos(level, pos);
         if (owner != null) return local(level, owner, pos);
-        return atWorld(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+        return atWorld(level, world, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
     }
 
     public static @Nullable Cell local(final Level level, final Ship ship, final BlockPos pos) {
@@ -97,7 +100,12 @@ public final class ShipFluidStateQueries {
 
     public static @Nullable Cell atWorld(final Level level, final double x, final double y, final double z) {
         final VsiShipWorld world = shipWorld(level);
-        if (world == null) return null;
+        if (world == null || world.getAllShips().isEmpty()) return null;
+        return atWorld(level, world, x, y, z);
+    }
+
+    private static @Nullable Cell atWorld(final Level level, final VsiShipWorld world,
+        final double x, final double y, final double z) {
         final List<NearbyShip> ships = new ArrayList<>();
         for (final Ship ship : ShipFluidCandidates.intersecting(world, VSGameUtilsKt.getDimensionId(level),
             new AABBd(Math.floor(x), Math.floor(y), Math.floor(z), Math.floor(x) + 1,
@@ -109,7 +117,7 @@ public final class ShipFluidStateQueries {
 
     private static NearbyShip[] includeDomains(final Level level, final NearbyShip[] ships) {
         final VsiShipWorld world = shipWorld(level);
-        if (world == null) return ships;
+        if (world == null || (ships.length == 0 && world.getAllShips().isEmpty())) return ships;
         final List<Ship> ordinary = new ArrayList<>(ships.length);
         final List<NearbyShip> result = new ArrayList<>(List.of(ships));
         for (final NearbyShip ship : ships) ordinary.add(ship.ship);
@@ -150,7 +158,7 @@ public final class ShipFluidStateQueries {
         private final boolean clientSide;
         private final PathfindingFrame frame;
         private final NearbyShip[] ships;
-        private final Long2ObjectOpenHashMap<ShipFluidInteraction.CachedBody> bodies = new Long2ObjectOpenHashMap<>();
+        private final Long2ObjectMap<ShipFluidInteraction.CachedBody> bodies;
 
         Query(final Level level, final @Nullable VsiShipWorld world, final @Nullable PathfindingFrame frame,
             final NearbyShip[] ships) {
@@ -159,7 +167,9 @@ public final class ShipFluidStateQueries {
             this.frame = frame instanceof PathfindingFrame.InShip inShip
                 ? new PathfindingFrame.InShip(inShip.getShip(), inShip.getShipId(), new Matrix4d(inShip.getShipToWorldSnapshot()))
                 : frame;
-            this.ships = new NearbyShip[ships.length];
+            final int capacity = ships.length + (frame instanceof PathfindingFrame.InShip ? 1 : 0);
+            this.bodies = capacity == 0 ? Long2ObjectMaps.emptyMap() : new Long2ObjectOpenHashMap<>(capacity);
+            this.ships = ships.length == 0 ? ships : new NearbyShip[ships.length];
             for (int i = 0; i < ships.length; ++i) {
                 final NearbyShip ship = ships[i];
                 capture(world, ship.ship);
@@ -193,6 +203,7 @@ public final class ShipFluidStateQueries {
         }
 
         @Nullable Cell world(final double x, final double y, final double z) {
+            if (ships.length == 0) return null;
             final BlockPos worldPos = BlockPos.containing(x, y, z);
             final BlockState worldState = level.getBlockState(worldPos);
             if (worldState.blocksMotion()) return null;

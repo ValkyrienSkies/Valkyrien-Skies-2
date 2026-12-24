@@ -55,7 +55,7 @@ public abstract class MixinEntity {
 
     @WrapMethod(method = "updateFluidHeightAndDoFluidPushing(Ljava/util/function/Predicate;)V", remap = false)
     private void vs$mergeRetainedFluid(final Predicate<FluidState> predicate, final Operation<Void> original) {
-        if (touchingUnloadedChunk()) { original.call(predicate); return; }
+        if (!ShipFluidInteraction.hasShips(level) || touchingUnloadedChunk()) { original.call(predicate); return; }
         final ShipFluidInteraction.VolumeQuery previous = vs$fluidQuery;
         vs$fluidQuery = ShipFluidInteraction.prepareVolume(level, bb.deflate(0.001));
         try {

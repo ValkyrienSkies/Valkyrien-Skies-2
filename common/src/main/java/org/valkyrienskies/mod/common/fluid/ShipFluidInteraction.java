@@ -49,9 +49,14 @@ public final class ShipFluidInteraction {
     private ShipFluidInteraction() {
     }
 
+    public static boolean hasShips(final Level level) {
+        final VsiShipWorld world = shipWorld(level);
+        return world != null && !world.getAllShips().isEmpty();
+    }
+
     public static PointSample samplePoint(final Level level, final Vec3 worldPosition) {
         final VsiShipWorld shipWorld = shipWorld(level);
-        if (shipWorld == null) return OUTSIDE;
+        if (shipWorld == null || shipWorld.getAllShips().isEmpty()) return OUTSIDE;
 
         final AABBd queryBounds = new AABBd(
             worldPosition.x - 0.001,

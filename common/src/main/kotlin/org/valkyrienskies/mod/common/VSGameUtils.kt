@@ -1,6 +1,8 @@
 package org.valkyrienskies.mod.common
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation
+import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.util.ShipShadows
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
 import net.minecraft.client.Minecraft
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
@@ -645,25 +647,24 @@ fun shipProjectedWorldY(level: LevelAccessor, pos: BlockPos, original: Int): Int
  */
 @JvmStatic
 fun shipAwareCombinedBrightness(getter: BlockAndTintGetter, pos: BlockPos, skyDarken: Int, original: Int): Int {
-    if (getter !is ServerLevel) return original
+    if (getter !is ServerLevel || getter.allShips.isEmpty()) return original
     val ship = getter.getShipManagingPos(pos)
-    val shipSky = getter.getBrightness(LightLayer.SKY, pos)
-    val rendered = ship?.transform?.shipToWorld?.transformPosition(
-        pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, Vector3d()
-    ) ?: Vector3d(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5)
-    val worldSky = getter.getBrightness(LightLayer.SKY,
-        BlockPos.containing(rendered.x, rendered.y, rendered.z))
-    val shadowSky = org.valkyrienskies.mod.common.util.ShipShadows.skyBrightness(getter, pos, Math.min(shipSky, worldSky))
-    val adjustedSky = Math.max(0, shadowSky - skyDarken)
-    val shipBlock = getter.getBrightness(LightLayer.BLOCK, pos)
-    val worldBlock = getter.getBrightness(LightLayer.BLOCK, BlockPos.containing(rendered.x, rendered.y, rendered.z))
-    return Math.max(adjustedSky, Math.max(shipBlock, worldBlock))
+    if (ship == null && !VSGameConfig.SERVER.ShipInteractions.shipShadows) return original
+    var sky = getter.getBrightness(LightLayer.SKY, pos)
+    var block = getter.getBrightness(LightLayer.BLOCK, pos)
+    if (ship != null) {
+        val rendered = ship.shipToWorld.transformPosition(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, Vector3d())
+        val worldPos = BlockPos.containing(rendered.x, rendered.y, rendered.z)
+        sky = minOf(sky, getter.getBrightness(LightLayer.SKY, worldPos))
+        block = maxOf(block, getter.getBrightness(LightLayer.BLOCK, worldPos))
+    }
+    return maxOf(block, ShipShadows.skyBrightness(getter, pos, sky) - skyDarken)
 }
 
 /** Include world block light at a ship's position. */
 @JvmStatic
 fun shipAwareBlockBrightness(getter: BlockAndTintGetter, pos: BlockPos, original: Int): Int {
-    if (getter !is ServerLevel) return original
+    if (getter !is ServerLevel || getter.allShips.isEmpty()) return original
     val ship = getter.getShipManagingPos(pos) ?: return original
     val world = ship.shipToWorld.transformPosition(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, Vector3d())
     return Math.max(original, getter.getBrightness(LightLayer.BLOCK, BlockPos.containing(world.x, world.y, world.z)))
@@ -672,15 +673,15 @@ fun shipAwareBlockBrightness(getter: BlockAndTintGetter, pos: BlockPos, original
 /** Sky-only counterpart to [shipAwareCombinedBrightness] — returns `min(original, worldSky)`. */
 @JvmStatic
 fun shipAwareSkyBrightness(getter: BlockAndTintGetter, pos: BlockPos, original: Int): Int {
-    if (getter !is ServerLevel) return original
+    if (getter !is ServerLevel || getter.allShips.isEmpty()) return original
     val ship = getter.getShipManagingPos(pos)
-    if (ship == null) return org.valkyrienskies.mod.common.util.ShipShadows.skyBrightness(getter, pos, original)
+    if (ship == null) return ShipShadows.skyBrightness(getter, pos, original)
     val rendered = ship.transform.shipToWorld.transformPosition(
         pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, Vector3d()
     )
     val worldSky = getter.getBrightness(LightLayer.SKY,
         BlockPos.containing(rendered.x, rendered.y, rendered.z))
-    return org.valkyrienskies.mod.common.util.ShipShadows.skyBrightness(getter, pos, Math.min(original, worldSky))
+    return ShipShadows.skyBrightness(getter, pos, Math.min(original, worldSky))
 }
 
 /** Vanilla `canSeeSky` projected to the ship's world pos, plus a heightmap-including-ships
@@ -717,7 +718,7 @@ fun shipAwareEntityLightLevelDependentMagicValue(entity: Entity): Float? {
     )
     val shipyardPos = BlockPos.containing(shipyard.x, shipyard.y, shipyard.z)
     val shipSky = level.getBrightness(LightLayer.SKY, shipyardPos)
-    val worldSky = org.valkyrienskies.mod.common.util.ShipShadows.skyBrightness(level, shipyardPos,
+    val worldSky = ShipShadows.skyBrightness(level, shipyardPos,
         level.getBrightness(LightLayer.SKY, worldPos))
     val effectiveSky = Math.max(0, Math.min(shipSky, worldSky) - level.skyDarken)
     val shipBlock = level.getBrightness(LightLayer.BLOCK, shipyardPos)

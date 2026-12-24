@@ -67,6 +67,7 @@ class FluidNavigationHooksTest {
         every { ship.worldToShip } returns Matrix4d().translation(1000.0, 0.0, 0.0)
         every { ship.shipToWorld } returns Matrix4d().translation(-1000.0, 0.0, 0.0)
         every { world.loadedShips.iterator() } answers { listOf(ship).iterator() }
+        every { world.allShips.isEmpty() } returns false
         every { world.allShips.getIntersecting(any(), any()) } returns listOf(ship)
         every { level.getBlockState(any()) } answers { if (firstArg<BlockPos>() == BlockPos.ZERO) ambient else Blocks.AIR.defaultBlockState() }
         every { world.getFluidGameplaySnapshot(7) } answers {
@@ -222,6 +223,15 @@ class FluidNavigationHooksTest {
             verify(exactly = 1) { world.loadedShips.iterator() }
         }
         scope().use { assertTrue(ShipFluidStateQueries.forPath(level, BlockPos.ZERO)!!.fluid().isEmpty) }
+    }
+
+    @Test fun `empty worlds do not search for retained fluid`() {
+        val ships = world.allShips
+        every { ships.isEmpty() } returns true
+        assertNull(ShipFluidStateQueries.at(level, BlockPos.ZERO))
+        assertNull(ShipFluidStateQueries.atWorld(level, 0.5, 0.5, 0.5))
+        verify(exactly = 0) { ships.getIntersecting(any(), any()) }
+        verify(exactly = 0) { world.loadedShips.iterator() }
     }
 
     @Test fun `disabled AI preserves native navigation decisions`() {

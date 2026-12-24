@@ -514,6 +514,7 @@ object EntityShipCollisionUtils {
         entityBoundingBox: AABB,
         world: Level
     ): Vec3 {
+        if (world.shipObjectWorld.loadedShips.isEmpty()) return movement
         val sweptBox = entityBoundingBox.expandTowards(movement).inflate(1.0e-7)
         val candidates = world.getEntities(entity, sweptBox) { other ->
             if (entity != null && !entity.canCollideWith(other)) return@getEntities false
