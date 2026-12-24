@@ -76,8 +76,13 @@ import static org.lwjgl.opengl.GL31.glTexBuffer;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.phys.Vec3;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
+import org.joml.Vector3d;
 import org.joml.primitives.AABBd;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -214,6 +219,19 @@ class BatchedRendererOptimizationTest {
         } finally {
             MemoryUtil.memFree(buf);
         }
+    }
+
+    @Test
+    void blockEntityViewPreservesWorldDistanceOnScaledShips() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        final BlockPos pos = new BlockPos(-28_669_955, 128, 12_290_047);
+        final Vec3 local = pos.getCenter().add(6, -8, 12);
+        assertEquals(local, ShipBatchRenderer.blockEntityView(local, pos, new Vector3d(1.0)));
+        final Vec3 view = ShipBatchRenderer.blockEntityView(local, pos, new Vector3d(0.5, 0.5, 1.0));
+        assertEquals(13.0, view.distanceTo(pos.getCenter()), 1.0e-8);
+        assertFalse(view.closerThan(pos.getCenter(), 12.0));
+        assertTrue(view.closerThan(pos.getCenter(), 14.0));
     }
 
     @Test
