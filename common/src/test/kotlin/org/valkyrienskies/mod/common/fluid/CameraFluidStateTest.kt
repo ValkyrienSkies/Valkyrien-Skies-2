@@ -12,6 +12,7 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.Camera
 import net.minecraft.core.BlockPos
 import net.minecraft.server.Bootstrap
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.material.FluidState
 import net.minecraft.world.level.material.Fluids
 import net.minecraft.world.level.material.FogType
@@ -64,6 +65,8 @@ class CameraFluidStateTest {
         oldFog = VSGameConfig.CLIENT.renderFloodedFluidFog
         VSGameConfig.CLIENT.sealedAreaCameraGracePeriod = 0
         VSGameConfig.CLIENT.renderFloodedFluidFog = true
+        every { level.hasChunkAt(any()) } returns true
+        every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
         every { level.gameTime } answers { tick }
         every { level.getFluidState(any()) } answers { empty }
         every { world.loadedShips.iterator() } answers { ships.iterator() }
@@ -98,6 +101,20 @@ class CameraFluidStateTest {
 
     private fun sample(point: Vec3 = cameraPosition, vanilla: FluidState = empty, fog: Boolean = true) =
         CameraFluidState.sample(level, world, point, vanilla, fog)
+
+    @Test
+    fun `a real ship liquid remains visible in a dry domain and a half block masks only its solid part`() {
+        ship()
+        flood = floodingSnapshot()
+        every { level.getFluidState(BlockPos.ZERO) } returns Fluids.WATER.defaultFluidState()
+        every { level.getBlockState(BlockPos.ZERO) } returns Blocks.OAK_SLAB.defaultBlockState()
+        assertTrue(sample(Vec3(.5, .25, .5)).dryDomain())
+        val wet = sample(Vec3(.5, .75, .5), Fluids.LAVA.defaultFluidState())
+        assertFalse(wet.dryDomain())
+        assertSame(Fluids.WATER, wet.fluid().type)
+        assertTrue(wet.submergedInShip())
+        assertTrue(sample(Vec3(.5, .96, .5)).dryDomain())
+    }
 
     @Test
     fun `camera captures one complete pair even when a newer publication is ready on the next read`() {

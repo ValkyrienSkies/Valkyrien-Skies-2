@@ -42,6 +42,8 @@ class ShipFluidCandidatesTest {
         every { level.shipObjectWorld } returns world
         every { level.shipWorldNullable } returns world
         every { level.dimensionId } returns "test"
+        every { level.hasChunkAt(any()) } returns true
+        every { level.getFluidState(any()) } returns Fluids.EMPTY.defaultFluidState()
         every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
         every { world.allShips.getIntersecting(any(), any()) } returns emptyList()
         every { world.loadedShips.iterator() } answers { if (loaded) listOf(ship).iterator() else emptyList<ClientShip>().iterator() }
