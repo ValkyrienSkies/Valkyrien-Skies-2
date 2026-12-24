@@ -1,3 +1,5 @@
+import net.fabricmc.loom.build.nesting.IncludedJarFactory
+
 buildscript {
     repositories {
         mavenCentral()
@@ -61,6 +63,26 @@ configurations {
     compileClasspath.extendsFrom core
     forgeRuntimeLibrary.extendsFrom core
     shadowCommon.extendsFrom core
+}
+
+def includeJacksonExtension(String groupId, String artifact, String moduleName) {
+    def version = rootProject.jackson_version
+    def library = dependencies.create("$groupId:$artifact:$version") { transitive = false }
+    dependencies.add("forgeRuntimeLibrary", library)
+    def source = configurations.detachedConfiguration(library.copy())
+    def automaticModule = tasks.register("bundle" + artifact.split("-").collect { it.capitalize() }.join(), Jar) {
+        archiveFileName.set("${artifact}-${version}.jar")
+        destinationDirectory.set(layout.buildDirectory.dir("jackson"))
+        from({ zipTree(source.singleFile) }) {
+            exclude "META-INF/MANIFEST.MF", "**/module-info.class"
+        }
+        manifest.attributes("Automatic-Module-Name": moduleName, "Implementation-Version": version)
+    }
+    tasks.named("remapJar") {
+        forgeNestedJars.add(automaticModule.flatMap { it.archiveFile }.map {
+            new IncludedJarFactory.NestedFile(new IncludedJarFactory.Metadata(groupId, artifact, version, null), it.asFile)
+        })
+    }
 }
 
 dependencies {
@@ -228,8 +250,8 @@ dependencies {
     def jacksonVersion = rootProject.jackson_version
     // forked to remove module-info
     forgeRuntimeLibrary include("com.fasterxml.jackson.module:jackson-module-kotlin:$jacksonVersion-rubyfork") { transitive = false }
-    forgeRuntimeLibrary include("com.fasterxml.jackson.module:jackson-module-parameter-names:$jacksonVersion") { transitive = false }
-    forgeRuntimeLibrary include("com.fasterxml.jackson.dataformat:jackson-dataformat-cbor:$jacksonVersion") { transitive = false }
+    includeJacksonExtension("com.fasterxml.jackson.module", "jackson-module-parameter-names", "com.fasterxml.jackson.module.paramnames")
+    includeJacksonExtension("com.fasterxml.jackson.dataformat", "jackson-dataformat-cbor", "com.fasterxml.jackson.dataformat.cbor")
     forgeRuntimeLibrary include("com.fasterxml.jackson.core:jackson-databind:$jacksonVersion") { transitive = false }
     forgeRuntimeLibrary include("com.fasterxml.jackson.core:jackson-annotations:$jacksonVersion") { transitive = false }
     forgeRuntimeLibrary include("com.fasterxml.jackson.core:jackson-core:$jacksonVersion") { transitive = false }
