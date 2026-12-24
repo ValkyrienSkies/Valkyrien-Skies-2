@@ -5,6 +5,7 @@
   "plugin": "org.valkyrienskies.mod.fabric.mixin.ValkyrienSkiesFabricMixinPlugin",
   "mixins": [
     "assembly.MixinStructureTemplate",
+    "compat.amethystgravity.MixinGravityEffect",
     "compat.connectiblechains.MixinChainable",
     "compat.connectiblechains.MixinChainCollisionEntity",
     "compat.create.MixinControlledContraptionEntity",
