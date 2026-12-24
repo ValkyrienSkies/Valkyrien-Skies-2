@@ -35,6 +35,7 @@ import org.valkyrienskies.mod.common.allShips
 import org.valkyrienskies.mod.common.getShipsIntersecting
 import org.valkyrienskies.mod.common.getRenderShipsIntersecting
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.fluid.ShipFluidInteraction
 import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext
@@ -349,7 +350,9 @@ fun BlockGetter.vanillaClip(context: ClipContext): BlockHitResult =
             val voxelShape = clipContext.getBlockShape(blockState, this, blockPos)
             val blockHitResult = clipWithInteractionOverride(vec3, vec32, blockPos, voxelShape, blockState)
             val voxelShape2 = clipContext.getFluidShape(fluidState, this, blockPos)
-            val blockHitResult2 = voxelShape2.clip(vec3, vec32, blockPos)
+            val blockHitResult2 = voxelShape2.clip(vec3, vec32, blockPos)?.takeUnless {
+                this is Level && ShipFluidInteraction.samplePoint(this, it.location).insideDomain()
+            }
 
             val d = if (blockHitResult == null)
                 Double.MAX_VALUE

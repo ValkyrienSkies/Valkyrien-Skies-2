@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.mixin.feature.world_weather;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
@@ -13,6 +14,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.common.CompatUtil;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.fluid.ShipFluidInteraction;
 
 @Mixin(Biome.class)
 public class MixinBiome {
@@ -29,6 +31,14 @@ public class MixinBiome {
     }
 
     // Lighting from world blocks can prevent snow / ice formation on ships.
+    @ModifyReturnValue(method = "shouldFreeze(Lnet/minecraft/world/level/LevelReader;Lnet/minecraft/core/BlockPos;Z)Z",
+        at = @At("RETURN"))
+    private boolean vs$freezeExposedWater(final boolean freeze, final LevelReader reader, final BlockPos pos,
+        final boolean checkNeighbors) {
+        return freeze && (!(reader instanceof Level level) ||
+            !ShipFluidInteraction.samplePoint(level, Vec3.atCenterOf(pos)).insideDomain());
+    }
+
     @WrapOperation(method = "shouldFreeze(Lnet/minecraft/world/level/LevelReader;Lnet/minecraft/core/BlockPos;Z)Z", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/LevelReader;getBrightness(Lnet/minecraft/world/level/LightLayer;Lnet/minecraft/core/BlockPos;)I"))
     int useCombinedLighting(LevelReader instance, LightLayer lightLayer, BlockPos pos, Operation<Integer> original) {
         if (instance instanceof Level level) return CompatUtil.INSTANCE.getCompoundBrightness(level, lightLayer, pos, null);
