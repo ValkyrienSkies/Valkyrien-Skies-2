@@ -14,6 +14,7 @@ import org.valkyrienskies.core.api.ships.Ship;
 /** Create rotates local block corners about (0.5, 0.5, 0.5). */
 public final class ContraptionColliderTransform {
     public static final double MAX_MOVEMENT = 20.0;
+    private static final double MIN_WALKABLE_NORMAL_Y = Math.cos(Math.toRadians(45.01));
 
     private ContraptionColliderTransform() { }
 
@@ -22,6 +23,13 @@ public final class ContraptionColliderTransform {
         final Vec3 movement = transformMotion(motion, contraptionShip, entityShip);
         if (!(movement.lengthSqr() < MAX_MOVEMENT * MAX_MOVEMENT)) return Vec3.ZERO;
         return transformMotion(resolve.apply(movement), entityShip, contraptionShip);
+    }
+
+    public static Vec3 playerResponse(final Vec3 correction) {
+        if (correction.y <= 1.0e-7 || correction.y < correction.length() * MIN_WALKABLE_NORMAL_Y) {
+            return correction;
+        }
+        return new Vec3(0.0, correction.lengthSqr() / correction.y, 0.0);
     }
 
     private static Vec3 transformMotion(final Vec3 motion, @Nullable final Ship from, @Nullable final Ship to) {

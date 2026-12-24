@@ -3,6 +3,7 @@ package org.valkyrienskies.mod.mixin.mod_compat.create;
 import static org.valkyrienskies.mod.common.util.VectorConversionsMCKt.toJOML;
 import static org.valkyrienskies.mod.common.util.VectorConversionsMCKt.toMinecraft;
 
+import com.llamalad7.mixinextras.sugar.Local;
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
 import com.simibubi.create.content.contraptions.ContraptionCollider;
 import com.simibubi.create.foundation.collision.Matrix3d;
@@ -11,6 +12,7 @@ import net.createmod.catnip.math.VecHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.LogManager;
@@ -23,9 +25,8 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
@@ -43,13 +44,10 @@ public abstract class MixinContraptionCollider {
     private static final Logger LOGGER = LogManager.getLogger("Clockwork.MixinContraptionCollider");
 
     @Unique
-    private static AbstractContraptionEntity contraptionEnt;
-
-    @Unique
     private static AABB entityGetBoundingBox(AbstractContraptionEntity abstractContraptionEntity, Entity instance) {
         AABB tempAabb = instance.getBoundingBox();
-        if (!VSGameUtilsKt.isBlockInShipyard(instance.getCommandSenderWorld(), instance.blockPosition()) && VSGameUtilsKt.isBlockInShipyard(contraptionEnt.getCommandSenderWorld(), BlockPos.containing(contraptionEnt.getAnchorVec()))) {
-            Ship ship = VSGameUtilsKt.getShipManagingPos(instance.getCommandSenderWorld(), contraptionEnt.getAnchorVec());
+        if (!VSGameUtilsKt.isBlockInShipyard(instance.getCommandSenderWorld(), instance.blockPosition()) && VSGameUtilsKt.isBlockInShipyard(abstractContraptionEntity.getCommandSenderWorld(), BlockPos.containing(abstractContraptionEntity.getAnchorVec()))) {
+            Ship ship = VSGameUtilsKt.getShipManagingPos(instance.getCommandSenderWorld(), abstractContraptionEntity.getAnchorVec());
             if (ship != null) {
                 AABBd temp = new AABBd();
                 temp.set(toJOML(tempAabb)).transform(ship.getWorldToShip());
@@ -73,7 +71,8 @@ public abstract class MixinContraptionCollider {
     }
 
     @Unique
-    private static Vec3 getSetEntityDeltaMovement(AbstractContraptionEntity abstractContraptionEntity, Entity instance, @Nullable Vec3 motion) {
+    private static Vec3 getSetEntityDeltaMovement(AbstractContraptionEntity abstractContraptionEntity, Entity instance, @Nullable Vec3 motion,
+        boolean resolveContact) {
         Vec3 tempVec = instance.getDeltaMovement();
         if (!VSGameUtilsKt.isBlockInShipyard(instance.getCommandSenderWorld(), instance.blockPosition()) && VSGameUtilsKt.isBlockInShipyard(abstractContraptionEntity.getCommandSenderWorld(), new BlockPos(abstractContraptionEntity.getContraption().anchor))) {
             Ship ship = VSGameUtilsKt.getShipManagingPos(instance.getCommandSenderWorld(), abstractContraptionEntity.getContraption().anchor);
@@ -83,6 +82,9 @@ public abstract class MixinContraptionCollider {
                         motion = toMinecraft(ship.getWorldToShip().transformDirection(toJOML(motion)));
                     } else {
                         motion = toMinecraft(ship.getShipToWorld().transformDirection(toJOML(motion)));
+                        if (resolveContact && instance instanceof Player) {
+                            motion = tempVec.add(ContraptionColliderTransform.playerResponse(motion.subtract(tempVec)));
+                        }
                     }
                     ((IEntityDraggingInformationProvider)instance).getDraggingInformation().setLastShipStoodOn(ship.getId());
                     instance.setDeltaMovement(motion);
@@ -95,11 +97,6 @@ public abstract class MixinContraptionCollider {
             instance.setDeltaMovement(motion);
         }
         return tempVec;
-    }
-
-    @Inject(method = "collideEntities", at = @At("HEAD"), remap = false)
-    private static void injectHead(AbstractContraptionEntity contraptionEntity, CallbackInfo ci) {
-        contraptionEnt = contraptionEntity;
     }
 
     private static void warn1(Vector3d vec3) {
@@ -132,8 +129,9 @@ public abstract class MixinContraptionCollider {
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setPos(DDD)V"))
-    private static void redirectSetPos(Entity instance, double x, double y, double z) {
-        setOfPos(contraptionEnt, instance, x, y, z);
+    private static void redirectSetPos(Entity instance, double x, double y, double z,
+        final AbstractContraptionEntity contraption) {
+        setOfPos(contraption, instance, x, y, z);
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lcom/simibubi/create/content/contraptions/AbstractContraptionEntity;getBoundingBox()Lnet/minecraft/world/phys/AABB;"))
@@ -142,8 +140,9 @@ public abstract class MixinContraptionCollider {
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getBoundingBox()Lnet/minecraft/world/phys/AABB;"))
-    private static AABB redirectEntityGetBoundingBox(Entity instance) {
-        return entityGetBoundingBox(contraptionEnt, instance);
+    private static AABB redirectEntityGetBoundingBox(Entity instance,
+        final AbstractContraptionEntity contraption) {
+        return entityGetBoundingBox(contraption, instance);
     }
 
     /*
@@ -154,47 +153,55 @@ public abstract class MixinContraptionCollider {
     }*/
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;position()Lnet/minecraft/world/phys/Vec3;"))
-    private static Vec3 redirectEntityPosition(Entity instance) {
-        return entityPosition(contraptionEnt, instance, false);
+    private static Vec3 redirectEntityPosition(Entity instance,
+        final AbstractContraptionEntity contraption) {
+        return entityPosition(contraption, instance, false);
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getDeltaMovement()Lnet/minecraft/world/phys/Vec3;"))
-    private static Vec3 redirectEntityGetDeltaMovement(Entity instance) {
-        return getSetEntityDeltaMovement(contraptionEnt, instance, null);
+    private static Vec3 redirectEntityGetDeltaMovement(Entity instance,
+        final AbstractContraptionEntity contraption) {
+        return getSetEntityDeltaMovement(contraption, instance, null, false);
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setDeltaMovement(Lnet/minecraft/world/phys/Vec3;)V"))
-    private static void redirectEntitySetDeltaMovement(Entity instance, Vec3 motion) {
-        getSetEntityDeltaMovement(contraptionEnt, instance, motion);
+    private static void redirectEntitySetDeltaMovement(Entity instance, Vec3 motion,
+        final AbstractContraptionEntity contraption) {
+        getSetEntityDeltaMovement(contraption, instance, motion, true);
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getX()D"))
-    private static double redirectEntityGetX(Entity instance) {
-        return entityPosition(contraptionEnt, instance, false).x;
+    private static double redirectEntityGetX(Entity instance,
+        final AbstractContraptionEntity contraption) {
+        return entityPosition(contraption, instance, false).x;
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getY()D"))
-    private static double redirectEntityGetY(Entity instance) {
-        return entityPosition(contraptionEnt, instance, false).y;
+    private static double redirectEntityGetY(Entity instance,
+        final AbstractContraptionEntity contraption) {
+        return entityPosition(contraption, instance, false).y;
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getZ()D"))
-    private static double redirectEntityGetZ(Entity instance) {
-        return entityPosition(contraptionEnt, instance, false).z;
+    private static double redirectEntityGetZ(Entity instance,
+        final AbstractContraptionEntity contraption) {
+        return entityPosition(contraption, instance, false).z;
     }
 
 
     @Redirect(method = "collideEntities", at = @At(value = "FIELD", target = "Lnet/minecraft/world/entity/Entity;xo:D", opcode = Opcodes.GETFIELD))
-    private static double redirectEntityGetXo(Entity instance) {
-        return entityPosition(contraptionEnt, instance, true).x;
+    private static double redirectEntityGetXo(Entity instance,
+        final AbstractContraptionEntity contraption) {
+        return entityPosition(contraption, instance, true).x;
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "FIELD", target = "Lnet/minecraft/world/entity/Entity;zo:D", opcode = Opcodes.GETFIELD))
-    private static double redirectEntityGetZo(Entity instance) {
-        return entityPosition(contraptionEnt, instance, true).z;
+    private static double redirectEntityGetZo(Entity instance,
+        final AbstractContraptionEntity contraption) {
+        return entityPosition(contraption, instance, true).z;
     }
 
-    private static Vec3 aaaaaaaaaaaaaa(AbstractContraptionEntity abstractContraptionEntity, Entity entity, Vec3 anchorVec, Matrix3d rotationMatrix, float yawOffset) {
+    private static Vec3 worldToContraptionTranslation(AbstractContraptionEntity abstractContraptionEntity, Entity entity, Vec3 anchorVec, Matrix3d rotationMatrix, float yawOffset) {
 
         if (VSGameUtilsKt.isBlockInShipyard(abstractContraptionEntity.getCommandSenderWorld(), abstractContraptionEntity.getContraption().anchor)
                 && !VSGameUtilsKt.isBlockInShipyard(abstractContraptionEntity.getCommandSenderWorld(), entity.blockPosition())) {
@@ -202,7 +209,7 @@ public abstract class MixinContraptionCollider {
             Ship ship = VSGameUtilsKt.getShipManagingPos(abstractContraptionEntity.getCommandSenderWorld(), abstractContraptionEntity.getContraption().anchor);
             if (ship != null) {
                 Vec3 entityPosition = entityPosition(abstractContraptionEntity, entity, false);
-                Vec3 centerY = new Vec3(0, entityGetBoundingBox(contraptionEnt, entity)
+                Vec3 centerY = new Vec3(0, entityGetBoundingBox(abstractContraptionEntity, entity)
                         .getYsize() / 2, 0);
                 Vec3 position = entityPosition;
                 position = position.add(centerY);
@@ -214,7 +221,7 @@ public abstract class MixinContraptionCollider {
                 position = position.subtract(centerY);
                 position = position.subtract(entityPosition);
 
-                return position;//toMinecraft(ship.getShipToWorld().transformPosition(position.x, position.y, position.z, new Vector3d()));
+                return position;
             }
         }
         return ContraptionCollider.getWorldToLocalTranslation(entity, anchorVec, rotationMatrix, yawOffset);
@@ -251,26 +258,36 @@ public abstract class MixinContraptionCollider {
     }
 
     @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lcom/simibubi/create/content/contraptions/ContraptionCollider;getWorldToLocalTranslation(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/Vec3;Lcom/simibubi/create/foundation/collision/Matrix3d;F)Lnet/minecraft/world/phys/Vec3;"))
-    private static Vec3 redirectGetWorldToLocalTranslation(Entity entity, Vec3 anchorVec, Matrix3d rotationMatrix, float yawOffset) {
-        return aaaaaaaaaaaaaa(contraptionEnt, entity, anchorVec, rotationMatrix, yawOffset);
+    private static Vec3 redirectGetWorldToLocalTranslation(Entity entity, Vec3 anchorVec, Matrix3d rotationMatrix, float yawOffset,
+        final AbstractContraptionEntity contraption) {
+        return worldToContraptionTranslation(contraption, entity, anchorVec, rotationMatrix, yawOffset);
     }
 
-    @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lcom/simibubi/create/content/contraptions/ContraptionCollider;collide(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/entity/Entity;)Lnet/minecraft/world/phys/Vec3;"))
+    @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lcom/simibubi/create/content/contraptions/ContraptionCollider;collide(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/entity/Entity;)Lnet/minecraft/world/phys/Vec3;", ordinal = 0))
+    private static Vec3 resolvePlayerContact(final Vec3 motion, final Entity entity,
+        final AbstractContraptionEntity contraption) {
+        final Ship contraptionShip = VSGameUtilsKt.getShipManagingPos(contraption.level(), contraption.getAnchorVec());
+        final Ship entityShip = VSGameUtilsKt.getShipManagingPos(entity.level(), entity.blockPosition());
+        final boolean playerOnShip = entity instanceof Player && contraptionShip != null && entityShip == null;
+        return ContraptionColliderTransform.collide(motion, contraptionShip, entityShip,
+            delta -> collide(playerOnShip ? ContraptionColliderTransform.playerResponse(delta) : delta, entity));
+    }
+
+    @ModifyArg(method = "collideEntities", at = @At(value = "INVOKE",
+        target = "Lcom/simibubi/create/content/contraptions/sync/ClientMotionPacket;<init>(Lnet/minecraft/world/phys/Vec3;ZF)V",
+        ordinal = 1), index = 0)
+    private static Vec3 sendWorldMotion(final Vec3 motion,
+        @Local(argsOnly = true) final AbstractContraptionEntity contraption, @Local(ordinal = 0) final Entity player) {
+        return VSGameUtilsKt.isBlockInShipyard(contraption.level(), BlockPos.containing(contraption.getAnchorVec()))
+            ? player.getDeltaMovement() : motion;
+    }
+
+    @Redirect(method = "collideEntities", at = @At(value = "INVOKE", target = "Lcom/simibubi/create/content/contraptions/ContraptionCollider;collide(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/entity/Entity;)Lnet/minecraft/world/phys/Vec3;", ordinal = 1))
     private static Vec3 redirectEntityGetBoundingBoxCollide(final Vec3 motion, final Entity entity,
         final AbstractContraptionEntity contraption) {
         final Ship contraptionShip = VSGameUtilsKt.getShipManagingPos(contraption.level(), contraption.getAnchorVec());
         final Ship entityShip = VSGameUtilsKt.getShipManagingPos(entity.level(), entity.blockPosition());
         return ContraptionColliderTransform.collide(motion, contraptionShip, entityShip, delta -> collide(delta, entity));
-    }
-
-    //@Redirect(method = "getWorldToLocalTranslation(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/Vec3;Lcom/simibubi/create/foundation/collision/Matrix3d;F)Lnet/minecraft/world/phys/Vec3;", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getBoundingBox()Lnet/minecraft/world/phys/AABB;"))
-    private static AABB redirectEntityGetBoundingBox2(Entity instance) {
-        return entityGetBoundingBox(contraptionEnt, instance);
-    }
-
-    //@Redirect(method = "getWorldToLocalTranslation(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/Vec3;Lcom/simibubi/create/foundation/collision/Matrix3d;F)Lnet/minecraft/world/phys/Vec3;", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;position()Lnet/minecraft/world/phys/Vec3;"))
-    private static Vec3 redirectEntityPosition2(Entity instance) {
-        return entityPosition(contraptionEnt, instance, false);
     }
 
     @Inject(method = "worldToLocalPos(Lnet/minecraft/world/phys/Vec3;Lcom/simibubi/create/content/contraptions/AbstractContraptionEntity;)Lnet/minecraft/world/phys/Vec3;", at = @At("HEAD"), cancellable = true)
@@ -285,39 +302,27 @@ public abstract class MixinContraptionCollider {
         }
     }
 
-    @Unique
-    private static AbstractContraptionEntity hDFTContraptionEntity;
-
-    @ModifyVariable(method = "handleDamageFromTrain", at = @At("HEAD"), argsOnly = true)
-    private static AbstractContraptionEntity injectHandleDamageFromTrain(AbstractContraptionEntity abstractContraptionEntity) {
-        return hDFTContraptionEntity = abstractContraptionEntity;
-    }
-
     @Redirect(method = "handleDamageFromTrain", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getDeltaMovement()Lnet/minecraft/world/phys/Vec3;"))
-    private static Vec3 redirectEntityGetDeltaMovementFromTrain(Entity instance) {
-        return getSetEntityDeltaMovement(hDFTContraptionEntity, instance, null);
-    }
-
-    @Unique
-    private static AbstractContraptionEntity bounceEntityContraptionEntity;
-
-    @ModifyVariable(method = "bounceEntity", at = @At("HEAD"), argsOnly = true)
-    private static AbstractContraptionEntity injectBounceEntity(AbstractContraptionEntity abstractContraptionEntity) {
-        return bounceEntityContraptionEntity = abstractContraptionEntity;
+    private static Vec3 redirectEntityGetDeltaMovementFromTrain(Entity instance,
+        @Local(argsOnly = true) final AbstractContraptionEntity contraption) {
+        return getSetEntityDeltaMovement(contraption, instance, null, false);
     }
 
     @Redirect(method = "bounceEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;position()Lnet/minecraft/world/phys/Vec3;"))
-    private static Vec3 redirectEntityPositionBounceEntity(Entity instance) {
-        return entityPosition(bounceEntityContraptionEntity, instance, false);
+    private static Vec3 redirectEntityPositionBounceEntity(Entity instance,
+        @Local(argsOnly = true) final AbstractContraptionEntity contraption) {
+        return entityPosition(contraption, instance, false);
     }
 
     @Redirect(method = "bounceEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getDeltaMovement()Lnet/minecraft/world/phys/Vec3;"))
-    private static Vec3 redirectEntityGetDeltaMovementBounceEntity(Entity instance) {
-        return getSetEntityDeltaMovement(bounceEntityContraptionEntity, instance, null);
+    private static Vec3 redirectEntityGetDeltaMovementBounceEntity(Entity instance,
+        @Local(argsOnly = true) final AbstractContraptionEntity contraption) {
+        return getSetEntityDeltaMovement(contraption, instance, null, false);
     }
 
     @Redirect(method = "bounceEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setDeltaMovement(Lnet/minecraft/world/phys/Vec3;)V"))
-    private static void redirectEntitySetDeltaMovementBounceEntity(Entity instance, Vec3 motion) {
-        getSetEntityDeltaMovement(bounceEntityContraptionEntity, instance, motion);
+    private static void redirectEntitySetDeltaMovementBounceEntity(Entity instance, Vec3 motion,
+        @Local(argsOnly = true) final AbstractContraptionEntity contraption) {
+        getSetEntityDeltaMovement(contraption, instance, motion, false);
     }
 }

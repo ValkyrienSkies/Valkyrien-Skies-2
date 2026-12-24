@@ -35,6 +35,25 @@ class ContraptionColliderTransformTest {
     }
 
     @Test
+    fun walkableContactPreservesHorizontalMotionAndResolvesTheSamePenetration() {
+        for (angle in listOf(-45.0, -16.0, 0.0, 16.0, 45.0)) {
+            val normal = Vec3(0.0, 1.0, 0.0).zRot(Math.toRadians(angle).toFloat())
+            val correction = normal.scale(0.08 * normal.y)
+            val response = ContraptionColliderTransform.playerResponse(correction)
+            assertEquals(0.0, response.horizontalDistanceSqr())
+            assertEquals(correction.dot(normal), response.dot(normal), 1e-9)
+            assertEquals(0.08, response.y, 1e-5)
+        }
+    }
+
+    @Test
+    fun wallsCeilingsAndSteepContactKeepTheirResponse() {
+        for (motion in listOf(Vec3.ZERO, Vec3(0.0, -0.1, 0.0), Vec3(0.1, 0.0, 0.0), Vec3(0.1, 0.08, 0.0))) {
+            assertEquals(motion, ContraptionColliderTransform.playerResponse(motion))
+        }
+    }
+
+    @Test
     fun impossibleMotionNeverStartsAnUnboundedCollisionSweep() {
         for (length in listOf(28_000_000.0, Double.NaN, Double.POSITIVE_INFINITY)) {
             val movement = Vec3(length, 0.0, 0.0)
