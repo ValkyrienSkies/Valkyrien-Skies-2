@@ -78,14 +78,26 @@ fun Level.clipIncludeShips(
         return vanillaHit
     }
 
-    var closestHit = vanillaHit
-    var closestHitPos = vanillaHit.location
-    var closestHitDist = closestHitPos.distanceToSqr(ctx.from)
+    return clipShips(ctx.from, ctx.to, vanillaHit, shouldTransformHitPos, skipShip, 0.0) { start, end ->
+        clip(ctx, start, end)
+    } ?: vanillaHit
+}
 
-    val clipAABB = AABBd(ctx.from.toJOML(), ctx.to.toJOML()).correctBounds()
+fun ClientLevel.clipShipOutlines(
+    from: Vec3, to: Vec3, current: HitResult?, trace: BiFunction<Vec3, Vec3, BlockHitResult?>
+): BlockHitResult? = clipShips(from, to, current, true, null, 1.0) { start, end -> trace.apply(start, end) }
 
-    // Iterate every ship, find do the raycast in ship space,
-    // choose the raycast with the lowest distance to the start position.
+private inline fun Level.clipShips(
+    from: Vec3, to: Vec3, current: HitResult?, shouldTransformHitPos: Boolean, skipShip: ShipId?, padding: Double,
+    trace: (Vec3, Vec3) -> BlockHitResult?
+): BlockHitResult? {
+    var closestHit: BlockHitResult? = null
+    var closestHitPos = current?.location ?: to
+    var closestHitDist = closestHitPos.distanceToSqr(from)
+
+    val clipAABB = AABBd(from.toJOML(), to.toJOML()).correctBounds()
+
+    if (padding > 0.0) clipAABB.expand(padding)
     val render = RayQuery.frameTime() != null && isClientSide()
     val ships = if (render && this is ClientLevel) getRenderShipsIntersecting(clipAABB) else getShipsIntersecting(clipAABB)
     for (ship in ships) {
@@ -96,13 +108,13 @@ fun Level.clipIncludeShips(
                 if (ship is ClientShip && physical.dimensionId != dimensionId) continue
                 val piece = if (render && ship is ClientShip) ShipPieceRenderFrames.rendered(physical) else physical
                 if (!piece.worldBounds.intersectsAABB(clipAABB)) continue
-                val segment = clipToPiece(ctx.from, ctx.to, piece) ?: continue
+                val segment = clipToPiece(from, to, piece) ?: continue
                 val start = piece.worldToShip.transformPosition(segment.first.toJOML()).toMinecraft()
                 val end = piece.worldToShip.transformPosition(segment.second.toJOML()).toMinecraft()
-                val hit = clip(ctx, start, end)
+                val hit = trace(start, end) ?: continue
                 if (hit.type == HitResult.Type.MISS) continue
                 val pos = piece.shipToWorld.transformPosition(hit.location.toJOML()).toMinecraft()
-                val distance = ctx.from.distanceToSqr(pos)
+                val distance = from.distanceToSqr(pos)
                 if (distance < closestHitDist) {
                     closestHit = hit
                     closestHitPos = pos
@@ -115,7 +127,7 @@ fun Level.clipIncludeShips(
         // Pad AABB size to increase raycast tolerance
         val expandedAABB = AABBd(if (render && ship is ClientShip) ship.renderAABB else ship.worldAABB).expand(1.0)
         val intersectType = expandedAABB.intersectsLineSegment(
-            ctx.from.x, ctx.from.y, ctx.from.z, ctx.to.x, ctx.to.y, ctx.to.z, chopParam)
+            from.x, from.y, from.z, to.x, to.y, to.z, chopParam)
         if (intersectType == Intersectiond.OUTSIDE) {
             continue
         }
@@ -127,23 +139,23 @@ fun Level.clipIncludeShips(
         var choppedFrom: Vector3d
         var choppedTo : Vector3d
         if (intersectType == Intersectiond.TWO_INTERSECTION) {
-            choppedFrom = ctx.from.toJOML().add(ctx.to.toJOML().sub(ctx.from.toJOML()).mul(chopParam.x))
-            choppedTo = ctx.from.toJOML().add(ctx.to.toJOML().sub(ctx.from.toJOML()).mul(chopParam.y))
+            choppedFrom = from.toJOML().add(to.toJOML().sub(from.toJOML()).mul(chopParam.x))
+            choppedTo = from.toJOML().add(to.toJOML().sub(from.toJOML()).mul(chopParam.y))
 
         } else if (intersectType == Intersectiond.ONE_INTERSECTION) {
             // This intersection type will result in both calculations above returning the same point,
             // and thus we need to determine which point is inside the AABB to recover.
-            if (expandedAABB.containsPoint(ctx.from.toJOML())) {
-                choppedFrom = ctx.from.toJOML()
-                choppedTo = ctx.from.toJOML().add(ctx.to.toJOML().sub(ctx.from.toJOML()).mul(chopParam.y))
+            if (expandedAABB.containsPoint(from.toJOML())) {
+                choppedFrom = from.toJOML()
+                choppedTo = from.toJOML().add(to.toJOML().sub(from.toJOML()).mul(chopParam.y))
             } else {
-                choppedFrom = ctx.from.toJOML().add(ctx.to.toJOML().sub(ctx.from.toJOML()).mul(chopParam.x))
-                choppedTo = ctx.to.toJOML()
+                choppedFrom = from.toJOML().add(to.toJOML().sub(from.toJOML()).mul(chopParam.x))
+                choppedTo = to.toJOML()
             }
 
         } else {
-            choppedFrom = ctx.from.toJOML()
-            choppedTo = ctx.to.toJOML()
+            choppedFrom = from.toJOML()
+            choppedTo = to.toJOML()
         }
 
         val worldToShip = if (render && ship is ClientShip) ship.renderTransform.worldToShip else ship.worldToShip
@@ -151,9 +163,9 @@ fun Level.clipIncludeShips(
         val shipStart = worldToShip.transformPosition(choppedFrom).toMinecraft()
         val shipEnd = worldToShip.transformPosition(choppedTo).toMinecraft()
 
-        val shipHit = clip(ctx, shipStart, shipEnd)
+        val shipHit = trace(shipStart, shipEnd) ?: continue
         val shipHitPos = shipToWorld.transformPosition(shipHit.location.toJOML()).toMinecraft()
-        val shipHitDist = shipHitPos.distanceToSqr(ctx.from)
+        val shipHitDist = shipHitPos.distanceToSqr(from)
 
         if (shipHitDist < closestHitDist && shipHit.type != HitResult.Type.MISS) {
             closestHit = shipHit
@@ -162,7 +174,8 @@ fun Level.clipIncludeShips(
         }
     }
 
-    return if (shouldTransformHitPos && closestHit !== vanillaHit) MappedShipHit(closestHitPos, closestHit) else closestHit
+    val hit = closestHit ?: return null
+    return if (shouldTransformHitPos) MappedShipHit(closestHitPos, hit) else hit
 }
 
 internal data class RetainedRay(val from: Vec3, val to: Vec3, val enters: Boolean, val pointOnly: Boolean)
