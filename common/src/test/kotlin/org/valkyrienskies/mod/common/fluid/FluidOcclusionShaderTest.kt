@@ -34,6 +34,7 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import net.minecraft.client.Minecraft
+import net.minecraft.core.BlockPos
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.texture.TextureAtlasSprite
 import org.joml.Vector3d
@@ -307,16 +308,20 @@ class FluidOcclusionShaderTest {
         every { (level as net.minecraft.world.level.Level).chunkSource } returns chunks
         val field = ExteriorFluidField()
         try {
-            repeat(15) { assertFalse(field.update(level, net.minecraft.core.BlockPos.ZERO)) }
-            assertTrue(field.update(level, net.minecraft.core.BlockPos.ZERO))
+            repeat(15) { assertFalse(field.update(level, BlockPos.ZERO)) }
+            assertTrue(field.update(level, BlockPos.ZERO))
             val texture = field.texture()
             assertTrue(glIsTexture(texture))
-            for (x in listOf(16, 0, -16)) {
-                val camera = net.minecraft.core.BlockPos(x, 0, 0)
-                assertFalse(field.update(level, camera))
-                assertTrue(field.update(level, camera), "only the 64 newly exposed sections need sampling")
+            for (x in listOf(16, 0, -16, -32, -16)) {
+                val camera = BlockPos(x, 0, 0)
+                assertTrue(field.update(level, camera), "crossing a chunk boundary must keep the overlapping field visible")
+                assertTrue(field.update(level, camera))
                 assertEquals(texture, field.texture())
             }
+            val distant = BlockPos(256, 0, -256)
+            assertFalse(field.update(level, distant), "disjoint windows cannot reuse the previous field")
+            repeat(14) { assertFalse(field.update(level, distant)) }
+            assertTrue(field.update(level, distant))
             field.close()
             assertFalse(glIsTexture(texture))
         } finally { field.close() }
