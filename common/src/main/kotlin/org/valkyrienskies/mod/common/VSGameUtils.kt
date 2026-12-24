@@ -100,6 +100,8 @@ val MinecraftServer.vsPipeline get() = (this as IShipObjectWorldServerProvider).
 val ServerLevel?.shipObjectWorld: VsiServerShipWorld
     get() = this?.server?.shipObjectWorld ?: vsCore.dummyShipWorldServer
 
+fun getServerShipObjectWorld(level: ServerLevel?): VsiServerShipWorld = level.shipObjectWorld
+
 val Level.dimensionId: DimensionId
     get() {
         this as DimensionIdProvider
