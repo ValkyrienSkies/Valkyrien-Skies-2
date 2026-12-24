@@ -233,7 +233,6 @@
     "feature.poi.MixinPOIManager",
     "feature.save_mob_location_on_ship.MixinChunkMap",
     "feature.save_mob_location_on_ship.MixinMob",
-    "feature.screen_distance_check.MixinContainer",
     "feature.screen_distance_check.MixinScreenHandler",
     "feature.sculk.MixinEuclideanGameEventListenerRegistry",
     "feature.sculk.MixinGameEventDispatcher",

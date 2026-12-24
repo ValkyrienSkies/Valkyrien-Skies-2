@@ -47,10 +47,10 @@ public class ValkyrienForgeMixinConfigPlugin implements IMixinConfigPlugin {
 
         // MixinIForge2Player is the mixin for forge >=47.4.2
         // MixinIForgePlayer is the original mixin, for forge <47.4.2
-        if (mixinClassName.contains("MixinIForge2Player")) {
+        if (mixinClassName.contains("MixinIForge2Player") || mixinClassName.endsWith(".MixinContainerReach")) {
             return forgeVersion.compareTo(forgeNewer) >= 0;
         }
-        if (mixinClassName.contains("MixinIForgePlayer")) {
+        if (mixinClassName.contains("MixinIForgePlayer") || mixinClassName.endsWith(".MixinContainer")) {
             return forgeVersion.compareTo(forgeNewer) < 0;
         }
         if (mixinClassName.contains("MixinEmbeddiumShaderModBridge")) {
