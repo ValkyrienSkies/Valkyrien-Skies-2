@@ -139,7 +139,7 @@ public final class FluidOcclusionRenderer {
                 FloodedFluidClientCache.get(shipWorld, ship.getId(), pair);
             final ShipMask mask = SHIP_MASKS.computeIfAbsent(ship.getId(), ShipMask::new);
             final boolean direct = slot < directMasks;
-            if (!mask.prepare(topology, flooding, direct)) continue;
+            if (!mask.prepare(level, topology, flooding, direct)) continue;
             if (direct) uploadShipSlot(handles, slot++, ship, mask, cameraX, cameraY, cameraZ);
             else overflow.add(new FluidOcclusionOverflow.Entry(ship, mask.data));
         }
@@ -298,6 +298,8 @@ public final class FluidOcclusionRenderer {
         private final long shipId;
         private final Matrix4f worldToShipLinear = new Matrix4f();
         private Object topologyContent;
+        private long sourceRevision;
+        private long[] hull = new long[0];
         private Object floodingContent;
         private int minX;
         private int minY;
@@ -320,19 +322,23 @@ public final class FluidOcclusionRenderer {
             final FluidTopologyClientCache.CachedSnapshot topology,
             final FloodedFluidClientCache.CachedSnapshot flooding
         ) {
-            return prepare(topology, flooding, true);
+            return prepare(null, topology, flooding, true);
         }
 
         private boolean prepare(
+            final ClientLevel level,
             final FluidTopologyClientCache.CachedSnapshot topology,
             final FloodedFluidClientCache.CachedSnapshot flooding,
             final boolean individualTexture
         ) {
             final Object newTopologyContent = topology.occlusionIdentity();
             final Object newFloodingContent = flooding == null ? null : flooding.occlusionIdentity();
-            if (newTopologyContent != topologyContent || newFloodingContent != floodingContent) {
+            final long revision = topology.getSnapshot().getSourceRevision();
+            final boolean changed = newTopologyContent != topologyContent || revision != sourceRevision;
+            if (changed || newFloodingContent != floodingContent) {
                 try {
-                    final FluidOcclusionMaskData rebuilt = FluidOcclusionMaskData.build(topology, flooding);
+                    if (changed && level != null) hull = FluidOcclusionMaskData.transparentHull(level, topology);
+                    final FluidOcclusionMaskData rebuilt = FluidOcclusionMaskData.build(topology, flooding, hull);
                     // A fill change outside the domain can leave the final mask unchanged.
                     data = rebuilt != null && rebuilt.sameContent(data) ? data : rebuilt;
                 } catch (final IllegalArgumentException oversized) {
@@ -342,6 +348,7 @@ public final class FluidOcclusionRenderer {
                         LOGGER.warn("Skipping fluid-occlusion mask for ship {}: {}", shipId, oversized.getMessage());
                     }
                 }
+                sourceRevision = revision;
                 topologyContent = newTopologyContent;
                 floodingContent = newFloodingContent;
             }

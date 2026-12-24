@@ -104,6 +104,30 @@ class CameraFluidStateTest {
         CameraFluidState.sample(level, world, point, vanilla, fog)
 
     @Test
+    fun `glass extends only the visual mask while openings and flooded cells stay visible`() {
+        val topology = maskTopology(Triple(-11, 70, 0), Triple(-10, 70, 0))
+        every { level.getBlockState(any()) } answers {
+            val pos = firstArg<BlockPos>()
+            when (pos) {
+                BlockPos(-12, 70, 0) -> Blocks.GLASS
+                BlockPos(-9, 70, 0) -> Blocks.BLUE_STAINED_GLASS
+                BlockPos(-10, 70, 1) -> Blocks.GLASS_PANE
+                BlockPos(-10, 69, 0) -> Blocks.WATER
+                BlockPos(-11, 71, 0) -> Blocks.STONE_SLAB
+                else -> Blocks.AIR
+            }.defaultBlockState()
+        }
+        val hull = FluidOcclusionMaskData.transparentHull(level, topology)
+        assertEquals(setOf(BlockPos(-12, 70, 0), BlockPos(-9, 70, 0)), hull.map { BlockPos.of(it) }.toSet())
+        assertTrue(topology.get(-12, 70, 0) == null)
+        val flooding = maskFlooding(VsiFluidFloodedVoxel(-10, 70, 0, 17, 255, 0))
+        val mask = FluidOcclusionMaskData.build(topology, flooding, hull)!!
+        assertEquals(-12, mask.minX)
+        assertEquals(4, mask.sizeX)
+        assertEquals(0b1011, mask.bytes.get(0).toInt())
+    }
+
+    @Test
     fun `a dry camera above the waterline still sees exterior water within the fog distance`() {
         val water = mockk<FluidState>()
         every { water.isEmpty } returns false

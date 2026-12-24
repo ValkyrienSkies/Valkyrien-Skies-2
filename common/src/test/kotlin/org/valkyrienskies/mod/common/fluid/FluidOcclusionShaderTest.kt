@@ -33,6 +33,11 @@ import org.valkyrienskies.core.internal.world.VsiClientShipWorld
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import net.minecraft.SharedConstants
+import net.minecraft.server.Bootstrap
+import net.minecraft.client.multiplayer.ClientChunkCache
+import net.minecraft.world.level.Level
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.client.Minecraft
 import net.minecraft.core.BlockPos
 import net.minecraft.client.multiplayer.ClientLevel
@@ -299,13 +304,13 @@ class FluidOcclusionShaderTest {
         val level = mockk<ClientLevel>(relaxed = true)
         val unsafe = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe")
             .apply { isAccessible = true }.get(null) as sun.misc.Unsafe
-        val cacheType = net.minecraft.client.multiplayer.ClientChunkCache::class.java
-        val chunks = unsafe.allocateInstance(cacheType) as net.minecraft.client.multiplayer.ClientChunkCache
+        val cacheType = ClientChunkCache::class.java
+        val chunks = unsafe.allocateInstance(cacheType) as ClientChunkCache
         val storage = cacheType.getDeclaredField("storage").apply { isAccessible = true }
         val constructor = storage.type.getDeclaredConstructor(cacheType, Int::class.javaPrimitiveType)
             .apply { isAccessible = true }
         storage.set(chunks, constructor.newInstance(chunks, 0))
-        every { (level as net.minecraft.world.level.Level).chunkSource } returns chunks
+        every { (level as Level).chunkSource } returns chunks
         val field = ExteriorFluidField()
         try {
             repeat(15) { assertFalse(field.update(level, BlockPos.ZERO)) }
@@ -429,8 +434,8 @@ class FluidOcclusionShaderTest {
     }
 
     private fun verifyOverflowRendering(fragment: String, renderer: String = "vanilla") {
-        net.minecraft.SharedConstants.tryDetectVersion()
-        net.minecraft.server.Bootstrap.bootStrap()
+        SharedConstants.tryDetectVersion()
+        Bootstrap.bootStrap()
         val vertex = """
             #version 150
             uniform vec3 TestPoint;
@@ -488,6 +493,7 @@ class FluidOcclusionShaderTest {
         mockkStatic(Minecraft::class)
         every { level.dimensionId } returns "test:primary"
         every { level.shipObjectWorld } returns world
+        every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
         every { Minecraft.getInstance() } returns minecraft
         every { minecraft.getTextureAtlas(any()) } returns Function { sprite }
         every { sprite.u0 } returns 0f; every { sprite.v0 } returns 0f
