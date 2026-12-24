@@ -50,6 +50,7 @@ class FluidEntityHookTest {
         field("bb", AABB(0.1, 0.0, 0.1, 0.9, 1.8, 0.9))
         field("forgeFluidTypeHeight", heights)
         mockkStatic(ShipFluidInteraction::class)
+        every { ShipFluidInteraction.hasShips(level) } returns true
         every { ShipFluidInteraction.prepareVolume(level, any()) } returns query
         every { query.currentMovement(any(), any(), any(), any()) } answers { secondArg() }
         every { waterState.fluidType } returns waterType
@@ -63,6 +64,15 @@ class FluidEntityHookTest {
         .apply { isAccessible = true }.set(entity, value)
     private fun invoke(name: String, vararg args: Any): Any? = MixinEntity::class.java.declaredMethods
         .single { it.name == name }.apply { isAccessible = true }.invoke(entity, *args)
+
+    @Test fun `empty worlds use the original fluid loop once without a volume query`() {
+        every { ShipFluidInteraction.hasShips(level) } returns false
+        var calls = 0
+        val original = Operation<Void> { calls++; null }
+        invoke("vs\$mergeRetainedFluid", Predicate<FluidState> { true }, original)
+        assertEquals(1, calls)
+        verify(exactly = 0) { ShipFluidInteraction.prepareVolume(level, any()) }
+    }
 
     @Test fun `retained current replaces Forge motion once after its fluid loop`() {
         val world = Vec3(.01, 0.0, 0.0)
