@@ -14,12 +14,15 @@ vec3 valkyrienair_CamRelPos;
 #define VS_FLUID_ATLAS_ONLY
 #moj_import <vs_fluid_occlusion.glsl>
 
-float lastDryDistance(vec3 direction) {
+float lastDryDistance(vec3 direction, float distance, out int mask) {
+    mask = -1;
     float last = 0.0;
     for (int ship = 0; ship < VsFluidOverflowCount; ship++) {
         vec3 minimum = vs_fluidDescriptor(ship, 0).xyz;
         vec3 maximum = vs_fluidDescriptor(ship, 1).xyz;
-        float enter = 0.0, exit = 48.0;
+        minimum.y += VS_FLUID_SAMPLE_EPSILON;
+        maximum.y += VS_FLUID_SAMPLE_EPSILON;
+        float enter = 0.0, exit = distance;
         for (int axis = 0; axis < 3; axis++) {
             if (abs(direction[axis]) < 0.0000001) {
                 if (minimum[axis] > 0.0 || maximum[axis] < 0.0) exit = -1.0;
@@ -28,7 +31,10 @@ float lastDryDistance(vec3 direction) {
                 enter = max(enter, min(a, b)); exit = min(exit, max(a, b));
             }
         }
-        if (exit >= enter) last = max(last, exit);
+        if (exit >= enter) {
+            mask = mask == -1 ? ship : -2;
+            last = max(last, exit);
+        }
     }
     return last + 0.001;
 }
@@ -40,19 +46,21 @@ void main() {
     float distance = min(length(ray), 48.0);
     if (distance < 0.0001) { fragColor = vec4(0.0); return; }
     vec3 direction = normalize(ray);
-    float dryLimit = VsFluidOcclusionEnabled < 0.5 ? 0.0 : lastDryDistance(direction);
-    bool singleMask = VsFluidOcclusionEnabled > 0.5 && VsFluidOverflowCount == 1;
+    int mask = -1;
+    float dryLimit = 0.0;
+    if (VsFluidOcclusionEnabled > 0.5) dryLimit = lastDryDistance(direction, distance, mask);
+    bool singleMask = mask >= 0;
     vec4 grid;
     mat4 toShip;
     vec3 localCamera;
     int offset;
     if (singleMask) {
-        grid = vs_fluidDescriptor(0, 2);
-        toShip = mat4(vec4(vs_fluidDescriptor(0, 4).xyz, 0.0),
-            vec4(vs_fluidDescriptor(0, 5).xyz, 0.0), vec4(vs_fluidDescriptor(0, 6).xyz, 0.0),
+        grid = vs_fluidDescriptor(mask, 2);
+        toShip = mat4(vec4(vs_fluidDescriptor(mask, 4).xyz, 0.0),
+            vec4(vs_fluidDescriptor(mask, 5).xyz, 0.0), vec4(vs_fluidDescriptor(mask, 6).xyz, 0.0),
             vec4(0.0, 0.0, 0.0, 1.0));
-        localCamera = vs_fluidDescriptor(0, 3).xyz;
-        offset = int(vs_fluidDescriptor(0, 0).w) + int(vs_fluidDescriptor(0, 1).w) * 65536;
+        localCamera = vs_fluidDescriptor(mask, 3).xyz;
+        offset = int(vs_fluidDescriptor(mask, 0).w) + int(vs_fluidDescriptor(mask, 1).w) * 65536;
     }
     ivec3 cell = ivec3(floor(CameraInWaterGrid));
     vec3 stepDirection = sign(direction);
@@ -79,7 +87,7 @@ void main() {
                 else wetStart = max(wetStart, crossing);
             }
             float span = max(0.0, wetEnd - wetStart);
-            if (wetStart > dryLimit || VsFluidOcclusionEnabled < 0.5) wetDistance += span;
+            if (wetStart > dryLimit || mask == -1) wetDistance += span;
             else if (span > 0.0) {
                 bool oneVoxel = false;
                 if (singleMask && grid.w == 0.0) {

@@ -411,6 +411,20 @@ class FluidOcclusionShaderTest {
             assertEquals(1.0 - kotlin.math.exp(-2.0 * 0.075), opacity(), 0.008,
                 "a protected dry cell must not contribute underwater fog")
 
+            val other = mockk<ClientShip>(relaxed = true)
+            every { other.id } returns 8L
+            every { other.renderTransform.shipToWorld } returns Matrix4d()
+            every { other.renderTransform.worldToShip } returns Matrix4d()
+            for (x in listOf(1, 2)) {
+                val otherMask = FluidOcclusionMaskData.build(maskTopology(Triple(x, 2, 8)), null)!!
+                overflow.update(listOf(FluidOcclusionOverflow.Entry(other, otherMask)) + entries, 2.5, 2.5, 2.5)
+                overflow.bind(glGetUniformLocation(shader, "VsFluidOverflowMasks"),
+                    glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
+                    glGetUniformLocation(shader, "VsFluidOverflowCount"), 2)
+                val wet = if (x == 1) 2.0 else 1.0
+                assertEquals(1.0 - kotlin.math.exp(-wet * 0.075), opacity(), 0.008,
+                    "count only the dry ship cells intersected by the ray")
+            }
             val partial = FluidOcclusionMaskData.build(maskTopology(Triple(2, 2, 7)),
                 maskFlooding(VsiFluidFloodedVoxel(2, 2, 7, 17, 192, 0)))!!
             overflow.update(listOf(FluidOcclusionOverflow.Entry(ship, partial)), 2.5, 2.5, 2.5)
