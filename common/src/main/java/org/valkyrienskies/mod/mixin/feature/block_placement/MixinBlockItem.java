@@ -121,7 +121,8 @@ public abstract class MixinBlockItem {
     @Unique
     private static boolean vs$obstructsPlayer(final Ship ship, final List<ShipPhysicalPiece> pieces, final Player player,
         final VoxelShape voxelShape, final BlockPos blockPos) {
-        if (player == null || player.isRemoved() || !player.blocksBuilding || voxelShape.isEmpty()) {
+        if (player == null || player.isRemoved() || !player.blocksBuilding || voxelShape.isEmpty()
+            || player.level().getEntity(player.getId()) != player) {
             return false;
         }
         final var bounds = VectorConversionsMCKt.toJOML(player.getBoundingBox().deflate(0.1));
