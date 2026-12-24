@@ -405,6 +405,15 @@ class FluidOcclusionShaderTest {
             glUniform1f(glGetUniformLocation(shader, "VsFluidOcclusionEnabled"), 1f)
             assertEquals(1.0 - kotlin.math.exp(-2.0 * 0.075), opacity(), 0.008,
                 "a protected dry cell must not contribute underwater fog")
+
+            val partial = FluidOcclusionMaskData.build(maskTopology(Triple(2, 2, 7)),
+                maskFlooding(VsiFluidFloodedVoxel(2, 2, 7, 17, 192, 0)))!!
+            overflow.update(listOf(FluidOcclusionOverflow.Entry(ship, partial)), 2.5, 2.5, 2.5)
+            overflow.bind(glGetUniformLocation(shader, "VsFluidOverflowMasks"),
+                glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
+                glGetUniformLocation(shader, "VsFluidOverflowCount"), 1)
+            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008,
+                "the submerged part of a partially filled cell contributes to the water path")
         } finally {
             overflow.close()
             glDeleteTextures(water); glDeleteTextures(depth)

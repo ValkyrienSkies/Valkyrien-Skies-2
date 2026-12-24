@@ -41,6 +41,19 @@ void main() {
     if (distance < 0.0001) { fragColor = vec4(0.0); return; }
     vec3 direction = normalize(ray);
     float dryLimit = VsFluidOcclusionEnabled < 0.5 ? 0.0 : lastDryDistance(direction);
+    bool singleMask = VsFluidOcclusionEnabled > 0.5 && VsFluidOverflowCount == 1;
+    vec4 grid;
+    mat4 toShip;
+    vec3 localCamera;
+    int offset;
+    if (singleMask) {
+        grid = vs_fluidDescriptor(0, 2);
+        toShip = mat4(vec4(vs_fluidDescriptor(0, 4).xyz, 0.0),
+            vec4(vs_fluidDescriptor(0, 5).xyz, 0.0), vec4(vs_fluidDescriptor(0, 6).xyz, 0.0),
+            vec4(0.0, 0.0, 0.0, 1.0));
+        localCamera = vs_fluidDescriptor(0, 3).xyz;
+        offset = int(vs_fluidDescriptor(0, 0).w) + int(vs_fluidDescriptor(0, 1).w) * 65536;
+    }
     ivec3 cell = ivec3(floor(CameraInWaterGrid));
     vec3 stepDirection = sign(direction);
     vec3 reciprocal = 1.0 / max(abs(direction), vec3(0.0000001));
@@ -66,11 +79,23 @@ void main() {
                 else wetStart = max(wetStart, crossing);
             }
             float span = max(0.0, wetEnd - wetStart);
-            if (wetStart > dryLimit) wetDistance += span;
-            else for (int sampleIndex = 0; sampleIndex < 4 && span > 0.0; sampleIndex++) {
-                valkyrienair_CamRelPos = direction * (wetStart + span * (float(sampleIndex) + 0.5) * 0.25);
-                if (VsFluidOcclusionEnabled < 0.5 || !vs_shouldCullOverflow(VsFluidOverflowDescriptors)) {
-                    wetDistance += span * 0.25;
+            if (wetStart > dryLimit || VsFluidOcclusionEnabled < 0.5) wetDistance += span;
+            else if (span > 0.0) {
+                bool oneVoxel = false;
+                if (singleMask && grid.w == 0.0) {
+                    vec3 bias = vec3(0.0, VS_FLUID_SAMPLE_EPSILON, 0.0);
+                    vec3 first = mat3(toShip) * (direction * (wetStart + span * 0.125) - bias) + localCamera;
+                    vec3 last = mat3(toShip) * (direction * (wetStart + span * 0.875) - bias) + localCamera;
+                    oneVoxel = all(equal(floor(first), floor(last)));
+                }
+                bool dry = false;
+                for (int i = 0; i < 4; i++) {
+                    if (i == 0 || !oneVoxel) {
+                        valkyrienair_CamRelPos = direction * (wetStart + span * (float(i) + 0.5) * 0.25);
+                        dry = singleMask ? vs_shouldCullFluidAtOffset(VsFluidOverflowDescriptors,
+                            grid.xyz, localCamera, toShip, int(grid.w), offset) : vs_shouldCullOverflow(VsFluidOverflowDescriptors);
+                    }
+                    if (!dry) wetDistance += span * 0.25;
                 }
             }
         }
