@@ -49,6 +49,7 @@ class SettledWaterSplashTest {
         val server = mockk<MinecraftServer>(moreInterfaces = arrayOf(IShipObjectWorldServerProvider::class))
         every { (server as IShipObjectWorldServerProvider).fractionalFluidSources } answers { sources }
         every { (server as IShipObjectWorldServerProvider).shipObjectWorld } returns null
+        every { (server as IShipObjectWorldServerProvider).fluidOutflowManager } answers { manager }
         every { level.server } returns server
         every { level.dimensionId } returns DIM
         every { level.getShipManagingPos(any<BlockPos>()) } returns null
@@ -100,6 +101,39 @@ class SettledWaterSplashTest {
         sources = FractionalFluidSources().also { it.load(sources.save()) }
         assertEquals(bytes, sources.retainedBytes)
         manager = WorldFluidOutflowManager().also { it.load(manager.save()) }
+    }
+
+    @Test fun `floor loss moves an owned liquid once with its exact remainder and age`() {
+        settle("0.125")
+        val original = amount()
+        val below = pos.below()
+        age(10)
+        FractionalFluidLifecycle.tickSettled(level, pos)
+        assertEquals(original, amount())
+        blocks[below] = Blocks.AIR.defaultBlockState()
+        FractionalFluidLifecycle.tickSettled(level, pos)
+        assertTrue(level.getBlockState(pos).isAir)
+        assertNull(amount())
+        assertEquals(original, amount(below))
+        assertEquals(1, sources.size)
+        reload()
+        age(9)
+        assertEquals(original, amount(below))
+        age(1)
+        assertNull(amount(below))
+        assertTrue(level.getBlockState(below).isAir)
+    }
+
+    @Test fun `a refused floor drop preserves the original ownership`() {
+        settle("0.5")
+        val original = amount()
+        blocks[pos.below()] = Blocks.AIR.defaultBlockState()
+        every { level.setBlock(pos, any(), any()) } returns false
+        FractionalFluidLifecycle.tickSettled(level, pos)
+        assertEquals(original, amount())
+        assertNull(amount(pos.below()))
+        assertEquals(0, manager.activeParcelCount())
+        assertEquals(1, sources.size)
     }
 
     @Test fun `landed water takes an open downhill step and preserves volume across reload`() {

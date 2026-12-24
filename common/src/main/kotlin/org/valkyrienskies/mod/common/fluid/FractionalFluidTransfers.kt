@@ -29,7 +29,10 @@ internal class FractionalFluidTransfers(private val sources: FractionalFluidSour
         val destinationUnits = if (move.to == null) BigDecimal.ZERO else minOf(FULL,
             worldUnits.divide(move.destinationVolume, 325 - maxOf(0, move.destinationVolume.scale()), RoundingMode.DOWN))
                 .stripTrailingZeros()
-        val destination = move.to?.let { amount(it, original.fluid, destinationUnits) }
+        val destination = move.to?.let {
+            if (move.from.dimension == it.dimension && move.sourceVolume == move.destinationVolume) original
+            else amount(it, original.fluid, destinationUnits)
+        }
         val spill = checked(worldUnits - destinationUnits * move.destinationVolume)
         val combinedWorldUnits = checked(worldUnits + if (previousDestination?.fluid == original.fluid) previousWorldUnits else BigDecimal.ZERO)
         val combinedDestinationUnits = if (move.to == null) BigDecimal.ZERO else minOf(FULL,
