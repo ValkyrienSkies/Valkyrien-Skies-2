@@ -396,9 +396,10 @@ float vs_sosShipAo(vec3 worldPosWorld, vec3 nf) {
 
     for (int i = 0; i < n; i++) {
         vec4 voxel = texelFetch(u_VsShipOccluders, i * 2);
-        vec4 q = texelFetch(u_VsShipOccluders, i * 2 + 1);
-
         vec3 d_world = voxel.xyz - worldPosWorld;
+        if (voxel.w > 0.0 && dot(d_world, d_world) > voxel.w) continue;
+
+        vec4 q = texelFetch(u_VsShipOccluders, i * 2 + 1);
         vec3 d_ship = vs_sosQuatRotateInv(q, d_world);
         vec3 nf_ship = vs_sosQuatRotateInv(q, nf);
 
@@ -420,8 +421,8 @@ float vs_sosShipAo(vec3 worldPosWorld, vec3 nf) {
         float fV = clamp(1.0 - dV, 0.0, 1.0);
         float cornerExtra = max(0.0, fU * fV - manhattan);
 
-        occlusionManhattan += (1.0 / 3.0) * fn * manhattan;
-        float contribC = (1.0 / 3.0) * fn * cornerExtra;
+        occlusionManhattan += 0.25 * fn * manhattan;
+        float contribC = 0.25 * fn * cornerExtra;
         occlusionCorner += contribC;
         if (contribC > 0.0) {
             cornerContributors++;
@@ -588,8 +589,7 @@ void main() {
     // Directional shade (vanilla "side darkening"): applied only when the quad
     // opted in (BakedQuad.isShade()) AND we didn't detect fullbright above.
     // aoMultiplier is already 1.0 for fullbright so the else-branch is a no-op
-    // there too. Disabled: just AO-darken; ship sides won't have the vanilla
-    // direction-based brightness drop.
+    // there too.
     if (isShade && !isFullbright) {
         diffuseColor.rgb *= vanillaShadeFromNormal(worldN) * aoMultiplier;
     } else {

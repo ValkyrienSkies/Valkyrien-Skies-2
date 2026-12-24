@@ -127,8 +127,8 @@ float ws_shipAo(vec3 worldPosWorld, vec3 nf) {
 
         // Manhattan-distance SDF of the voxel's face-plane box. Reproduces
         // vanilla MC's exact AO shape for an isolated occluder:
-        //   - inside the voxel's 1×1 footprint: full 1/3 contribution.
-        //   - axially adjacent cells: linear 1/3 → 0 ramp over 1 cell.
+        //   - inside the voxel's 1×1 footprint: full 1/4 contribution.
+        //   - axially adjacent cells: linear 1/4 → 0 ramp over 1 cell.
         //   - diagonally adjacent cells: triangular falloff cut by the
         //     45° Manhattan iso-line — vanilla's clean-triangle corner.
         //
@@ -164,8 +164,8 @@ float ws_shipAo(vec3 worldPosWorld, vec3 nf) {
         float fV = clamp(1.0 - dV, 0.0, 1.0);
         float cornerExtra = max(0.0, fU * fV - manhattan);
 
-        occlusionManhattan += (1.0 / 3.0) * fn * manhattan;
-        float contribC = (1.0 / 3.0) * fn * cornerExtra;
+        occlusionManhattan += 0.25 * fn * manhattan;
+        float contribC = 0.25 * fn * cornerExtra;
         occlusionCorner += contribC;
         if (contribC > 0.0) {
             cornerContributors++;

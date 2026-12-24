@@ -196,6 +196,12 @@ void main() {
     v_Color = _vert_color * texture(u_LightTex, clamp(v_BakedLightCoord, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
 #else
     v_Color = vec4(_vert_color.rgb, aoFloat);
+#ifndef VS_DYNAMIC_SHADE
+    if (v_IsShaded != 0) {
+        float shade = faceSlot == 0u ? 0.5 : faceSlot == 1u ? 1.0 : faceSlot < 4u ? 0.8 : 0.6;
+        v_Color.rgb *= shade;
+    }
+#endif
 #endif
 
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_DYNAMIC_SHADE) || defined(VS_SHIP_ON_SHIP)
