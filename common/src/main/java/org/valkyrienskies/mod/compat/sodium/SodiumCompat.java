@@ -426,6 +426,11 @@ public class SodiumCompat {
         }
     }
 
+    public static boolean hasWorldGeometry(final int x, final int y, final int z) {
+        return SodiumWorldRenderer.instanceNullable() instanceof SodiumWorldRendererDuck duck
+            && duck.vs$hasWorldGeometry(x, y, z);
+    }
+
     public static boolean isSectionReadyOrOutOfView(final int x, final int y, final int z) {
         final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
         return renderer != null && (renderer.isSectionReady(x, y, z)

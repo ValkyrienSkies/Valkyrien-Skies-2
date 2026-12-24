@@ -6,6 +6,8 @@ import org.valkyrienskies.mod.mixinducks.client.render.NestedShipView;
 
 public interface SodiumWorldRendererDuck extends NestedShipView {
 
+    boolean vs$hasWorldGeometry(int x, int y, int z);
+
     boolean vs$isShipChunkVisible(int x, int y, int z);
 
     void vs$markShipRenderListsDirty();

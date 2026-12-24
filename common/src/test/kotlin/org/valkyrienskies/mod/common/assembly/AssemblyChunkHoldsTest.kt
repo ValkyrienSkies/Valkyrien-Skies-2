@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.valkyrienskies.core.api.ships.properties.ChunkClaim
 import org.valkyrienskies.mod.common.assembly.AssemblyChunkHolds.Destination
 
 class AssemblyChunkHoldsTest {
@@ -18,6 +19,43 @@ class AssemblyChunkHoldsTest {
     private fun move(vararg chunks: ChunkPos) {
         holds.stop(chunks.toList()) { it == oldShip.toLong() }
         holds.restart(chunks.toList(), 10L, { it != world }, released::add)
+    }
+
+    @Test
+    fun hidesOnlyNewClaimsWhileWorldBlocksAreStillHeld() {
+        val firstClaim = ChunkClaim.getClaimThenToLong(first.x, first.z)
+        val secondClaim = ChunkClaim.getClaimThenToLong(second.x, second.z)
+        move(world, first, second)
+        holds.releaseReady(12, { if (it == first) Destination.READY else Destination.LOADING }, released::add)
+        assertTrue(holds.isReplacement(firstClaim))
+        assertTrue(holds.isReplacement(secondClaim))
+        holds.releaseReady(13, { Destination.READY }, released::add)
+        assertFalse(holds.isReplacement(firstClaim))
+        assertFalse(holds.isReplacement(secondClaim))
+        move(oldShip, ChunkPos(oldShip.x + 1, oldShip.z))
+        assertFalse(holds.isReplacement(ChunkClaim.getClaimThenToLong(oldShip.x, oldShip.z)))
+        holds.clear()
+        assertFalse(holds.awaitingReplacement)
+    }
+
+    @Test
+    fun releasedWorldGeometryCanDelayDrawingButNotBlockUpdates() {
+        val claim = ChunkClaim.getClaimThenToLong(first.x, first.z)
+        move(world, first)
+        var drawn = true
+        holds.releaseReady(12, { Destination.READY }, released::add) { drawn && it == world }
+        assertTrue(holds.isReplacement(claim))
+        assertEquals(0, holds.size)
+        assertEquals(listOf(first, world), released)
+        drawn = false
+        assertFalse(holds.isReplacement(claim))
+        holds.releaseReady(13, { error("already released") }, released::add)
+        assertFalse(holds.awaitingReplacement)
+        move(world, first)
+        holds.releaseReady(14, { Destination.READY }, released::add) { true }
+        holds.releaseReady(100_000_014, { error("already released") }, released::add)
+        assertFalse(holds.isReplacement(claim))
+        assertEquals(listOf(first, world, first, world), released)
     }
 
     @Test

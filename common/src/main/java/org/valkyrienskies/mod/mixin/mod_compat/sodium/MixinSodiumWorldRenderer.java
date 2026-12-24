@@ -73,6 +73,11 @@ public abstract class MixinSodiumWorldRenderer implements SodiumWorldRendererDuc
     }
 
     @Override
+    public boolean vs$hasWorldGeometry(final int x, final int y, final int z) {
+        return this.renderSectionManager instanceof RenderSectionManagerDuck duck && duck.vs$hasWorldGeometry(x, y, z);
+    }
+
+    @Override
     public boolean vs$isShipChunkVisible(final int x, final int y, final int z) {
         return ((RenderSectionManagerDuck) this.renderSectionManager).vs$isShipChunkVisible(x, y, z);
     }

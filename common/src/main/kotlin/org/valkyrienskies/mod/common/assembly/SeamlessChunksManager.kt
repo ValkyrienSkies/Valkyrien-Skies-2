@@ -185,6 +185,8 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     fun pendingShipClaimCount(): Int = shipQueuedUpdates.size
 
     fun stalledChunkCount(): Int = stalledChunks.size
+    val awaitingReplacement: Boolean get() = stalledChunks.awaitingReplacement
+    fun isReplacement(ship: ClientShip): Boolean = stalledChunks.isReplacement(ship.chunkClaim.toLong())
 
     /**
      * True while {@link #drainDeferredBatch()} is running through its inner loop.
@@ -333,9 +335,24 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     }
 
     private fun releaseDrawnHolds(level: ClientLevel?) {
-        if (stalledChunks.size == 0) return
-        stalledChunks.releaseReady(System.nanoTime(), { destinationState(level, it) }) {
-            releaseChunk(level, it)
+        if (!stalledChunks.awaitingReplacement) return
+        stalledChunks.releaseReady(System.nanoTime(), { destinationState(level, it) }, { releaseChunk(level, it) }) {
+            level != null && hasRetiringGeometry(level, it)
+        }
+    }
+
+    private fun hasRetiringGeometry(level: ClientLevel, pos: ChunkPos): Boolean {
+        if (level.isChunkInShipyard(pos.x, pos.z)) return false
+        val chunk = level.chunkSource.getChunkNow(pos.x, pos.z) ?: return false
+        val sodium = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM
+        val renderer = Minecraft.getInstance().levelRenderer as? LevelRendererVanillaDuck
+        return chunk.sections.indices.any { i ->
+            val y = chunk.getSectionYFromSectionIndex(i)
+            chunk.sections[i].hasOnlyAir() && if (sodium) {
+                SodiumCompat.hasWorldGeometry(pos.x, y, pos.z)
+            } else {
+                renderer?.`vs$hasWorldGeometry`(pos.x, y, pos.z) == true
+            }
         }
     }
 
