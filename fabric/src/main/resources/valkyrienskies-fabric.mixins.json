@@ -28,6 +28,8 @@
   "client": [
     "client.render.MixinLevelRenderer",
     "client.render.MixinScreenEffectRenderer",
+    "client.render.MixinShipBlockView",
+    "compat.ae2.MixinCableBusBlock",
     "compat.connectiblechains.client.MixinChainKnotEntityRenderer",
     "compat.create.client.MixinBlockEntityRenderHelper",
     "compat.create.client.MixinChainConveyorBlockEntity",
