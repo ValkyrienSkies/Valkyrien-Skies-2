@@ -3,6 +3,7 @@ package org.valkyrienskies.mod.common.util
 import net.minecraft.core.BlockPos
 import net.minecraft.world.phys.shapes.Shapes
 import org.joml.Matrix4d
+import org.joml.Vector3d
 import org.joml.Vector4d
 import org.joml.primitives.AABBd
 import org.junit.jupiter.api.Assertions.*
@@ -25,6 +26,15 @@ class ClippedShipBoxTest {
         assertTrue(query.penetrationResponse(100.1, 0.5, 0.2, 100.2, 1.5, 0.3).lengthSquared() == 0.0)
         assertEquals(1.0, query.supportHeight(100.7, 0.9, 0.6, 100.8, 1.1, 0.8), 1e-8)
         assertTrue(query.supportHeight(100.1, 0.9, 0.2, 100.2, 1.1, 0.3).isNaN())
+    }
+
+    @Test fun `reach follows the nearest retained face edge or corner after two cuts`() {
+        val cut = ClippedShipBox.clip(block, piece(Vector4d(1.0, 0.0, 1.0, -101.0),
+            Vector4d(0.0, 0.0, -1.0, 0.75)))!!
+        assertEquals(0.0, cut.squaredDistanceTo(Vector3d(100.3, 0.4, 0.7)), 1e-8)
+        assertEquals(0.18, cut.squaredDistanceTo(Vector3d(100.2, 0.4, 0.2)), 1e-8)
+        assertEquals(0.0625, cut.squaredDistanceTo(Vector3d(100.05, 0.4, 0.9)), 1e-8)
+        assertEquals(0.1525, cut.squaredDistanceTo(Vector3d(100.05, 1.3, 0.9)), 1e-8)
     }
 
     @Test fun `placing only obstructs a player inside the retained shape`() {

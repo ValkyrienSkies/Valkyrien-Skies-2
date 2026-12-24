@@ -31,6 +31,7 @@ import net.minecraft.world.level.levelgen.Heightmap
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.Vec3
+import org.joml.Matrix4dc
 import org.joml.Vector3d
 import org.joml.Vector3dc
 import org.joml.Vector3ic
@@ -269,35 +270,38 @@ internal fun retainedUsePiece(pieces: List<ShipPhysicalPiece>, hit: Vec3, eye: V
 }
 
 fun Level.squaredDistanceToUseHit(hit: BlockHitResult, observer: Vec3): Double {
-    val center = hit.blockPos.center
-    val ship = getShipManagingPos(hit.blockPos) ?: return observer.distanceToSqr(center)
+    val ship = getShipManagingPos(hit.blockPos) ?: return observer.distanceToSqr(hit.blockPos.center)
     val eye = toWorldCoordinates(observer)
     val pieces = allShips.getSplitPieces(ship.id)
-    if (pieces.isEmpty()) return eye.distanceToSqr(ship.toWorldCoordinates(center))
+    if (pieces.isEmpty()) return squaredDistanceToCell(ship.shipToWorld, ship.worldToShip, hit.blockPos, eye)
     val piece = retainedUsePiece(pieces, hit.location, eye, hit.blockPos) ?: return Double.POSITIVE_INFINITY
-    return piece.shipToWorld.transformPosition(center.toJOML()).distanceSquared(eye.x, eye.y, eye.z)
+    return piece.squaredDistanceToCell(hit.blockPos, eye)
+}
+
+private fun squaredDistanceToCell(shipToWorld: Matrix4dc, worldToShip: Matrix4dc, pos: BlockPos, eye: Vec3): Double {
+    val point = worldToShip.transformPosition(eye.x, eye.y, eye.z, Vector3d())
+    point.x = point.x.coerceIn(pos.x.toDouble(), pos.x + 1.0)
+    point.y = point.y.coerceIn(pos.y.toDouble(), pos.y + 1.0)
+    point.z = point.z.coerceIn(pos.z.toDouble(), pos.z + 1.0)
+    return shipToWorld.transformPosition(point).distanceSquared(eye.x, eye.y, eye.z)
+}
+
+private fun ShipPhysicalPiece.squaredDistanceToCell(pos: BlockPos, eye: Vec3): Double {
+    val bounds = AABB(pos).toJOML()
+    return when (ClippedShipBox.classify(bounds, this)) {
+        ClippedShipBox.Location.REMOVED -> Double.POSITIVE_INFINITY
+        ClippedShipBox.Location.RETAINED -> squaredDistanceToCell(shipToWorld, worldToShip, pos, eye)
+        ClippedShipBox.Location.CUT -> ClippedShipBox.clip(bounds, this)?.squaredDistanceTo(eye.toJOML())
+            ?: Double.POSITIVE_INFINITY
+    }
 }
 
 fun Level.squaredDistanceToPhysicalBlock(pos: BlockPos, observer: Vec3): Double {
     val eye = toWorldCoordinates(observer)
-    val center = Vec3.atCenterOf(pos)
-    val ship = getShipManagingPos(pos) ?: return eye.distanceToSqr(center)
+    val ship = getShipManagingPos(pos) ?: return eye.distanceToSqr(pos.center)
     val pieces = allShips.getSplitPieces(ship.id)
-    if (pieces.isEmpty()) return eye.distanceToSqr(ship.toWorldCoordinates(center))
-    val cell = AABBd(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble(),
-        pos.x + 1.0, pos.y + 1.0, pos.z + 1.0)
-    val point = Vector3d()
-    var closest = Double.POSITIVE_INFINITY
-    for (piece in pieces) {
-        when (ClippedShipBox.classify(cell, piece)) {
-            ClippedShipBox.Location.REMOVED -> continue
-            ClippedShipBox.Location.CUT -> if (ClippedShipBox.clip(cell, piece) == null) continue
-            ClippedShipBox.Location.RETAINED -> Unit
-        }
-        piece.shipToWorld.transformPosition(center.x, center.y, center.z, point)
-        closest = minOf(closest, point.distanceSquared(eye.x, eye.y, eye.z))
-    }
-    return closest
+    if (pieces.isEmpty()) return squaredDistanceToCell(ship.shipToWorld, ship.worldToShip, pos, eye)
+    return pieces.minOf { it.squaredDistanceToCell(pos, eye) }
 }
 
 private fun getShipObjectManagingPosImpl(world: Level?, chunkX: Int, chunkZ: Int): LoadedShip? {

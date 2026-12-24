@@ -2,8 +2,10 @@ package org.valkyrienskies.mod.common.util
 
 import net.minecraft.core.BlockPos
 import net.minecraft.world.phys.shapes.VoxelShape
+import org.joml.Intersectiond
 import org.joml.Vector3d
 import org.joml.Vector3dc
+import org.joml.primitives.AABBd
 import org.joml.primitives.AABBdc
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import kotlin.math.abs
@@ -13,6 +15,21 @@ internal class ClippedShipBox(val faces: List<List<Vector3d>>, val axes: List<Ve
     enum class Location { RETAINED, CUT, REMOVED }
 
     val vertices = faces.flatten().distinct()
+
+    fun squaredDistanceTo(point: Vector3dc): Double {
+        if (intersects(AABBd(point, point))) return 0.0
+        val closest = Vector3d()
+        var distance = Double.POSITIVE_INFINITY
+        for (face in faces) {
+            for (i in 1 until face.lastIndex) {
+                Intersectiond.findClosestPointOnTriangle(face[0], face[i], face[i + 1], point, closest)
+                val candidate = point.distanceSquared(closest)
+                if (candidate < distance) distance = candidate
+            }
+        }
+        return distance
+    }
+
     fun intersects(bounds: AABBdc): Boolean {
         val center = Vector3d((bounds.minX() + bounds.maxX()) * 0.5, (bounds.minY() + bounds.maxY()) * 0.5,
             (bounds.minZ() + bounds.maxZ()) * 0.5)
