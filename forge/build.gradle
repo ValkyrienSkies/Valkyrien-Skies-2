@@ -225,7 +225,7 @@ dependencies {
     forgeRuntimeLibrary include("org.apache.commons:commons-math3:3.6.1") { transitive = false }
 
     // Jackson Binary Dataformat for Object Serialization
-    def jacksonVersion = '2.14.0'
+    def jacksonVersion = rootProject.jackson_version
     // forked to remove module-info
     forgeRuntimeLibrary include("com.fasterxml.jackson.module:jackson-module-kotlin:$jacksonVersion-rubyfork") { transitive = false }
     forgeRuntimeLibrary include("com.fasterxml.jackson.module:jackson-module-parameter-names:$jacksonVersion") { transitive = false }
