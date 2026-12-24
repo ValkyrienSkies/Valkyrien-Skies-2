@@ -25,6 +25,8 @@
     "compat.mffs.MixinFrequencyGrid",
     "compat.modular_routers.MixinRouterMenu",
     "compat.ntm.MixinBlockMultiblockCore",
+    "compat.psi.MixinContainerCADAssembler",
+    "compat.psi.MixinSpellContext",
     "compat.tfc.MixinChunkData",
     "compat.thermalexpansion.MixinTileCoFH",
     "compat.titanium.MixinRayTraceUtils",

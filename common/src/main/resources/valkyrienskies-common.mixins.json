@@ -399,6 +399,7 @@
     "mod_compat.immersive_portals.MixinIpNewChunkTrackingGraph",
     "mod_compat.moonlight.MixinFakeServerLevel",
     "mod_compat.reachentityattributes.MixinReachEntityAttributes",
+    "mod_compat.refurbished_furniture.MixinWrenchItem",
     "mod_compat.storagedrawers.MixinWorldUtils",
     "mod_compat.theatrical.MixinBaseLightBlockEntity",
     "mod_compat.theatrical.MixinLightManager",
