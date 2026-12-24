@@ -7,25 +7,19 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.multiplayer.ClientLevel.ClientLevelData;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
@@ -124,34 +118,19 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
     }
 
     @Inject(method = "<init>", at = @At("TAIL"))
-    private void postInit(ClientPacketListener clientPacketListener, ClientLevelData clientLevelData,
-        ResourceKey resourceKey, Holder holder, int i, int j, Supplier supplier, LevelRenderer levelRenderer,
-        boolean bl, long l, CallbackInfo ci) {
-        if (getShipObjectWorld() != null) {
-            DimensionParametersResolver.Parameters params = DimensionParametersResolver.INSTANCE.getDimensionMap().get(
-                VSGameUtilsKt.getDimensionId((ClientLevel) (Object) this)
-            );
-            if (params != null) {
-                getShipObjectWorld().addDimension(
-                    VSGameUtilsKt.getDimensionId((ClientLevel) (Object) this),
-                    VSGameUtilsKt.getYRange((ClientLevel) (Object) this),
-                    params.getGravity(),
-                    params.getSeaLevel(),
-                    params.getMaxY()
-                );
-                return;
-            }
-            getShipObjectWorld().addDimension(
-                VSGameUtilsKt.getDimensionId((ClientLevel) (Object) this),
-                VSGameUtilsKt.getYRange((ClientLevel) (Object) this),
-                McMathUtilKt.getDEFAULT_WORLD_GRAVITY(),
-                AerodynamicUtils.DEFAULT_SEA_LEVEL,
-                AerodynamicUtils.DEFAULT_MAX
-            );
-        }
+    private void postInit(final CallbackInfo ci) {
+        final VsiClientShipWorld world = getShipObjectWorld();
+        if (world == null || world == getVsCore().getDummyShipWorldClient()) return;
 
+        final ClientLevel level = (ClientLevel) (Object) this;
+        final String dimension = VSGameUtilsKt.getDimensionId(level);
+        final DimensionParametersResolver.Parameters params =
+            DimensionParametersResolver.INSTANCE.getDimensionMap().get(dimension);
+        world.addDimension(dimension, VSGameUtilsKt.getYRange(level),
+            params == null ? McMathUtilKt.getDEFAULT_WORLD_GRAVITY() : params.getGravity(),
+            params == null ? AerodynamicUtils.DEFAULT_SEA_LEVEL : params.getSeaLevel(),
+            params == null ? AerodynamicUtils.DEFAULT_MAX : params.getMaxY());
     }
-
 
     @Inject(method = "disconnect", at = @At("TAIL"))
     private void afterDisconnect(final CallbackInfo ci) {
