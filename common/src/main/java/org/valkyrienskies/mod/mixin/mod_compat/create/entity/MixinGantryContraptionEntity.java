@@ -1,18 +1,17 @@
 package org.valkyrienskies.mod.mixin.mod_compat.create.entity;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
-import com.llamalad7.mixinextras.sugar.Local;
 import com.simibubi.create.content.contraptions.gantry.GantryContraptionEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.mixinducks.mod_compat.create.MixinGantryContraptionEntityDuck;
 
 @Mixin(value = GantryContraptionEntity.class, remap = false)
-public abstract class MixinGantryContraptionEntity {
+public abstract class MixinGantryContraptionEntity implements MixinGantryContraptionEntityDuck {
     @Shadow
     Direction movementAxis;
 
@@ -22,7 +21,7 @@ public abstract class MixinGantryContraptionEntity {
         require = 0
     )
     private double vs$localShaftCoord(final double coord) {
-        return coord - vs$axisOrigin((GantryContraptionEntity) (Object) this);
+        return coord - vs$axisOrigin();
     }
 
     @ModifyExpressionValue(
@@ -31,26 +30,16 @@ public abstract class MixinGantryContraptionEntity {
             + "GantryContraptionEntity;getAxisCoord()D")
     )
     private double vs$sendOffset(final double coord) {
-        return coord - vs$axisOrigin((GantryContraptionEntity) (Object) this);
+        return coord - vs$axisOrigin();
     }
 
-    @ModifyExpressionValue(
-        method = "handlePacket",
-        at = @At(value = "FIELD", target = "Lcom/simibubi/create/content/contraptions/gantry/"
-            + "GantryContraptionUpdatePacket;coord:D"),
-        require = 0
-    )
-    private static double vs$receiveOffset(final double coord, @Local final GantryContraptionEntity gantry) {
-        final int origin = vs$axisOrigin(gantry);
-        return Math.abs(coord) < Math.abs(coord - origin) ? origin + coord : coord;
-    }
-
-    @Unique
-    private static int vs$axisOrigin(final GantryContraptionEntity gantry) {
+    @Override
+    public int vs$axisOrigin() {
+        final GantryContraptionEntity gantry = (GantryContraptionEntity) (Object) this;
         if (gantry.getContraption() == null) return 0;
         final BlockPos anchor = gantry.getContraption().anchor;
         if (!VSGameUtilsKt.isBlockInShipyard(gantry.level(), anchor)) return 0;
-        final Direction.Axis axis = ((MixinGantryContraptionEntity) (Object) gantry).movementAxis.getAxis();
+        final Direction.Axis axis = movementAxis.getAxis();
         return axis.isHorizontal() ? axis.choose(anchor.getX(), anchor.getY(), anchor.getZ()) : 0;
     }
 }

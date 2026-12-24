@@ -533,6 +533,7 @@
     "mod_compat.create.client.MixinFilteringRenderer",
     "mod_compat.create.client.MixinFrogportRenderer",
     "mod_compat.create.client.MixinGhostBlockRenderer",
+    "mod_compat.create.client.MixinGantryContraptionEntityClient",
     "mod_compat.create.client.MixinLinkRenderer",
     "mod_compat.create.client.MixinMultiplePlacementHelpers",
     "mod_compat.create.client.MixinOutline",
