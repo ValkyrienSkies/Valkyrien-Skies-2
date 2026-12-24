@@ -37,6 +37,8 @@
     "compat.mffs.MixinFrequencyGrid",
     "compat.modular_routers.MixinRouterMenu",
     "compat.ntm.MixinBlockMultiblockCore",
+    "compat.parcool.MixinParkourCollisions",
+    "compat.parcool.MixinHangOn",
     "compat.powergrid.MixinWindingItem",
     "compat.powergrid.MixinWireItem",
     "compat.psi.MixinContainerCADAssembler",
