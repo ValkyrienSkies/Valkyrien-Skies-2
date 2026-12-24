@@ -230,6 +230,7 @@
     "feature.physics_block_entities.MixinLevelChunk",
     "feature.physics_entities.MixinServerLevel",
     "feature.piston_ship_push.MixinMinecraftServer",
+    "feature.piston_ship_push.MixinEntity",
     "feature.piston_ship_push.MixinPistonMovingBlockEntity",
     "feature.poi.MixinPOIManager",
     "feature.save_mob_location_on_ship.MixinChunkMap",

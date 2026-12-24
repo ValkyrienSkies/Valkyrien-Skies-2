@@ -10,8 +10,6 @@ import net.minecraft.world.phys.AABB
 import org.joml.Matrix4d
 import org.joml.Vector3d
 import org.joml.Vector3dc
-import org.joml.primitives.AABBd
-import org.joml.primitives.Intersectiond
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.api.world.properties.DimensionId
@@ -22,7 +20,6 @@ import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.getShipsIntersecting
 import org.valkyrienskies.mod.common.isBlockInShipyard
 import org.valkyrienskies.mod.common.shipObjectWorld
-import org.valkyrienskies.mod.common.transformAabbToObb
 import org.valkyrienskies.mod.util.BugFixUtil
 
 object PistonShipPush {
@@ -40,10 +37,6 @@ object PistonShipPush {
     // Slime blocks hit harder than a regular pushed block; biasing their share of the per-target
     // Δv budget upward lets a slime-tipped piston exceed pistonPushSpeed slightly.
     private const val SLIME_PUNCH_MULT = 2.0
-
-    private val AXIS_X: Vector3d = Vector3d(1.0, 0.0, 0.0)
-    private val AXIS_Y: Vector3d = Vector3d(0.0, 1.0, 0.0)
-    private val AXIS_Z: Vector3d = Vector3d(0.0, 0.0, 1.0)
 
     private data class PistonIntent(
         val dimensionId: DimensionId,
@@ -200,28 +193,17 @@ object PistonShipPush {
         level: Level, source: Ship?, target: Ship, sweep: AABB, centerWorld: Vector3dc
     ): Vector3d? {
         val toTarget = if (source == null) target.worldToShip else target.worldToShip.mul(source.shipToWorld, Matrix4d())
-        val box = sweep.deflate(1e-6).toJOML()
-        val bounds = AABBd(box).transform(toTarget).toMinecraft()
+        val box = sweep.deflate(1e-6)
+        val bounds = box.toJOML().transform(toTarget).toMinecraft()
         if (BugFixUtil.isCollisionBoxTooBig(bounds)) return null
 
-        val center = Vector3d()
-        val x = Vector3d()
-        val y = Vector3d()
-        val z = Vector3d()
-        val half = Vector3d()
-        transformAabbToObb(box, toTarget, center, x, y, z, half)
+        val contact = PistonSweep(box, toTarget)
         val local = target.worldToShip.transformPosition(centerWorld, Vector3d())
-        val shapeCenter = Vector3d()
-        val shapeHalf = Vector3d()
         val closest = Vector3d()
         var distance = Double.POSITIVE_INFINITY
         for (shape in level.getBlockCollisions(null, bounds)) {
             shape.forAllBoxes { x0, y0, z0, x1, y1, z1 ->
-                shapeCenter.set(x0 + x1, y0 + y1, z0 + z1).mul(0.5)
-                shapeHalf.set(x1 - x0, y1 - y0, z1 - z0).mul(0.5)
-                if (!Intersectiond.testObOb(center, x, y, z, half, shapeCenter, AXIS_X, AXIS_Y, AXIS_Z, shapeHalf)) {
-                    return@forAllBoxes
-                }
+                if (!contact.intersects(x0, y0, z0, x1, y1, z1)) return@forAllBoxes
                 val px = local.x.coerceIn(x0, x1)
                 val py = local.y.coerceIn(y0, y1)
                 val pz = local.z.coerceIn(z0, z1)
