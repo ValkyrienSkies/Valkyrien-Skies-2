@@ -885,6 +885,22 @@ fun Level?.transformAabbToWorldObb(
     axisZOut: Vector3d,
     halfExtentsOut: Vector3d,
 ) {
+    val ship1 = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ())
+    val ship2 = getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())
+    val ship = if (ship1 != null && ship2 != null && ship1.id == ship2.id) ship1 else null
+
+    transformAabbToObb(aabb, ship?.shipToWorld, centerOut, axisXOut, axisYOut, axisZOut, halfExtentsOut)
+}
+
+internal fun transformAabbToObb(
+    aabb: AABBdc,
+    transform: Matrix4dc?,
+    centerOut: Vector3d,
+    axisXOut: Vector3d,
+    axisYOut: Vector3d,
+    axisZOut: Vector3d,
+    halfExtentsOut: Vector3d,
+) {
     val cx = (aabb.minX() + aabb.maxX()) * 0.5
     val cy = (aabb.minY() + aabb.maxY()) * 0.5
     val cz = (aabb.minZ() + aabb.maxZ()) * 0.5
@@ -892,11 +908,7 @@ fun Level?.transformAabbToWorldObb(
     val hy = (aabb.maxY() - aabb.minY()) * 0.5
     val hz = (aabb.maxZ() - aabb.minZ()) * 0.5
 
-    val ship1 = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ())
-    val ship2 = getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())
-    val ship = if (ship1 != null && ship2 != null && ship1.id == ship2.id) ship1 else null
-
-    if (ship == null) {
+    if (transform == null) {
         centerOut.set(cx, cy, cz)
         axisXOut.set(1.0, 0.0, 0.0)
         axisYOut.set(0.0, 1.0, 0.0)
@@ -905,11 +917,10 @@ fun Level?.transformAabbToWorldObb(
         return
     }
 
-    val m = ship.shipToWorld
-    m.transformPosition(centerOut.set(cx, cy, cz))
-    m.transformDirection(axisXOut.set(hx, 0.0, 0.0))
-    m.transformDirection(axisYOut.set(0.0, hy, 0.0))
-    m.transformDirection(axisZOut.set(0.0, 0.0, hz))
+    transform.transformPosition(centerOut.set(cx, cy, cz))
+    transform.transformDirection(axisXOut.set(hx, 0.0, 0.0))
+    transform.transformDirection(axisYOut.set(0.0, hy, 0.0))
+    transform.transformDirection(axisZOut.set(0.0, 0.0, hz))
     val lx = axisXOut.length()
     val ly = axisYOut.length()
     val lz = axisZOut.length()
