@@ -65,7 +65,7 @@ in vec3 v_VsViewPos;
 #ifdef VS_BETTER_SHADING
 flat in float v_IsShaded;
 #endif
-#if defined(VS_BATCHED_SPECIALIZED) && (defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING))
+#if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING)
 in vec3 v_InWorldNormal;
 #endif
 
@@ -80,7 +80,7 @@ void vs_clipShipPiece() {
 }
 
 void vs_lightShipFallback(inout vec4 color) {
-    vec3 v_WorldNormal = normalize(cross(dFdx(v_CameraRelWorldPos), dFdy(v_CameraRelWorldPos)));
+    vec3 v_WorldNormal = normalize(v_InWorldNormal);
     if (!gl_FrontFacing) v_WorldNormal = -v_WorldNormal;
     vec3 relPos = v_CameraRelWorldPos - v_WorldNormal * 0.02;
     vec3 worldPos = vec3(ivec3(floor(relPos)) + u_VsRenderOrigin) + fract(relPos);

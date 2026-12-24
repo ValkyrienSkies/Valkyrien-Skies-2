@@ -65,7 +65,7 @@ in vec3 v_VsViewPos;
 #ifdef VS_BETTER_SHADING
 flat in float v_IsShaded;
 #endif
-#if defined(VS_BATCHED_SPECIALIZED) && (defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING))
+#if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING)
 in vec3 v_InWorldNormal;
 #endif
 
@@ -99,11 +99,7 @@ void main() {
     }
 
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING)
-#ifdef VS_BATCHED_SPECIALIZED
     vec3 v_WorldNormal = normalize(v_InWorldNormal);
-#else
-    vec3 v_WorldNormal = normalize(cross(dFdx(v_CameraRelWorldPos), dFdy(v_CameraRelWorldPos)));
-#endif
     if (!gl_FrontFacing) v_WorldNormal = -v_WorldNormal;
 #endif
 
