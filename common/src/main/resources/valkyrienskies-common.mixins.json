@@ -277,6 +277,7 @@
     "feature.world_border.MixinLevel",
     "feature.world_border.MixinWorldBorder",
     "feature.world_weather.MixinBiome",
+    "feature.world_weather.MixinEntity",
     "feature.world_weather.MixinLightningBolt",
     "feature.world_weather.MixinMeltingBlocks",
     "feature.world_weather.MixinServerLevel",
