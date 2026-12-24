@@ -539,6 +539,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         at = @At("RETURN")
     )
     private void postStopServer(final CallbackInfo ci) {
+        if (shipWorld == null) return;
         ShipFluidInteraction.clear(shipWorld);
         fluidOutflowManager.clearVisuals(dimensionToLevelMap);
         dimensionToLevelMap.clear();
