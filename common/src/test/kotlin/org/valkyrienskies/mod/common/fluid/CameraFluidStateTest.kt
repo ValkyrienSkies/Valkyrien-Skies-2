@@ -12,6 +12,8 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.Camera
 import net.minecraft.core.BlockPos
 import net.minecraft.server.Bootstrap
+import net.minecraft.tags.FluidTags
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.material.FluidState
 import net.minecraft.world.level.material.Fluids
 import net.minecraft.world.level.material.FogType
@@ -64,6 +66,8 @@ class CameraFluidStateTest {
         oldFog = VSGameConfig.CLIENT.renderFloodedFluidFog
         VSGameConfig.CLIENT.sealedAreaCameraGracePeriod = 0
         VSGameConfig.CLIENT.renderFloodedFluidFog = true
+        every { level.hasChunkAt(any()) } returns true
+        every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
         every { level.gameTime } answers { tick }
         every { level.getFluidState(any()) } answers { empty }
         every { world.loadedShips.iterator() } answers { ships.iterator() }
@@ -98,6 +102,57 @@ class CameraFluidStateTest {
 
     private fun sample(point: Vec3 = cameraPosition, vanilla: FluidState = empty, fog: Boolean = true) =
         CameraFluidState.sample(level, world, point, vanilla, fog)
+
+    @Test
+    fun `glass extends only the visual mask while openings and flooded cells stay visible`() {
+        val topology = maskTopology(Triple(-11, 70, 0), Triple(-10, 70, 0))
+        every { level.getBlockState(any()) } answers {
+            val pos = firstArg<BlockPos>()
+            when (pos) {
+                BlockPos(-12, 70, 0) -> Blocks.GLASS
+                BlockPos(-9, 70, 0) -> Blocks.BLUE_STAINED_GLASS
+                BlockPos(-10, 70, 1) -> Blocks.GLASS_PANE
+                BlockPos(-10, 69, 0) -> Blocks.WATER
+                BlockPos(-11, 71, 0) -> Blocks.STONE_SLAB
+                else -> Blocks.AIR
+            }.defaultBlockState()
+        }
+        val hull = FluidOcclusionMaskData.transparentHull(level, topology)
+        assertEquals(setOf(BlockPos(-12, 70, 0), BlockPos(-9, 70, 0)), hull.map { BlockPos.of(it) }.toSet())
+        assertTrue(topology.get(-12, 70, 0) == null)
+        val flooding = maskFlooding(VsiFluidFloodedVoxel(-10, 70, 0, 17, 255, 0))
+        val mask = FluidOcclusionMaskData.build(topology, flooding, hull)!!
+        assertEquals(-12, mask.minX)
+        assertEquals(4, mask.sizeX)
+        assertEquals(0b1011, mask.bytes.get(0).toInt())
+    }
+
+    @Test
+    fun `a dry camera above the waterline still sees exterior water within the fog distance`() {
+        val water = mockk<FluidState>()
+        every { water.isEmpty } returns false
+        every { water.`is`(FluidTags.WATER) } returns true
+        val camera = BlockPos(-3, 66, 4)
+        every { level.getFluidState(any()) } answers { if (firstArg<BlockPos>().y == 18) water else empty }
+        assertTrue(ExteriorFluidFog.waterInRange(level, camera, empty))
+        assertFalse(ExteriorFluidFog.waterInRange(level, camera.above(), empty))
+        assertTrue(ExteriorFluidFog.waterInRange(level, camera, water))
+        assertFalse(ExteriorFluidFog.waterInRange(level, camera, Fluids.LAVA.defaultFluidState()))
+    }
+
+    @Test
+    fun `a real ship liquid remains visible in a dry domain and a half block masks only its solid part`() {
+        ship()
+        flood = floodingSnapshot()
+        every { level.getFluidState(BlockPos.ZERO) } returns Fluids.WATER.defaultFluidState()
+        every { level.getBlockState(BlockPos.ZERO) } returns Blocks.OAK_SLAB.defaultBlockState()
+        assertTrue(sample(Vec3(.5, .25, .5)).dryDomain())
+        val wet = sample(Vec3(.5, .75, .5), Fluids.LAVA.defaultFluidState())
+        assertFalse(wet.dryDomain())
+        assertSame(Fluids.WATER, wet.fluid().type)
+        assertTrue(wet.submergedInShip())
+        assertTrue(sample(Vec3(.5, .96, .5)).dryDomain())
+    }
 
     @Test
     fun `camera captures one complete pair even when a newer publication is ready on the next read`() {

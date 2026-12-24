@@ -4,24 +4,26 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.Vec3i
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
-import org.valkyrienskies.core.api.attachment.getAttachment
+import org.joml.primitives.AABBic
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
 import org.valkyrienskies.core.api.util.GameTickOnly
-import org.valkyrienskies.core.api.world.properties.DimensionId
-import org.valkyrienskies.mod.common.assembly.ShipAssembler
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
+import org.valkyrienskies.mod.common.assembly.ShipAssembler
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.compat.LoadedMods
+import org.valkyrienskies.mod.compat.create.steamEngineConnections
 import org.valkyrienskies.mod.util.logger
+import java.util.Collections
 import java.util.function.Consumer
 
 @OptIn(GameTickOnly::class)
 class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean) {
 
-    private val splitQueue: HashMap<DimensionId, HashMap<ShipId, Int>> = hashMapOf()
+    private val splitQueue = SplitQueue()
     private val shipsWithSuppressedSplitRequests = HashMap<Level, MutableSet<ShipId>>()
 
     fun withoutQueuingSplits(level: ServerLevel, shipIds: Set<ShipId>, action: Runnable) {
@@ -39,45 +41,40 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
         }
     }
 
-    fun queueSplit(level: Level, shipId: ShipId?) {
+    fun queueSplit(level: Level, shipId: ShipId?) = queueSplit(level, shipId, null)
+
+    internal fun queueSplit(level: Level, shipId: ShipId?, assemblyBounds: AABBic?) {
         if (shipId == null || shipsWithSuppressedSplitRequests[level]?.contains(shipId) == true) return
         SPLITLOGGER.logger.debug("[split-debug] queueSplit requested: ship=$shipId dim=${level.dimensionId}")
-        splitQueue[level.dimensionId]?.put(shipId, VSGameConfig.SERVER.defaultSplitGraceTimer) ?: run {
-            splitQueue[level.dimensionId] = hashMapOf(shipId to VSGameConfig.SERVER.defaultSplitGraceTimer)
-        }
+        splitQueue.queue(level.dimensionId, shipId, VSGameConfig.SERVER.defaultSplitGraceTimer, assemblyBounds)
     }
 
     fun tick(level: ServerLevel) {
-        if (splitQueue[level.dimensionId] != null && splitQueue[level.dimensionId]!!.isNotEmpty()) {
-            val splitsToProcess = HashSet<ShipId>()
-            for (splitIndex in splitQueue[level.dimensionId]!!.keys) {
-                if (splitQueue[level.dimensionId]!![splitIndex]!! <= 0) {
-                    splitsToProcess.add(splitIndex)
-                } else {
-                    splitQueue[level.dimensionId]!![splitIndex] = splitQueue[level.dimensionId]!![splitIndex]!! - 1
-                }
-            }
-            splitsToProcess.forEach {
-                splitQueue[level.dimensionId]!!.remove(it)
-                split(level, it)
-            }
-        }
+        for ((shipId, bounds) in splitQueue.tick(level.dimensionId)) split(level, shipId, null, bounds)
     }
 
     fun split(level: Level, shipId: ShipId, after: Consumer<ServerShip>? = null) {
-        if (level !is ServerLevel) return
-        val loadedShip: LoadedServerShip = level.shipObjectWorld.loadedShips.getById(shipId) ?: return
-        if (loadedShip.getAttachment<SplittingDisablerAttachment>()?.canSplit() == false) return
+        if (level is ServerLevel) split(level, shipId, after, null)
+    }
 
-        val allBlocks = collectShipBlocks(level, loadedShip) ?: run {
+    private fun split(level: ServerLevel, shipId: ShipId, after: Consumer<ServerShip>?, assemblyBounds: AABBic?) {
+        val loadedShip: LoadedServerShip = level.shipObjectWorld.loadedShips.getById(shipId) ?: return
+        val settings = loadedShip.splitSettings()
+        if (!settings.canSplit()) {
+            if (settings.isBusy && after == null) splitQueue.queue(level.dimensionId, shipId, 0)
+            return
+        }
+
+        val bounds = assemblyBounds?.takeIf { it == loadedShip.shipAABB }
+        val allBlocks = collectShipBlocks(level, loadedShip, bounds) ?: run {
             // Give missing chunks time to load before the next scan.
-            splitQueue.getOrPut(level.dimensionId) { hashMapOf() }[shipId] =
-                maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer)
+            splitQueue.queue(level.dimensionId, shipId, maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer), bounds)
             return
         }
         if (allBlocks.size <= 1) return
 
-        val components = connectedComponents(allBlocks, getOffsets(doEdges, doCorners))
+        val links = if (LoadedMods.create) steamEngineConnections(level, loadedShip, allBlocks) else emptyMap()
+        val components = connectedComponents(allBlocks, links)
         SPLITLOGGER.logger.debug("[split-debug] BFS: ${components.size} component(s) from ${allBlocks.size} blocks")
         if (components.size <= 1) return // still one connected piece -> no split
 
@@ -95,9 +92,8 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
             }
         }
         val retained = SplitOwnership.retainedComponent(components, anchors)
-        java.util.Collections.swap(components, 0, retained)
-        loadedShip.getAttachment(SplittingDisablerAttachment::class.java)?.disableSplitting()
-        try {
+        Collections.swap(components, 0, retained)
+        settings.hold().use {
             for (i in 1 until components.size) {
                 val comp = components[i]
                 if (comp.isEmpty()) continue
@@ -105,12 +101,13 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
                 SPLITLOGGER.logger.debug("[split-debug] split off new ship ${newShip.id} (${comp.size} blocks)")
                 after?.accept(newShip)
             }
-        } finally {
-            loadedShip.getAttachment(SplittingDisablerAttachment::class.java)?.enableSplitting()
         }
     }
 
-    private fun connectedComponents(blocks: Set<BlockPos>, offsets: List<Vec3i>): MutableList<MutableSet<BlockPos>> {
+    internal fun connectedComponents(
+        blocks: Set<BlockPos>, links: Map<BlockPos, List<BlockPos>>
+    ): MutableList<MutableSet<BlockPos>> {
+        val offsets = getOffsets(doEdges, doCorners)
         val remaining = HashSet(blocks)
         val components = ArrayList<MutableSet<BlockPos>>()
         while (remaining.isNotEmpty()) {
@@ -125,6 +122,12 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
                     if (remaining.remove(nb)) {
                         comp.add(nb)
                         stack.addLast(nb)
+                    }
+                }
+                for (linked in links[cur].orEmpty()) {
+                    if (remaining.remove(linked)) {
+                        comp.add(linked)
+                        stack.addLast(linked)
                     }
                 }
             }

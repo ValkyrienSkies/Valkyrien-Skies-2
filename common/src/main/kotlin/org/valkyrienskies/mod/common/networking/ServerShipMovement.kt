@@ -12,6 +12,7 @@ import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.EntityDragger
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
@@ -34,7 +35,8 @@ object ServerShipMovement {
             player
         } else {
             player.rootVehicle.takeIf {
-                it !== player && it.id == packet.vehicleID && it.controllingPassenger === player
+                it !== player && it.id == packet.vehicleID && it.controllingPassenger === player &&
+                    !VSEntityManager.isShipyardSeat(it)
             } ?: return
         }
         val ship = player.serverLevel().shipObjectWorld.allShips.getById(packet.shipID) ?: return

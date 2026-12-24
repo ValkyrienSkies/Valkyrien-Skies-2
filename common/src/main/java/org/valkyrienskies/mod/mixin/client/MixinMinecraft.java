@@ -46,6 +46,7 @@ import org.valkyrienskies.mod.common.fluid.FloodedFluidClientCache;
 import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.fluid.FluidTopologyClientCache;
 import org.valkyrienskies.mod.common.fluid.ShipFluidInteraction;
+import org.valkyrienskies.mod.common.render.ShipRenderConfig;
 import org.valkyrienskies.mod.common.render.batched.DistantShips;
 import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.networking.ClientShipMovement;
@@ -152,8 +153,12 @@ public abstract class MixinMinecraft
         at = @At("HEAD")
     )
     private void vs$drainDeferredShipChunksBeforeFlywheelFrame(final boolean pauseOnly, final CallbackInfo ci) {
-        org.valkyrienskies.mod.common.render.ShipRenderConfig.update(level);
+        ShipRenderConfig.update(level);
         if (LoadedMods.getFlywheel() != FlywheelVersion.V1 || level == null) {
+            return;
+        }
+        final ClientPacketListener connection = getConnection();
+        if (connection == null || connection.getLevel() != level) {
             return;
         }
         final SeamlessChunksManager manager = SeamlessChunksManager.get();

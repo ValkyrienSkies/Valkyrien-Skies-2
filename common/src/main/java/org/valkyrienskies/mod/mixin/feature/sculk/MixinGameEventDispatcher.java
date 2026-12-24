@@ -7,6 +7,7 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.entity.SculkCatalystBlockEntity.CatalystListener;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.gameevent.GameEventDispatcher;
@@ -19,6 +20,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 
 @Mixin(GameEventDispatcher.class)
 public abstract class MixinGameEventDispatcher {
@@ -29,74 +31,57 @@ public abstract class MixinGameEventDispatcher {
     abstract void handleGameEventMessagesInQueue(List<GameEvent.ListenerInfo> list);
 
     @WrapMethod(method = "post")
-    private void visitShipListeners(GameEvent gameEvent, Vec3 vec3, GameEvent.Context context, Operation original) {
-        int i = gameEvent.getNotificationRadius();
+    private void visitShipListeners(GameEvent gameEvent, Vec3 position, GameEvent.Context context, Operation<Void> original) {
+        final Ship sourceShip = VSGameUtilsKt.getShipManagingPos(level, position);
+        final Vec3 worldPos = sourceShip == null ? position : VSGameUtilsKt.toWorldCoordinates(sourceShip, position);
+        original.call(gameEvent, worldPos, context);
 
-        // Treat on-ship events as in-world events.
-        Ship sourceShip = VSGameUtilsKt.getShipManagingPos(level, vec3);
-        if (sourceShip != null) {
-            vec3 = VSGameUtilsKt.toWorldCoordinates(sourceShip, vec3);
-        }
-        Vec3 finalVec = vec3;
-
-        // Wrap original behavior
-        original.call(gameEvent, finalVec, context);
-
-        // Then check the ships
-        BlockPos blockPos = BlockPos.containing(vec3);
-        AABBd sourceAABB = new AABBd(
-                blockPos.getX() - i, blockPos.getY() - i, blockPos.getZ() - i,
-                blockPos.getX() + i, blockPos.getY() + i, blockPos.getZ() + i
+        final int radius = gameEvent.getNotificationRadius();
+        final AABBd bounds = new AABBd(
+            worldPos.x - radius, worldPos.y - radius, worldPos.z - radius,
+            worldPos.x + radius, worldPos.y + radius, worldPos.z + radius
         );
-        VSGameUtilsKt.getAllShips(level).stream().filter(
-                ship -> ship.getWorldAABB().intersectsSphere(finalVec.x, finalVec.y, finalVec.z, Math.pow(i, 2))
-        ).forEach(
-                ship -> {
-                    AABBic temp = ship.getShipAABB();
-                    if (temp == null) return;
-                    AABBd shipAABB = new AABBd(
-                            temp.minX(), temp.minY(), temp.minZ(),
-                            temp.maxX(), temp.maxY(), temp.maxZ()
-                    );
-                    // When dealing with ships in a loop, always use .transform(..., dest) instead of .transform(...)
-                    // Otherwise you'll modify your out-of-loop AABBs and stuff like that!
-                    AABBd intersection = shipAABB.intersection(sourceAABB.transform(ship.getWorldToShip(), new AABBd()), new AABBd());
-                    BlockPos minB = BlockPos.containing(intersection.minX, intersection.minY, intersection.minZ);
-                    BlockPos maxB = BlockPos.containing(intersection.maxX, intersection.maxY, intersection.maxZ);
-                    int j = SectionPos.blockToSectionCoord(minB.getX());
-                    int k = SectionPos.blockToSectionCoord(minB.getY());
-                    int l = SectionPos.blockToSectionCoord(minB.getZ());
-                    int m = SectionPos.blockToSectionCoord(maxB.getX());
-                    int n = SectionPos.blockToSectionCoord(maxB.getY());
-                    int o = SectionPos.blockToSectionCoord(maxB.getZ());
+        for (final Ship ship : VSGameUtilsKt.getShipsIntersecting(level, bounds)) {
+            final AABBic hull = ship.getShipAABB();
+            if (hull == null || !ship.getWorldAABB().intersectsSphere(worldPos.x, worldPos.y, worldPos.z, radius * radius)) continue;
+            final AABBd localBounds = bounds.transform(ship.getWorldToShip(), new AABBd());
+            localBounds.intersection(new AABBd(
+                hull.minX(), hull.minY(), hull.minZ(), hull.maxX() + 1.0, hull.maxY() + 1.0, hull.maxZ() + 1.0
+            ));
+            if (!localBounds.isValid()) continue;
+            final BlockPos min = BlockPos.containing(localBounds.minX, localBounds.minY, localBounds.minZ);
+            final BlockPos max = BlockPos.containing(localBounds.maxX, localBounds.maxY, localBounds.maxZ);
+            final boolean sameShip = sourceShip != null && sourceShip.getId() == ship.getId();
+            final List<GameEvent.ListenerInfo> queue = new ArrayList<>();
+            final GameEventListenerRegistry.ListenerVisitor visitor = (listener, listenerPos) -> {
+                final boolean catalyst = gameEvent == GameEvent.ENTITY_DIE && listener instanceof CatalystListener;
+                final Vec3 source;
+                if (sameShip) {
+                    source = position;
+                } else if (catalyst) {
+                    source = VectorConversionsMCKt.toMinecraft(
+                        ship.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(worldPos)));
+                } else {
+                    source = worldPos;
+                }
+                if (listener.getDeliveryMode() == GameEventListener.DeliveryMode.BY_DISTANCE) {
+                    final Vec3 receiver = sameShip || catalyst ? listenerPos : VSGameUtilsKt.toWorldCoordinates(ship, listenerPos);
+                    queue.add(new GameEvent.ListenerInfo(gameEvent, source, context, listener, receiver));
+                } else {
+                    listener.handleGameEvent(level, gameEvent, context, source);
+                }
+            };
 
-                    // Copy-paste of original code, except we iterate through ship chunks
-
-                    List<GameEvent.ListenerInfo> list = new ArrayList<>();
-                    GameEventListenerRegistry.ListenerVisitor listenerVisitor = (gameEventListener, vec32) -> {
-                        if (gameEventListener.getDeliveryMode() == GameEventListener.DeliveryMode.BY_DISTANCE) {
-                            list.add(new GameEvent.ListenerInfo(gameEvent, finalVec, context, gameEventListener, vec32));
-                        } else {
-                            gameEventListener.handleGameEvent(this.level, gameEvent, context, finalVec);
-                        }
-
-                    };
-                    boolean bl = false;
-
-                    for (int p = j; p <= m; ++p) {
-                        for (int q = l; q <= o; ++q) {
-                            ChunkAccess chunkAccess = this.level.getChunkSource().getChunkNow(p, q);
-                            if (chunkAccess != null) {
-                                for (int r = k; r <= n; ++r) {
-                                    bl |= chunkAccess.getListenerRegistry(r).visitInRangeListeners(gameEvent, finalVec, context, listenerVisitor);
-                                }
-                            }
-                        }
+            for (int x = SectionPos.blockToSectionCoord(min.getX()); x <= SectionPos.blockToSectionCoord(max.getX()); x++) {
+                for (int z = SectionPos.blockToSectionCoord(min.getZ()); z <= SectionPos.blockToSectionCoord(max.getZ()); z++) {
+                    final ChunkAccess chunk = level.getChunkSource().getChunkNow(x, z);
+                    if (chunk == null) continue;
+                    for (int y = SectionPos.blockToSectionCoord(min.getY()); y <= SectionPos.blockToSectionCoord(max.getY()); y++) {
+                        chunk.getListenerRegistry(y).visitInRangeListeners(gameEvent, worldPos, context, visitor);
                     }
-
-                    if (!list.isEmpty()) {
-                        this.handleGameEventMessagesInQueue(list);
-                    }
-                });
+                }
+            }
+            if (!queue.isEmpty()) handleGameEventMessagesInQueue(queue);
+        }
     }
 }

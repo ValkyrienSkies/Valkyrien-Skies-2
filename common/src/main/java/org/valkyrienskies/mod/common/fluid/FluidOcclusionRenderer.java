@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Function;
@@ -18,6 +19,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.inventory.InventoryMenu;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4dc;
 import org.joml.Matrix4f;
 import org.joml.Vector3d;
@@ -139,7 +141,7 @@ public final class FluidOcclusionRenderer {
                 FloodedFluidClientCache.get(shipWorld, ship.getId(), pair);
             final ShipMask mask = SHIP_MASKS.computeIfAbsent(ship.getId(), ShipMask::new);
             final boolean direct = slot < directMasks;
-            if (!mask.prepare(topology, flooding, direct)) continue;
+            if (!mask.prepare(level, topology, flooding, direct)) continue;
             if (direct) uploadShipSlot(handles, slot++, ship, mask, cameraX, cameraY, cameraZ);
             else overflow.add(new FluidOcclusionOverflow.Entry(ship, mask.data));
         }
@@ -298,6 +300,8 @@ public final class FluidOcclusionRenderer {
         private final long shipId;
         private final Matrix4f worldToShipLinear = new Matrix4f();
         private Object topologyContent;
+        private long sourceRevision;
+        private long[] hull = new long[0];
         private Object floodingContent;
         private int minX;
         private int minY;
@@ -320,19 +324,28 @@ public final class FluidOcclusionRenderer {
             final FluidTopologyClientCache.CachedSnapshot topology,
             final FloodedFluidClientCache.CachedSnapshot flooding
         ) {
-            return prepare(topology, flooding, true);
+            return prepare(null, topology, flooding, true);
         }
 
         private boolean prepare(
+            final @Nullable ClientLevel level,
             final FluidTopologyClientCache.CachedSnapshot topology,
             final FloodedFluidClientCache.CachedSnapshot flooding,
             final boolean individualTexture
         ) {
             final Object newTopologyContent = topology.occlusionIdentity();
             final Object newFloodingContent = flooding == null ? null : flooding.occlusionIdentity();
-            if (newTopologyContent != topologyContent || newFloodingContent != floodingContent) {
+            final long revision = topology.getSnapshot().getSourceRevision();
+            boolean changed = newTopologyContent != topologyContent;
+            if (level != null && (changed || revision != sourceRevision)) {
+                final long[] updatedHull = FluidOcclusionMaskData.transparentHull(level, topology);
+                changed |= !Arrays.equals(updatedHull, hull);
+                hull = updatedHull;
+                sourceRevision = revision;
+            }
+            if (changed || newFloodingContent != floodingContent) {
                 try {
-                    final FluidOcclusionMaskData rebuilt = FluidOcclusionMaskData.build(topology, flooding);
+                    final FluidOcclusionMaskData rebuilt = FluidOcclusionMaskData.build(topology, flooding, hull);
                     // A fill change outside the domain can leave the final mask unchanged.
                     data = rebuilt != null && rebuilt.sameContent(data) ? data : rebuilt;
                 } catch (final IllegalArgumentException oversized) {

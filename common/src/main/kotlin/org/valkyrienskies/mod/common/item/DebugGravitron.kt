@@ -13,14 +13,13 @@ import org.joml.Vector3d
 import org.joml.Vector3dc
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ShipTeleportData
-import org.valkyrienskies.core.api.attachment.getAttachment
 import org.valkyrienskies.core.api.util.GameTickOnly
 import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.mod.common.assembly.ShipWelder
 import org.valkyrienskies.mod.common.getLoadedShipManagingPos
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.toJOML
-import org.valkyrienskies.mod.common.util.SplittingDisablerAttachment
+import org.valkyrienskies.mod.common.util.splitSettings
 import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.common.world.clipIncludeShips
 import java.util.UUID
@@ -131,7 +130,7 @@ object DebugGravitron {
 
     private fun isBusy(level: ServerLevel, ship: LoadedServerShip) = ShipWelder.isBusy(level, ship.id) ||
         ship.transformProvider != null || (ship as VsiServerShip).kinematicTarget != null ||
-        ship.getAttachment<SplittingDisablerAttachment>()?.canSplit() == false
+        ship.splitSettings().isBusy
 
     private fun message(player: ServerPlayer, suffix: String) {
         player.sendSystemMessage(Component.translatable("item.valkyrienskies.debug_gravitron.$suffix"))

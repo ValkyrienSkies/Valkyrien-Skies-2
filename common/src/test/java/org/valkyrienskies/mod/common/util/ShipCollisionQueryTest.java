@@ -12,6 +12,8 @@ class ShipCollisionQueryTest {
     void groundingRequiresFootContactRatherThanANearbyBlock() {
         final ShipCollisionQuery query = unitBlock(new Matrix4d());
         assertTrue(query.hasStandingSupport(0.2, 1, 0.2, 0.8, 2.8, 0.8));
+        assertTrue(query.hasStandingSupport(0.2, 0.999999, 0.2, 0.8, 2.799999, 0.8));
+        assertFalse(query.hasStandingSupport(0.2, 0.9, 0.2, 0.8, 2.7, 0.8));
         assertFalse(query.hasStandingSupport(0.2, 1.1, 0.2, 0.8, 2.9, 0.8));
         assertFalse(query.hasStandingSupport(0.2, 2, 0.2, 0.8, 3.8, 0.8));
         assertFalse(query.hasStandingSupport(1.01, 0.5, 0.2, 1.61, 2.3, 0.8));
@@ -21,6 +23,17 @@ class ShipCollisionQueryTest {
         final ShipCollisionQuery query = new ShipCollisionQuery();
         query.addShip(transform).addBox(0, 0, 0, 1, 1, 1);
         return query;
+    }
+
+    @Test
+    void standingSupportMatchesTheWalkableSlopeToleranceOnBothSides() {
+        for (final double degrees : new double[]{-45.0001, -45, -44.9999, 44.9999, 45, 45.0001}) {
+            final double angle = Math.toRadians(degrees);
+            final ShipCollisionQuery query = new ShipCollisionQuery();
+            query.addShip(new Matrix4d().rotateZ(angle)).addBox(-6, -1, -3, 6, 0, 3);
+            final double y = 0.3 * Math.abs(Math.tan(angle));
+            assertTrue(query.hasStandingSupport(-0.3, y, -0.3, 0.3, y + 1.8, 0.3));
+        }
     }
 
     @Test

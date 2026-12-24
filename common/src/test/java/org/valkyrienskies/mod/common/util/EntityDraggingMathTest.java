@@ -11,6 +11,20 @@ import org.junit.jupiter.api.Test;
 
 class EntityDraggingMathTest {
     @Test
+    void relativePlayerYawSurvivesLatencyOnAVerticalDeck() {
+        for (double pitch : new double[] {-90, 90}) {
+            final Quaterniond start = new Quaterniond().rotateY(0.7).rotateX(Math.toRadians(pitch - 0.01));
+            final Quaterniond end = new Quaterniond().rotateY(0.7).rotateX(Math.toRadians(pitch + 0.01));
+            final Quaterniond frame = new Quaterniond(start).slerp(end, 0.5);
+            final double packetYaw = ShipDraggingMath.yawToShip(start, -173);
+            assertEquals(-173, ShipDraggingMath.yawToWorld(end, packetYaw), 1e-8);
+            assertEquals(0, ShipDraggingMath.renderYawCorrection(start, end, frame, -173, true, 0.5), 1e-8);
+            end.rotateLocalY(Math.toRadians(10));
+            assertEquals(177, ShipDraggingMath.yawToWorld(end, packetYaw), 1e-8);
+        }
+    }
+
+    @Test
     void rockingAcrossVerticalDoesNotFlipPlayerYaw() {
         final Quaterniond previous = new Quaterniond().rotateX(Math.toRadians(89));
         final Quaterniond current = new Quaterniond().rotateX(Math.toRadians(91));

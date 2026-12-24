@@ -74,10 +74,12 @@ class FluidEntityHookTest {
     }
 
     @Test fun `real Forge type map merges retained depth after the original flow loop and respects its predicate`() {
+        val current = Vec3(0.2, 0.0, -0.3)
         var calls = 0
-        val original = Operation<Void> { calls++; heights.put(waterType, 0.8); null }
+        val original = Operation<Void> { calls++; movement = current; heights.put(waterType, 0.8); null }
         invoke("vs\$mergeRetainedFluid", Predicate<FluidState> { true }, original)
         assertEquals(1, calls)
+        assertSame(current, movement)
         assertEquals(0.8, heights.getDouble(waterType))
         val dryWorld = Operation<Void> { heights.clear(); null }
         invoke("vs\$mergeRetainedFluid", Predicate<FluidState> { true }, dryWorld)
@@ -95,8 +97,6 @@ class FluidEntityHookTest {
         val original = Operation<FluidState> { waterState }
         assertSame(waterState, invoke("valkyrienskies\$pushFluidState", level, BlockPos.ZERO, original))
         assertEquals(0.35f, invoke("valkyrienskies\$pushHeight", waterState, level, BlockPos.ZERO, Operation<Float> { 1.0f }))
-        val current = Vec3(0.2, 0.0, -0.3)
-        assertSame(current, invoke("valkyrienskies\$pushFlow", waterState, level, BlockPos.ZERO, Operation<Vec3> { current }))
         every { query.worldHeight(BlockPos.ZERO, 1.0f) } returns Float.NaN
         assertTrue((invoke("valkyrienskies\$pushFluidState", level, BlockPos.ZERO, original) as FluidState).isEmpty)
     }

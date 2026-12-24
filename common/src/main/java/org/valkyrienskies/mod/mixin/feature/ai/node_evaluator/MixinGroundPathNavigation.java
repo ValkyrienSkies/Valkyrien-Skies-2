@@ -9,7 +9,6 @@ import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
-import org.joml.Vector3d;
 import org.joml.primitives.AABBd;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -17,8 +16,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.util.ShipPathfindingUtils;
 
-// Suppress the air-adjust scan in createPath when the target cell is inside a ship's worldAABB; vanilla would walk Y down through empty world chunks and either land below the ship or bump to maxBuildHeight.
 @Mixin(GroundPathNavigation.class)
 public abstract class MixinGroundPathNavigation extends PathNavigation {
 
@@ -26,8 +25,6 @@ public abstract class MixinGroundPathNavigation extends PathNavigation {
         super(mob, level);
     }
 
-    @Unique
-    private static final ThreadLocal<Vector3d> VS$CENTER = ThreadLocal.withInitial(Vector3d::new);
     @Unique
     private static final ThreadLocal<AABBd> VS$PROBE = ThreadLocal.withInitial(AABBd::new);
 
@@ -45,21 +42,14 @@ public abstract class MixinGroundPathNavigation extends PathNavigation {
     ) {
         final boolean vanilla = original.call(instance);
         if (!vanilla || !VSGameConfig.SERVER.getAiOnShips()) return vanilla;
-        if (vs$cellInsideAnyShipAABB(this.level, pos)) return false;
-        return vanilla;
-    }
-
-    @Unique
-    private static boolean vs$cellInsideAnyShipAABB(final Level level, final BlockPos worldPos) {
-        final Vector3d worldCenter = VS$CENTER.get().set(
-            worldPos.getX() + 0.5, worldPos.getY() + 0.5, worldPos.getZ() + 0.5
-        );
-        final AABBd probe = VS$PROBE.get()
-            .setMin(worldPos.getX(), worldPos.getY(), worldPos.getZ())
-            .setMax(worldPos.getX() + 1.0, worldPos.getY() + 1.0, worldPos.getZ() + 1.0);
-        for (final Ship ship : VSGameUtilsKt.getShipsIntersecting(level, probe)) {
-            if (ship.getWorldAABB().containsPoint(worldCenter)) return true;
+        final double x = pos.getX() + 0.5;
+        final double y = pos.getY() + 0.5;
+        final double z = pos.getZ() + 0.5;
+        final AABBd probe = VS$PROBE.get().setMin(x, y - 1.0, z).setMax(x, y, z);
+        for (final Ship ship : VSGameUtilsKt.getShipsIntersecting(this.level, probe)) {
+            if (ship.getWorldAABB().containsPoint(x, y, z)) return false;
+            if (ShipPathfindingUtils.findSupportingShipBlock(this.level, ship, x, y - 1.0, z) != null) return false;
         }
-        return false;
+        return true;
     }
 }

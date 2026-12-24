@@ -28,8 +28,9 @@ public final class NativeFluidCompat {
 
     public static boolean complementarySelected() {
         final String name = Iris.getCurrentPackName();
-        return "ComplementaryReimagined_r5.9.3.zip".equals(name)
-            || "ComplementaryUnbound_r5.9.3.zip".equals(name);
+        return "ComplementaryReimagined_r5.9.3.zip".equals(name) || "ComplementaryUnbound_r5.9.3.zip".equals(name)
+            || "ComplementaryReimagined_r5.10.zip".equals(name) || "ComplementaryUnbound_r5.10.zip".equals(name)
+            || "ComplementaryReimagined_r5.10.1.zip".equals(name) || "ComplementaryUnbound_r5.10.1.zip".equals(name);
     }
 
     public static boolean photonSelected() {
@@ -49,7 +50,8 @@ public final class NativeFluidCompat {
     }
 
     public static boolean bslSelected() {
-        return "BSL_v10.1.3.zip".equals(Iris.getCurrentPackName());
+        final String name = Iris.getCurrentPackName();
+        return "BSL_v10.1.3.zip".equals(name) || "BSL_v10.1.10.zip".equals(name);
     }
 
     public static ShaderInstance shader(final boolean opaque) {

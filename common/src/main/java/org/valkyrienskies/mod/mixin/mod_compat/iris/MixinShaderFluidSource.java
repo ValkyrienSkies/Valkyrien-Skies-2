@@ -1,9 +1,7 @@
 package org.valkyrienskies.mod.mixin.mod_compat.iris;
 
 import java.util.Optional;
-import net.irisshaders.iris.shaderpack.loading.ProgramArrayId;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
-import net.irisshaders.iris.shaderpack.programs.ProgramSource;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -34,8 +32,7 @@ public abstract class MixinShaderFluidSource {
             final String patched = IterationRpFluidCompat.fragment(name, DerivativeFluidCompat.fragment(name,
                 BlissFluidCompat.fragment(name, PhotonFluidCompat.fragment(name, complementary))));
             return BslFluidCompat.fragment(name, patched,
-                () -> Optional.ofNullable(getParent().getComposite(ProgramArrayId.Composite)[0])
-                    .flatMap(ProgramSource::getFragmentSource).orElse(""));
+                () -> BslFluidCompat.compositeFragment(getParent()));
         }));
     }
 

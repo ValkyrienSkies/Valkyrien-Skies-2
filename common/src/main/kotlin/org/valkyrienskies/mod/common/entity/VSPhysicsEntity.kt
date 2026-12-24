@@ -36,6 +36,7 @@ import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
 import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.mixin.accessors.entity.EntityAccessor
+import org.valkyrienskies.mod.util.logger
 
 open class VSPhysicsEntity(type: EntityType<VSPhysicsEntity>, level: Level) : Mob(type, level) {
     // Physics data, persistent
@@ -43,8 +44,8 @@ open class VSPhysicsEntity(type: EntityType<VSPhysicsEntity>, level: Level) : Mo
         private set
 
     // The physics entity, transient, only exists server side after this entity has been added to a world
-    protected var physicsEntityServer: PhysicsEntityServer? = null
-        private set
+    private val registration = PhysicsEntityRegistration()
+    protected val physicsEntityServer: PhysicsEntityServer? get() = registration.body
 
     private var lerpPos: Vector3dc? = null
     private var lerpSteps = 0
@@ -166,25 +167,19 @@ open class VSPhysicsEntity(type: EntityType<VSPhysicsEntity>, level: Level) : Mo
 
     override fun setLevelCallback(callback: EntityInLevelCallback) {
         super.setLevelCallback(callback)
-        if (!this.level().isClientSide) {
-            val isNull = callback == EntityInLevelCallback.NULL
-            if (!isNull) {
-                // Try adding the rigid body of this entity from the world
-                if (physicsEntityServer != null) {
-                    throw IllegalStateException("Rigid body is already in the world!")
-                }
-                physicsEntityServer = (level().shipObjectWorld as VsiServerShipWorld).createPhysicsEntity(
-                    physicsEntityData!!, level().dimensionId
-                )
-            } else {
-                // Try removing the rigid body of this entity from the world
-                if (physicsEntityServer == null) {
-                    return
-                    // throw IllegalStateException("Rigid body does not exist in the world!")
-                }
-                (level().shipObjectWorld as VsiServerShipWorld).deletePhysicsEntity(physicsEntityData!!.shipId)
-                physicsEntityServer = null
-            }
+        if (level().isClientSide) return
+        if (callback === EntityInLevelCallback.NULL) {
+            registration.detach()
+            return
+        }
+        val world = level().shipObjectWorld as VsiServerShipWorld
+        if (world === vsCore.dummyShipWorldServer) return
+        val saved = checkNotNull(physicsEntityData)
+        val assigned = registration.attach(world, level().dimensionId, saved)
+        if (assigned !== saved) {
+            physicsEntityData = assigned
+            entityData.set(SHIP_ID_DATA, assigned.shipId.toString())
+            logger.warn("Physics entity {} at {} had occupied id {}, assigned {}", uuid, blockPosition(), saved.shipId, assigned.shipId)
         }
     }
 
@@ -226,6 +221,7 @@ open class VSPhysicsEntity(type: EntityType<VSPhysicsEntity>, level: Level) : Mo
     }
 
     companion object {
+        private val logger by logger()
         private const val PHYS_DATA_NBT_KEY = "phys_entity_data"
         private const val CLIENT_INTERP_STEPS = 3
 

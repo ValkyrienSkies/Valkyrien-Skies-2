@@ -21,6 +21,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.entity.handling.VSEntityManager;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.networking.PacketPlayerShipMotion;
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation;
@@ -59,8 +60,10 @@ public abstract class MixinLocalPlayer extends Entity {
     private void wrapSendVehiclePosition(ClientPacketListener connection, Packet<?> packet, Operation<Void> original) {
         final Entity vehicle = getRootVehicle();
         if (packet instanceof ServerboundMoveVehiclePacket && vehicle != this
-            && vehicle.getControllingPassenger() == (Object) this
-            && vs$sendShipMotion(vehicle, vehicle.getId(), vehicle.onGround())) return;
+            && vehicle.getControllingPassenger() == (Object) this) {
+            if (VSEntityManager.INSTANCE.isShipyardSeat(vehicle)) return;
+            if (vs$sendShipMotion(vehicle, vehicle.getId(), vehicle.onGround())) return;
+        }
         original.call(connection, packet);
     }
 

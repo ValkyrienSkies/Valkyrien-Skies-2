@@ -6,10 +6,13 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.material.FluidState;
 import org.joml.Matrix4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -32,6 +35,8 @@ public final class ExteriorFluidFog {
     private static int depthWidth, depthHeight;
     private static int vertexArray;
     private static boolean framePending;
+    private static boolean drewFog;
+    private static long fadeStart = -1;
     private static boolean distanceOnly;
     private static final IntBuffer VIEWPORT_BUFFER = BufferUtils.createIntBuffer(4);
     private static final ByteBuffer COLOR_MASK_BUFFER = BufferUtils.createByteBuffer(4);
@@ -59,18 +64,31 @@ public final class ExteriorFluidFog {
         final var camera = minecraft.gameRenderer.getMainCamera().getPosition();
         final var position = BlockPos.containing(camera);
         final var ambient = level.getFluidState(position);
-        if (!ambient.is(FluidTags.WATER) || camera.y - position.getY() >= ambient.getHeight(level, position)
-            || !CameraFluidState.sample(level, camera, ambient, true).dryDomain()) {
+        if (!CameraFluidState.sample(level, camera, ambient, true).dryDomain()
+            || !waterInRange(level, position, ambient)) {
             framePending = false;
             return false;
         }
         return true;
     }
 
+    static boolean waterInRange(final BlockGetter level, final BlockPos camera, final FluidState ambient) {
+        if (!ambient.isEmpty()) return ambient.is(FluidTags.WATER);
+        final var below = camera.mutable();
+        for (int distance = 1; distance <= 48; distance++) {
+            below.setY(camera.getY() - distance);
+            final var fluid = level.getFluidState(below);
+            if (!fluid.isEmpty()) return fluid.is(FluidTags.WATER);
+        }
+        return false;
+    }
+
     public static void setShader(final ShaderInstance value) { clear(); shader = value; }
 
     public static void beginFrame(final Matrix4f projection, final Matrix4f view) {
         INVERSE.set(projection).mul(view).invert();
+        if (!drewFog) fadeStart = -1;
+        drewFog = false;
         framePending = true;
     }
 
@@ -95,6 +113,8 @@ public final class ExteriorFluidFog {
         if (LoadedMods.getIris()) ShaderFluidFog.clear();
         clearUniformCache();
         FIELD.close();
+        fadeStart = -1;
+        drewFog = false;
         if (depthTexture != 0) GlStateManager._deleteTexture(depthTexture);
         if (vertexArray != 0) GL30.glDeleteVertexArrays(vertexArray);
         depthTexture = vertexArray = 0;
@@ -183,9 +203,6 @@ public final class ExteriorFluidFog {
         framePending = false;
         final var camera = minecraft.gameRenderer.getMainCamera().getPosition();
         final var position = BlockPos.containing(camera);
-        final var ambient = level.getFluidState(position);
-        if (!ambient.is(FluidTags.WATER) || camera.y - position.getY() >= ambient.getHeight(level, position)
-            || !CameraFluidState.sample(level, camera, ambient, true).dryDomain()) return;
         final int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         final int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         final int previousArray = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
@@ -222,6 +239,9 @@ public final class ExteriorFluidFog {
             final int color = level.getBiome(position).value().getWaterFogColor();
             shader.safeGetUniform("WaterFogColor").set(((color >> 16) & 255) / 255.0F,
                 ((color >> 8) & 255) / 255.0F, (color & 255) / 255.0F);
+            final long now = Util.getMillis();
+            if (fadeStart < 0) fadeStart = now;
+            shader.safeGetUniform("FogStrength").set(Math.min(1.0F, (now - fadeStart) / 200.0F));
             shader.safeGetUniform("DistanceOnly").set(distanceOnly ? 1 : 0);
             shader.apply();
             if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) IrisCompat.unlockDepthColor();
@@ -242,6 +262,7 @@ public final class ExteriorFluidFog {
             RenderSystem.viewport(0, 0, width, height);
             GL30.glBindVertexArray(vertexArray);
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+            drewFog = true;
             distanceWritten = distanceOnly;
             shader.clear();
         } finally {

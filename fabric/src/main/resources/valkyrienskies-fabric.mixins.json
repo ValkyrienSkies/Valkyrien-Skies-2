@@ -18,6 +18,7 @@
     "feature.mob_spawning.MixinNaturalSpawnerShipFinalize",
     "feature.mob_spawning.MixinPatrolSpawnerShipFinalize",
     "feature.mob_spawning.MixinPhantomSpawnerShipFinalize",
+    "feature.screen_distance_check.MixinContainer",
     "feature.shipyard_entities.MixinPersistentEntitySectionManager",
     "feature.water_in_ships_entity.MixinEntity",
     "server.network.MixinServerGamePacketListenerImpl",

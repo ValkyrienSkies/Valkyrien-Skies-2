@@ -28,12 +28,13 @@ public final class ShipDraggingMath {
     }
 
     public static double shipYaw(final Quaterniondc rotation) {
-        final Vector3d forward = rotation.transform(new Vector3d(0.0, 0.0, 1.0));
-        if (forward.x * forward.x + forward.z * forward.z > 1.0E-12) {
-            return Math.atan2(forward.x, forward.z);
+        final double w = rotation.w();
+        final double y = rotation.y();
+        if (w * w + y * y > 1.0E-12) {
+            return Math.atan2(2.0 * w * y, w * w - y * y);
         }
-        final Vector3d right = rotation.transform(new Vector3d(1.0, 0.0, 0.0));
-        return Math.atan2(-right.z, right.x);
+        final Vector3d forward = rotation.transform(new Vector3d(0.0, 0.0, 1.0));
+        return Math.atan2(forward.x, forward.z);
     }
 
     public static double draggedYaw(final Quaterniondc previousRotation, final Quaterniondc currentRotation,
