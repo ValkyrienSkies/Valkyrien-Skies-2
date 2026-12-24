@@ -13,7 +13,7 @@ import org.joml.Vector3d;
  */
 public final class ShipCollisionQuery {
     private static final double EPSILON = 1.0E-7;
-    private static final double MIN_WALKABLE_NORMAL_Y = Math.sin(Math.toRadians(45.0));
+    private static final double MIN_WALKABLE_NORMAL_Y = Math.cos(Math.toRadians(45.01));
     // VS-core's EntityPolygonCollider.canStep4 insets the feet by height * 1e-3 and
     // requires a collision response longer than 1e-4. Smaller overlaps can be pushed
     // sideways by gravity even after vanilla has reduced horizontal movement to zero.
@@ -148,7 +148,7 @@ public final class ShipCollisionQuery {
                         upward = walkable && offset * normal.y > 0.0 && response > MIN_STANDING_RESPONSE;
                     }
                 }
-                if (upward) {
+                if (upward && shortestResponse <= standingInset(maxY - feetY)) {
                     return true;
                 }
             }
