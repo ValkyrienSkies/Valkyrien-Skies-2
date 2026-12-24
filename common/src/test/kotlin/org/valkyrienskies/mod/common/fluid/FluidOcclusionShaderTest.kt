@@ -384,6 +384,12 @@ class FluidOcclusionShaderTest {
                 return (pixel.get(3).toInt() and 255) / 255.0
             }
             uploadWater(255)
+            val strength = glGetUniformLocation(shader, "FogStrength")
+            glUniform1f(strength, 0f)
+            assertEquals(0.0, opacity(), 0.004)
+            glUniform1f(strength, 0.5f)
+            assertEquals(1.0 - kotlin.math.exp(-1.5 * 0.075), opacity(), 0.008)
+            glUniform1f(strength, 1f)
             assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008)
             uploadWater(255, 10)
             assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008,

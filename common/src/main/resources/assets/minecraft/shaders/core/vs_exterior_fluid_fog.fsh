@@ -6,6 +6,7 @@ uniform mat4 InverseViewProjection;
 uniform vec3 CameraInWaterGrid;
 uniform vec3 WaterGridOffset;
 uniform vec3 WaterFogColor;
+uniform float FogStrength;
 uniform int DistanceOnly;
 in vec2 texCoord;
 out vec4 fragColor;
@@ -116,6 +117,7 @@ void main() {
         }
         start = end;
     }
+    wetDistance *= FogStrength;
     fragColor = DistanceOnly != 0 ? vec4(wetDistance, 0.0, 0.0, 1.0)
         : vec4(WaterFogColor, 1.0 - exp(-wetDistance * 0.075));
 }
