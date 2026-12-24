@@ -49,7 +49,19 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         private val logger by logger()
 
         @JvmStatic
-        fun get() = (Minecraft.getInstance().connection as? SeamlessCopyClientPacketListenerDuck)?.vs_getChunks()
+        fun get() = (Minecraft.getInstance()?.connection as? SeamlessCopyClientPacketListenerDuck)?.vs_getChunks()
+    }
+
+    private val modelOffsets = ConcurrentHashMap<Long, ShipModelOffset>()
+
+    fun setModelOffset(claim: Long, offset: ShipModelOffset) {
+        modelOffsets[claim] = offset
+    }
+
+    fun modelPosition(pos: BlockPos): BlockPos {
+        if (modelOffsets.isEmpty()) return pos
+        val offset = modelOffsets[ChunkClaim.getClaimThenToLong(pos.x shr 4, pos.z shr 4)] ?: return pos
+        return pos.offset(offset.x, offset.y, offset.z)
     }
 
     private val shipQueuedUpdates = ConcurrentHashMap<ChunkClaim, ConcurrentLinkedQueue<Packet<*>>>()
@@ -105,6 +117,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     // allocates a fresh claim so they'd never be triggered — which both
     // bloats memory and costs hash lookups on every subsequent queue() call.
     private fun onShipUnload(ship: ClientShip) {
+        modelOffsets.remove(ship.chunkClaim.toLong())
         loadedShipClaims.remove(ship.chunkClaim)
         shipQueuedUpdates.remove(ship.chunkClaim)
     }
@@ -358,6 +371,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         queuedUpdates.clear()
         shipQueuedUpdates.clear()
         deferredDispatch.clear()
+        modelOffsets.clear()
         loadedShipClaims.clear()
     }
 

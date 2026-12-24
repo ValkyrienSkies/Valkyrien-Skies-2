@@ -11,12 +11,17 @@ import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.phys.AABB
 import org.apache.commons.lang3.mutable.MutableObject
 import org.joml.primitives.AABBic
+import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.internal.world.VsiPlayer
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.core.internal.world.chunks.VsiChunkUnwatchTask
 import org.valkyrienskies.core.internal.world.chunks.VsiChunkWatchTask
 import org.valkyrienskies.mod.common.VS2ChunkAllocator
+import org.valkyrienskies.mod.common.assembly.ShipModelOffset
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.getLoadedShipManagingPos
+import org.valkyrienskies.mod.common.networking.PacketShipModelOffset
+import org.valkyrienskies.mod.common.networking.VsMessages
 import org.valkyrienskies.mod.common.getLevelFromDimensionId
 import org.valkyrienskies.mod.common.mcPlayer
 import org.valkyrienskies.mod.common.config.VSGameConfig
@@ -153,6 +158,7 @@ object ChunkManagement {
     private fun drainPendingChunkSends(server: MinecraftServer) {
         if (pendingChunkSends.isEmpty()) return
         val maxSends = VSGameConfig.SERVER.Performance.shipChunkSendsPerTick.coerceIn(1, 4096)
+        val sentOffsets = HashMap<Long, MutableSet<VsiPlayer>>()
         var sends = 0
         var toScan = pendingChunkSends.size
         while (toScan-- > 0 && sends < maxSends) {
@@ -180,7 +186,7 @@ object ChunkManagement {
                 }
                 sends++
                 val packetCache = MutableObject<ClientboundLevelChunkWithLightPacket>()
-                forEachResolvedPlayer(pending) { serverPlayer ->
+                forEachResolvedPlayer(pending, sentOffsets) { serverPlayer ->
                     // Vanilla's tracking update sends nothing until the chunk ticks, which waits on its neighbours
                     chunkMap.callPlayerLoadedChunk(serverPlayer, packetCache, chunk)
                 }
@@ -199,20 +205,28 @@ object ChunkManagement {
                 }
                 sends++
                 val packetCache = MutableObject<ClientboundLevelChunkWithLightPacket>()
-                forEachResolvedPlayer(pending) { serverPlayer ->
+                forEachResolvedPlayer(pending, sentOffsets) { serverPlayer ->
                     chunkMap.callPlayerLoadedChunk(serverPlayer, packetCache, chunk)
                 }
             }
         }
     }
 
-    private inline fun forEachResolvedPlayer(pending: PendingChunkSend, send: (ServerPlayer) -> Unit) {
+    private inline fun forEachResolvedPlayer(
+        pending: PendingChunkSend, sentOffsets: MutableMap<Long, MutableSet<VsiPlayer>>, send: (ServerPlayer) -> Unit
+    ) {
+        val ship = pending.level.getLoadedShipManagingPos(pending.chunkPos) as? LoadedServerShip
+        val offset = ShipModelOffset.of(ship)
         for (player in pending.players) {
             val minecraftPlayer = player as MinecraftPlayer
             val serverPlayer = minecraftPlayer.playerEntityReference.get() as ServerPlayer? ?: continue
             if (serverPlayer.serverLevel() !== pending.level) {
                 logger.warn("Skipping ship chunk send for player in a different dimension than the chunk!")
                 continue
+            }
+            if (ship != null && offset != null && sentOffsets.getOrPut(ship.id) { HashSet() }.add(player) &&
+                VsMessages.SHIP_MODEL_OFFSET.canSend(player)) {
+                VsMessages.SHIP_MODEL_OFFSET.sendToClient(player, PacketShipModelOffset(ship.chunkClaim.toLong(), offset))
             }
             send(serverPlayer)
         }

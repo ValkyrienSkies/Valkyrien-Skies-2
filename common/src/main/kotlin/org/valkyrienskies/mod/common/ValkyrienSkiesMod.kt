@@ -40,6 +40,7 @@ import org.valkyrienskies.mod.common.debug.ShipDebugMetadata
 import org.valkyrienskies.mod.common.entity.ShipMountingEntity
 import org.valkyrienskies.mod.common.entity.VSPhysicsEntity
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
+import org.valkyrienskies.mod.common.assembly.ShipModelOffset
 import org.valkyrienskies.mod.common.assembly.ShipWelder
 import org.valkyrienskies.mod.common.jackson.BlockPosDeserializer
 import org.valkyrienskies.mod.common.jackson.BlockPosKeyDeserializer
@@ -175,6 +176,7 @@ object ValkyrienSkiesMod {
 
         core.registerAttachment(ShipSettings::class.java)
         core.registerAttachment(ShipDebugMetadata::class.java)
+        core.registerAttachment(ShipModelOffset::class.java)
         core.registerAttachment(SeatedControllingPlayer::class.java) {
             useLegacySerializer()
         }

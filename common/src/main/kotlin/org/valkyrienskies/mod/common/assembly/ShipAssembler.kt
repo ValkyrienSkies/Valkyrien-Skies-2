@@ -338,12 +338,14 @@ object ShipAssembler {
         )
 
         val claimCenter = toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
+        val destination = destinationCorner(claimCenter, offset)
+        (toShip as VsiServerShip).setAttachmentBeforeLoad(ShipModelOffset.forMove(fromShip, minB, destination))
         val rotation = fromShip?.transform?.shipToWorldRotation?.let { Quaterniond(image).mul(it) } ?: Quaterniond()
         val scaling = Vector3d(scale * oldScale, scale * oldScale, scale * oldScale)
         // Sets the new ship's pose to where the blocks stand now, before they are moved into the shipyard.
         // Items dropped in the new ship's shipyard during the move, like from blocks losing support, then appear in the world where their blocks stood.
-        (toShip as VsiServerShip).unsafeSetKinematics(vsCore.newBodyKinematics(Vector3d(), Vector3d(), vsCore.newBodyTransform(
-            worldOldCenter, rotation, scaling, destinationCorner(claimCenter, offset).toJOMLD().add(offset)
+        toShip.unsafeSetKinematics(vsCore.newBodyKinematics(Vector3d(), Vector3d(), vsCore.newBodyTransform(
+            worldOldCenter, rotation, scaling, destination.toJOMLD().add(offset)
         )))
 
         val (wasSuccessful, _, toCenter) = ValkyrienSkiesMod.platformUtils.withoutBlockSnapshots(level) {
@@ -732,6 +734,7 @@ object ShipAssembler {
 
             val toCenter = toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
             val destinationCorner = destinationCorner(toCenter, offset)
+            (toShip as VsiServerShip).setAttachmentBeforeLoad(ShipModelOffset.forMove(fromShip, minB, destinationCorner))
             val (sourceChunks, destChunks) = chunksForMove(blockSet, minB, destinationCorner)
 
             allSourceChunkPoses.addAll(sourceChunks)
