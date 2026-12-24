@@ -163,6 +163,7 @@
     "feature.distance_replace.MixinEntity",
     "feature.enchantment_table.MixinEnchantmentTableBlockEntity",
     "feature.entity_collision.MixinEntity",
+    "feature.entity_collision.MixinEntityCollisionContext",
     "feature.entity_collision.MixinEntityPose",
     "feature.entity_collision.MixinMoveControl",
     "feature.entity_collision.MixinPlayer",

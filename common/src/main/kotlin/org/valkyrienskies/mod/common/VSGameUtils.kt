@@ -304,6 +304,17 @@ fun Level.squaredDistanceToPhysicalBlock(pos: BlockPos, observer: Vec3): Double 
     return pieces.minOf { it.squaredDistanceToCell(pos, eye) }
 }
 
+internal fun collisionBottomInBlockSpace(entity: Entity?, pos: BlockPos, bottom: Double): Double {
+    if (entity == null) return bottom
+    val level = entity.level()
+    val ship = level.getShipManagingPos(pos) ?: return bottom
+    if (level.isBlockInShipyard(entity.blockPosition())) return bottom
+    val piece = level.allShips.getSplitPieces(ship.id).minByOrNull { it.squaredDistanceToCell(pos, entity.position()) }
+    val bounds = entity.boundingBox.toJOML()
+    bounds.translate(0.0, bottom - bounds.minY, 0.0)
+    return bounds.transform(piece?.worldToShip ?: ship.worldToShip).minY
+}
+
 private fun getShipObjectManagingPosImpl(world: Level?, chunkX: Int, chunkZ: Int): LoadedShip? {
     // Perf: resolve the shipObjectWorld + dimensionId extension getters once. This is one of the
     // hottest VS calls on the server/render threads; the old body invoked `world.shipObjectWorld`
