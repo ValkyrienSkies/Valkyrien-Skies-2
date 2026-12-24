@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils;
 import org.valkyrienskies.mod.common.util.ShipCollisionQuery;
+import org.valkyrienskies.mod.mixinducks.world.entity.ShipStepHeight;
 
 @Mixin(Player.class)
 public abstract class MixinPlayer {
@@ -53,7 +54,7 @@ public abstract class MixinPlayer {
             // Covers all intermediate X/Z offsets and the below-feet isAboveGround probe.
             // One chunk/shape scan per move, shared by all of vanilla's 0.05-block steps.
             final AABB bounds = entity.getBoundingBox().expandTowards(
-                vs$sneakingMovement.x, -entity.maxUpStep(), vs$sneakingMovement.z);
+                vs$sneakingMovement.x, -ShipStepHeight.get(entity), vs$sneakingMovement.z);
             vs$sneakingCollisions = EntityShipCollisionUtils.INSTANCE.createShipCollisionQuery(entity, bounds, level);
         }
         return !vs$sneakingCollisions.hasSupport(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);

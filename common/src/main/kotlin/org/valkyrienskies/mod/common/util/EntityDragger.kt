@@ -26,6 +26,7 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.api.toMinecraft
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.mixinducks.world.entity.ShipStepHeight
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.mod.util.BugFixUtil
 import org.valkyrienskies.mod.mixinducks.server.ShipMovementListener
@@ -124,7 +125,7 @@ object EntityDragger {
                 info.lastPieces = pieces
                 var movement: Vector3dc = ShipDraggingMath.movement(position, previousToLocal, currentToWorld)
                 if (entity is Player && entity.isShiftKeyDown &&
-                    (entity.onGround() || entity.fallDistance < entity.maxUpStep()) &&
+                    (entity.onGround() || entity.fallDistance < ShipStepHeight.get(entity)) &&
                     !entity.abilities.flying && !entity.noPhysics && entity.deltaMovement.y <= 0.0 && movement.isFinite
                 ) {
                     movement = keepSneakingPlayerOnShip(entity, ship, movement, previous, piece)
@@ -191,9 +192,10 @@ object EntityDragger {
             return movement
         }
         val box = player.boundingBox
-        val oldBounds = box.inflate(0.0, 0.05, 0.0).expandTowards(0.0, -player.maxUpStep().toDouble(), 0.0)
+        val stepHeight = ShipStepHeight.get(player).toDouble()
+        val oldBounds = box.inflate(0.0, 0.05, 0.0).expandTowards(0.0, -stepHeight, 0.0)
             .toJOML().transform(oldPiece?.worldToShip ?: previous.worldToShip)
-        val nextBounds = box.move(movement.toMinecraft()).expandTowards(0.0, -player.maxUpStep().toDouble(), 0.0)
+        val nextBounds = box.move(movement.toMinecraft()).expandTowards(0.0, -stepHeight, 0.0)
             .toJOML().transform(newPiece?.worldToShip ?: current.worldToShip)
         val localBounds = AABBd(oldBounds).union(nextBounds).toMinecraft()
         if (BugFixUtil.isCollisionBoxTooBig(localBounds)) {
@@ -210,7 +212,7 @@ object EntityDragger {
                 support.addClipped(ClippedShipBox.clip(block, before), ClippedShipBox.clip(block, after))
             }
         }
-        val corrected = support.adjustDrag(box.toJOML(), movement, player.maxUpStep().toDouble())
+        val corrected = support.adjustDrag(box.toJOML(), movement, stepHeight)
         // Do not introduce a correction into stationary world blocks.
         return if (corrected === movement || player.level().noCollision(player, box.move(corrected.toMinecraft()))) {
             corrected

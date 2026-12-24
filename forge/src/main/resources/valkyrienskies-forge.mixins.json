@@ -29,6 +29,7 @@
     "compat.twilightforest.ChunkGeneratorTwilightMixin",
     "entity.MixinBoat",
     "entity.MixinContainerEntity",
+    "entity.MixinEntity",
     "feature.fix_tp_ships_cross_dimension.MixinLevelChunk",
     "feature.forge_interact.MixinUsePacket",
     "feature.forge_interact.MixinContainer",
