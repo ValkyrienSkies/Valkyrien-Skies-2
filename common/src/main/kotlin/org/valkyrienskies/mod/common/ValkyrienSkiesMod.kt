@@ -196,7 +196,7 @@ object ValkyrienSkiesMod {
             event.ship.setAttachment(BuoyancyHandlerAttachment())
             event.ship.setAttachment(WorldBorderAttachment())
             event.ship.setAttachment(VoidAttachment())
-            event.ship.getAttachment(CollisionDisablerAttachment::class.java)?.markDirty(event.ship.id)
+            event.ship.getAttachment(CollisionDisablerAttachment::class.java)?.markDirty()
             val level = currentServer?.getLevelFromDimensionId(event.ship.chunkClaimDimension)
             // Maybe we should perf test this?
             level?.let {
