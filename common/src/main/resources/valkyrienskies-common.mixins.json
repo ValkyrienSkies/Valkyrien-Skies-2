@@ -409,6 +409,7 @@
     "mod_compat.theatrical.MixinLightManager",
     "mod_compat.tis3d.MixinInfraredPacketEntity",
     "mod_compat.vista.IOneUserInteractableMixin",
+    "mod_compat.weather2.MixinWindManager",
     "server.MinecraftServerAccessor",
     "server.MixinMinecraftServer",
     "server.MixinPlayerList",
