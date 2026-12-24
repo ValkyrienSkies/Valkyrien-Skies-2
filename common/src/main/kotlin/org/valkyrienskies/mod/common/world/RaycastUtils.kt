@@ -84,6 +84,11 @@ fun Level.clipIncludeShips(
     } ?: vanillaHit
 }
 
+fun Level.clipShipBlocks(context: ClipContext, current: BlockHitResult, skip: Predicate<BlockState>): BlockHitResult =
+    clipShips(context.from, context.to, current, true, null, 0.0) { start, end ->
+        clip(context, start, end, skip)
+    } ?: current
+
 fun ClientLevel.clipShipOutlines(
     from: Vec3, to: Vec3, current: HitResult?, trace: BiFunction<Vec3, Vec3, BlockHitResult?>
 ): BlockHitResult? = clipShips(from, to, current, true, null, 1.0) { start, end -> trace.apply(start, end) }
@@ -206,7 +211,9 @@ internal fun clipToPiece(from: Vec3, to: Vec3, piece: ShipPhysicalPiece): Pair<V
     retainedRay(from, to, piece)?.takeUnless { it.pointOnly }?.let { it.from to it.to }
 
 // copy paste of vanilla raycast with the option to specify a custom start/end
-private fun Level.clip(context: ClipContext, realStart: Vec3, realEnd: Vec3): BlockHitResult {
+private fun Level.clip(
+    context: ClipContext, realStart: Vec3, realEnd: Vec3, skip: Predicate<BlockState>? = null
+): BlockHitResult {
     return clip(
         realStart, realEnd, context,
         cell@ { raycastContext: ClipContext, blockPos: BlockPos? ->
@@ -214,6 +221,7 @@ private fun Level.clip(context: ClipContext, realStart: Vec3, realEnd: Vec3): Bl
             val chunk = chunkSource.getChunk(pos.x shr 4, pos.z shr 4, ChunkStatus.FULL, false)
                 ?: return@cell null
             val blockState: BlockState = chunk.getBlockState(pos)
+            if (skip?.test(blockState) == true) return@cell null
             val fluidState: FluidState = chunk.getFluidState(pos)
             val vec3d = realStart
             val vec3d2 = realEnd

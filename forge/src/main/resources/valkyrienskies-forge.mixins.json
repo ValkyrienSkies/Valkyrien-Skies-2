@@ -5,6 +5,8 @@
   "plugin": "org.valkyrienskies.mod.forge.mixin.ValkyrienForgeMixinConfigPlugin",
   "mixins": [
     "compat.ars_nouveau.MixinScryerCamera",
+    "compat.ars_nouveau.MixinANExplosion",
+    "compat.cgm.MixinProjectileEntity",
     "compat.codechicken.MixinRayTracer",
     "compat.codechicken.MixinBlockMultipart",
     "compat.connectiblechains.MixinChainCollisionEntity",
@@ -24,6 +26,8 @@
     "compat.gtceu.GTUtilInvoker",
     "compat.gtceu.MixinCoverPlaceBehavior",
     "compat.immersivengineering.MixinBlockEntityInventory",
+    "compat.mahoutsukai.MixinMysticStaff",
+    "compat.mahoutsukai.MixinBakuretsu",
     "compat.integrateddynamics.MixinVoxelShapeComponents",
     "compat.mekanism.MixinRadiationManager",
     "compat.mffs.MixinClientPacketHandler",
