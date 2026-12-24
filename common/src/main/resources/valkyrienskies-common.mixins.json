@@ -602,6 +602,7 @@
     "mod_compat.vista.ViewFinderAccessMixin",
     "mod_compat.vista.ViewFinderControllerMixin",
     "mod_compat.vista.VistaLevelRendererMixin",
+    "mod_compat.vivecraft.MixinVehicleTracker",
     "world.level.lighting.MixinLayerLightSectionStorage",
     "world.level.lighting.MixinLevelLightEngineSafeUpdates",
     "world.level.lighting.MixinLightEngineNullSafeRead",
