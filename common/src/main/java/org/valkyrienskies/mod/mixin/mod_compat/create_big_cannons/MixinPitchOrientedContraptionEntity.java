@@ -25,7 +25,7 @@ public abstract class MixinPitchOrientedContraptionEntity extends OrientedContra
         super(type, world);
     }
 
-    @Inject(method = "addPassenger", at = @At("RETURN"), require = 0)
+    @Inject(method = "addPassenger(Lnet/minecraft/world/entity/Entity;)V", at = @At("RETURN"), require = 0)
     private void vs$faceCannon(final Entity rider, final CallbackInfo ci) {
         final Ship ship = VSGameUtilsKt.getShipManagingPos(level(), position());
         if (ship == null) return;
