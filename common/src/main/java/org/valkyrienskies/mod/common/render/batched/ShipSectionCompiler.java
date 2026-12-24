@@ -80,7 +80,6 @@ public final class ShipSectionCompiler implements AutoCloseable {
     private final RandomSource random = RandomSource.create();
     private final BlockPos.MutableBlockPos adjacent = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos scratchPos = new BlockPos.MutableBlockPos();
-    private final ShipShadeRemovingGetter shadeRemovingView = new ShipShadeRemovingGetter();
     private final OffsetVertexConsumer offsetConsumer = new OffsetVertexConsumer();
     private final PoseStack poseStack = new PoseStack();
     private final boolean[] startedMerged = new boolean[LAYER_COUNT];
@@ -99,7 +98,8 @@ public final class ShipSectionCompiler implements AutoCloseable {
     void compileSectionsIntoMesh(final ClientLevel level, final BlockRenderDispatcher dispatcher,
         final ClientShip ship, final ShipBiomeTintCache biomeTints, final LongIterable sectionPositions,
         final ShipMesh mesh, final AnimatedSpriteIndex spriteIndex) {
-        compileSectionsIntoMesh(level, dispatcher, shadeRemovingView.forShip(level, ship, biomeTints),
+        final var view = new ShipShadeRemovingGetter().forShip(level, ship, biomeTints);
+        compileSectionsIntoMesh(level, dispatcher, view,
             biomeTints, secPos -> loadedSection(level, secPos), sectionPositions, mesh, spriteIndex);
     }
 

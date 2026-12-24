@@ -71,14 +71,8 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     // Guard flag to prevent re-entrant throttling when drainDeferredBatch dispatches packets
     private var dispatching = false
 
-    init {
-        vsApi.shipLoadEventClient.on { ev ->
-            onShipLoad(ev.ship)
-        }
-        vsApi.shipUnloadEventClient.on { ev ->
-            onShipUnload(ev.ship)
-        }
-    }
+    private val loadListener = vsApi.shipLoadEventClient.on { ev -> onShipLoad(ev.ship) }
+    private val unloadListener = vsApi.shipUnloadEventClient.on { ev -> onShipUnload(ev.ship) }
 
     private fun onShipLoad(ship: ClientShip) {
         loadedShipClaims.add(ship.chunkClaim)
@@ -384,6 +378,8 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     }
 
     fun cleanup() {
+        loadListener.unregister()
+        unloadListener.unregister()
         stalledChunks.clear()
         queuedUpdates.clear()
         shipQueuedUpdates.clear()
