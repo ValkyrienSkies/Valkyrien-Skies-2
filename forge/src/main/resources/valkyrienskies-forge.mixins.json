@@ -17,6 +17,7 @@
     "compat.create_stuff_additions.MixinGrapplinWhiskChainsLineProcedure",
     "compat.create_stuff_additions.MixinGrapplinWhiskItemInHandTickProcedure",
     "compat.enderio.MixinConduitShape",
+    "compat.enhancedai.MixinMineTowardsTargetGoal",
     "compat.immersivengineering.MixinBlockEntityInventory",
     "compat.integrateddynamics.MixinVoxelShapeComponents",
     "compat.mekanism.MixinRadiationManager",
