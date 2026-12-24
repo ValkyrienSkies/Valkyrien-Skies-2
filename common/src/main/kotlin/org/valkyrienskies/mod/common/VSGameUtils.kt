@@ -368,12 +368,14 @@ inline fun Level.transformToNearbyShipsAndWorld(
     val temp0 = Vector3d()
 
     if (currentShip != null) {
-        currentShip.shipToWorld.transformPosition(posInWorld)
+        val shipToWorld = currentShip.shipToWorld
+        shipToWorld.transformPosition(posInWorld)
+        aabb.transform(shipToWorld)
 
         cb(posInWorld.x(), posInWorld.y(), posInWorld.z())
     }
 
-    for (nearbyShip in shipObjectWorld.allShips.getIntersecting(aabb, this!!.dimensionId)) {
+    for (nearbyShip in getShipsIntersecting(aabb)) {
         if (nearbyShip.id == currentShip?.id) continue
         val posInShip = nearbyShip.worldToShip.transformPosition(posInWorld, temp0)
         cb(posInShip.x(), posInShip.y(), posInShip.z())
