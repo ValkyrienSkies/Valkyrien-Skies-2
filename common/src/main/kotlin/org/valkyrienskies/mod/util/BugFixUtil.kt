@@ -3,6 +3,7 @@ package org.valkyrienskies.mod.util
 import it.unimi.dsi.fastutil.longs.LongSet
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.AABB
+import org.joml.primitives.AABBic
 import java.util.function.LongPredicate
 
 object BugFixUtil {
@@ -29,6 +30,21 @@ object BugFixUtil {
             maxOf(-limit, area.minX), area.minY, maxOf(-limit, area.minZ),
             minOf(limit, area.maxX), area.maxY, minOf(limit, area.maxZ)
         )
+    }
+
+    internal fun shipCollisionBounds(area: AABB, hull: AABBic?): AABB? {
+        if (!area.size.isFinite()) return null
+        if (hull == null) return area.takeUnless(::isCollisionBoxTooBig)
+        val x0 = maxOf(area.minX, hull.minX() - 1.0)
+        val y0 = maxOf(area.minY, hull.minY() - 1.0)
+        val z0 = maxOf(area.minZ, hull.minZ() - 1.0)
+        val x1 = minOf(area.maxX, hull.maxX() + 1.0)
+        val y1 = minOf(area.maxY, hull.maxY() + 1.0)
+        val z1 = minOf(area.maxZ, hull.maxZ() + 1.0)
+        if (x0 > x1 || y0 > y1 || z0 > z1) return null
+        val clipped = if (x0 == area.minX && y0 == area.minY && z0 == area.minZ &&
+            x1 == area.maxX && y1 == area.maxY && z1 == area.maxZ) area else AABB(x0, y0, z0, x1, y1, z1)
+        return clipped.takeUnless(::isCollisionBoxTooBig)
     }
 
     fun isCollisionBoxTooBig(aabb: AABB): Boolean {
