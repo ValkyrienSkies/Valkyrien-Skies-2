@@ -13,6 +13,11 @@ public final class ShipyardEntityQueryContext {
     private ShipyardEntityQueryContext() {
     }
 
+    public static boolean isUnbounded(final AABB box) {
+        return box.minX <= -Double.MAX_VALUE && box.minY <= -Double.MAX_VALUE && box.minZ <= -Double.MAX_VALUE
+            && box.maxX >= Double.MAX_VALUE && box.maxY >= Double.MAX_VALUE && box.maxZ >= Double.MAX_VALUE;
+    }
+
     public static boolean isShipSpaceQuery(final AABB aabb) {
         return find(aabb) != null;
     }

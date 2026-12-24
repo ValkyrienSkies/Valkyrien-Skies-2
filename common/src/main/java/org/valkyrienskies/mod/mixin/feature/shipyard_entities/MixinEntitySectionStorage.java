@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.mixin.feature.shipyard_entities;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.SectionPos;
@@ -9,6 +10,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.entity.EntitySection;
 import net.minecraft.world.level.entity.EntitySectionStorage;
 import net.minecraft.world.phys.AABB;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -25,9 +27,12 @@ import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.mixinducks.world.OfLevel;
 import org.valkyrienskies.mod.mixinducks.world.OfShip;
+import org.valkyrienskies.mod.util.BugFixUtil;
 
 @Mixin(EntitySectionStorage.class)
 public abstract class MixinEntitySectionStorage implements OfLevel {
+
+    @Shadow @Final private Long2ObjectMap<EntitySection<Entity>> sections;
 
     @Shadow
     public abstract void forEachAccessibleNonEmptySection(AABB aABB, AbortableIterationConsumer<EntitySection<?>> abortableIterationConsumer);
@@ -116,9 +121,22 @@ public abstract class MixinEntitySectionStorage implements OfLevel {
         };
     }
 
-    @Inject(method = "forEachAccessibleNonEmptySection", at = @At("HEAD"))
+    @Inject(method = "forEachAccessibleNonEmptySection", at = @At("HEAD"), cancellable = true)
     void shipSections(final AABB aABB, final AbortableIterationConsumer<EntitySection<?>> abortableIterationConsumer,
         final CallbackInfo ci) {
+
+        final boolean finite = Double.isFinite(aABB.getSize());
+        if (!finite || BugFixUtil.INSTANCE.isCollisionBoxTooBig(aABB)) {
+            ci.cancel();
+            if (!finite && !ShipyardEntityQueryContext.isUnbounded(aABB)) return;
+            final boolean worldOnly = ShipyardEntityQueryContext.isWorldOnlyQuery(aABB);
+            for (final var section : sections.values()) {
+                if (section.isEmpty() || !section.getStatus().isAccessible()) continue;
+                if (worldOnly && ((OfShip) section).getShip() != null) continue;
+                if (abortableIterationConsumer.accept(section).shouldAbort()) return;
+            }
+            return;
+        }
 
         if (level != null && !loopingShips && !ShipyardEntityQueryContext.isShipSpaceQuery(aABB)
             && !ShipyardEntityQueryContext.isWorldOnlyQuery(aABB)) {

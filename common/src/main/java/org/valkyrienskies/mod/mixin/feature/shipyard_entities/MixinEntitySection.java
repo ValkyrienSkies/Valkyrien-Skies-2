@@ -31,30 +31,17 @@ public class MixinEntitySection implements OfShip {
     }
 
     @ModifyVariable(
-        method = "getEntities(Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)Lnet/minecraft/util/AbortableIterationConsumer$Continuation;",
+        method = {
+            "getEntities(Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)Lnet/minecraft/util/AbortableIterationConsumer$Continuation;",
+            "getEntities(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)Lnet/minecraft/util/AbortableIterationConsumer$Continuation;"
+        },
         at = @At("HEAD"),
         ordinal = 0,
         argsOnly = true)
-    AABB modifyAABB1(final AABB aabb) {
-        if (ofShip != null && !ShipyardEntityQueryContext.isShipSpaceQuery(aabb)) {
-            return VectorConversionsMCKt.toMinecraft(
-                VectorConversionsMCKt.toJOML(aabb).transform(ofShip.getWorldToShip()));
-        } else {
-            return aabb;
-        }
-    }
-
-    @ModifyVariable(
-        method = "getEntities(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)Lnet/minecraft/util/AbortableIterationConsumer$Continuation;",
-        at = @At("HEAD"),
-        ordinal = 0,
-        argsOnly = true)
-    AABB modifyAABB2(final AABB aabb) {
-        if (ofShip != null && !ShipyardEntityQueryContext.isShipSpaceQuery(aabb)) {
-            return VectorConversionsMCKt.toMinecraft(
-                VectorConversionsMCKt.toJOML(aabb).transform(ofShip.getWorldToShip()));
-        } else {
-            return aabb;
-        }
+    private AABB vs$moveQueryToShip(final AABB area) {
+        if (ofShip == null || ShipyardEntityQueryContext.isShipSpaceQuery(area)
+            || ShipyardEntityQueryContext.isUnbounded(area)) return area;
+        return VectorConversionsMCKt.toMinecraft(
+            VectorConversionsMCKt.toJOML(area).transform(ofShip.getWorldToShip()));
     }
 }
