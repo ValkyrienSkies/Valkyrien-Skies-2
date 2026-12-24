@@ -645,21 +645,12 @@ object EntityShipCollisionUtils {
             if (!mayShipIntersectLocalAabb(shipObject, entityBoundingBoxInShipCoordinates)) {
                 continue
             }
-            val entityPolyInShipCoordinates: VsiConvexPolygonc = collider.createPolygonFromAABB(
-                entityBoxWithMovementJoml,
-                shipTransform.worldToShip
-            )
-            val shipBlockCollisionStream =
-                world.getBlockCollisions(entity, entityBoundingBoxInShipCoordinates.toMinecraft())
-            shipBlockCollisionStream.forEach { voxelShape: VoxelShape ->
-                voxelShape.forAllBoxes { minX, minY, minZ, maxX, maxY, maxZ ->
-                    val shipPolygon: VsiConvexPolygonc = vsCore.entityPolygonCollider.createPolygonFromAABB(
-                        AABBd(minX, minY, minZ, maxX, maxY, maxZ),
-                        shipTransform.shipToWorld,
-                        shipObject.id
-                    )
-                    collidingPolygons.add(shipPolygon)
-                }
+            val columns = ShipCollisionColumns()
+            for (shape in world.getBlockCollisions(entity, entityBoundingBoxInShipCoordinates.toMinecraft())) {
+                shape.forAllBoxes(columns)
+            }
+            for (box in columns.boxes) {
+                collidingPolygons.add(collider.createPolygonFromAABB(box, shipTransform.shipToWorld, shipObject.id))
             }
         }
         return collidingPolygons
