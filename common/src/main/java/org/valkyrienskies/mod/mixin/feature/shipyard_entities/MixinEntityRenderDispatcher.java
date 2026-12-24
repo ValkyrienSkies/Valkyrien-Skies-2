@@ -33,6 +33,7 @@ import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.joml.Vector3f;
 import org.joml.primitives.AABBd;
+import org.joml.primitives.AABBic;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -212,20 +213,22 @@ public class MixinEntityRenderDispatcher {
         if (entity instanceof Mob mob && mob.isBaby()) {
             r *= 0.5f;
         }
-        final float h = Math.min(weight / 0.5f, r);
-
-        final int xMin = Mth.floor(entityShip.x - r);
-        final int xMax = Mth.floor(entityShip.x + r);
+        final AABBic bounds = ship.getShipAABB();
+        if (bounds == null || r <= 0) return;
+        final Vector3dc scale = transform.getShipToWorldScaling();
+        final double radiusX = r / scale.x();
+        final double radiusZ = r / scale.z();
+        final int xMin = Math.max(bounds.minX(), Mth.floor(entityShip.x - radiusX));
+        final int xMax = Math.min(bounds.maxX() - 1, Mth.floor(entityShip.x + radiusX));
         final int yMax = Mth.floor(entityShip.y);
-        final int zMin = Mth.floor(entityShip.z - r);
-        final int zMax = Mth.floor(entityShip.z + r);
-        final int extraDownLevels = Mth.ceil(h);
+        final int zMin = Math.max(bounds.minZ(), Mth.floor(entityShip.z - radiusZ));
+        final int zMax = Math.min(bounds.maxZ() - 1, Mth.floor(entityShip.z + radiusZ));
+        final int extraDownLevels = Mth.ceil(Math.min(weight / 0.5f, r) / scale.y());
 
         final VertexConsumer vc = buffer.getBuffer(VS$SHADOW_RENDER_TYPE);
         final BlockPos.MutableBlockPos cellPos = new BlockPos.MutableBlockPos();
         final DimensionType dim = level.dimensionType();
         final Quaternionf rotation = VS$ROTATION.set(transform.getShipToWorldRotation());
-        final Vector3dc scale = transform.getShipToWorldScaling();
 
         for (int z = zMin; z <= zMax; z++) {
             for (int x = xMin; x <= xMax; x++) {
@@ -235,7 +238,8 @@ public class MixinEntityRenderDispatcher {
                 final double firstWorldZ = VS$FIRST_WORLD.z;
 
                 for (int step = 0; step <= extraDownLevels; step++) {
-                    final double targetY = firstWorldY - step;
+                    final double distance = step * scale.y();
+                    final double targetY = firstWorldY - distance;
                     final int sx, sy, sz;
                     if (step == 0) {
                         sx = x; sy = yMax; sz = z;
@@ -246,7 +250,10 @@ public class MixinEntityRenderDispatcher {
                         sz = Mth.floor(VS$SHIP_LOOKUP.z);
                     }
                     // Per-step blockWeight is uniform across columns — vanilla parity (alpha depends on Y-level offset from entity, not on per-cell world Y which would vary across a tilted deck).
-                    final float blockWeight = weight - step * 0.5f;
+                    if (sy <= bounds.minY() && worldToShip.m11() >= 0) break;
+                    if (sy > bounds.maxY() && worldToShip.m11() <= 0) break;
+                    if (sy <= bounds.minY() || sy > bounds.maxY()) continue;
+                    final float blockWeight = weight - (float) distance * 0.5f;
                     vs$drawShadow(sx, sy, sz, firstWorldX, targetY, firstWorldZ,
                         wx, wy, wz, blockWeight, cellPos, level, dim, entityShip, r,
                         poseStack, rotation, scale, vc);
@@ -296,10 +303,10 @@ public class MixinEntityRenderDispatcher {
         final float uvEz1 = (float) ((sz + aabb.minZ) - entityShip.z);
         final float uvEz2 = (float) ((sz + aabb.maxZ) - entityShip.z);
 
-        final float u1 = -uvEx1 / 2.0f / r + 0.5f;
-        final float u2 = -uvEx2 / 2.0f / r + 0.5f;
-        final float v1 = -uvEz1 / 2.0f / r + 0.5f;
-        final float v2 = -uvEz2 / 2.0f / r + 0.5f;
+        final float u1 = -uvEx1 * (float) scale.x() / (2.0f * r) + 0.5f;
+        final float u2 = -uvEx2 * (float) scale.x() / (2.0f * r) + 0.5f;
+        final float v1 = -uvEz1 * (float) scale.z() / (2.0f * r) + 0.5f;
+        final float v2 = -uvEz2 * (float) scale.z() / (2.0f * r) + 0.5f;
 
         poseStack.pushPose();
         // World-axis shift to target position (relative to the entity), then ship rotation/scale.
