@@ -1,7 +1,8 @@
+@file:Suppress("DEPRECATION_ERROR")
+
 package org.valkyrienskies.mod.common.command.arguments
 
 import com.mojang.brigadier.StringReader
-import com.mojang.brigadier.arguments.ArgumentType
 import com.mojang.brigadier.context.CommandContext
 import com.mojang.brigadier.exceptions.CommandSyntaxException
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType
@@ -11,10 +12,11 @@ import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.arguments.coordinates.RotationArgument
 import net.minecraft.commands.arguments.coordinates.WorldCoordinate
 import net.minecraft.network.chat.Component
+import org.valkyrienskies.mod.common.command.RelativeVector3Argument as LegacyRelativeVector3Argument
 import org.valkyrienskies.mod.common.command.VSCommands
 import java.util.concurrent.CompletableFuture
 
-open class RelativeVector3Argument : ArgumentType<RelativeVector3> {
+open class RelativeVector3Argument : LegacyRelativeVector3Argument() {
     override fun parse(reader: StringReader): RelativeVector3 = RelativeVector3ArgumentParser().parse(reader, false)
 
     override fun <S> listSuggestions(
