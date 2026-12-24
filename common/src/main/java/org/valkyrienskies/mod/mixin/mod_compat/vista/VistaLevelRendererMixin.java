@@ -34,7 +34,7 @@ public class VistaLevelRendererMixin {
             ClientShip ship = VSClientGameUtils.getClientShip(pos.x, pos.y, pos.z);
             if (ship == null) return;
             Quaternionf rotation = new Quaternionf().rotationYXZ(-dummyCamera.getYRot() * ((float) Math.PI / 180.0f), dummyCamera.getXRot() * ((float) Math.PI / 180.0f), 0.0f);
-            rotation = ship.getRenderTransform().getShipToWorld().getNormalizedRotation(new Quaternionf()).mul(rotation);
+            rotation = new Quaternionf(ship.getRenderTransform().getRotation()).mul(rotation);
             Vector3f eulerAngles = rotation.getEulerAnglesYXZ(new Vector3f()).mul(180.0f / (float) Math.PI);
             Vec3 worldPos = ValkyrienSkies.positionToWorld(ship.getRenderTransform(), pos);
             ((IVSCamera)dummyCamera).setPositionVS(worldPos);
