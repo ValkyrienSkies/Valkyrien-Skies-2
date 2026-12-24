@@ -84,6 +84,7 @@ import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 import org.valkyrienskies.mod.mixinducks.client.render.IVSViewAreaMethods;
 import org.valkyrienskies.mod.mixin.accessors.client.render.LightTextureAccessor;
+import org.valkyrienskies.mod.mixin.accessors.client.render.ViewAreaAccessor;
 import org.valkyrienskies.mod.mixin.mod_compat.optifine.RenderChunkInfoAccessorOptifine;
 import org.valkyrienskies.mod.mixinducks.mod_compat.vanilla_renderer.LevelRendererDuck;
 import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck;
@@ -550,6 +551,14 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
             sections, activeChunkCount[0], activeChunkSignature[0], this.vs$shipSectionCacheGeneration);
         this.vs$shipSectionCaches.put(ship, rebuilt);
         return rebuilt;
+    }
+
+    @Override
+    public boolean vs$hasWorldGeometry(final int x, final int y, final int z) {
+        if (viewArea == null) return false;
+        final BlockPos origin = new BlockPos(x << 4, y << 4, z << 4);
+        final var chunk = ((ViewAreaAccessor) viewArea).callGetRenderChunkAt(origin);
+        return chunk != null && origin.equals(chunk.getOrigin()) && !chunk.getCompiledChunk().hasNoRenderableLayers();
     }
 
     @Override

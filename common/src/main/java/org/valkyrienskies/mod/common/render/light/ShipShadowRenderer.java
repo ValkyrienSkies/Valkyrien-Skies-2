@@ -11,9 +11,10 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkStatus;
-import org.joml.Vector3d;
+import org.joml.Matrix4d;
 import org.joml.primitives.AABBi;
 import org.joml.primitives.AABBd;
+import org.joml.primitives.AABBdc;
 import org.joml.primitives.AABBic;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
@@ -30,7 +31,6 @@ public final class ShipShadowRenderer {
     private static final ShipShadowFrame FRAME = new ShipShadowFrame();
     private record Geometry(List<AABBd> boxes, boolean dynamic, AABBd bounds) { }
     private static final ShipGeometryCache<Geometry> GEOMETRY = new ShipGeometryCache<>();
-    private static final Vector3d CENTER = new Vector3d();
     private static int count;
     private static boolean ready;
     private static ClientLevel currentLevel;
@@ -46,37 +46,31 @@ public final class ShipShadowRenderer {
         // The flood's sky channel shades whatever ships cover from the sky exactly as vanilla's sky light would, so
         // the shadow map would only darken the same places twice -- and its soft edge spilled past every ship's
         // footprint as a ring vanilla never draws. It stays as the fallback where there is no compute flood.
-        if (level == null || !VSGameConfig.CLIENT.getShipShadows() || VsDynamicLight.isSkyFlooded()
-            || VSGameConfig.CLIENT.getShipShadowStrength() <= 0.0
-            || !level.dimensionType().hasSkyLight()) {
+        if (level == null || !castsShadows() || !level.dimensionType().hasSkyLight()) {
             delete();
             currentLevel = level;
             return;
         }
         GEOMETRY.beginFrame(level);
+        if (VsDynamicLight.isSkyFlooded()) {
+            // Entities still need to know what is above them, see covers. Their light is worked out on the CPU, where the
+            // flood is out of reach.
+            deleteMap();
+            return;
+        }
         double minY = level.getMinBuildHeight() - 64.0;
         double maxY = level.getMaxBuildHeight();
         FRAME.begin();
         final String dimension = VSGameUtilsKt.getDimensionId(level);
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
             if (!dimension.equals(ship.getChunkClaimDimension())) continue;
-            final Geometry geometry = GEOMETRY.get(ship.getId(), ship.getShipAABB(),
-                ship.getActiveChunksSet(), level.getGameTime(), Geometry::dynamic,
-                () -> collectGeometry(level, ship));
-            final List<AABBd> boxes = geometry.boxes();
-            final AABBd bounds = geometry.bounds();
+            final Geometry geometry = geometry(level, ship);
+            if (geometry.bounds() == null || geometry.boxes().isEmpty()) continue;
             for (final ShipImage image : ShipImage.of(level, ship)) {
-                FRAME.add(ship.getId(), boxes, image.shipToWorld(), image.planes());
-                if (bounds != null && !boxes.isEmpty()) {
-                    for (int corner = 0; corner < 8; corner++) {
-                        image.shipToWorld().transformPosition(CENTER.set(
-                            (corner & 1) == 0 ? bounds.minX : bounds.maxX,
-                            (corner & 2) == 0 ? bounds.minY : bounds.maxY,
-                            (corner & 4) == 0 ? bounds.minZ : bounds.maxZ));
-                        minY = Math.min(minY, CENTER.y);
-                        maxY = Math.max(maxY, CENTER.y);
-                    }
-                }
+                final AABBd bounds = FRAME.add(ship.getId(), geometry.boxes(), geometry.bounds(), image.shipToWorld(),
+                    image.planes());
+                minY = Math.min(minY, bounds.minY);
+                maxY = Math.max(maxY, bounds.maxY);
             }
         }
         GEOMETRY.endFrame();
@@ -108,6 +102,39 @@ public final class ShipShadowRenderer {
 
     public static void invalidate(final long shipId) {
         GEOMETRY.invalidate(shipId);
+    }
+
+    private static Geometry geometry(final ClientLevel level, final ClientShip ship) {
+        return GEOMETRY.get(ship.getId(), ship.getShipAABB(), ship.getActiveChunksSet(), level.getGameTime(),
+            Geometry::dynamic, () -> collectGeometry(level, ship));
+    }
+
+    /** Whether ships shade the entities below them, whichever way the terrain gets its shadows. */
+    static boolean shadesEntities() {
+        return currentLevel != null && castsShadows() && (ready || VsDynamicLight.isSkyFlooded())
+            && currentLevel.dimensionType().hasSkyLight();
+    }
+
+    /** Whether a ship is above a point of the world. */
+    static boolean covers(final double x, final double y, final double z) {
+        if (!shadesEntities()) return false;
+        if (!VsDynamicLight.isSkyFlooded()) return FRAME.covers(x, y, z);
+        // Only the ships above an entity have their boxes collected here: nothing else needs them while the flood is on.
+        final String dimension = VSGameUtilsKt.getDimensionId(currentLevel);
+        for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(currentLevel).getLoadedShips()) {
+            if (!dimension.equals(ship.getChunkClaimDimension())
+                || !isBelow(ShipImage.bounds(currentLevel, ship), x, y, z)) continue;
+            final List<AABBd> boxes = geometry(currentLevel, ship).boxes();
+            for (final ShipImage image : ShipImage.of(currentLevel, ship)) {
+                if (isBelow(image.bounds(), x, y, z) && ShipShadowFrame.covers(boxes,
+                    image.shipToWorld().invertAffine(new Matrix4d()), image.planes(), x, y, z)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isBelow(final AABBdc box, final double x, final double y, final double z) {
+        return box != null && x >= box.minX() && x <= box.maxX() && z >= box.minZ() && z <= box.maxZ() && y < box.maxY();
     }
 
     static List<AABBd> collect(final LevelAccessor level, final ClientShip ship) {
@@ -176,13 +203,15 @@ public final class ShipShadowRenderer {
 
     /** Whether the settings call for the shadow map, so that chunk programs have to read it (VS_SHIP_SHADOW_MAP). */
     public static boolean isInUse() {
-        return VSGameConfig.CLIENT.getShipShadows() && VSGameConfig.CLIENT.getShipShadowStrength() > 0.0
-            && !VsDynamicLight.isSkyFlooded();
+        return castsShadows() && !VsDynamicLight.isSkyFlooded();
+    }
+
+    private static boolean castsShadows() {
+        return VSGameConfig.CLIENT.getShipShadows() && VSGameConfig.CLIENT.getShipShadowStrength() > 0.0;
     }
 
     public static boolean isActive() {
-        return VSGameConfig.CLIENT.getShipShadows() && ready && !VsDynamicLight.isSkyFlooded()
-            && VSGameConfig.CLIENT.getShipShadowStrength() > 0.0;
+        return castsShadows() && ready && !VsDynamicLight.isSkyFlooded();
     }
 
     public static void bind(final ShipShadowUniforms uniforms) {
@@ -221,13 +250,17 @@ public final class ShipShadowRenderer {
         MAP.bindCached(LAYOUT, enabled, uMap, uCompare, uEnabled, uOrigin, uHeight, uCascades, activeTextureUnit);
     }
 
-    public static void delete() {
+    private static void deleteMap() {
         MAP.close();
         count = 0;
         ready = false;
-        currentLevel = null;
         INSTANCES.clear();
         FRAME.clear();
+    }
+
+    public static void delete() {
+        deleteMap();
+        currentLevel = null;
         GEOMETRY.clear();
     }
 }

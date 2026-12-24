@@ -1,7 +1,8 @@
+@file:Suppress("DEPRECATION_ERROR")
+
 package org.valkyrienskies.mod.common.command.arguments
 
 import com.mojang.brigadier.StringReader
-import com.mojang.brigadier.arguments.ArgumentType
 import com.mojang.brigadier.context.CommandContext
 import com.mojang.brigadier.exceptions.CommandSyntaxException
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType
@@ -11,10 +12,11 @@ import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.SharedSuggestionProvider
 import net.minecraft.network.chat.Component
 import org.valkyrienskies.core.api.ships.Ship
+import org.valkyrienskies.mod.common.command.ShipArgument as LegacyShipArgument
 import org.valkyrienskies.mod.common.command.shipWorld
 import java.util.concurrent.CompletableFuture
 
-class ShipArgument private constructor(val selectorOnly: Boolean) : ArgumentType<ShipSelector?> {
+class ShipArgument private constructor(override val selectorOnly: Boolean) : LegacyShipArgument() {
     @Throws(CommandSyntaxException::class)
     override fun parse(pReader: StringReader): ShipSelector {
         val entityselectorparser = ShipSelectorParser(null, pReader)

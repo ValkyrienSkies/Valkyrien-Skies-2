@@ -1,4 +1,4 @@
-package org.valkyrienskies.mod.mixin.feature.screen_distance_check;
+package org.valkyrienskies.mod.fabric.mixin.feature.screen_distance_check;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;

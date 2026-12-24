@@ -44,7 +44,7 @@ public class VsShipEmitterList {
     public static final int MAX_EMITTERS = 1024;
     public static final int MAX_RENDER_EMITTERS = 128;
     private static final int BYTES_PER_EMITTER = 32; // 8 floats: vec4(worldX, worldY, worldZ, lightLevel) + vec4(qx, qy, qz, qw)
-    private static final int CAPACITY_BYTES = MAX_EMITTERS * BYTES_PER_EMITTER + ShipEmitterBounds.HEADER_BYTES;
+    private static final int CAPACITY_BYTES = MAX_EMITTERS * BYTES_PER_EMITTER + ShipEmitterBounds.MASKED_HEADER_BYTES;
 
     private static final int RING_SLOTS = 3;
     private static final double[] NO_EMITTERS = new double[0];
@@ -63,7 +63,7 @@ public class VsShipEmitterList {
 
     public VsShipEmitterList() {
         arenaPtr = MemoryUtil.nmemAlloc(CAPACITY_BYTES);
-        lastUploadedPtr = MemoryUtil.nmemAlloc(CAPACITY_BYTES);
+        lastUploadedPtr = MemoryUtil.nmemAlloc(ShipEmitterBounds.HEADER_OFFSET);
     }
 
     public void delete() {
@@ -266,13 +266,11 @@ public class VsShipEmitterList {
     }
 
     public void upload() {
-        ShipEmitterBounds.write(arenaPtr, count);
         if (lastUploadedCount == count
-            && (count == 0 || (memEquals(arenaPtr, lastUploadedPtr, count * BYTES_PER_EMITTER)
-                && memEquals(arenaPtr + ShipEmitterBounds.HEADER_OFFSET,
-                    lastUploadedPtr + ShipEmitterBounds.HEADER_OFFSET, ShipEmitterBounds.HEADER_BYTES)))) {
+            && (count == 0 || memEquals(arenaPtr, lastUploadedPtr, count * BYTES_PER_EMITTER))) {
             return;
         }
+        final int headerBytes = ShipEmitterBounds.writeWithMasks(arenaPtr, count);
         ringSlot = (ringSlot + 1) % RING_SLOTS;
         final int slot = ringSlot;
         ensureGlObjects(slot);
@@ -286,7 +284,7 @@ public class VsShipEmitterList {
             GL15.nglBufferSubData(GL31.GL_TEXTURE_BUFFER, 0L, (long) count * BYTES_PER_EMITTER, arenaPtr);
         }
         GL15.nglBufferSubData(GL31.GL_TEXTURE_BUFFER, ShipEmitterBounds.HEADER_OFFSET,
-            ShipEmitterBounds.HEADER_BYTES, arenaPtr + ShipEmitterBounds.HEADER_OFFSET);
+            headerBytes, arenaPtr + ShipEmitterBounds.HEADER_OFFSET);
         GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
         if (respec) {
             // Some drivers cache the buffer-data-store reference at glTexBuffer
@@ -298,8 +296,6 @@ public class VsShipEmitterList {
         }
         if (count > 0) {
             MemoryUtil.memCopy(arenaPtr, lastUploadedPtr, (long) count * BYTES_PER_EMITTER);
-            MemoryUtil.memCopy(arenaPtr + ShipEmitterBounds.HEADER_OFFSET,
-                lastUploadedPtr + ShipEmitterBounds.HEADER_OFFSET, ShipEmitterBounds.HEADER_BYTES);
         }
         lastUploadedCount = count;
     }

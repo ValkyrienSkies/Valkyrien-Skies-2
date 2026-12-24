@@ -69,14 +69,17 @@ class FluidEntityHookTest {
     }
 
     @Test fun `original world flow runs and retained depth merges without replacing greater world immersion`() {
+        val current = Vec3(0.2, 0.0, -0.3)
         var calls = 0
         val original = Operation<Boolean> {
             calls++
+            movement = current
             heights.put(FluidTags.WATER, 0.8)
             true
         }
         assertEquals(true, invoke("vs\$mergeRetainedFluid", FluidTags.WATER, 0.014, original))
         assertEquals(1, calls)
+        assertSame(current, movement)
         assertEquals(0.8, heights.getDouble(FluidTags.WATER))
         val dryWorld = Operation<Boolean> { heights.put(FluidTags.WATER, 0.0); false }
         assertEquals(true, invoke("vs\$mergeRetainedFluid", FluidTags.WATER, 0.014, dryWorld))
@@ -92,8 +95,6 @@ class FluidEntityHookTest {
         val original = Operation<FluidState> { water }
         assertSame(water, invoke("valkyrienskies\$pushFluidState", level, BlockPos.ZERO, original))
         assertEquals(0.35f, invoke("valkyrienskies\$pushHeight", water, level, BlockPos.ZERO, Operation<Float> { error("Clipped height required") }))
-        val current = Vec3(0.2, 0.0, -0.3)
-        assertSame(current, invoke("valkyrienskies\$pushFlow", water, level, BlockPos.ZERO, Operation<Vec3> { current }))
         every { query.worldHeight(BlockPos.ZERO, any()) } returns Float.NaN
         assertTrue((invoke("valkyrienskies\$pushFluidState", level, BlockPos.ZERO, original) as FluidState).isEmpty)
     }

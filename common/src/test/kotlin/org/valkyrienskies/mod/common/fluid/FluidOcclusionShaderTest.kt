@@ -34,7 +34,13 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.compat.sodium.shader.VsShaderSource
+import net.minecraft.SharedConstants
+import net.minecraft.server.Bootstrap
+import net.minecraft.client.multiplayer.ClientChunkCache
+import net.minecraft.world.level.Level
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.client.Minecraft
+import net.minecraft.core.BlockPos
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.texture.TextureAtlasSprite
 import org.joml.Vector3d
@@ -299,25 +305,29 @@ class FluidOcclusionShaderTest {
         val level = mockk<ClientLevel>(relaxed = true)
         val unsafe = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe")
             .apply { isAccessible = true }.get(null) as sun.misc.Unsafe
-        val cacheType = net.minecraft.client.multiplayer.ClientChunkCache::class.java
-        val chunks = unsafe.allocateInstance(cacheType) as net.minecraft.client.multiplayer.ClientChunkCache
+        val cacheType = ClientChunkCache::class.java
+        val chunks = unsafe.allocateInstance(cacheType) as ClientChunkCache
         val storage = cacheType.getDeclaredField("storage").apply { isAccessible = true }
         val constructor = storage.type.getDeclaredConstructor(cacheType, Int::class.javaPrimitiveType)
             .apply { isAccessible = true }
         storage.set(chunks, constructor.newInstance(chunks, 0))
-        every { (level as net.minecraft.world.level.Level).chunkSource } returns chunks
+        every { (level as Level).chunkSource } returns chunks
         val field = ExteriorFluidField()
         try {
-            repeat(15) { assertFalse(field.update(level, net.minecraft.core.BlockPos.ZERO)) }
-            assertTrue(field.update(level, net.minecraft.core.BlockPos.ZERO))
+            repeat(15) { assertFalse(field.update(level, BlockPos.ZERO)) }
+            assertTrue(field.update(level, BlockPos.ZERO))
             val texture = field.texture()
             assertTrue(glIsTexture(texture))
-            for (x in listOf(16, 0, -16)) {
-                val camera = net.minecraft.core.BlockPos(x, 0, 0)
-                assertFalse(field.update(level, camera))
-                assertTrue(field.update(level, camera), "only the 64 newly exposed sections need sampling")
+            for (x in listOf(16, 0, -16, -32, -16)) {
+                val camera = BlockPos(x, 0, 0)
+                assertTrue(field.update(level, camera), "crossing a chunk boundary must keep the overlapping field visible")
+                assertTrue(field.update(level, camera))
                 assertEquals(texture, field.texture())
             }
+            val distant = BlockPos(256, 0, -256)
+            assertFalse(field.update(level, distant), "disjoint windows cannot reuse the previous field")
+            repeat(14) { assertFalse(field.update(level, distant)) }
+            assertTrue(field.update(level, distant))
             field.close()
             assertFalse(glIsTexture(texture))
         } finally { field.close() }
@@ -375,6 +385,12 @@ class FluidOcclusionShaderTest {
                 return (pixel.get(3).toInt() and 255) / 255.0
             }
             uploadWater(255)
+            val strength = glGetUniformLocation(shader, "FogStrength")
+            glUniform1f(strength, 0f)
+            assertEquals(0.0, opacity(), 0.004)
+            glUniform1f(strength, 0.5f)
+            assertEquals(1.0 - kotlin.math.exp(-1.5 * 0.075), opacity(), 0.008)
+            glUniform1f(strength, 1f)
             assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008)
             uploadWater(255, 10)
             assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008,
@@ -401,6 +417,29 @@ class FluidOcclusionShaderTest {
             glUniform1f(glGetUniformLocation(shader, "VsFluidOcclusionEnabled"), 1f)
             assertEquals(1.0 - kotlin.math.exp(-2.0 * 0.075), opacity(), 0.008,
                 "a protected dry cell must not contribute underwater fog")
+
+            val other = mockk<ClientShip>(relaxed = true)
+            every { other.id } returns 8L
+            every { other.renderTransform.shipToWorld } returns Matrix4d()
+            every { other.renderTransform.worldToShip } returns Matrix4d()
+            for (x in listOf(1, 2)) {
+                val otherMask = FluidOcclusionMaskData.build(maskTopology(Triple(x, 2, 8)), null)!!
+                overflow.update(listOf(FluidOcclusionOverflow.Entry(other, otherMask)) + entries, 2.5, 2.5, 2.5)
+                overflow.bind(glGetUniformLocation(shader, "VsFluidOverflowMasks"),
+                    glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
+                    glGetUniformLocation(shader, "VsFluidOverflowCount"), 2)
+                val wet = if (x == 1) 2.0 else 1.0
+                assertEquals(1.0 - kotlin.math.exp(-wet * 0.075), opacity(), 0.008,
+                    "count only the dry ship cells intersected by the ray")
+            }
+            val partial = FluidOcclusionMaskData.build(maskTopology(Triple(2, 2, 7)),
+                maskFlooding(VsiFluidFloodedVoxel(2, 2, 7, 17, 192, 0)))!!
+            overflow.update(listOf(FluidOcclusionOverflow.Entry(ship, partial)), 2.5, 2.5, 2.5)
+            overflow.bind(glGetUniformLocation(shader, "VsFluidOverflowMasks"),
+                glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
+                glGetUniformLocation(shader, "VsFluidOverflowCount"), 1)
+            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008,
+                "the submerged part of a partially filled cell contributes to the water path")
         } finally {
             overflow.close()
             glDeleteTextures(water); glDeleteTextures(depth)
@@ -416,8 +455,8 @@ class FluidOcclusionShaderTest {
     }
 
     private fun verifyOverflowRendering(fragment: String, renderer: String = "vanilla") {
-        net.minecraft.SharedConstants.tryDetectVersion()
-        net.minecraft.server.Bootstrap.bootStrap()
+        SharedConstants.tryDetectVersion()
+        Bootstrap.bootStrap()
         val vertex = """
             #version 150
             uniform vec3 TestPoint;
@@ -475,6 +514,7 @@ class FluidOcclusionShaderTest {
         mockkStatic(Minecraft::class)
         every { level.dimensionId } returns "test:primary"
         every { level.shipObjectWorld } returns world
+        every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
         every { Minecraft.getInstance() } returns minecraft
         every { minecraft.getTextureAtlas(any()) } returns Function { sprite }
         every { sprite.u0 } returns 0f; every { sprite.v0 } returns 0f

@@ -111,6 +111,12 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
     }
 
     @Override
+    public boolean vs$hasWorldGeometry(final int x, final int y, final int z) {
+        final RenderSection section = getRenderSection(x, y, z);
+        return section != null && section.getFlags() != 0;
+    }
+
+    @Override
     public boolean vs$isShipChunkVisible(final int x, final int y, final int z) {
         // Filled in for whoever asks first. Most frames nobody does, and it is a hash insertion for every section in view.
         for (final List<ShipSectionCandidate> sections : vs$wholeShipsVisible) {

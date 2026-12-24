@@ -10,6 +10,7 @@ import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.valkyrienskies.mod.compat.SodiumGeneration;
+import org.valkyrienskies.mod.compat.create.GlueHookVersions;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 
 /**
@@ -30,7 +31,7 @@ public class ValkyrienForgeMixinConfigPlugin implements IMixinConfigPlugin {
                 new DefaultArtifactVersion(LoadingModList.get().getModFileById("create").versionString());
             final DefaultArtifactVersion createNewer = new DefaultArtifactVersion("6.0.7");
 
-            glueHooksEnabled = org.valkyrienskies.mod.compat.create.GlueHookVersions.enabled(createVersion.toString(), false);
+            glueHooksEnabled = GlueHookVersions.enabled(createVersion.toString(), false);
             is607orAbove = createVersion.compareTo(createNewer) >= 0;
         }
 
@@ -55,14 +56,17 @@ public class ValkyrienForgeMixinConfigPlugin implements IMixinConfigPlugin {
 
         // MixinIForge2Player is the mixin for forge >=47.4.2
         // MixinIForgePlayer is the original mixin, for forge <47.4.2
-        if (mixinClassName.contains("MixinIForge2Player")) {
+        if (mixinClassName.contains("MixinIForge2Player") || mixinClassName.endsWith(".MixinContainerReach")) {
             return forgeVersion.compareTo(forgeNewer) >= 0;
         }
-        if (mixinClassName.contains("MixinIForgePlayer")) {
+        if (mixinClassName.contains("MixinIForgePlayer") || mixinClassName.endsWith(".MixinContainer")) {
             return forgeVersion.compareTo(forgeNewer) < 0;
         }
         if (mixinClassName.contains("MixinEmbeddiumShaderModBridge")) {
             return LoadingModList.get().getModFileById("embeddium") != null;
+        }
+        if (mixinClassName.endsWith(".MixinConduitShape")) {
+            return LoadingModList.get().getModFileById("enderio") != null;
         }
 
         if (mixinClassName.endsWith(".MixinSuperGlueSelectionHandler67")) return glueHooksEnabled && is607orAbove;

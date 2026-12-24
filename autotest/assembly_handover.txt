@@ -1,0 +1,58 @@
+# Blocks turning into a ship, and entities below ships. perf/handover_check.py reads the pictures.
+#
+#   h_first_*   every frame while a red cube on a white floor becomes a ship: its red may not go missing or come twice
+#   h_again_*   the same for a second cube, with the first one's shaders and buffers ready
+#   e_<mode>    two armor stands, the left one in the open, the right one below a ship; modes: flood (the light flood
+#               shades the ground), map (the shadow map does), off (no ship shadows: both stands look the same)
+world assembly_handover
+wait-level
+wait 40
+run flat_textures white_concrete=e0e0e0 red_concrete=d02020 light_gray_concrete=b0b0b0
+run steady_light
+wait 100
+hud off
+fov 60
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -60 -61 -60 60 -61 60 minecraft:white_concrete
+cmd fill -2 -58 8 2 -54 12 minecraft:red_concrete
+cmd tp @s 0.5 -54.0 -2.5 0 20
+look 0 20
+wait 100
+run frames settle 30
+run shipify_box -2 -58 8 2 -54 12
+run film h_first 200
+wait 40
+wait-ships 1
+cmd fill -2 -58 38 2 -54 42 minecraft:red_concrete
+cmd tp @s 0.5 -54.0 27.5 0 20
+wait 60
+run frames settle 30
+run shipify_box -2 -58 38 2 -54 42
+run film h_again 200
+wait 40
+wait-ships 2
+cmd fill -36 -56 -3 -30 -56 3 minecraft:light_gray_concrete
+run shipify_box -36 -56 -3 -30 -56 3
+wait-ships 3
+cmd summon minecraft:armor_stand -32.5 -60 0.5 {NoGravity:1b,Rotation:[180f,0f]}
+cmd summon minecraft:armor_stand -26.5 -60 0.5 {NoGravity:1b,Rotation:[180f,0f]}
+cmd tp @s -29.5 -58.5 -5.5 0 10
+look 0 10
+wait 60
+run frames settle 30
+screenshot e_flood
+run vs_config shipsBlockWorldLight false
+wait 40
+run frames settle 30
+screenshot e_map
+run vs_config shipShadows false
+wait 40
+run frames settle 30
+screenshot e_off
+quit

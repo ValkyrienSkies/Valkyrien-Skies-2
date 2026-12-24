@@ -26,6 +26,7 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.api.toMinecraft
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.mixinducks.world.entity.ShipStepHeight
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.mod.util.BugFixUtil
 import org.valkyrienskies.mod.mixinducks.server.ShipMovementListener
@@ -124,7 +125,7 @@ object EntityDragger {
                 info.lastPieces = pieces
                 var movement: Vector3dc = ShipDraggingMath.movement(position, previousToLocal, currentToWorld)
                 if (entity is Player && entity.isShiftKeyDown &&
-                    (entity.onGround() || entity.fallDistance < entity.maxUpStep()) &&
+                    (entity.onGround() || entity.fallDistance < ShipStepHeight.get(entity)) &&
                     !entity.abilities.flying && !entity.noPhysics && entity.deltaMovement.y <= 0.0 && movement.isFinite
                 ) {
                     movement = keepSneakingPlayerOnShip(entity, ship, movement, previous, piece)
@@ -191,9 +192,10 @@ object EntityDragger {
             return movement
         }
         val box = player.boundingBox
-        val oldBounds = box.inflate(0.0, 0.05, 0.0).expandTowards(0.0, -player.maxUpStep().toDouble(), 0.0)
+        val stepHeight = ShipStepHeight.get(player).toDouble()
+        val oldBounds = box.inflate(0.0, 0.05, 0.0).expandTowards(0.0, -stepHeight, 0.0)
             .toJOML().transform(oldPiece?.worldToShip ?: previous.worldToShip)
-        val nextBounds = box.move(movement.toMinecraft()).expandTowards(0.0, -player.maxUpStep().toDouble(), 0.0)
+        val nextBounds = box.move(movement.toMinecraft()).expandTowards(0.0, -stepHeight, 0.0)
             .toJOML().transform(newPiece?.worldToShip ?: current.worldToShip)
         val localBounds = AABBd(oldBounds).union(nextBounds).toMinecraft()
         if (BugFixUtil.isCollisionBoxTooBig(localBounds)) {
@@ -210,7 +212,7 @@ object EntityDragger {
                 support.addClipped(ClippedShipBox.clip(block, before), ClippedShipBox.clip(block, after))
             }
         }
-        val corrected = support.adjustDrag(box.toJOML(), movement, player.maxUpStep().toDouble())
+        val corrected = support.adjustDrag(box.toJOML(), movement, stepHeight)
         // Do not introduce a correction into stationary world blocks.
         return if (corrected === movement || player.level().noCollision(player, box.move(corrected.toMinecraft()))) {
             corrected
@@ -323,9 +325,12 @@ object EntityDragger {
     private fun sweepPart(level: Level, ship: Ship, part: Part, candidates: MutableList<Entity>) {
         val shift = part.previous.transformPosition(part.pivot, Vector3d()).distance(part.current.transformPosition(part.pivot, Vector3d()))
         val turn = turn(part)
-        if (shift + turn * part.reach < MOVED_EPSILON) return
+        val travel = shift + turn * part.reach
+        if (!travel.isFinite() || travel < MOVED_EPSILON) return
         // A hull that moved far in one step can pass an entity that neither its old nor its new box holds
-        val area = part.box.toMinecraft().minmax(part.previousBox.toMinecraft()).inflate(turnBulge(part))
+        val area = BugFixUtil.sweepQueryBounds(
+            part.box.toMinecraft().minmax(part.previousBox.toMinecraft()).inflate(part.reach * (1.0 - cos(turn / 2.0)))
+        ) ?: return
         // Per metre from the turn's centre, the most an arc bows away from the straight way between two points a quarter of it apart
         val bow = 1.0 - cos(turn / 8.0)
         val centre = part.current.transformPosition(part.pivot, Vector3d())
@@ -463,9 +468,6 @@ object EntityDragger {
     // A rotation is also its quaternion negated, whose angle is the long way round
     private fun turn(part: Part) = part.previous.getUnnormalizedRotation(Quaterniond()).normalize()
         .difference(part.current.getUnnormalizedRotation(Quaterniond()).normalize(), Quaterniond()).angle().let { minOf(it, 2.0 * PI - it) }
-
-    /** How far a part turning this tick bulges past the boxes of its two poses, between them. */
-    private fun turnBulge(part: Part) = part.reach * (1.0 - cos(turn(part) / 2.0))
 
     /**
      * The share of this tick left after a hull that passed [box] first met it, or 0 if it never did. [box] moved by

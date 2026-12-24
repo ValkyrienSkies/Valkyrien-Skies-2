@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.mixin.feature.ladders;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -24,11 +26,21 @@ public abstract class MixinLivingEntity extends Entity {
     @Shadow
     public abstract boolean onClimbable();
 
+    @Shadow
+    public abstract Optional<BlockPos> getLastClimbablePos();
+
     @Unique
     private boolean isModifyingClimbable = false;
 
     public MixinLivingEntity(final EntityType<?> entityType, final Level level) {
         super(entityType, level);
+    }
+
+    @ModifyExpressionValue(method = "handleOnClimbable", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/world/entity/LivingEntity;getFeetBlockState()Lnet/minecraft/world/level/block/state/BlockState;"))
+    private BlockState vs$climbedBlock(final BlockState original) {
+        final BlockPos pos = getLastClimbablePos().orElse(null);
+        return pos != null && VSGameUtilsKt.isBlockInShipyard(level(), pos) ? level().getBlockState(pos) : original;
     }
 
     @Inject(

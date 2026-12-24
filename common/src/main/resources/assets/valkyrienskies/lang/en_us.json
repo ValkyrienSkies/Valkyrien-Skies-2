@@ -83,6 +83,7 @@
   "command.valkyrienskies.set_static.success_one": "Set %s to be is-static=%s!",
   "command.valkyrienskies.set_static.success": "Set %d ships to be is-static=%s!",
   "command.valkyrienskies.set_static.toggle_success": "Toggled is-static on %d ships!",
+  "command.valkyrienskies.teleport.failed": "Could not teleport %s. %s",
   "command.valkyrienskies.teleport.success_one": "Teleported %s ships to %s!",
   "command.valkyrienskies.teleport.success": "Teleported %d ships to %s!",
   "command.valkyrienskies.teleport.teleport_data": "%s %s, rotation %s, velocity %s",

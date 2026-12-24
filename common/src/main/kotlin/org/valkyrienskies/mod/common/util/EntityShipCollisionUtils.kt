@@ -37,6 +37,7 @@ import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
+import org.valkyrienskies.mod.mixinducks.world.entity.ShipStepHeight
 import org.valkyrienskies.mod.util.BugFixUtil
 import java.util.concurrent.ConcurrentHashMap
 
@@ -208,7 +209,9 @@ object EntityShipCollisionUtils {
         for (ship in level.shipObjectWorld.loadedShips.getIntersecting(worldBox, level.dimensionId)) {
             val pieces = level.allShips.getSplitPieces(ship.id)
             fun overlaps(toShip: Matrix4dc, piece: ShipPhysicalPiece?): Boolean {
-                val local = worldBox.transform(toShip, AABBd()).toMinecraft()
+                val local = BugFixUtil.shipCollisionBounds(
+                    worldBox.transform(toShip, AABBd()).toMinecraft(), ship.shipAABB
+                ) ?: return false
                 var query: ShipCollisionQuery? = null
                 var shapes: ShipCollisionQuery.ShipShapes? = null
                 for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
@@ -296,7 +299,7 @@ object EntityShipCollisionUtils {
         // Inflate the bounding box more for players than other entities, to give players a better collision result.
         // Note that this increases the cost of doing collision, so we only do it for the players
         val inflation = if (entity is Player) 0.5 else COLLISION_SEARCH_MARGIN
-        val stepHeight: Double = entity?.maxUpStep()?.toDouble() ?: 0.0
+        val stepHeight: Double = ShipStepHeight.get(entity).toDouble()
         // Add [max(stepHeight - inflation, 0.0)] to search for polygons we might collide with while stepping
 
         // This part was slightly changed to inflate the bounding box in y-axis and adjust the center point. - Bunting_chj
@@ -354,8 +357,9 @@ object EntityShipCollisionUtils {
                 }
                 continue
             }
-            val local = feet.transform(ship.worldToShip, AABBd()).toMinecraft()
-            if (BugFixUtil.isCollisionBoxTooBig(local)) continue
+            val local = BugFixUtil.shipCollisionBounds(
+                feet.transform(ship.worldToShip, AABBd()).toMinecraft(), ship.shipAABB
+            ) ?: continue
             val query = ShipCollisionQuery()
             val shapes = query.addShip(ship.shipToWorld)
             for (shape in level.getBlockCollisions(entity, local)) shape.forAllBoxes(shapes::addBox)
@@ -430,7 +434,7 @@ object EntityShipCollisionUtils {
         sphereRings: Int = 6
     ): Vec3 {
         val inflation = if (entity is Player) 0.5 else COLLISION_SEARCH_MARGIN
-        val stepHeight = entity?.maxUpStep()?.toDouble() ?: 0.0
+        val stepHeight = ShipStepHeight.get(entity).toDouble()
         val queryBox = entityBoundingBox.inflate(inflation, inflation + stepHeight / 2.0, inflation)
             .move(0.0, stepHeight / 2.0, 0.0)
 
@@ -470,7 +474,7 @@ object EntityShipCollisionUtils {
         movement: Vec3,
         entityBoundingBox: AABB,
         collidingPolygons: List<VsiConvexPolygonc>,
-        stepHeight: Double = entity?.maxUpStep()?.toDouble() ?: 0.0,
+        stepHeight: Double = ShipStepHeight.get(entity).toDouble(),
         alreadyOnGround: Boolean = entity?.onGround() ?: false
     ): Vec3 {
         if (collidingPolygons.isEmpty()) return movement
@@ -587,8 +591,8 @@ object EntityShipCollisionUtils {
             }
             val transform = ship.transform
             worldBox.transform(transform.worldToShip, localBox)
-            val localBounds = localBox.toMinecraft()
-            if (BugFixUtil.isCollisionBoxTooBig(localBounds) || !mayShipIntersectLocalAabb(ship, localBox)) {
+            val localBounds = BugFixUtil.shipCollisionBounds(localBox.toMinecraft(), ship.shipAABB) ?: continue
+            if (!mayShipIntersectLocalAabb(ship, localBox)) {
                 continue
             }
             val shapes = query.addShip(transform.shipToWorld)
@@ -637,28 +641,18 @@ object EntityShipCollisionUtils {
             }
             val shipTransform = shipObject.transform
             entityBoxWithMovementJoml.transform(shipTransform.worldToShip, entityBoundingBoxInShipCoordinates)
-            if (BugFixUtil.isCollisionBoxTooBig(entityBoundingBoxInShipCoordinates.toMinecraft())) {
-                // Box too large, skip it
-                continue
-            }
+            val localBounds = BugFixUtil.shipCollisionBounds(
+                entityBoundingBoxInShipCoordinates.toMinecraft(), shipObject.shipAABB
+            ) ?: continue
             if (!mayShipIntersectLocalAabb(shipObject, entityBoundingBoxInShipCoordinates)) {
                 continue
             }
-            val entityPolyInShipCoordinates: VsiConvexPolygonc = collider.createPolygonFromAABB(
-                entityBoxWithMovementJoml,
-                shipTransform.worldToShip
-            )
-            val shipBlockCollisionStream =
-                world.getBlockCollisions(entity, entityBoundingBoxInShipCoordinates.toMinecraft())
-            shipBlockCollisionStream.forEach { voxelShape: VoxelShape ->
-                voxelShape.forAllBoxes { minX, minY, minZ, maxX, maxY, maxZ ->
-                    val shipPolygon: VsiConvexPolygonc = vsCore.entityPolygonCollider.createPolygonFromAABB(
-                        AABBd(minX, minY, minZ, maxX, maxY, maxZ),
-                        shipTransform.shipToWorld,
-                        shipObject.id
-                    )
-                    collidingPolygons.add(shipPolygon)
-                }
+            val columns = ShipCollisionColumns()
+            for (shape in world.getBlockCollisions(entity, localBounds)) {
+                shape.forAllBoxes(columns)
+            }
+            for (box in columns.boxes) {
+                collidingPolygons.add(collider.createPolygonFromAABB(box, shipTransform.shipToWorld, shipObject.id))
             }
         }
         return collidingPolygons

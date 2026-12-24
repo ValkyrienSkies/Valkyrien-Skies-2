@@ -122,7 +122,7 @@ public abstract class MixinExplosion {
         if (this.level.isClientSide) {
             return;
         }
-        final Vec3 origin = new Vec3(this.x, this.y, this.z);
+        final Vec3 origin = VSGameUtilsKt.toWorldCoordinates(this.level, new Vec3(this.x, this.y, this.z));
         final int radius = (int) Math.ceil(this.radius);
         final double blastForce = VSGameConfig.SERVER.getExplosionBlastForce();
         final int rayCount = (2 * radius + 1) * (2 * radius + 1) * (2 * radius + 1) - 1;
@@ -136,7 +136,7 @@ public abstract class MixinExplosion {
                     }
                     final BlockHitResult result = this.level.clip(new ClipContext(
                         origin,
-                        new Vec3(this.x + x, this.y + y, this.z + z),
+                        origin.add(x, y, z),
                         ClipContext.Block.COLLIDER,
                         ClipContext.Fluid.NONE,
                         null));
@@ -151,9 +151,9 @@ public abstract class MixinExplosion {
 
                     // clipIncludeShips back-projects ship hits to world coordinates here.
                     final Vec3 hitWorld = result.getLocation();
-                    final double dx = hitWorld.x - this.x;
-                    final double dy = hitWorld.y - this.y;
-                    final double dz = hitWorld.z - this.z;
+                    final double dx = hitWorld.x - origin.x;
+                    final double dy = hitWorld.y - origin.y;
+                    final double dz = hitWorld.z - origin.z;
                     final double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
                     if (distance < 1.0e-9 || distance >= this.radius * 2.0) {
                         continue;

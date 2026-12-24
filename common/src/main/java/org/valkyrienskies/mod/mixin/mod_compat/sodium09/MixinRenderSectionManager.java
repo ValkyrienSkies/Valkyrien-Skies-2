@@ -7,6 +7,7 @@ import java.util.WeakHashMap;
 import java.util.function.Predicate;
 import net.caffeinemc.mods.sodium.api.texture.SpriteUtil;
 import net.caffeinemc.mods.sodium.client.render.chunk.RenderSection;
+import net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionFlags;
 import net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager;
 import net.caffeinemc.mods.sodium.client.render.chunk.compile.estimation.UploadResourceBudget;
 import net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkJobCollector;
@@ -112,6 +113,14 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
     @Override
     public void vs$invalidateShipSectionCache(final ClientShip ship) {
         this.vs$shipSectionCaches.remove(ship);
+    }
+
+    @Override
+    public boolean vs$hasWorldGeometry(final int x, final int y, final int z) {
+        final RenderSection section = this.getRenderSection(x, y, z);
+        // Unlike 0.5's, these flags also say whether the section is built, which an empty one is too.
+        return section != null && (section.getRegion().getSectionFlags(section.getSectionIndex())
+            & RenderSectionFlags.MASK_NEEDS_RENDER) != 0;
     }
 
     @Override

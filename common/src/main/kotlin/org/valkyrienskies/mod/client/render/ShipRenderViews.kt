@@ -23,6 +23,7 @@ import org.valkyrienskies.mod.api.render.ShipGeometryMask
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer
 import org.valkyrienskies.mod.common.render.batched.ShipMaskTarget
 import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames
+import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.util.toMinecraft
 import org.valkyrienskies.mod.common.config.ShipRenderer
@@ -36,7 +37,9 @@ import java.util.function.Supplier
 
 object ShipRenderViews {
     private class Frame(val view: ShipRenderView, val ships: Supplier<Iterable<ClientShip>>, val outer: Frame?) {
+        val assembly = SeamlessChunksManager.get()
         var hidden: Set<ClientShip> = emptySet()
+        fun hides(ship: ClientShip) = ship in hidden || assembly?.isReplacement(ship) == true
         var materialTable: ShipMaterialTable? = null
         var materials: Map<ClientShip, ShipMaterialStack> = emptyMap()
         var renderedOverlays = false
@@ -48,7 +51,7 @@ object ShipRenderViews {
             val dimension = view.level.dimensionId
             val split = splitShips()?.getSplitShipIds()
             return ships.get().filter { ship ->
-                ship !in hidden && ship.chunkClaimDimension == dimension &&
+                !hides(ship) && ship.chunkClaimDimension == dimension &&
                     (view.frustum.isVisible(ship.renderAABB.toMinecraft()) || split != null && ship.id in split &&
                         ShipImage.of(view.level, ship).any { image ->
                             image.bounds?.let { view.frustum.isVisible(it.toMinecraft()) } == true
@@ -70,7 +73,9 @@ object ShipRenderViews {
     @get:JvmStatic @get:JvmName("getMaterialTable")
     internal val materialTable get() = active.get()?.materialTable
 
-    @JvmStatic fun hasHiddenShips(): Boolean = active.get()?.hidden?.isNotEmpty() == true
+    @JvmStatic fun hasHiddenShips(): Boolean = active.get()?.let {
+        it.hidden.isNotEmpty() || it.assembly?.awaitingReplacement == true
+    } ?: false
 
     @JvmStatic fun hasActiveMaterials(): Boolean = active.get()?.materials?.isNotEmpty() == true
 
@@ -83,7 +88,7 @@ object ShipRenderViews {
     }
 
     @JvmStatic
-    fun shouldRenderShip(ship: ClientShip): Boolean = active.get()?.hidden?.contains(ship) != true
+    fun shouldRenderShip(ship: ClientShip): Boolean = active.get()?.hides(ship) != true
 
     @JvmStatic fun hasMaterialSelectors(): Boolean = selectors.isNotEmpty()
 

@@ -1,6 +1,5 @@
 package org.valkyrienskies.mod.common.assembly
 
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.multiplayer.ClientPacketListener
@@ -14,6 +13,7 @@ import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.properties.ChunkClaim
 import org.valkyrienskies.core.util.pollUntilEmpty
 import org.valkyrienskies.mod.api.vsApi
+import org.valkyrienskies.mod.common.assembly.AssemblyChunkHolds.Destination
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.isChunkInShipyard
@@ -49,16 +49,25 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         private val logger by logger()
 
         @JvmStatic
-        fun get() = (Minecraft.getInstance().connection as? SeamlessCopyClientPacketListenerDuck)?.vs_getChunks()
+        fun get() = (Minecraft.getInstance()?.connection as? SeamlessCopyClientPacketListenerDuck)?.vs_getChunks()
+    }
+
+    private val modelOffsets = ConcurrentHashMap<Long, ShipModelOffset>()
+
+    fun setModelOffset(claim: Long, offset: ShipModelOffset) {
+        modelOffsets[claim] = offset
+    }
+
+    fun modelPosition(pos: BlockPos): BlockPos {
+        if (modelOffsets.isEmpty()) return pos
+        val offset = modelOffsets[ChunkClaim.getClaimThenToLong(pos.x shr 4, pos.z shr 4)] ?: return pos
+        return pos.offset(offset.x, offset.y, offset.z)
     }
 
     private val shipQueuedUpdates = ConcurrentHashMap<ChunkClaim, ConcurrentLinkedQueue<Packet<*>>>()
     private val queuedUpdates = ConcurrentHashMap<ChunkPos, ConcurrentLinkedQueue<Packet<*>>>()
     private val loadedShipClaims = ConcurrentHashMap.newKeySet<ChunkClaim>()
-    private val stalledChunks = LongOpenHashSet()
-    // An assembly's world chunks keep their updates until its ship is drawn, so the blocks never vanish first
-    private class HeldChunks(val world: MutableList<ChunkPos>, val ship: List<ChunkPos>, val deadline: Long)
-    private val heldChunks = ArrayList<HeldChunks>()
+    private val stalledChunks = AssemblyChunkHolds()
     // Guard flag to prevent re-entrant throttling when drainDeferredBatch dispatches packets
     private var dispatching = false
 
@@ -108,20 +117,20 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     // allocates a fresh claim so they'd never be triggered — which both
     // bloats memory and costs hash lookups on every subsequent queue() call.
     private fun onShipUnload(ship: ClientShip) {
+        modelOffsets.remove(ship.chunkClaim.toLong())
         loadedShipClaims.remove(ship.chunkClaim)
         shipQueuedUpdates.remove(ship.chunkClaim)
     }
 
     /** Called on the client game thread, in arrival order relative to the chunk packets it guards. */
     fun onStopUpdates(packet: PacketStopChunkUpdates) {
-        val stopped = packet.chunks.mapTo(LongOpenHashSet()) { it.toMinecraft().toLong() }
-        stalledChunks.addAll(stopped)
-        // The newer assembly releases these chunks itself
-        heldChunks.forEach { held -> held.world.removeIf { stopped.contains(it.toLong()) } }
+        val shipChunks = (Minecraft.getInstance().level?.chunkSource as? ClientChunkCacheDuck)?.`vs$getShipChunks`()
+        stalledChunks.stop(packet.chunks.map { it.toMinecraft() }) { key ->
+            shipChunks?.get(key)?.sections?.any { !it.hasOnlyAir() } == true
+        }
     }
 
     fun onLevelChange() {
-        heldChunks.clear()
         stalledChunks.clear()
         queuedUpdates.clear()
     }
@@ -129,25 +138,17 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     /** Called on the client game thread. */
     fun onRestartUpdates(packet: PacketRestartChunkUpdates) {
         val level = Minecraft.getInstance().level
-        val (shipChunks, worldChunks) = packet.chunks.map { it.toMinecraft() }
-            .partition { level?.isChunkInShipyard(it.x, it.z) != false }
-        releaseChunks(shipChunks, deferredDispatch::add)
-        // Later world packets are no longer deferred, so the released ones must not wait behind the queue
-        if (shipChunks.isEmpty() || worldChunks.isEmpty()) {
-            releaseChunks(worldChunks, ::dispatch)
-        } else {
-            heldChunks.add(HeldChunks(worldChunks.toMutableList(), shipChunks, System.nanoTime() + HOLD_LIMIT_NANOS))
-        }
+        stalledChunks.restart(packet.chunks.map { it.toMinecraft() }, System.nanoTime(),
+            { level?.isChunkInShipyard(it.x, it.z) != false }) { releaseChunk(level, it) }
     }
 
-    private fun releaseChunks(chunks: List<ChunkPos>, apply: (Packet<*>) -> Unit) {
-        chunks.forEach { pos ->
-            stalledChunks.remove(pos.toLong())
-            val packets = queuedUpdates.remove(pos)
-            if (!packets.isNullOrEmpty()) {
-                logger.debug("Executing ${packets.size} deferred updates at <${pos.x}, ${pos.z}>")
-                packets.pollUntilEmpty(apply)
-            }
+    private fun releaseChunk(level: ClientLevel?, pos: ChunkPos) {
+        val packets = queuedUpdates.remove(pos) ?: return
+        logger.debug("Executing ${packets.size} deferred updates at <${pos.x}, ${pos.z}>")
+        if (level?.isChunkInShipyard(pos.x, pos.z) != false) {
+            packets.pollUntilEmpty(deferredDispatch::add)
+        } else {
+            packets.pollUntilEmpty(::dispatch)
         }
     }
 
@@ -164,9 +165,6 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     // enough to detect "something beyond normal-gameplay noise is happening"
     // without tripping on occasional single-ship events.
     private val BACKLOG_FAST_PATH = 10
-
-    // Bounds the hold for a ship this client is never sent
-    private val HOLD_LIMIT_NANOS = 1_000_000_000L
 
     // Queue of packets waiting to be dispatched, processed in batches each frame
     private val deferredDispatch = ConcurrentLinkedQueue<Packet<*>>()
@@ -187,6 +185,8 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     fun pendingShipClaimCount(): Int = shipQueuedUpdates.size
 
     fun stalledChunkCount(): Int = stalledChunks.size
+    val awaitingReplacement: Boolean get() = stalledChunks.awaitingReplacement
+    fun isReplacement(ship: ClientShip): Boolean = stalledChunks.isReplacement(ship.chunkClaim.toLong())
 
     /**
      * True while {@link #drainDeferredBatch()} is running through its inner loop.
@@ -335,19 +335,37 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     }
 
     private fun releaseDrawnHolds(level: ClientLevel?) {
-        if (heldChunks.isEmpty()) return
-        val now = System.nanoTime()
-        heldChunks.removeIf { held ->
-            val release = level == null || now > held.deadline || held.ship.all { canReleaseOldBlocks(level, it) }
-            if (release) releaseChunks(held.world, ::dispatch)
-            release
+        if (!stalledChunks.awaitingReplacement) return
+        stalledChunks.releaseReady(System.nanoTime(), { destinationState(level, it) }, { releaseChunk(level, it) }) {
+            level != null && hasRetiringGeometry(level, it)
         }
     }
 
+    private fun hasRetiringGeometry(level: ClientLevel, pos: ChunkPos): Boolean {
+        if (level.isChunkInShipyard(pos.x, pos.z)) return false
+        val chunk = level.chunkSource.getChunkNow(pos.x, pos.z) ?: return false
+        val sodium = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM
+        val renderer = Minecraft.getInstance().levelRenderer as? LevelRendererVanillaDuck
+        return chunk.sections.indices.any { i ->
+            val y = chunk.getSectionYFromSectionIndex(i)
+            chunk.sections[i].hasOnlyAir() && if (sodium) {
+                SodiumDispatch.hasWorldGeometry(pos.x, y, pos.z)
+            } else {
+                renderer?.`vs$hasWorldGeometry`(pos.x, y, pos.z) == true
+            }
+        }
+    }
+
+    private fun destinationState(level: ClientLevel?, pos: ChunkPos): Destination {
+        if (level == null) return Destination.READY
+        val ship = level.getShipManagingPos(pos.x, pos.z) as? ClientShip ?: return Destination.MISSING
+        return if (canReleaseOldBlocks(level, pos, ship)) Destination.READY else Destination.LOADING
+    }
+
     // Other ship renderers have no readiness check, so for them the blocks' arrival counts
-    private fun canReleaseOldBlocks(level: ClientLevel, pos: ChunkPos): Boolean {
-        val ship = level.getShipManagingPos(pos.x, pos.z) as? ClientShip ?: return false
+    private fun canReleaseOldBlocks(level: ClientLevel, pos: ChunkPos, ship: ClientShip): Boolean {
         val chunk = (level.chunkSource as? ClientChunkCacheDuck)?.`vs$getShipChunks`()?.get(pos.toLong()) ?: return false
+        if (chunk.sections.all { it.hasOnlyAir() }) return false
         val sodium = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM
         val terrain = ship.usesTerrainChunkRenderer ||
             (sodium && ship.usesBatchedRenderer && LoadedMods.iris && IrisCompat.isIrisShaderActive())
@@ -366,11 +384,11 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     }
 
     fun cleanup() {
-        heldChunks.clear()
         stalledChunks.clear()
         queuedUpdates.clear()
         shipQueuedUpdates.clear()
         deferredDispatch.clear()
+        modelOffsets.clear()
         loadedShipClaims.clear()
     }
 

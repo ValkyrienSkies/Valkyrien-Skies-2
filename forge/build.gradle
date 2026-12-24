@@ -240,6 +240,8 @@ dependencies {
     // Epic Fight
     modCompileOnly("maven.modrinth:epic-fight:20.10.3")
 
+    modCompileOnly("maven.modrinth:enderio:6.2.18-beta") { transitive = false }
+
     // Dynmap
     modCompileOnly("maven.modrinth:dynmap:${dynmap_version}")
 

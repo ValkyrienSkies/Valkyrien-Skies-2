@@ -106,8 +106,7 @@ out float v_MaterialAlphaCutoff;
 
 #ifdef VS_SODIUM_09
 out vec2 v_FragDistance;
-// Section fade-in, 0 while a freshly built section is still appearing. Fed to _linearFog, which uses it
-// to fade the section in from the fog colour.
+// Sodium's section fade-in, for _linearFog. Always 1 on ships; see main.
 out float v_FadeFactor;
 #else
 #ifdef USE_FOG
@@ -294,9 +293,9 @@ void main() {
 #ifdef VS_SODIUM_09
     v_FragDistance = getFragDistance(position);
 
-    // Section fade-in. Computed unconditionally: u_SectionTimeInfo, u_CurrentTime and u_RegionID are
-    // bound as required uniforms by DefaultShaderInterface, and GLSL would strip any of them that no
-    // live code path reads, which makes the bind throw at link time.
+    // Ships do not fade in as new terrain does: one that was just assembled takes the place of blocks in full view, and
+    // flashed the colour of the sky. The section's time is still looked up, for DefaultShaderInterface binds
+    // u_SectionTimeInfo, u_CurrentTime and u_RegionID as required uniforms and throws when GLSL has stripped one.
 #ifdef VS_SHIP_INDIRECT
     uint region = u_RegionID + uint(shipDraw.ship.z);
     int now = u_CurrentTime + shipDraw.ship.w;
@@ -305,8 +304,7 @@ void main() {
     int now = u_CurrentTime;
 #endif
     int chunkFade = texelFetch(u_SectionTimeInfo, int((region * 256u) + _draw_id)).r;
-    float fade = clamp(float(now - chunkFade) * u_FadePeriodInv, 0.0, 1.0);
-    v_FadeFactor = (chunkFade < 0) ? 1.0 : fade;
+    v_FadeFactor = now - chunkFade == -2147483647 ? 0.0 : 1.0; // always 1: no section's time is that far ahead
 #else
 #ifdef USE_FOG
     v_FragDistance = getFragDistance(u_FogShape, position);

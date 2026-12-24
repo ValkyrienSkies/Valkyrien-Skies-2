@@ -16,6 +16,8 @@
     "compat.create.client.MixinSuperGlueSelectionRay67",
     "compat.create_stuff_additions.MixinGrapplinWhiskChainsLineProcedure",
     "compat.create_stuff_additions.MixinGrapplinWhiskItemInHandTickProcedure",
+    "compat.enderio.MixinConduitShape",
+    "compat.enhancedai.MixinMineTowardsTargetGoal",
     "compat.immersivengineering.MixinBlockEntityInventory",
     "compat.integrateddynamics.MixinVoxelShapeComponents",
     "compat.mekanism.MixinRadiationManager",
@@ -27,8 +29,11 @@
     "compat.twilightforest.ChunkGeneratorTwilightMixin",
     "entity.MixinBoat",
     "entity.MixinContainerEntity",
+    "entity.MixinEntity",
     "feature.fix_tp_ships_cross_dimension.MixinLevelChunk",
     "feature.forge_interact.MixinUsePacket",
+    "feature.forge_interact.MixinContainer",
+    "feature.forge_interact.MixinContainerReach",
     "feature.forge_interact.MixinIForge2Player",
     "feature.forge_interact.MixinIForgePlayer",
     "feature.mob_spawning.MixinBaseSpawnerShipObstruction",
@@ -42,6 +47,7 @@
     "world.level.block.FireMixin"
   ],
   "client": [
+    "client.MixinMinecraft",
     "client.render.MixinLevelRenderer",
     "client.render.MixinScreenEffectRenderer",
     "compat.connectiblechains.client.MixinChainKnotEntityRenderer",

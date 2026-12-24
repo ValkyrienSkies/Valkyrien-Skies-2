@@ -11,6 +11,7 @@ import org.valkyrienskies.core.internal.joints.VSJointAndId
 import org.valkyrienskies.core.internal.joints.VSJointId
 import org.valkyrienskies.core.internal.world.VsiPhysLevel
 import org.valkyrienskies.core.util.pollUntilEmpty
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.function.Consumer
@@ -27,10 +28,21 @@ class GameToPhysicsAdapter {
     private val worldToBodyForces = ConcurrentLinkedQueue<Pair<ShipId, ForceAtPos>>()
 
     private val addedJoints = ConcurrentHashMap<Pair<VSJoint, Consumer<VSJointId>>, Int>()
+    private val jointBatches = ConcurrentHashMap.newKeySet<JointBatch>()
     private val updatedJoints = ConcurrentLinkedQueue<VSJointAndId>()
     private val deletedJoints = ConcurrentLinkedQueue<VSJointId>()
 
     private data class JointSnapshot(val byShip: Map<ShipId, Set<VSJointId>>, val byId: Map<VSJointId, VSJoint>)
+
+    private class JointBatch(val joints: Map<VSJointId, VSJoint>) {
+        val bodyIds = buildSet {
+            for (joint in joints.values) {
+                joint.shipId0?.let(::add)
+                joint.shipId1?.let(::add)
+            }
+        }
+        val result = CompletableFuture<Map<VSJointId, VSJointId>>()
+    }
 
     @Volatile
     private var joints = JointSnapshot(emptyMap(), emptyMap())
@@ -113,15 +125,30 @@ class GameToPhysicsAdapter {
         // We have to have this weird queue so that we can add all our joints,
         // then update our jointById maps, then call the callbacks.
         // Otherwise, people trying to get their joint by id _in_ the callback will get null.
-        val callbackQueue = ArrayList<Pair<Consumer<VSJointId>, VSJointId>>()
+        val callbackQueue = ArrayList<() -> Unit>()
 
         val safeJoints = HashMap(addedJoints)
         safeJoints.forEach { newJoint, timer ->
             if (timer > 0) {
                 addedJoints[newJoint] = timer - 1
             } else {
-                callbackQueue.add(Pair(newJoint.second, (physLevel as VsiPhysLevel).addJoint(newJoint.first)))
+                val id = (physLevel as VsiPhysLevel).addJoint(newJoint.first)
+                callbackQueue.add { newJoint.second.accept(id) }
                 addedJoints.remove(newJoint)
+            }
+        }
+
+        for (batch in jointBatches) {
+            if (batch.bodyIds.any { physLevel.getBodyById(it) == null }) continue
+            if (!jointBatches.remove(batch)) continue
+            val ids = buildMap {
+                for ((oldId, joint) in batch.joints) {
+                    val id = (physLevel as VsiPhysLevel).addJoint(joint)
+                    if (id >= 0) put(oldId, id)
+                }
+            }
+            callbackQueue.add {
+                if (!batch.result.complete(ids)) ids.values.forEach(::removeJoint)
             }
         }
 
@@ -140,7 +167,7 @@ class GameToPhysicsAdapter {
         )
 
         // and finally... call the callbacks
-        callbackQueue.forEach { (consumer, i) -> consumer.accept(i) }
+        callbackQueue.forEach { it() }
 
         toBeStatic.pollUntilEmpty { pair -> physLevel.getShipById(pair.first)?.isStatic = pair.second }
 
@@ -272,6 +299,14 @@ class GameToPhysicsAdapter {
 
     fun addJoint(joint: VSJoint, delay: Int = 0, function: Consumer<VSJointId>) {
         addedJoints.put(joint to function, delay)
+    }
+
+    internal fun addJointsWhenReady(joints: Map<VSJointId, VSJoint>): CompletableFuture<Map<VSJointId, VSJointId>> {
+        if (joints.isEmpty()) return CompletableFuture.completedFuture(emptyMap())
+        val batch = JointBatch(joints.toMap())
+        jointBatches.add(batch)
+        batch.result.whenComplete { _, _ -> jointBatches.remove(batch) }
+        return batch.result
     }
 
     fun updateJoint(jointAndId: VSJointAndId) {

@@ -20,6 +20,8 @@ views = {}
 for f in sorted(d.glob("m_*.png")):
     view, n = re.match(r"m_(.*)_(\d+)$", f.stem).groups()
     views.setdefault(view, []).append((int(n), f))
+if not views:
+    sys.exit(f"FAIL: no shots in {d}")
 load = lambda f: np.asarray(Image.open(f).convert("RGB"), int)
 rows, bad, exact = [], False, True
 for view, shots in views.items():

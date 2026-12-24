@@ -50,6 +50,15 @@ public final class SodiumDispatch {
         };
     }
 
+    /** Whether a world section still has something to draw, for terrain that was just assembled into a ship. */
+    public static boolean hasWorldGeometry(final int x, final int y, final int z) {
+        return switch (generation()) {
+            case LEGACY -> org.valkyrienskies.mod.compat.sodium.SodiumCompat.hasWorldGeometry(x, y, z);
+            case MODERN -> org.valkyrienskies.mod.compat.sodium09.SodiumCompat.hasWorldGeometry(x, y, z);
+            case NONE -> throw new IllegalStateException("VS renderer is SODIUM but no Sodium generation is loaded");
+        };
+    }
+
     /** Whether a ship in view has any mesh to draw yet. */
     public static boolean hasCompiledShipGeometry(final ClientShip ship) {
         return switch (generation()) {

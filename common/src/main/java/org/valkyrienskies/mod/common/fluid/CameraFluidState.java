@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
@@ -158,23 +157,17 @@ public final class CameraFluidState {
             }
             final FluidTopologyClientCache.CachedSnapshot topology =
                 FluidTopologyClientCache.get(world, ship.getId(), pair);
-            if (topology != null && topology.get(x, y, z) != null &&
-                FluidVoxelGeometry.contains(topology.get(x, y, z), local.x - x, local.y - y, local.z - z)) {
-                dryDomain = true;
-                continue;
+            final boolean dry = topology != null && topology.get(x, y, z) != null &&
+                FluidVoxelGeometry.contains(topology.get(x, y, z), local.x - x, local.y - y, local.z - z);
+            if (inHull && (dry || vanilla.isEmpty()) && shipBlockFluid == null) {
+                final FluidState fluid = ShipBlockFluid.at(level, local);
+                if (!fluid.isEmpty()) shipBlockFluid = fluid;
             }
-            if (inHull && vanilla.isEmpty() && shipBlockFluid == null) {
-                final BlockPos block = new BlockPos(x, y, z);
-                final FluidState fluid = level.getFluidState(block);
-                if (!fluid.isEmpty() && local.y - y <= fluid.getHeight(level, block)) {
-                    // Keep a hit when a later overlapping ship contains air.
-                    shipBlockFluid = fluid;
-                }
-            }
+            dryDomain |= dry;
         }
         if (hiddenRetainedFluid) return new Sample(Fluids.EMPTY.defaultFluidState(), false, false);
-        if (dryDomain) return new Sample(Fluids.EMPTY.defaultFluidState(), false, true);
         if (shipBlockFluid != null) return new Sample(shipBlockFluid, true, false);
+        if (dryDomain) return new Sample(Fluids.EMPTY.defaultFluidState(), false, true);
         return new Sample(vanilla, false, false);
     }
 

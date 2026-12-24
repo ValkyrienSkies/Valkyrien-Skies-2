@@ -31,6 +31,7 @@ import net.minecraft.world.level.levelgen.Heightmap
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.Vec3
+import org.joml.Matrix4dc
 import org.joml.Vector3d
 import org.joml.Vector3dc
 import org.joml.Vector3ic
@@ -269,35 +270,49 @@ internal fun retainedUsePiece(pieces: List<ShipPhysicalPiece>, hit: Vec3, eye: V
 }
 
 fun Level.squaredDistanceToUseHit(hit: BlockHitResult, observer: Vec3): Double {
-    val center = hit.blockPos.center
-    val ship = getShipManagingPos(hit.blockPos) ?: return observer.distanceToSqr(center)
+    val ship = getShipManagingPos(hit.blockPos) ?: return observer.distanceToSqr(hit.blockPos.center)
     val eye = toWorldCoordinates(observer)
     val pieces = allShips.getSplitPieces(ship.id)
-    if (pieces.isEmpty()) return eye.distanceToSqr(ship.toWorldCoordinates(center))
+    if (pieces.isEmpty()) return squaredDistanceToCell(ship.shipToWorld, ship.worldToShip, hit.blockPos, eye)
     val piece = retainedUsePiece(pieces, hit.location, eye, hit.blockPos) ?: return Double.POSITIVE_INFINITY
-    return piece.shipToWorld.transformPosition(center.toJOML()).distanceSquared(eye.x, eye.y, eye.z)
+    return piece.squaredDistanceToCell(hit.blockPos, eye)
+}
+
+private fun squaredDistanceToCell(shipToWorld: Matrix4dc, worldToShip: Matrix4dc, pos: BlockPos, eye: Vec3): Double {
+    val point = worldToShip.transformPosition(eye.x, eye.y, eye.z, Vector3d())
+    point.x = point.x.coerceIn(pos.x.toDouble(), pos.x + 1.0)
+    point.y = point.y.coerceIn(pos.y.toDouble(), pos.y + 1.0)
+    point.z = point.z.coerceIn(pos.z.toDouble(), pos.z + 1.0)
+    return shipToWorld.transformPosition(point).distanceSquared(eye.x, eye.y, eye.z)
+}
+
+private fun ShipPhysicalPiece.squaredDistanceToCell(pos: BlockPos, eye: Vec3): Double {
+    val bounds = AABB(pos).toJOML()
+    return when (ClippedShipBox.classify(bounds, this)) {
+        ClippedShipBox.Location.REMOVED -> Double.POSITIVE_INFINITY
+        ClippedShipBox.Location.RETAINED -> squaredDistanceToCell(shipToWorld, worldToShip, pos, eye)
+        ClippedShipBox.Location.CUT -> ClippedShipBox.clip(bounds, this)?.squaredDistanceTo(eye.toJOML())
+            ?: Double.POSITIVE_INFINITY
+    }
 }
 
 fun Level.squaredDistanceToPhysicalBlock(pos: BlockPos, observer: Vec3): Double {
     val eye = toWorldCoordinates(observer)
-    val center = Vec3.atCenterOf(pos)
-    val ship = getShipManagingPos(pos) ?: return eye.distanceToSqr(center)
+    val ship = getShipManagingPos(pos) ?: return eye.distanceToSqr(pos.center)
     val pieces = allShips.getSplitPieces(ship.id)
-    if (pieces.isEmpty()) return eye.distanceToSqr(ship.toWorldCoordinates(center))
-    val cell = AABBd(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble(),
-        pos.x + 1.0, pos.y + 1.0, pos.z + 1.0)
-    val point = Vector3d()
-    var closest = Double.POSITIVE_INFINITY
-    for (piece in pieces) {
-        when (ClippedShipBox.classify(cell, piece)) {
-            ClippedShipBox.Location.REMOVED -> continue
-            ClippedShipBox.Location.CUT -> if (ClippedShipBox.clip(cell, piece) == null) continue
-            ClippedShipBox.Location.RETAINED -> Unit
-        }
-        piece.shipToWorld.transformPosition(center.x, center.y, center.z, point)
-        closest = minOf(closest, point.distanceSquared(eye.x, eye.y, eye.z))
-    }
-    return closest
+    if (pieces.isEmpty()) return squaredDistanceToCell(ship.shipToWorld, ship.worldToShip, pos, eye)
+    return pieces.minOf { it.squaredDistanceToCell(pos, eye) }
+}
+
+internal fun collisionBottomInBlockSpace(entity: Entity?, pos: BlockPos, bottom: Double): Double {
+    if (entity == null) return bottom
+    val level = entity.level()
+    val ship = level.getShipManagingPos(pos) ?: return bottom
+    if (level.isBlockInShipyard(entity.blockPosition())) return bottom
+    val piece = level.allShips.getSplitPieces(ship.id).minByOrNull { it.squaredDistanceToCell(pos, entity.position()) }
+    val bounds = entity.boundingBox.toJOML()
+    bounds.translate(0.0, bottom - bounds.minY, 0.0)
+    return bounds.transform(piece?.worldToShip ?: ship.worldToShip).minY
 }
 
 private fun getShipObjectManagingPosImpl(world: Level?, chunkX: Int, chunkZ: Int): LoadedShip? {
@@ -368,12 +383,14 @@ inline fun Level.transformToNearbyShipsAndWorld(
     val temp0 = Vector3d()
 
     if (currentShip != null) {
-        currentShip.shipToWorld.transformPosition(posInWorld)
+        val shipToWorld = currentShip.shipToWorld
+        shipToWorld.transformPosition(posInWorld)
+        aabb.transform(shipToWorld)
 
         cb(posInWorld.x(), posInWorld.y(), posInWorld.z())
     }
 
-    for (nearbyShip in shipObjectWorld.allShips.getIntersecting(aabb, this!!.dimensionId)) {
+    for (nearbyShip in getShipsIntersecting(aabb)) {
         if (nearbyShip.id == currentShip?.id) continue
         val posInShip = nearbyShip.worldToShip.transformPosition(posInWorld, temp0)
         cb(posInShip.x(), posInShip.y(), posInShip.z())
@@ -879,6 +896,22 @@ fun Level?.transformAabbToWorldObb(
     axisZOut: Vector3d,
     halfExtentsOut: Vector3d,
 ) {
+    val ship1 = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ())
+    val ship2 = getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())
+    val ship = if (ship1 != null && ship2 != null && ship1.id == ship2.id) ship1 else null
+
+    transformAabbToObb(aabb, ship?.shipToWorld, centerOut, axisXOut, axisYOut, axisZOut, halfExtentsOut)
+}
+
+internal fun transformAabbToObb(
+    aabb: AABBdc,
+    transform: Matrix4dc?,
+    centerOut: Vector3d,
+    axisXOut: Vector3d,
+    axisYOut: Vector3d,
+    axisZOut: Vector3d,
+    halfExtentsOut: Vector3d,
+) {
     val cx = (aabb.minX() + aabb.maxX()) * 0.5
     val cy = (aabb.minY() + aabb.maxY()) * 0.5
     val cz = (aabb.minZ() + aabb.maxZ()) * 0.5
@@ -886,11 +919,7 @@ fun Level?.transformAabbToWorldObb(
     val hy = (aabb.maxY() - aabb.minY()) * 0.5
     val hz = (aabb.maxZ() - aabb.minZ()) * 0.5
 
-    val ship1 = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ())
-    val ship2 = getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())
-    val ship = if (ship1 != null && ship2 != null && ship1.id == ship2.id) ship1 else null
-
-    if (ship == null) {
+    if (transform == null) {
         centerOut.set(cx, cy, cz)
         axisXOut.set(1.0, 0.0, 0.0)
         axisYOut.set(0.0, 1.0, 0.0)
@@ -899,11 +928,10 @@ fun Level?.transformAabbToWorldObb(
         return
     }
 
-    val m = ship.shipToWorld
-    m.transformPosition(centerOut.set(cx, cy, cz))
-    m.transformDirection(axisXOut.set(hx, 0.0, 0.0))
-    m.transformDirection(axisYOut.set(0.0, hy, 0.0))
-    m.transformDirection(axisZOut.set(0.0, 0.0, hz))
+    transform.transformPosition(centerOut.set(cx, cy, cz))
+    transform.transformDirection(axisXOut.set(hx, 0.0, 0.0))
+    transform.transformDirection(axisYOut.set(0.0, hy, 0.0))
+    transform.transformDirection(axisZOut.set(0.0, 0.0, hz))
     val lx = axisXOut.length()
     val ly = axisYOut.length()
     val lz = axisZOut.length()

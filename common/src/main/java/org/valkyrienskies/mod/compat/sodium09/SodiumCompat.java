@@ -739,6 +739,14 @@ public class SodiumCompat {
                 && !duck.vs$isShipChunkVisible(x, y, z));
     }
 
+    /** 0.9's {@code compat.sodium.SodiumCompat#hasWorldGeometry}, for seamless assembly. */
+    public static boolean hasWorldGeometry(final int x, final int y, final int z) {
+        final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();
+        return renderer != null
+            && ((SodiumWorldRendererAccessor) renderer).vs$getRenderSectionManager() instanceof final RenderSectionManagerDuck duck
+            && duck.vs$hasWorldGeometry(x, y, z);
+    }
+
     /** 0.9's {@code compat.sodium.SodiumCompat#hasCompiledShipGeometry}. */
     public static boolean hasCompiledShipGeometry(final ClientShip ship) {
         final SodiumWorldRenderer renderer = SodiumWorldRenderer.instanceNullable();

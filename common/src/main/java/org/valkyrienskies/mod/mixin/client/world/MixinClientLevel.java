@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -30,15 +31,14 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3ic;
 import org.joml.primitives.AABBd;
 import org.joml.primitives.AABBdc;
@@ -174,16 +174,8 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
         at = @At("TAIL"),
         method = "animateTick"
     )
-    private void afterAnimatedTick(final int posX, final int posY, final int posZ, final CallbackInfo ci) {
-        boolean holdingBarrierItem = false;
-        if (this.minecraft.gameMode.getPlayerMode() == GameType.CREATIVE) {
-            for (final ItemStack itemStack : this.minecraft.player.getHandSlots()) {
-                if (itemStack.getItem() == Blocks.BARRIER.asItem()) {
-                    holdingBarrierItem = true;
-                    break;
-                }
-            }
-        }
+    private void afterAnimatedTick(final int posX, final int posY, final int posZ, final CallbackInfo ci,
+        @Local @Nullable final Block marker) {
         Player player = this.minecraft.player;
         assert player != null;
 
@@ -257,11 +249,11 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
                     VectorConversionsKt.expand(shipVoxelAABB, 1, temp5).intersection(smallerBBTransformed);
 
                 if (biggerBBIntersection.isValid()) {
-                    sampleBudget -= animateTickVS(biggerBBIntersection, biggerBBProbability, holdingBarrierItem,
+                    sampleBudget -= animateTickVS(biggerBBIntersection, biggerBBProbability, marker,
                         sampleBudget, piece);
                 }
                 if (sampleBudget > 0 && smallerBBIntersection.isValid()) {
-                    sampleBudget -= animateTickVS(smallerBBIntersection, smallerBBProbability, holdingBarrierItem,
+                    sampleBudget -= animateTickVS(smallerBBIntersection, smallerBBProbability, marker,
                         sampleBudget, piece);
                 }
             }
@@ -272,7 +264,7 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
     private int animateTickVS(
         final AABBic region,
         final double regionBlockProbability,
-        final boolean holdingBarrierItem,
+        @Nullable final Block marker,
         final int maxBlocksToTick, final ShipPhysicalPiece piece
     ) {
         final int volume = (region.maxX() - region.minX() + 1) * (region.maxY() - region.minY() + 1)
@@ -333,7 +325,7 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
                 }
             }
 
-            if (holdingBarrierItem && blockState.is(Blocks.BARRIER)) {
+            if (blockState.getBlock() == marker) {
                 thisAsClientLevel.addParticle(new BlockParticleOption(ParticleTypes.BLOCK_MARKER, blockState),
                     (double) posX + 0.5, (double) posY + 0.5,
                     (double) posZ + 0.5, 0.0, 0.0, 0.0);

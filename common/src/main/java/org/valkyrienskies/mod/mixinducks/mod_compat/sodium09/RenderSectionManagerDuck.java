@@ -15,6 +15,9 @@ public interface RenderSectionManagerDuck {
 
     void vs$invalidateShipSectionCache(ClientShip ship);
 
+    /** Whether section (x, y, z) has a mesh, block entities or animated sprites to draw. */
+    boolean vs$hasWorldGeometry(int x, int y, int z);
+
     /** Whether ship section (x, y, z) passed the frustum test the last time the ship render lists were built. */
     boolean vs$isShipChunkVisible(int x, int y, int z);
 
