@@ -1,6 +1,7 @@
 package org.valkyrienskies.mod.common.assembly
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
+import it.unimi.dsi.fastutil.longs.LongSet
 import net.minecraft.network.protocol.Packet
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
 
@@ -8,10 +9,11 @@ internal class DeferredShipPackets {
     class Update(val chunk: Long, val packet: Packet<*>)
 
     private val queue = ArrayDeque<Update>()
+    private val priority = ArrayDeque<Update>()
     private val latest = Long2ObjectOpenHashMap<Update>()
 
     @get:Synchronized
-    val size get() = queue.size
+    val size get() = queue.size + priority.size
 
     @Synchronized
     fun add(update: Update) {
@@ -23,10 +25,19 @@ internal class DeferredShipPackets {
     fun hasPending(chunk: Long) = latest.containsKey(chunk)
 
     @Synchronized
+    fun prioritize(chunks: LongSet) {
+        repeat(queue.size) {
+            val update = queue.removeFirst()
+            if (update.chunk in chunks) priority.addLast(update) else queue.addLast(update)
+        }
+    }
+
+    @Synchronized
     fun poll(allowChunk: Boolean): Packet<*>? {
-        val update = queue.firstOrNull() ?: return null
+        val next = if (priority.isEmpty()) queue else priority
+        val update = next.firstOrNull() ?: return null
         if (!allowChunk && update.packet is ClientboundLevelChunkWithLightPacket) return null
-        queue.removeFirst()
+        next.removeFirst()
         if (latest.get(update.chunk) === update) latest.remove(update.chunk)
         return update.packet
     }
@@ -34,6 +45,7 @@ internal class DeferredShipPackets {
     @Synchronized
     fun clear() {
         queue.clear()
+        priority.clear()
         latest.clear()
     }
 }

@@ -27,6 +27,7 @@ import me.jellysquid.mods.sodium.client.render.viewport.Viewport;
 import me.jellysquid.mods.sodium.client.render.texture.SpriteUtil;
 import me.jellysquid.mods.sodium.client.util.iterator.ByteIterator;
 import net.minecraft.client.Minecraft;
+import org.jetbrains.annotations.Nullable;
 import org.valkyrienskies.mod.mixin.accessors.client.render.LightTextureAccessor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.RenderType;
@@ -427,8 +428,12 @@ public class SodiumCompat {
     }
 
     public static boolean hasWorldGeometry(final int x, final int y, final int z) {
+        return worldGeometry(x, y, z) != null;
+    }
+
+    public static @Nullable Object worldGeometry(final int x, final int y, final int z) {
         return SodiumWorldRenderer.instanceNullable() instanceof SodiumWorldRendererDuck duck
-            && duck.vs$hasWorldGeometry(x, y, z);
+            ? duck.vs$worldGeometry(x, y, z) : null;
     }
 
     public static boolean isSectionReadyOrOutOfView(final int x, final int y, final int z) {

@@ -9,9 +9,30 @@ internal class AssemblyChunkHolds {
     enum class Destination { MISSING, LOADING, READY }
 
     private class Hold(val sources: List<ChunkPos>, val destinations: List<ChunkPos>, val started: Long) {
-        var releasedAt: Long? = null
-        var stillDrawn: ((ChunkPos) -> Boolean)? = null
+        private var releasedAt = 0L
+        private var lastProgress = 0L
+        private var remaining = 0
+        private var stillDrawn: ((ChunkPos) -> Boolean)? = null
+
         fun replacing() = stillDrawn?.let { sources.any(it) } ?: true
+
+        fun released(now: Long, drawn: (ChunkPos) -> Boolean): Boolean {
+            releasedAt = now
+            lastProgress = now
+            stillDrawn = drawn
+            remaining = sources.count(drawn)
+            return remaining == 0
+        }
+
+        fun finishedUploading(now: Long): Boolean? {
+            val drawn = stillDrawn ?: return null
+            val count = sources.count(drawn)
+            if (count < remaining) {
+                remaining = count
+                lastProgress = now
+            }
+            return count == 0 || now - lastProgress >= UPLOAD_STALL_NANOS || now - releasedAt >= UPLOAD_LIMIT_NANOS
+        }
 
         val claims = LongOpenHashSet().apply {
             for (pos in destinations) add(ChunkClaim.getClaimThenToLong(pos.x, pos.z))
@@ -27,6 +48,12 @@ internal class AssemblyChunkHolds {
     val awaitingReplacement: Boolean get() = held.isNotEmpty()
     fun isReplacement(claim: Long): Boolean = held.any { claim in it.claims && it.replacing() }
     operator fun contains(key: Long): Boolean = stops.containsKey(key)
+
+    fun destinationChunks(): LongOpenHashSet {
+        val chunks = LongOpenHashSet()
+        for (hold in held) for (pos in hold.destinations) chunks.add(pos.toLong())
+        return chunks
+    }
 
     fun stop(chunks: List<ChunkPos>, hasShipBlocks: (Long) -> Boolean) {
         for (pos in chunks) {
@@ -49,10 +76,11 @@ internal class AssemblyChunkHolds {
         now: Long,
         state: (ChunkPos) -> Destination,
         release: (ChunkPos) -> Unit,
+        releasedAt: () -> Long = { now },
         stillDrawn: (ChunkPos) -> Boolean = { false }
     ) {
         held.removeIf { hold ->
-            hold.releasedAt?.let { return@removeIf now - it >= UPLOAD_LIMIT_NANOS || !hold.replacing() }
+            hold.finishedUploading(now)?.let { return@removeIf it }
             val age = now - hold.started
             val done = age >= HOLD_LIMIT_NANOS || hold.destinations.all {
                 when (state(it)) {
@@ -63,9 +91,7 @@ internal class AssemblyChunkHolds {
             }
             if (!done) return@removeIf false
             releaseChunks(hold.sources, release)
-            hold.releasedAt = now
-            hold.stillDrawn = stillDrawn
-            !hold.replacing()
+            hold.released(releasedAt(), stillDrawn)
         }
     }
 
@@ -90,7 +116,8 @@ internal class AssemblyChunkHolds {
     }
 
     private companion object {
-        const val UPLOAD_LIMIT_NANOS = 100_000_000L
+        const val UPLOAD_STALL_NANOS = 100_000_000L
+        const val UPLOAD_LIMIT_NANOS = 1_000_000_000L
         const val MISSING_SHIP_LIMIT_NANOS = 1_000_000_000L
         const val HOLD_LIMIT_NANOS = 3_000_000_000L
     }

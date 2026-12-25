@@ -9,9 +9,12 @@ import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket
 import net.minecraft.world.level.ChunkPos
+import org.joml.primitives.AABBd
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.properties.ChunkClaim
+import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.core.util.pollUntilEmpty
+import org.valkyrienskies.core.util.signedDistanceTo
 import org.valkyrienskies.mod.api.vsApi
 import org.valkyrienskies.mod.common.assembly.AssemblyChunkHolds.Destination
 import org.valkyrienskies.mod.common.assembly.DeferredShipPackets.Update
@@ -25,6 +28,7 @@ import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.networking.PacketRestartChunkUpdates
 import org.valkyrienskies.mod.common.networking.PacketStopChunkUpdates
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer
+import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
 import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.compat.LoadedMods
@@ -32,6 +36,7 @@ import org.valkyrienskies.mod.compat.VSRenderer
 import org.valkyrienskies.mod.compat.iris.IrisCompat
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin
+import org.valkyrienskies.mod.mixin.accessors.network.protocol.game.ClientboundSectionBlocksUpdatePacketAccessor
 import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck
 import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck
 import org.valkyrienskies.mod.mixinducks.feature.seamless_copy.SeamlessCopyClientPacketListenerDuck
@@ -196,6 +201,9 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         releaseDrawnHolds(Minecraft.getInstance().level)
         val size = deferredDispatch.size
         if (size == 0) return
+        if (size > 1 && stalledChunks.awaitingReplacement) {
+            deferredDispatch.prioritize(stalledChunks.destinationChunks())
+        }
         dispatching = true
         inBulkDrain = true
         val perf = VSGameConfig.CLIENT.Performance
@@ -239,24 +247,43 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
 
     private fun releaseDrawnHolds(level: ClientLevel?) {
         if (!stalledChunks.awaitingReplacement) return
-        stalledChunks.releaseReady(System.nanoTime(), { destinationState(level, it) }, { releaseChunk(level, it) }) {
-            level != null && hasRetiringGeometry(level, it)
+        val retiring = mutableMapOf<ChunkPos, Map<Int, Any>>()
+        stalledChunks.releaseReady(System.nanoTime(), { destinationState(level, it) }, { pos ->
+            if (level != null && !level.isChunkInShipyard(pos.x, pos.z)) {
+                val sections = retiringSections(level, pos)
+                if (sections.isNotEmpty()) retiring[pos] = sections
+            }
+            releaseChunk(level, pos)
+        }, System::nanoTime) { pos ->
+            retiring[pos]?.any { (y, old) -> worldGeometry(pos, y) == old } == true
         }
     }
 
-    private fun hasRetiringGeometry(level: ClientLevel, pos: ChunkPos): Boolean {
-        if (level.isChunkInShipyard(pos.x, pos.z)) return false
-        val chunk = level.chunkSource.getChunkNow(pos.x, pos.z) ?: return false
-        val sodium = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM
-        val renderer = Minecraft.getInstance().levelRenderer as? LevelRendererVanillaDuck
-        return chunk.sections.indices.any { i ->
-            val y = chunk.getSectionYFromSectionIndex(i)
-            chunk.sections[i].hasOnlyAir() && if (sodium) {
-                SodiumCompat.hasWorldGeometry(pos.x, y, pos.z)
-            } else {
-                renderer?.`vs$hasWorldGeometry`(pos.x, y, pos.z) == true
+    private fun retiringSections(level: ClientLevel, pos: ChunkPos): Map<Int, Any> {
+        val packets = queuedUpdates[pos] ?: return emptyMap()
+        val sections = mutableSetOf<Int>()
+        for (packet in packets) {
+            when (packet) {
+                is ClientboundBlockUpdatePacket -> sections.add(packet.pos.y shr 4)
+                is ClientboundSectionBlocksUpdatePacket ->
+                    sections.add((packet as ClientboundSectionBlocksUpdatePacketAccessor).sectionPos.y())
+                is ClientboundLevelChunkWithLightPacket -> {
+                    sections.addAll(level.minSection until level.maxSection)
+                    break
+                }
             }
         }
+        return buildMap {
+            for (y in sections) worldGeometry(pos, y)?.let { put(y, it) }
+        }
+    }
+
+    private fun worldGeometry(pos: ChunkPos, y: Int): Any? {
+        if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM) {
+            return SodiumCompat.worldGeometry(pos.x, y, pos.z)
+        }
+        val renderer = Minecraft.getInstance().levelRenderer as? LevelRendererVanillaDuck
+        return renderer?.`vs$worldGeometry`(pos.x, y, pos.z)
     }
 
     private fun destinationState(level: ClientLevel?, pos: ChunkPos): Destination {
@@ -267,7 +294,16 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
 
     // Other ship renderers have no readiness check, so for them the blocks' arrival counts
     private fun canReleaseOldBlocks(level: ClientLevel, pos: ChunkPos, ship: ClientShip): Boolean {
-        val chunk = (level.chunkSource as? ClientChunkCacheDuck)?.`vs$getShipChunks`()?.get(pos.toLong()) ?: return false
+        val chunk = (level.chunkSource as? ClientChunkCacheDuck)?.`vs$getShipChunks`()?.get(pos.toLong())
+        if (chunk == null) {
+            val player = Minecraft.getInstance().player ?: return false
+            val bounds = ship.shipAABB ?: return false
+            val column = AABBd(
+                pos.minBlockX.toDouble(), bounds.minY().toDouble(), pos.minBlockZ.toDouble(),
+                pos.minBlockX + 16.0, bounds.maxY() + 1.0, pos.minBlockZ + 16.0
+            ).transform(ship.shipToWorld)
+            return column.signedDistanceTo(player.position().toJOML()) >= VSCoreConfig.SERVER.shipLoadDistance
+        }
         if (chunk.sections.all { it.hasOnlyAir() }) return false
         val sodium = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM
         val terrain = ship.usesTerrainChunkRenderer ||

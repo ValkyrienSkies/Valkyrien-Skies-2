@@ -34,6 +34,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
@@ -551,11 +552,14 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     }
 
     @Override
-    public boolean vs$hasWorldGeometry(final int x, final int y, final int z) {
-        if (viewArea == null) return false;
+    public @Nullable Object vs$worldGeometry(final int x, final int y, final int z) {
+        if (viewArea == null) return null;
         final BlockPos origin = new BlockPos(x << 4, y << 4, z << 4);
+        if (vs$lastFrustum != null && !vs$lastFrustum.isVisible(new AABB(origin, origin.offset(16, 16, 16)))) return null;
         final var chunk = ((ViewAreaAccessor) viewArea).callGetRenderChunkAt(origin);
-        return chunk != null && origin.equals(chunk.getOrigin()) && !chunk.getCompiledChunk().hasNoRenderableLayers();
+        if (chunk == null || !origin.equals(chunk.getOrigin())) return null;
+        final var geometry = chunk.getCompiledChunk();
+        return geometry.hasNoRenderableLayers() ? null : geometry;
     }
 
     @Override

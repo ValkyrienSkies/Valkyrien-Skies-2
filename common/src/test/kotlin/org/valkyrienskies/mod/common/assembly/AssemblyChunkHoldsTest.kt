@@ -59,6 +59,36 @@ class AssemblyChunkHoldsTest {
     }
 
     @Test
+    fun hidesShipWhileSourceRebuildsAreStillMakingProgress() {
+        val drawn = mutableSetOf(world, ChunkPos(5, 7), ChunkPos(6, 7))
+        val chunks = drawn.toList() + first
+        holds.stop(chunks) { false }
+        holds.restart(chunks, 10L, { it == first }, released::add)
+        holds.releaseReady(12, { Destination.READY }, released::add, stillDrawn = drawn::contains)
+        drawn.remove(world)
+        holds.releaseReady(90_000_012L, { error("already released") }, released::add)
+        drawn.remove(ChunkPos(5, 7))
+        holds.releaseReady(180_000_012L, { error("already released") }, released::add)
+        assertTrue(holds.awaitingReplacement)
+        holds.releaseReady(280_000_012L, { error("already released") }, released::add)
+        assertFalse(holds.awaitingReplacement)
+    }
+
+    @Test
+    fun uploadLimitStartsAfterApplyingSourcePackets() {
+        move(world, first)
+        var time = 12L
+        holds.releaseReady(time, { Destination.READY }, {
+            released.add(it)
+            time += 150_000_000L
+        }, { time }) { true }
+        holds.releaseReady(time, { error("already released") }, released::add)
+        assertTrue(holds.awaitingReplacement)
+        holds.releaseReady(time + 100_000_000L, { error("already released") }, released::add)
+        assertFalse(holds.awaitingReplacement)
+    }
+
+    @Test
     fun keepsPopulatedShipChunksUntilTheNewShipIsDrawable() {
         move(oldShip, first)
         assertEquals(listOf(first), released)
