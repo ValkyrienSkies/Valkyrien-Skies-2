@@ -23,7 +23,9 @@ import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
 import org.valkyrienskies.core.api.util.GameTickOnly
 import org.valkyrienskies.core.api.util.PhysTickOnly
+import org.valkyrienskies.core.api.world.PhysLevel
 import org.valkyrienskies.core.api.world.properties.DimensionId
+import org.valkyrienskies.core.internal.world.VsiPhysicsTicks
 import org.valkyrienskies.core.internal.VsiCore
 import org.valkyrienskies.core.internal.VsiCoreClient
 import org.valkyrienskies.mod.api.BlockEntityPhysicsListener
@@ -98,7 +100,7 @@ object ValkyrienSkiesMod {
     lateinit var TEST_THRUSTER_BLOCK_ENTITY_TYPE: BlockEntityType<TestThrusterBlockEntity>
     lateinit var TEST_ANTIGRAV_BLOCK_ENTITY_TYPE: BlockEntityType<TestAntigravBlockEntity>
 
-    private val dimensionalGTPAs: HashMap<DimensionId, GameToPhysicsAdapter> = HashMap()
+    private val dimensionalGTPAs = ConcurrentHashMap<DimensionId, GameToPhysicsAdapter>()
 
     val VS_CREATIVE_TAB = ResourceKey.create(Registries.CREATIVE_MODE_TAB, ResourceLocation("valkyrienskies"))
 
@@ -233,16 +235,14 @@ object ValkyrienSkiesMod {
             }
         }
         VSGameEvents.serverStopped.on {
+            dimensionalGTPAs.clear()
+            entityPhysListeners.clear()
             blockEntityPhysListeners.clear()
         }
 
         core.physTickEvent.on { event ->
             ShipWelder.physTick(event.world)
-            dimensionalGTPAs.forEach { dimensionId, gameTickForceApplier ->
-                if (event.world.dimension == dimensionId) {
-                    gameTickForceApplier.physTick(event.world, event.delta)
-                }
-            }
+            dimensionalGTPAs[event.world.dimension]?.physTick(event.world, event.delta)
             blockEntityPhysListeners.getOrPut(event.world.dimension, { ConcurrentHashMap() }).forEach { pos, infoPair ->
                 val shipId = infoPair.first
                 val listener = infoPair.second
@@ -269,6 +269,16 @@ object ValkyrienSkiesMod {
         }
 
 
+    }
+
+    @JvmStatic
+    fun finishGameTick(ticks: VsiPhysicsTicks) {
+        val coalesce = ticks.frozen || ticks.targetRate < 20
+        dimensionalGTPAs.values.forEach { it.finishGameTick(coalesce) }
+    }
+
+    internal fun onFrozenPhysicsTick(level: PhysLevel) {
+        dimensionalGTPAs[level.dimension]?.applyChanges(level, frozen = true)
     }
 
     @JvmStatic

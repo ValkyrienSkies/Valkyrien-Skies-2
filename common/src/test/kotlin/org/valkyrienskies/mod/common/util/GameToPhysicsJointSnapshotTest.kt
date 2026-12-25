@@ -5,6 +5,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.valkyrienskies.core.api.bodies.PhysVsBody
 import org.valkyrienskies.core.api.ships.PhysShip
 import org.valkyrienskies.core.internal.joints.VSJoint
 import org.valkyrienskies.core.internal.world.VsiPhysLevel
@@ -30,6 +31,8 @@ class GameToPhysicsJointSnapshotTest {
         val physics = mockk<VsiPhysLevel>(relaxed = true)
         val ship = mockk<PhysShip>()
         every { ship.id } returns 3L
+        every { physics.groundBodyId } returns 1L
+        every { physics.getBodyById(1L) } returns mockk<PhysVsBody>()
         val attachment = CollisionDisablerAttachment()
         attachment.set(-1L, true)
         attachment.physTick(ship, physics)
@@ -39,6 +42,41 @@ class GameToPhysicsJointSnapshotTest {
         attachment.physTick(ship, physics)
         verify(exactly = 2) { physics.disableCollisionBetween(3L, null) }
         verify(exactly = 1) { physics.enableCollisionBetween(3L, null) }
+    }
+
+    @Test fun savedCollisionChangesWaitForBothBodiesAndReplayOnlyWhenAnEndpointChanges() {
+        val physics = mockk<VsiPhysLevel>(relaxed = true)
+        val ship = mockk<PhysShip>()
+        val replacement = mockk<PhysShip>()
+        every { ship.id } returns 3L
+        every { replacement.id } returns 3L
+        var other: PhysVsBody? = null
+        every { physics.getBodyById(4L) } answers { other }
+        val id: Long? = 4L
+        every { physics.disableCollisionBetween(3L, id) } returns false
+        val attachment = CollisionDisablerAttachment()
+        attachment.set(4L, true)
+        attachment.markDirty()
+        repeat(5) { attachment.physTick(ship, physics) }
+        verify(exactly = 0) { physics.disableCollisionBetween(3L, id) }
+        other = mockk()
+        repeat(5) { attachment.physTick(ship, physics) }
+        verify(exactly = 1) { physics.disableCollisionBetween(3L, id) }
+        other = null
+        attachment.physTick(ship, physics)
+        other = mockk()
+        repeat(2) { attachment.physTick(ship, physics) }
+        other = mockk()
+        attachment.physTick(ship, physics)
+        attachment.physTick(replacement, physics)
+        verify(exactly = 4) { physics.disableCollisionBetween(3L, id) }
+        other = null
+        attachment.set(4L, false)
+        attachment.physTick(replacement, physics)
+        verify(exactly = 0) { physics.enableCollisionBetween(3L, id) }
+        other = mockk()
+        repeat(3) { attachment.physTick(replacement, physics) }
+        verify(exactly = 1) { physics.enableCollisionBetween(3L, id) }
     }
 
     @Test fun snapshotsOwnTheirIndexesAndConnectedShipTraversal() {

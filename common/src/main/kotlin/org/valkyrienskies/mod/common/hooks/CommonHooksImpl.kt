@@ -1,6 +1,8 @@
 package org.valkyrienskies.mod.common.hooks
 
 import net.minecraft.client.Minecraft
+import org.valkyrienskies.core.api.util.PhysTickOnly
+import org.valkyrienskies.core.api.world.PhysLevel
 import org.valkyrienskies.core.api.world.ShipWorld
 import org.valkyrienskies.core.internal.hooks.VsiCoreHooksOut
 import org.valkyrienskies.core.internal.hooks.VsiPlayState
@@ -73,6 +75,11 @@ abstract class CommonHooksImpl : VsiCoreHooksOut {
 
             return CLIENT_MULTIPLAYER
         }
+
+    @PhysTickOnly
+    override fun onFrozenPhysicsTick(level: PhysLevel) {
+        ValkyrienSkiesMod.onFrozenPhysicsTick(level)
+    }
 
     override fun generateSlug(): String {
         return SlugDatapackResolver.generateSlug()

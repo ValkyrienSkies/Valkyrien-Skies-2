@@ -317,6 +317,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     @Unique
     private void vs$postTick() {
         fractionalFluidSources.recoverTransfers(dimensionToLevelMap, fluidOutflowManager);
+        ValkyrienSkiesMod.finishGameTick(vsPipeline.getPhysicsTicks());
         vsPipeline.postTickGame();
         fluidBlockInteractions.tick(shipWorld, dimensionToLevelMap);
         ShipFluidInteraction.prune(shipWorld);

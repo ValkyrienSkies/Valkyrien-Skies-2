@@ -3,6 +3,8 @@ package org.valkyrienskies.mod.common.util
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
+import io.mockk.verify
 import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -11,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.bodies.PhysVsBody
+import org.valkyrienskies.core.api.ships.PhysShip
 import org.valkyrienskies.core.internal.joints.VSFixedJoint
 import org.valkyrienskies.core.internal.joints.VSJoint
 import org.valkyrienskies.core.internal.joints.VSJointPose
@@ -41,6 +44,80 @@ class GameToPhysicsJointBatchTest {
     }
 
     private fun tick() = adapter.physTick(physics, 1.0 / 60.0)
+
+    @Test
+    fun frozenUpdatesApplyStructuralChangesButOnlyTheLastCompletedTickOfForces() {
+        val ship = mockk<PhysShip>(relaxed = true)
+        every { physics.getShipById(3L) } returns ship
+        val id: Long? = 5L
+        var added = -1
+        adapter.addJoint(joint(3L, null)) { added = it }
+        adapter.disableCollisionBetween(3L, id)
+        adapter.enableCollisionBetween(3L, id)
+        adapter.setStatic(3L, true)
+        repeat(100) { i ->
+            val v = Vector3d(i.toDouble())
+            adapter.applyWorldForce(3L, v, v)
+            adapter.applyWorldTorque(3L, v)
+            adapter.applyBodyForce(3L, v, v)
+            adapter.applyBodyTorque(3L, v)
+            adapter.applyModelForce(3L, v, v)
+            adapter.applyModelTorque(3L, v)
+            adapter.applyWorldForceToBodyPos(3L, v, v)
+            adapter.applyWorldForceToModelPos(3L, v, v)
+            adapter.finishGameTick(true)
+            adapter.applyChanges(physics, frozen = true)
+        }
+        assertEquals(0, added)
+        assertEquals(1, inserted.size)
+        verifyOrder {
+            ship.isStatic = true
+            physics.disableCollisionBetween(3L, id)
+            physics.enableCollisionBetween(3L, id)
+        }
+        verify(exactly = 0) { ship.applyWorldTorque(any()) }
+        adapter.applyWorldTorque(3L, Vector3d(-1.0))
+        repeat(2) { tick() }
+        val last = Vector3d(99.0)
+        verify(exactly = 1) {
+            ship.applyWorldForce(last, last)
+            ship.applyWorldTorque(last)
+            ship.applyBodyForce(last, last)
+            ship.applyBodyTorque(last)
+            ship.applyModelForce(last, last)
+            ship.applyModelTorque(last)
+            ship.applyWorldForceToBodyPos(last, last)
+            ship.applyWorldForceToModelPos(last, last)
+        }
+        verify(exactly = 1) { ship.applyWorldTorque(any()) }
+        adapter.finishGameTick(true)
+        adapter.finishGameTick(true)
+        tick()
+        verify(exactly = 1) { ship.applyWorldTorque(any()) }
+        adapter.finishGameTick(false)
+        repeat(2) { adapter.applyWorldTorque(3L, last) }
+        tick()
+        verify(exactly = 3) { ship.applyWorldTorque(any()) }
+    }
+
+    @Test
+    fun aGameFrameCannotUndoAQueuedStaticChangeBeforeTheFirstStep() {
+        val ship = mockk<PhysShip>(relaxed = true)
+        every { physics.getShipById(3L) } returns ship
+        every { ship.isStatic } returns true
+        adapter.setStatic(3L, false)
+        adapter.applyChanges(physics, frozen = true)
+        adapter.applyWorldTorque(3L, Vector3d(1.0))
+        adapter.finishGameTick(true)
+        tick()
+        tick()
+        verifyOrder {
+            ship.isStatic = false
+            ship.isStatic = false
+            ship.applyWorldTorque(any())
+        }
+        verify(exactly = 2) { ship.isStatic = false }
+    }
 
     @Test
     fun waitsForEveryBodyAndPublishesTheWholeChainOnceAfterTheSnapshot() {
