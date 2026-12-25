@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.block.state.BlockState
 import org.joml.Vector3d
 import org.joml.Vector3dc
@@ -176,7 +177,9 @@ object BlockStateInfo {
         if (level is ServerLevel) {
             FractionalFluidSources.forLevel(level)?.takeIf { it.size != 0 }?.let {
                 val fluid = FractionalFluidSources.fluidName(newBlockState)
-                it.reconcileFluid(level.dimensionId, x, y, z, fluid)
+                val sourcePlaced = newBlockState.block is LiquidBlock && newBlockState.fluidState.isSource &&
+                    !prevBlockState.fluidState.isSource
+                it.reconcileFluid(level.dimensionId, x, y, z, fluid, sourcePlaced)
                 if (fluid != null) sourceFillAmount = it.amount(level.dimensionId, x, y, z, fluid)?.toInt()
             }
         }

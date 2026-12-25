@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.common.fluid
 
 import net.minecraft.core.BlockPos
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.tags.FluidTags
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
@@ -10,6 +11,7 @@ import net.minecraft.world.level.chunk.LevelChunk
 import org.joml.Vector3d
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.IShipActiveChunksSet
+import org.valkyrienskies.mod.common.BlockStateInfo
 import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
@@ -31,9 +33,9 @@ object FractionalFluidLifecycle {
     fun tickSettled(level: Level, pos: BlockPos) {
         if (level !is ServerLevel || pos.y <= level.minBuildHeight) return
         val below = pos.below()
-        if (!level.hasChunkAt(below) || !level.getBlockState(below).isAir) return
+        if (!level.hasChunkAt(below)) return
         val state = level.getBlockState(pos)
-        if (state.block !is LiquidBlock || level.getShipManagingPos(pos) != null) return
+        if (state.block !is LiquidBlock) return
         val sources = FractionalFluidSources.forLevel(level) ?: return
         val from = Position(level.dimensionId, pos.x, pos.y, pos.z)
         val to = from.copy(y = below.y)
@@ -43,20 +45,35 @@ object FractionalFluidLifecycle {
             level.scheduleTick(pos, fluid, fluid.getTickDelay(level))
             return
         }
-        if (amount.units.signum() == 0 || amount.fluid != FractionalFluidSources.fluidName(state) ||
-            sources.amounts.containsKey(to)) return
+        if (amount.placing || amount.units.signum() == 0 || amount.fluid != FractionalFluidSources.fluidName(state)) return
+        val above = pos.above()
+        val upstream = level.getBlockState(above)
+        if (!state.fluidState.isSource && upstream.block is LiquidBlock && fluid.isSame(upstream.fluidState.type) &&
+            !FractionalFluidSources.owns(level, above)) {
+            sources.reconcileFluid(level.dimensionId, pos.x, pos.y, pos.z, null)
+            BlockStateInfo.onSourceAmountChanged(level, pos, state, 255)
+            level.scheduleTick(pos, fluid, fluid.getTickDelay(level))
+            return
+        }
+        if (sources.amounts.containsKey(to)) return
+        val support = level.getBlockState(below)
+        if (!support.isAir && (!state.fluidState.`is`(FluidTags.WATER) || amount.units < MIN_SETTLED_UNITS ||
+                !RetainedFluidBlockInteractions.isWaterBreakable(support))) return
+        val ship = level.getShipManagingPos(pos)
         val transfer = try {
-            beginMove(level, setOf(pos), null, null, pos, below, false)
+            beginMove(level, setOf(pos), ship, ship, pos, below, false)
         } catch (_: FractionalFluidSources.StorageCapacityException) {
             level.scheduleTick(pos, fluid, fluid.getTickDelay(level))
             return
         } ?: return
         transfer.use {
+            if (!support.isAir && !level.destroyBlock(below, true)) return
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)
             if (!level.getBlockState(pos).isAir) {
                 level.scheduleTick(pos, fluid, fluid.getTickDelay(level))
                 return
             }
+            if (ship != null && below.y < (ship.shipAABB?.minY() ?: pos.y)) return
             if (level.getBlockState(below).isAir && level.setBlock(below, state, Block.UPDATE_ALL)) it.complete()
         }
     }
