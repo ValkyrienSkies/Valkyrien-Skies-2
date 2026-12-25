@@ -39,7 +39,7 @@ import org.valkyrienskies.mod.common.render.ShipImage;
  */
 final class VsShipShade {
     /** What a ship is in the buffer: VsfShip in the shaders. */
-    private static final int RECORD_INTS = 22;
+    private static final int RECORD_INTS = 24;
     /** The most cells one ship's boxes can have; for all ships' together see VsShipBudget. */
     private static final int MAX_CELLS = 1 << 21;
     /** How many cells are worked out at once: what the two light buffers have to hold. */
@@ -51,8 +51,10 @@ final class VsShipShade {
     private static final int LAMP_CELLS_A_FRAME = 1 << 19;
     /** Ints at the end of the buffer, the first of them where the table of columns starts. */
     static final int FOOTER_INTS = 4;
-    // Flags in a record; VSF_* in the shaders.
-    private static final int ONLY_FLOOD = 1 << 29, LAMPS = 1 << 30, SHADE = 1 << 31;
+    /** The columns' lists: blocks to a column's side, as a shift, and what tells an entry for a ship's lamps from its shade. */
+    private static final int COLUMN = 3, OF_LAMPS = 1 << 28;
+    /** As many as an entry can tell apart. */
+    private static final int MAX_SHIPS = 1 << 16;
     /** How far light goes from full to none. */
     private static final int SPREADS = 14;
     private static final int TILE = VsComputeProgram.LOCAL_SIZE;
@@ -105,7 +107,12 @@ final class VsShipShade {
 
         /** Last, since its size changes. */
         int flatData() {
-            return lampData() + (reach > 0 ? 2 * words(reach) : 0);
+            return lampData() + (reach > 0 ? 2 * words(reach) + coarseWords() : 0);
+        }
+
+        /** Of the most lamplight near each 4 by 4 by 4 cells; see vs_lamp_coarse.comp. */
+        int coarseWords() {
+            return ((((sizeX + 2 * reach) >> 2) + 1) * (((sizeY + 2 * reach) >> 2) + 1) * (((sizeZ + 2 * reach) >> 2) + 1) + 3) / 4;
         }
 
         int cells(final int margin) {
@@ -163,7 +170,7 @@ final class VsShipShade {
     private long columnsOf = Long.MIN_VALUE;
     private final IntArrayList entries = new IntArrayList();
 
-    private VsComputeProgram tops, direct, spread, corners, flat, lampSpread, lampCorners;
+    private VsComputeProgram tops, direct, spread, corners, flat, lampSpread, lampCorners, lampCoarse;
     /** For -Dvs.floodtrace: where to say how long each step takes, or null. */
     VsGpuTimes times;
     private int shadesBuffer, tilesBuffer, blocksBuffer, topsBuffer, lightA, lightB;
@@ -255,6 +262,10 @@ final class VsShipShade {
         budget.settle();
         for (final Box box : boxes) box.strength = budget.share(box.distance);
         boxes.removeIf(box -> box.strength <= 0.0f);
+        if (boxes.size() > MAX_SHIPS) {
+            boxes.sort(java.util.Comparator.comparingDouble(box -> box.distance));
+            boxes.subList(MAX_SHIPS, boxes.size()).clear();
+        }
     }
 
     /** Of the ships that have tilted, picks those that keep the shade they have for this frame; see CELLS_A_FRAME. */
@@ -398,9 +409,9 @@ final class VsShipShade {
     }
 
     /**
-     * The ships that can matter in each column of 16 by 16 blocks, as vsf_column reads them: the first column's x, how many x
-     * there are, and for each where its row is; a row is the first z, how many, and for each where its list is; a list is how
-     * many ships, and for each its record and between which y it matters. Positions are from the start of the table here;
+     * The ships that can matter in each column of 8 by 8 blocks, as vsf_column reads them: the first column's x, how many x
+     * there are, where the records are, and for each x where its row is; a row is the first z, how many, and for each where its list is; a list is how
+     * many entries, and two ints for each. Positions are from the start of the table here;
      * {@link #update} adds where that is. 0 stands for nothing.
      *
      * <p>A ship's shadow goes straight down, however far, so it is in one list for all of a column's height.
@@ -420,27 +431,22 @@ final class VsShipShade {
         columnsOf = where;
         // A triangle's corners look 1.5 blocks past themselves, half a block out of its face.
         final double margin = 2.5;
-        // Four ints for every ship in every column: x, z, the ship, between which y.
+        // Four ints for every ship in every column: x, z, and the two of its entry. One for its shade, straight down however
+        // far, and one for its lamps, or for all of one without boxes.
         entries.clear();
-        int x0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE;
         for (int i = 0; i < boxes.size(); i++) {
             final Box box = boxes.get(i);
-            final double shadow = box.shades ? margin : Double.NEGATIVE_INFINITY;
-            final double light = box.voxels == null ? 15.0 + margin : box.reach > 0 ? box.reach + margin : Double.NEGATIVE_INFINITY;
-            final double far = Math.max(shadow, light);
-            final int high = height(box.maxY + far);
-            for (int x = (int) Math.floor(box.minX - far) >> 4; x <= (int) Math.floor(box.maxX + far) >> 4; x++) {
-                x0 = Math.min(x0, x);
-                x1 = Math.max(x1, x);
-                final boolean underX = overlaps(x, box.minX - margin, box.maxX + margin);
-                for (int z = (int) Math.floor(box.minZ - far) >> 4; z <= (int) Math.floor(box.maxZ + far) >> 4; z++) {
-                    final boolean under = box.shades && box.voxels != null && underX && overlaps(z, box.minZ - margin, box.maxZ + margin);
-                    entries.add(x);
-                    entries.add(z);
-                    entries.add(i);
-                    entries.add((under ? Short.MIN_VALUE : height(box.minY - far)) & 0xFFFF | high << 16);
-                }
+            if (box.voxels == null) {
+                addEntries(box, i, 15.0 + margin, height(box.minY - 15.0 - margin));
+                continue;
             }
+            if (box.shades) addEntries(box, i, margin, Short.MIN_VALUE);
+            if (box.reach > 0) addEntries(box, i | OF_LAMPS, box.reach + margin, height(box.minY - box.reach - margin));
+        }
+        int x0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE;
+        for (int k = 0; k < entries.size(); k += 4) {
+            x0 = Math.min(x0, entries.getInt(k));
+            x1 = Math.max(x1, entries.getInt(k));
         }
         columnInts = 0;
         if (entries.isEmpty()) return;
@@ -454,7 +460,7 @@ final class VsShipShade {
             from[x] = Math.min(from[x], z);
             to[x] = Math.max(to[x], z);
         }
-        int size = 2 + width;
+        int size = 3 + width;
         for (int x = 0; x < width; x++) {
             if (from[x] > to[x]) continue;
             row[x] = size;
@@ -467,7 +473,7 @@ final class VsShipShade {
         columns[0] = x0;
         columns[1] = width;
         for (int x = 0; x < width; x++) {
-            columns[2 + x] = row[x];
+            columns[3 + x] = row[x];
             if (row[x] == 0) continue;
             columns[row[x]] = from[x];
             columns[row[x] + 1] = to[x] - from[x] + 1;
@@ -496,8 +502,22 @@ final class VsShipShade {
         columnInts = size;
     }
 
-    private static boolean overlaps(final int column, final double min, final double max) {
-        return column >= (int) Math.floor(min) >> 4 && column <= (int) Math.floor(max) >> 4;
+    /** An entry in every column within {@code far} of a ship's box, from {@code low} up; see vsf_column for what is in one. */
+    private void addEntries(final Box box, final int what, final double far, final int low) {
+        final int minX = (int) Math.floor(box.minX - far), maxX = (int) Math.floor(box.maxX + far),
+            minZ = (int) Math.floor(box.minZ - far), maxZ = (int) Math.floor(box.maxZ + far);
+        final int heights = low & 0xFFFF | height(box.maxY + far) << 16;
+        final int last = (1 << COLUMN) - 1;
+        for (int x = minX >> COLUMN; x <= maxX >> COLUMN; x++) {
+            final int fromX = Math.max(minX - (x << COLUMN), 0), toX = Math.min(maxX - (x << COLUMN), last);
+            for (int z = minZ >> COLUMN; z <= maxZ >> COLUMN; z++) {
+                final int fromZ = Math.max(minZ - (z << COLUMN), 0), toZ = Math.min(maxZ - (z << COLUMN), last);
+                entries.add(x);
+                entries.add(z);
+                entries.add(what | fromX << 16 | toX << 19 | fromZ << 22 | toZ << 25);
+                entries.add(heights);
+            }
+        }
     }
 
     private static int height(final double y) {
@@ -507,18 +527,16 @@ final class VsShipShade {
     /** Puts where things are in the buffer in place of where they are in the table. {@code at}: where the table is. */
     private void placeColumns(final int[] out, final int offset, final int at, final int records) {
         System.arraycopy(columns, 0, out, offset, columnInts);
+        out[offset + 2] = records;
         final int width = columns[1];
         for (int x = 0; x < width; x++) {
-            final int row = columns[2 + x];
+            final int row = columns[3 + x];
             if (row == 0) continue;
-            out[offset + 2 + x] = at + row;
+            out[offset + 3 + x] = at + row;
             for (int z = 0; z < columns[row + 1]; z++) {
                 final int list = columns[row + 2 + z];
                 if (list == 0) continue;
                 out[offset + row + 2 + z] = at + list;
-                for (int n = 0; n < columns[list]; n++) {
-                    out[offset + list + 1 + 2 * n] = records + columns[list + 1 + 2 * n] * RECORD_INTS;
-                }
             }
         }
     }
@@ -573,6 +591,7 @@ final class VsShipShade {
             flat = VsComputeProgram.load("vs_shade_flat.comp");
             lampSpread = VsComputeProgram.load("vs_lamp_spread.comp");
             lampCorners = VsComputeProgram.load("vs_lamp_corners.comp");
+            lampCoarse = VsComputeProgram.load("vs_lamp_coarse.comp");
         }
         inParts(shade, false, sections, tail);
         inParts(lamps, true, sections, tail);
@@ -605,7 +624,7 @@ final class VsShipShade {
             z = only ? (int) Math.ceil(box.maxZ - box.minZ) : box.sizeZ + 2;
         out[at + 8] = x | y << 16;
         out[at + 9] = z | (only ? 0 : box.reach) << 16 | box.nearestAxis << 24;
-        out[at + 10] = only ? ONLY_FLOOD : tail + box.start | (box.shades ? SHADE : 0) | (box.lampsBuilt ? LAMPS : 0);
+        out[at + 10] = tail + box.shadeData();
         out[at + 11] = ox;
         out[at + 12] = oy;
         out[at + 13] = oz;
@@ -615,6 +634,8 @@ final class VsShipShade {
         out[at + 17] = box.alone ? 1 : 0;
         out[at + 18] = Float.floatToRawIntBits(box.flooded);
         for (int i = 0; i < 3; i++) out[at + 19 + i] = Float.floatToRawIntBits((float) box.up.get(i));
+        out[at + 22] = !only && box.reach > 0 && box.lampsBuilt ? tail + box.lampData() : 0;
+        out[at + 23] = tail + box.flatData();
     }
 
     /** Works these ships' shade out, or with {@code lamps} their lamplight. */
@@ -723,14 +744,7 @@ final class VsShipShade {
             final int rays = many ? FEW_RAYS : RAYS;
             if (!lamps) {
                 bind(6, topsBuffer);
-                final long list = MemoryUtil.nmemAllocChecked(topTiles.size() * 4L);
-                try {
-                    MemoryUtil.memIntBuffer(list, topTiles.size()).put(topTiles.elements(), 0, topTiles.size());
-                    tilesBuffer = upload(tilesBuffer, topTiles.size() * 4L, list);
-                } finally {
-                    MemoryUtil.nmemFree(list);
-                }
-                bind(1, tilesBuffer);
+                uploadTiles(topTiles);
                 tops.bind();
                 tops.set("u_Tops", perSide);
                 GL43.glDispatchCompute(topTiles.size() / 2, 1, 1);
@@ -755,6 +769,19 @@ final class VsShipShade {
             (lamps ? lampCorners : corners).bind();
             GL43.glDispatchCompute(wordTiles, 1, 1);
             step("corners");
+            if (lamps) {
+                GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                final IntArrayList coarseTiles = new IntArrayList();
+                for (int i = 0; i < ships.size(); i++) {
+                    for (int w = 0; w < ships.get(i).coarseWords(); w += TILE) {
+                        coarseTiles.add(i);
+                        coarseTiles.add(w);
+                    }
+                }
+                uploadTiles(coarseTiles);
+                lampCoarse.bind();
+                GL43.glDispatchCompute(coarseTiles.size() / 2, 1, 1);
+            }
             if (!lamps) {
                 tilesBuffer = upload(tilesBuffer, flatTiles * 8L, tiles + (cellTiles + wordTiles) * 8L);
                 bind(1, tilesBuffer);
@@ -780,6 +807,17 @@ final class VsShipShade {
             MemoryUtil.nmemFree(blocks);
             if (start != MemoryUtil.NULL) MemoryUtil.nmemFree(start);
         }
+    }
+
+    private void uploadTiles(final IntArrayList tiles) {
+        final long list = MemoryUtil.nmemAllocChecked(tiles.size() * 4L);
+        try {
+            MemoryUtil.memIntBuffer(list, tiles.size()).put(tiles.elements(), 0, tiles.size());
+            tilesBuffer = upload(tilesBuffer, tiles.size() * 4L, list);
+        } finally {
+            MemoryUtil.nmemFree(list);
+        }
+        bind(1, tilesBuffer);
     }
 
     private void step(final String name) {
@@ -845,10 +883,10 @@ final class VsShipShade {
     }
 
     void delete() {
-        for (final VsComputeProgram program : new VsComputeProgram[] {tops, direct, spread, corners, flat, lampSpread, lampCorners}) {
+        for (final VsComputeProgram program : new VsComputeProgram[] {tops, direct, spread, corners, flat, lampSpread, lampCorners, lampCoarse}) {
             if (program != null) program.delete();
         }
-        tops = direct = spread = corners = flat = lampSpread = lampCorners = null;
+        tops = direct = spread = corners = flat = lampSpread = lampCorners = lampCoarse = null;
         for (final int buffer : new int[] {shadesBuffer, tilesBuffer, blocksBuffer, topsBuffer, lightA, lightB}) {
             if (buffer != 0) GL15.glDeleteBuffers(buffer);
         }

@@ -56,41 +56,49 @@ float vsf_upInto(vec3 p, vec3 up, vec3 lo, vec3 hi) {
 uint vsf_shipWord(int at) { return texelFetch(u_VsWorldFromShipSections, at).r; }
 float vsf_shipFloat(int at) { return uintBitsToFloat(vsf_shipWord(at)); }
 
-// A ship's record, as VsShipShade writes it (RECORD_INTS).
+// A ship's record, as VsShipShade writes it (RECORD_INTS). Its shade and its lamps are looked up apart, each with what of
+// this it needs.
 struct VsfShip {
     vec4 turn;       // with .move and .scale takes a point from .origin to its box's cells
     vec3 move;
     float scale;
     ivec3 dims;      // the size of the shade's box
     int reach;       // how many cells the lamps' box is wider than the ship on every side, 0 for no lamps
-    uint data;       // where in the section buffer its boxes start, 28 bits, and the flags below
     ivec3 origin;
-    vec3 up;         // the world's up in its axes that its shade is for, which a tilting ship is a few frames ahead of
-    ivec2 map;       // the size of the map of its shadow, for all that is below it (compute/vs_shade_flat.comp)
-    int nearest;     // which of the ship's axes the world's up is nearest to
     float strength;  // how much of its light and shade there is: less than 1 on the way to being too far off to be worth it
 };
-const uint VSF_BOX_START = 0x0FFFFFFFu;
-const uint VSF_BOX_LAMPS = 1u << 30u;
-const uint VSF_BOX_SHADE = 1u << 31u;
-const uint VSF_ONLY_FLOOD = 1u << 29u;       // no boxes, for it is cut by a portal: .dims is its size in the world
+struct VsfMap {
+    int shade;       // where in the section buffer the shade's box starts
+    int map;         // and the map of its shadow, for all that is below it (compute/vs_shade_flat.comp)
+    ivec2 size;      // of the map
+    int nearest;     // which of the ship's axes the world's up is nearest to
+    vec3 up;         // the world's up in its axes that its shade is for, which a tilting ship is a few frames ahead of
+};
 
 VsfShip vsf_ship(int at) {
     VsfShip ship;
     ship.turn = vec4(vsf_shipFloat(at), vsf_shipFloat(at + 1), vsf_shipFloat(at + 2), vsf_shipFloat(at + 3));
     ship.move = vec3(vsf_shipFloat(at + 4), vsf_shipFloat(at + 5), vsf_shipFloat(at + 6));
     ship.scale = vsf_shipFloat(at + 7);
-    uint xy = vsf_shipWord(at + 8), z = vsf_shipWord(at + 9), map = vsf_shipWord(at + 14);
+    uint xy = vsf_shipWord(at + 8), z = vsf_shipWord(at + 9);
     ship.dims = ivec3(xy & 0xFFFFu, xy >> 16u, z & 0xFFFFu);
     ship.reach = int((z >> 16u) & 0xFFu);
-    ship.nearest = int(z >> 24u);
-    ship.data = vsf_shipWord(at + 10);
     ship.origin = ivec3(vsf_shipWord(at + 11), vsf_shipWord(at + 12), vsf_shipWord(at + 13));
-    ship.map = ivec2(map & 0xFFFFu, map >> 16u);
     ship.strength = vsf_shipFloat(at + 15);
-    ship.up = vec3(vsf_shipFloat(at + 19), vsf_shipFloat(at + 20), vsf_shipFloat(at + 21));
     return ship;
 }
+VsfMap vsf_map(int at) {
+    VsfMap map;
+    uint size = vsf_shipWord(at + 14);
+    map.size = ivec2(size & 0xFFFFu, size >> 16u);
+    map.nearest = int(vsf_shipWord(at + 9) >> 24u);
+    map.shade = int(vsf_shipWord(at + 10));
+    map.map = int(vsf_shipWord(at + 23));
+    map.up = vec3(vsf_shipFloat(at + 19), vsf_shipFloat(at + 20), vsf_shipFloat(at + 21));
+    return map;
+}
+// Where its lamps' box starts, 0 while that is not worked out.
+int vsf_lamps(int at) { return int(vsf_shipWord(at + 22)); }
 // Only the vertex stage looks at these.
 int vsf_shipIndex(int at) { return int(vsf_shipWord(at + 16)); }
 bool vsf_shipAlone(int at) { return vsf_shipWord(at + 17) != 0u; }
@@ -104,18 +112,24 @@ vec3 vsf_inBox(VsfShip ship, vec3 rel, ivec3 renderOrigin, vec3 normal) {
 int vsf_boxWords(ivec3 dims) {
     return ((dims.x + 1) * (dims.y + 1) * (dims.z + 1) + 3) >> 2;
 }
-// The lamps' box comes after the shade's. It has a second plane, what the ship's own hull keeps of their light.
+// The lamps' box has a second plane behind the first, what the ship's own hull keeps of their light, and behind that
+// the most light near each 4 by 4 by 4 of its cells (compute/vs_lamp_coarse.comp).
 vec3 vsf_lampPoint(VsfShip ship, vec3 p) { return p + float(ship.reach) - 1.0; }
 ivec3 vsf_lampDims(VsfShip ship) { return ship.dims - 2 + 2 * ship.reach; }
-int vsf_lampStart(VsfShip ship) {
-    // Whether there is a shade before it: a ship has a map as well then.
-    return int(ship.data & VSF_BOX_START) + (ship.map.x > 0 ? vsf_boxWords(ship.dims) : 0);
+
+// Whether there is any lamplight of the ship within 1.5 cells of q, a point of the lamps' box or just outside it.
+bool vsf_anyLampsNear(int lamps, ivec3 dims, vec3 q) {
+    ivec3 blocks = (dims >> 2) + 1;
+    ivec3 c = clamp(ivec3(floor(q * 0.25)), ivec3(0), blocks - 1);
+    int k = c.x + blocks.x * (c.z + blocks.z * c.y);
+    return ((vsf_shipWord(lamps + 2 * vsf_boxWords(dims) + (k >> 2)) >> uint((k & 3) << 3)) & 0xFFu) != 0u;
 }
 
 // The shade on the map straight under p, in levels. up: the world's up in the ship's axes.
-float vsf_mapShade(VsfShip ship, vec3 up, vec3 p) {
+float vsf_mapShade(VsfShip ship, VsfMap map, vec3 p) {
     // Two of the ship's axes laid level, and evened out so that they are square to one another. VsShipShade.layFlat has the same.
-    int near = ship.nearest;
+    int near = map.nearest;
+    vec3 up = map.up;
     vec3 a = -up * up[(near + 1) % 3], b = -up * up[(near + 2) % 3];
     a[(near + 1) % 3] += 1.0;
     b[(near + 2) % 3] += 1.0;
@@ -123,15 +137,14 @@ float vsf_mapShade(VsfShip ship, vec3 up, vec3 p) {
     b = normalize(b);
     vec3 sum = normalize(a + b), diff = normalize(a - b);
     p -= 0.5 * vec3(ship.dims);
-    vec2 at = vec2(dot(p, sum + diff), dot(p, sum - diff)) * 0.70710678 + 0.5 * vec2(ship.map);
-    if (any(lessThan(at, vec2(0.0))) || any(greaterThanEqual(at, vec2(ship.map)))) return 0.0;
+    vec2 at = vec2(dot(p, sum + diff), dot(p, sum - diff)) * 0.70710678 + 0.5 * vec2(map.size);
+    if (any(lessThan(at, vec2(0.0))) || any(greaterThanEqual(at, vec2(map.size)))) return 0.0;
     ivec2 c = ivec2(at);
     vec2 f = at - vec2(c);
-    // Behind the lamps' two planes, if it has any.
-    int data = vsf_lampStart(ship) + (ship.reach > 0 ? 2 * vsf_boxWords(vsf_lampDims(ship)) : 0);
+    int data = map.map;
     vec2 row[2];
     for (int i = 0; i < 2; i++) {
-        int k = c.x + (ship.map.x + 1) * (c.y + i);
+        int k = c.x + (map.size.x + 1) * (c.y + i);
         uint bytes = texelFetch(u_VsWorldFromShipSections, data + (k >> 2)).r >> uint((k & 3) << 3);
         if ((k & 3) == 3) bytes = (bytes & 0xFFu) | (texelFetch(u_VsWorldFromShipSections, data + (k >> 2) + 1).r << 8u);
         row[i] = vec2(float(bytes & 0xFFu), float((bytes >> 8u) & 0xFFu));
@@ -142,61 +155,75 @@ float vsf_mapShade(VsfShip ship, vec3 up, vec3 p) {
 
 // The sky light one ship takes away at p, a point in its box's cells, in levels. In the box it is the box's, below it the map's, and
 // from the one to the other over the first blocks.
-float vsf_boxShade(VsfShip ship, vec3 p) {
-    if ((ship.data & VSF_BOX_SHADE) == 0u) return 0.0;
+float vsf_boxShade(VsfShip ship, VsfMap map, vec3 p) {
     vec3 size = vec3(ship.dims);
-    vec3 up = ship.up;
-    float t = vsf_upInto(p, up, vec3(0.0), size);
+    float t = vsf_upInto(p, map.up, vec3(0.0), size);
     float below = clamp(t * 0.5, 0.0, 1.0);
     if (t < 0.0) {
-        if (dot(p - 0.5 * size, up) >= 0.0) return 0.0;
+        if (dot(p - 0.5 * size, map.up) >= 0.0) return 0.0;
         below = 1.0;
     }
     // Each called in one place: the driver takes a function's time for every one.
-    float shade = below > 0.0 ? vsf_mapShade(ship, up, p) : 0.0;
+    float shade = below > 0.0 ? vsf_mapShade(ship, map, p) : 0.0;
     if (below < 1.0) {
-        float inBox = vsf_boxLight(int(ship.data & VSF_BOX_START), ship.dims, clamp(p + up * t, vec3(0.0), size));
+        float inBox = vsf_boxLight(map.shade, ship.dims, clamp(p + map.up * t, vec3(0.0), size));
         shade = mix(inBox < 0.0 ? 15.0 : inBox, shade, below);
     }
     return shade * ship.strength;
 }
 
-float vsf_boxLamps(VsfShip ship, vec3 p) {
-    if ((ship.data & VSF_BOX_LAMPS) == 0u) return 0.0;
+float vsf_boxLamps(VsfShip ship, int lamps, vec3 p) {
     ivec3 dims = vsf_lampDims(ship);
     p = vsf_lampPoint(ship, p);
     if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(dims)))) return 0.0;
-    return max(vsf_boxLight(vsf_lampStart(ship), dims, p), 0.0) * ship.strength;
+    return max(vsf_boxLight(lamps, dims, p), 0.0) * ship.strength;
 }
 
-// The ships that can matter anywhere in a column of 16 by 16 blocks of the world, however high or low: where their list
-// starts, 0 for none. It is how many there are, then two words for each: its record, and the blocks up y it matters in,
-// lowest in the low half. VsShipShade.writeColumns.
-int vsf_column(ivec2 column) {
+// The ships that can matter anywhere in a column of 8 by 8 blocks of the world, however high or low: where their list starts,
+// 0 for none, and where the records are (.y). The list is how many entries there are, then two words for each:
+//   what it is of: the number of a record, 16 bits; which blocks of the column it matters in, the first and last along x
+//     and z, 3 bits each; and VSF_OF_LAMPS for the light of its lamps, else it is of its shade, or all of a ship without boxes
+//   the blocks up y it matters in, the lowest in the low half
+// VsShipShade.writeColumns.
+const uint VSF_OF_LAMPS = 1u << 28u;
+const int VSF_COLUMN_SHIFT = 3;
+const int VSF_RECORD_INTS = 24;
+
+ivec2 vsf_column(ivec2 block) {
+    ivec2 column = block >> VSF_COLUMN_SHIFT;
     // The last ints of the buffer say where the table of columns is.
     int table = int(vsf_shipWord(textureSize(u_VsWorldFromShipSections) - 4));
-    if (table == 0) return 0;
+    if (table == 0) return ivec2(0);
     int x = column.x - int(vsf_shipWord(table));
-    if (x < 0 || x >= int(vsf_shipWord(table + 1))) return 0;
-    int row = int(vsf_shipWord(table + 2 + x));
-    if (row == 0) return 0;
+    if (x < 0 || x >= int(vsf_shipWord(table + 1))) return ivec2(0);
+    int row = int(vsf_shipWord(table + 3 + x));
+    if (row == 0) return ivec2(0);
     int z = column.y - int(vsf_shipWord(row));
-    return z < 0 || z >= int(vsf_shipWord(row + 1)) ? 0 : int(vsf_shipWord(row + 2 + z));
+    if (z < 0 || z >= int(vsf_shipWord(row + 1))) return ivec2(0);
+    return ivec2(vsf_shipWord(row + 2 + z), vsf_shipWord(table + 2));
+}
+
+bool vsf_reaches(uint entry, uint heights, ivec3 block) {
+    ivec2 at = block.xz & ((1 << VSF_COLUMN_SHIFT) - 1);
+    ivec2 low = ivec2(entry >> 16u, entry >> 22u) & 7, high = ivec2(entry >> 19u, entry >> 25u) & 7;
+    return all(greaterThanEqual(at, low)) && all(lessThanEqual(at, high))
+        && block.y >= int(heights << 16u) >> 16 && block.y <= int(heights) >> 16;
 }
 
 // 0 when neither the boxes nor the flood could be produced this frame; then ships take no light away and give none, rather than what
 // a grid nothing refreshed has. -1: the boxes only, no flood. 1, or in a ship's program 2 when some ship gives off light: both.
 uniform int u_VsFloodGridValid;
 
+const uint VSF_LIST = 0x0FFFFFFFu;
 const uint VSF_BLOCK_LIGHT = 1u << 28u;  // ships take away some of the world's block light near here
 const uint VSF_GROUPED = 1u << 29u;      // the list is longer than 32: a bit is for as many of it as it takes
 
-// How many of a list of `count` ships there are to a bit.
+// How many of a list of `count` entries there are to a bit.
 int vsf_shipsPerBit(int count) { return (count + 31) >> 5; }
 
 #ifdef VS_SHADE_VERTEX
-// The ships that matter here. .x: where the column's list of them is, 28 bits, and the flags below. Which of the list, a bit
-// each: for their shade .y, for their lamps .z. .w: the record of the ship being drawn, whose lamps do not count, or 0. All of the
+// The ships that matter here. .x: where the column's list of them is, 28 bits, and the flags above. .y: which of the list, a bit
+// each. .z: the record of the ship being drawn, whose lamps do not count, or 0. .w: where the records are. All of the
 // ships that matter, not the first few: beside a triangle that had others of them it was a dark tooth in a light hull.
 // The rest is in the buffer: a varying costs every triangle on screen, and all that is in the records came over in seven of
 // them once, at a quarter of the time a fleet took.
@@ -273,49 +300,45 @@ void vsf_emitShade(vec3 rel, ivec3 renderOrigin, vec3 normal, float vanilla, int
     if (u_VsFloodGridValid == 0) return;
     vec3 out_ = rel + normal * 0.5;
     ivec3 cell = ivec3(floor(out_)) + renderOrigin;
-    int list = vsf_column(cell.xz >> 4);
+    ivec2 column = vsf_column(cell.xz);
+    int list = column.x;
     if (list == 0) return;
     int count = int(vsf_shipWord(list));
     int perBit = vsf_shipsPerBit(count);
     v_VsShadeShips.x = uint(list) | (perBit > 1 ? VSF_GROUPED : 0u);
+    v_VsShadeShips.w = uint(column.y);
 
     // A triangle's points are within 1.5 of each of its corners, so a ship that can matter to one of them does for all three
     // when each looks that much further.
     const float REACH = 1.5;
-    int ships = 0;
-    float shade = -1.0, lamps = 0.0, lampsLost = 0.0, only = 0.0, trust = 1.0;
+    int ships = 0, last = -1;
+    float shade = -1.0, lampsMost = 0.0, lampsLost = 0.0, only = 0.0, trust = 1.0;
     bool lit = false, alone = true;
     for (int i = 0; i < count; i++) {
-        uint heights = vsf_shipWord(list + 2 + 2 * i);
-        if (cell.y < int(heights << 16u) >> 16 || cell.y > int(heights) >> 16) continue;
-        int record = int(vsf_shipWord(list + 1 + 2 * i));
+        uint entry = vsf_shipWord(list + 1 + 2 * i);
+        if (!vsf_reaches(entry, vsf_shipWord(list + 2 + 2 * i), cell)) continue;
+        int record = column.y + int(entry & 0xFFFFu) * VSF_RECORD_INTS;
         VsfShip ship = vsf_ship(record);
         alone = alone && vsf_shipAlone(record);
-        uint bit = 1u << uint(i / perBit);
-        if ((ship.data & VSF_ONLY_FLOOD) != 0u) {
-            // From its box, .move and .dims, out: how far light goes, less at the end of that, where there is little left of it.
+        float flooded = vsf_shipFlooded(record);
+        uint size = vsf_shipWord(record + 14);
+        bool ofLamps = (entry & VSF_OF_LAMPS) != 0u;
+        if (!ofLamps && size == 0u) {
+            // Cut by a portal, and without boxes: .dims is its size in the world. From there, .move and .dims, out: how far
+            // light goes, less at the end of that, where there is little left of it.
             vec3 p = out_ + vec3(renderOrigin - ship.origin) - ship.move;
             vec3 gap = max(max(-p, p - vec3(ship.dims)), vec3(0.0));
             only = max(only, 1.0 - smoothstep(11.0, 15.0, length(gap)));
-            trust = min(trust, vsf_shipFlooded(record));
+            trust = min(trust, flooded);
             ships++;
             continue;
         }
-        if (vsf_shipIndex(record) == selfShip) {
-            v_VsShadeShips.w = uint(record);
-            ship.data &= ~VSF_BOX_LAMPS;
-        }
         vec3 p = vsf_inBox(ship, rel, renderOrigin, normal);
-        vec3 up = ship.up;
         float reach = REACH * ship.scale;
-        bool shades = (ship.data & VSF_BOX_SHADE) != 0u && vsf_upInto(p, up, vec3(-reach - 1.0), vec3(ship.dims) + reach + 1.0) >= 0.0;
-        vec3 q = vsf_lampPoint(ship, p);
-        bool lights = (ship.data & VSF_BOX_LAMPS) != 0u && all(greaterThan(q, vec3(-reach))) && all(lessThan(q, vec3(vsf_lampDims(ship)) + reach));
-        float flooded = vsf_shipFlooded(record);
         if (flooded < 1.0) {
             // The flood does not know this ship, or is about to forget it, and says nothing where it matters. From there on
             // it comes back in gradually. Where this ship's shade falls far below it, that is to the sides.
-            vec3 high = vec3(ship.dims);
+            vec3 high = vec3(ship.dims), up = vsf_map(record).up;
             float t = vsf_upInto(p, up, vec3(0.0), high);
             vec3 to = p + up * max(t, 0.0);
             vec3 gap = max(max(-to, to - high), vec3(0.0));
@@ -323,21 +346,35 @@ void vsf_emitShade(vec3 rel, ivec3 renderOrigin, vec3 normal, float vanilla, int
             if (dot(p - 0.5 * high, up) < 0.0) gap -= up * dot(gap, up);
             trust = min(trust, mix(flooded, 1.0, smoothstep(10.0, 15.0, length(gap) / ship.scale)));
         }
-        if (!shades && !lights) continue;
-        if (shades) v_VsShadeShips.y |= bit;
-        if (lights) v_VsShadeShips.z |= bit;
-        ships++;
-        // The rest is to compare with the flood.
-        if (u_VsFloodGridValid < 0) continue;
-        if (shades) shade = max(shade, vsf_boxShade(ship, p));
-        if (lights) {
-            lit = true;
-            float light = vsf_boxLamps(ship, p);
-            if (light > lamps) {
-                lamps = light;
-                ivec3 dims = vsf_lampDims(ship);
-                lampsLost = max(vsf_boxLight(vsf_lampStart(ship) + vsf_boxWords(dims), dims, clamp(q, vec3(0.0), vec3(dims))), 0.0);
+        if (ofLamps) {
+            if (vsf_shipIndex(record) == selfShip) {
+                v_VsShadeShips.z = uint(record);
+                continue;
             }
+            int lamps = vsf_lamps(record);
+            vec3 q = vsf_lampPoint(ship, p);
+            ivec3 dims = vsf_lampDims(ship);
+            if (lamps == 0 || any(lessThanEqual(q, vec3(-reach))) || any(greaterThanEqual(q, vec3(dims) + reach))) continue;
+            // For most of its box there is none. (Only for cells of a block or more: it looks 1.5 cells around.)
+            if (ship.scale <= 1.001 && !vsf_anyLampsNear(lamps, dims, q)) continue;
+            v_VsShadeShips.y |= 1u << uint(i / perBit);
+            if (record != last) ships++;
+            last = record;
+            // The rest is to compare with the flood.
+            if (u_VsFloodGridValid < 0) continue;
+            lit = true;
+            float light = vsf_boxLamps(ship, lamps, p);
+            if (light > lampsMost) {
+                lampsMost = light;
+                lampsLost = max(vsf_boxLight(lamps + vsf_boxWords(dims), dims, clamp(q, vec3(0.0), vec3(dims))), 0.0);
+            }
+        } else {
+            VsfMap map = vsf_map(record);
+            if (vsf_upInto(p, map.up, vec3(-reach - 1.0), vec3(ship.dims) + reach + 1.0) < 0.0) continue;
+            v_VsShadeShips.y |= 1u << uint(i / perBit);
+            if (record != last) ships++;
+            last = record;
+            if (u_VsFloodGridValid >= 0) shade = max(shade, vsf_boxShade(ship, map, p));
         }
     }
     // No flood, only the ships' own boxes: gpuDynamicLightFlood is off. Each ship's own light then, whatever is in its way.
@@ -385,24 +422,30 @@ bool vsf_asksFlood() {
 // own sky light here.
 vec2 vsf_shipsLight(vec3 rel, ivec3 renderOrigin, vec3 normal, float vanilla) {
     vec2 light = vec2(0.0);
-    int list = int(v_VsShadeShips.x & VSF_BOX_START);
+    int list = int(v_VsShadeShips.x & VSF_LIST);
     int count = 32, perBit = 1;
     if ((v_VsShadeShips.x & VSF_GROUPED) != 0u) {
         count = int(vsf_shipWord(list));
         perBit = vsf_shipsPerBit(count);
     }
     int i = 0;
-    for (uvec2 left = v_VsShadeShips.yz; (left.x | left.y) != 0u; left >>= 1u, i += perBit) {
-        if (((left.x | left.y) & 1u) == 0u) continue;
+    for (uint left = v_VsShadeShips.y; left != 0u; left >>= 1u, i += perBit) {
+        if ((left & 1u) == 0u) continue;
         for (int k = i; k < min(i + perBit, count); k++) {
-            int record = int(vsf_shipWord(list + 1 + 2 * k));
-            VsfShip ship = vsf_ship(record);
-            // What the vertex stage found it is needed for. Another ship of the same bit turns out not to be here.
-            if ((ship.data & VSF_ONLY_FLOOD) != 0u) continue;
-            if ((left.x & 1u) == 0u) ship.data &= ~VSF_BOX_SHADE;
-            if ((left.y & 1u) == 0u || uint(record) == v_VsShadeShips.w) ship.data &= ~VSF_BOX_LAMPS;
-            vec3 p = vsf_inBox(ship, rel, renderOrigin, normal);
-            light = max(light, vec2(vsf_boxShade(ship, p), vsf_boxLamps(ship, p)));
+            uint entry = vsf_shipWord(list + 1 + 2 * k);
+            int record = int(v_VsShadeShips.w) + int(entry & 0xFFFFu) * VSF_RECORD_INTS;
+            // With more than one to a bit there are some that do not matter here: they turn out to add nothing.
+            if ((entry & VSF_OF_LAMPS) != 0u) {
+                int lamps = vsf_lamps(record);
+                if (lamps == 0 || uint(record) == v_VsShadeShips.z) continue;
+                VsfShip ship = vsf_ship(record);
+                light.y = max(light.y, vsf_boxLamps(ship, lamps, vsf_inBox(ship, rel, renderOrigin, normal)));
+            } else {
+                VsfMap map = vsf_map(record);
+                if (map.size.x == 0) continue;
+                VsfShip ship = vsf_ship(record);
+                light.x = max(light.x, vsf_boxShade(ship, map, vsf_inBox(ship, rel, renderOrigin, normal)));
+            }
         }
     }
     return vec2(max(vanilla + light.x - 15.0, 0.0), light.y);

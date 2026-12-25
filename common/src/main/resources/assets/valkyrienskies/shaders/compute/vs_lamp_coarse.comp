@@ -1,0 +1,39 @@
+#version 430
+
+// The most light of a ship's lamps anywhere near, for blocks of 4 by 4 by 4 of its box's cells, a byte each. The box of
+// light around a ship is dark for the greater part, and the vertices of what is there leave the ship out by this
+// (vs_ship_shade.glsl). Comes after both planes of vs_lamp_corners.comp, from the first of them.
+
+layout(local_size_x = 256) in;
+#include "vs_shade_common.glsl"
+layout(std430, binding = 5) buffer VsSections { uint vs_sections[]; };
+
+void main() {
+    ivec2 tile = vs_shadeTiles[gl_WorkGroupID.x];
+    VsShade s = vs_shades[tile.x];
+    int word = tile.y + int(gl_LocalInvocationID.x);
+    ivec3 corners = s.dims.xyz + 1, blocks = (s.dims.xyz >> 2) + 1;
+    int count = blocks.x * blocks.y * blocks.z;
+    if (word * 4 >= count) return;
+    uint packed_ = 0u;
+    for (int b = 0; b < 4; b++) {
+        int i = word * 4 + b;
+        if (i >= count) break;
+        // A vertex anywhere in the block, up to 1.5 cells from it any point of its triangles, and the corners around that.
+        ivec3 block = vs_shadeCell(i, blocks) * 4;
+        ivec3 low = max(block - 2, ivec3(0)), high = min(block + 6, corners - 1);
+        uint most = 0u;
+        for (int y = low.y; y <= high.y; y++) {
+            for (int z = low.z; z <= high.z; z++) {
+                for (int x = low.x; x <= high.x; x++) {
+                    int k = vs_shadeIndex(ivec3(x, y, z), corners);
+                    uint light = (vs_sections[s.starts.y + (k >> 2)] >> uint((k & 3) << 3)) & 0xFFu;
+                    if (light != 255u) most = max(most, light);
+                }
+            }
+        }
+        packed_ |= most << (8 * b);
+    }
+    int planes = 2 * ((corners.x * corners.y * corners.z + 3) / 4);
+    vs_sections[s.starts.y + planes + word] = packed_;
+}
