@@ -246,13 +246,13 @@ object EntityDragger {
      * Checks if the entity is a ServerPlayer and has a [serverRelativePlayerPosition] set. If it does, returns that, which is in ship space; otherwise, returns worldspace eye position.
      */
     fun Entity.serversideEyePosition(): Vec3 {
-        if (this is IEntityDraggingInformationProvider && this.draggingInformation.isEntityBeingDraggedByAShip()) {
-            if (this.draggingInformation.bestRelativeEntityPosition() != null) {
-                return this.draggingInformation.bestRelativeEntityPosition()!!.add(0.0, this.getEyeHeight(pose).toDouble(), 0.0,
-                    Vector3d())!!.toMinecraft()
-            }
-        }
-        return this.eyePosition
+        if (this !is IEntityDraggingInformationProvider) return eyePosition
+        val info = draggingInformation
+        if (!info.isEntityBeingDraggedByAShip()) return eyePosition
+        val feet = info.bestRelativeEntityPosition() ?: return eyePosition
+        val ship = info.lastShipStoodOn?.let { level().allShips.getById(it) } ?: return eyePosition
+        return info.worldToSupport(ship).transformDirection(0.0, eyeHeight.toDouble(), 0.0, Vector3d())
+            .add(feet).toMinecraft()
     }
 
     /**
