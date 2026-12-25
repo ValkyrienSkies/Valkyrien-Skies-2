@@ -76,6 +76,7 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver;
 import org.valkyrienskies.mod.common.config.MassDatapackResolver;
+import org.valkyrienskies.mod.common.assembly.ShipModelOffset;
 import org.valkyrienskies.mod.common.distant.DistantShipServer;
 import org.valkyrienskies.mod.common.fluid.VanillaFluidFlowWindProvider;
 import org.valkyrienskies.mod.common.fluid.FluidSourceWithdrawalHandler;
@@ -676,6 +677,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
                     final ChunkPos pos = source.getPos();
                     final var ship = shipWorld.getAllShips().getByChunkPos(pos.x, pos.z, srcDimension);
                     if (ship != null) {
+                        ShipModelOffset.shiftHeight(ship, offsetY);
                         DistantShipServer.onShipDimensionChanged(ship.getId());
                         break;
                     }

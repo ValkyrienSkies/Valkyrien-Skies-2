@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.common.assembly
 
+import com.google.common.collect.HashBiMap
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.multiplayer.ClientPacketListener
@@ -27,6 +28,7 @@ import org.valkyrienskies.mod.common.config.usesTerrainChunkRenderer
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.networking.PacketRestartChunkUpdates
 import org.valkyrienskies.mod.common.networking.PacketStopChunkUpdates
+import org.valkyrienskies.mod.common.render.batched.DistantShips
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
@@ -60,9 +62,39 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
 
     private val modelOffsets = ConcurrentHashMap<Long, ShipModelOffset>()
 
+    private val distantClaims = HashBiMap.create<Long, Long>()
+
     fun setModelOffset(claim: Long, offset: ShipModelOffset) {
-        modelOffsets[claim] = offset
+        if (modelOffsets.put(claim, offset) == offset) return
+        val minecraft = Minecraft.getInstance()
+        val level = minecraft.level ?: return
+        distantClaims.inverse()[claim]?.let { DistantShips.invalidateModel(level, it) }
+        val ship = loadedShipClaims[claim] ?: return
+        val chunks = (level.chunkSource as? ClientChunkCacheDuck)?.`vs$getShipChunks`() ?: return
+        ship.activeChunksSet.forEach { x, z ->
+            val chunk = chunks[ChunkPos.asLong(x, z)] ?: return@forEach
+            for (i in chunk.sections.indices) {
+                if (chunk.sections[i].hasOnlyAir()) continue
+                val y = chunk.getSectionYFromSectionIndex(i)
+                minecraft.levelRenderer.setSectionDirty(x, y, z)
+                ShipBatchRenderer.INSTANCE.markSectionDirty(ship.id, x, y, z)
+            }
+        }
     }
+
+    fun trackDistantShip(id: Long, bounds: IntArray) {
+        distantClaims.forcePut(id, ChunkClaim.getClaimThenToLong(bounds[0] shr 4, bounds[2] shr 4))
+    }
+
+    fun forgetDistantShips(ids: LongArray) {
+        for (id in ids) {
+            val claim = distantClaims.remove(id) ?: continue
+            if (!loadedShipClaims.containsKey(claim)) modelOffsets.remove(claim)
+        }
+    }
+
+    fun distantShipAt(pos: BlockPos): Long? =
+        distantClaims.inverse()[ChunkClaim.getClaimThenToLong(pos.x shr 4, pos.z shr 4)]
 
     fun modelPosition(pos: BlockPos): BlockPos {
         if (modelOffsets.isEmpty()) return pos
@@ -72,7 +104,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
 
     private val shipQueuedUpdates = ConcurrentHashMap<ChunkClaim, ConcurrentLinkedQueue<Update>>()
     private val queuedUpdates = ConcurrentHashMap<ChunkPos, ConcurrentLinkedQueue<Packet<*>>>()
-    private val loadedShipClaims = ConcurrentHashMap.newKeySet<ChunkClaim>()
+    private val loadedShipClaims = ConcurrentHashMap<Long, ClientShip>()
     private val stalledChunks = AssemblyChunkHolds()
     // Guard flag to prevent re-entrant throttling when drainDeferredBatch dispatches packets
     private var dispatching = false
@@ -81,7 +113,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     private val unloadListener = vsApi.shipUnloadEventClient.on { ev -> onShipUnload(ev.ship) }
 
     private fun onShipLoad(ship: ClientShip) {
-        loadedShipClaims.add(ship.chunkClaim)
+        loadedShipClaims[ship.chunkClaim.toLong()] = ship
         releaseQueuedShipUpdates(ship.chunkClaim, "ship ID=${ship.id}")
         val player = Minecraft.getInstance().player
         if (player is PlayerKnownShipsDuck) {
@@ -102,14 +134,14 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
 
         for (ship in level.shipObjectWorld.loadedShips) {
             if (ship.chunkClaimDimension == level.dimensionId) {
-                loadedShipClaims.add(ship.chunkClaim)
+                loadedShipClaims[ship.chunkClaim.toLong()] = ship
                 releaseQueuedShipUpdates(ship.chunkClaim, "loaded ship claim reconciliation")
             }
         }
     }
 
     private fun isLoadedShipClaim(claim: ChunkClaim): Boolean =
-        loadedShipClaims.contains(claim)
+        loadedShipClaims.containsKey(claim.toLong())
 
     // Drop any packets queued for a ship's claim once the ship goes away.
     // Without this, packets that arrived between the final tick-drain and
@@ -117,8 +149,9 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     // allocates a fresh claim so they'd never be triggered — which both
     // bloats memory and costs hash lookups on every subsequent queue() call.
     private fun onShipUnload(ship: ClientShip) {
-        modelOffsets.remove(ship.chunkClaim.toLong())
-        loadedShipClaims.remove(ship.chunkClaim)
+        val claim = ship.chunkClaim.toLong()
+        if (!distantClaims.containsValue(claim)) modelOffsets.remove(claim)
+        loadedShipClaims.remove(claim)
         shipQueuedUpdates.remove(ship.chunkClaim)
     }
 
@@ -130,7 +163,15 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         }
     }
 
+    fun clearDistantShips() {
+        for (claim in distantClaims.values) {
+            if (!loadedShipClaims.containsKey(claim)) modelOffsets.remove(claim)
+        }
+        distantClaims.clear()
+    }
+
     fun onLevelChange() {
+        clearDistantShips()
         stalledChunks.clear()
         queuedUpdates.clear()
         shipQueuedUpdates.clear()

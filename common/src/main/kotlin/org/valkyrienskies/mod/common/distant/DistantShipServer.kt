@@ -28,6 +28,7 @@ import org.valkyrienskies.core.api.ships.properties.ShipTransform
 import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.core.util.signedDistanceTo
 import org.valkyrienskies.mod.common.VS2ChunkAllocator
+import org.valkyrienskies.mod.common.assembly.ShipModelOffset
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.networking.DistantShipTransforms
@@ -35,6 +36,7 @@ import org.valkyrienskies.mod.common.networking.PacketDistantShip
 import org.valkyrienskies.mod.common.networking.PacketDistantShipSections
 import org.valkyrienskies.mod.common.networking.PacketDistantShipTransforms
 import org.valkyrienskies.mod.common.networking.PacketRemoveDistantShips
+import org.valkyrienskies.mod.common.networking.PacketShipModelOffset
 import org.valkyrienskies.mod.common.networking.VsMessages
 import org.valkyrienskies.mod.common.playerWrapper
 import org.valkyrienskies.mod.common.shipObjectWorld
@@ -867,7 +869,14 @@ object DistantShipServer {
     private fun sendMessage(player: ServerPlayer, packet: Any) {
         val target = player.playerWrapper
         when (packet) {
-            is PacketDistantShip -> VsMessages.DISTANT_SHIP.sendToClient(target, packet)
+            is PacketDistantShip -> {
+                val ship = player.serverLevel().shipObjectWorld.allShips.getById(packet.shipId)
+                val offset = ShipModelOffset.of(ship)
+                if (ship != null && offset != null && VsMessages.SHIP_MODEL_OFFSET.canSend(target)) {
+                    VsMessages.SHIP_MODEL_OFFSET.sendToClient(target, PacketShipModelOffset(ship.chunkClaim.toLong(), offset))
+                }
+                VsMessages.DISTANT_SHIP.sendToClient(target, packet)
+            }
             is PacketDistantShipSections -> VsMessages.DISTANT_SHIP_SECTIONS.sendToClient(target, packet)
             is PacketDistantShipTransforms -> VsMessages.DISTANT_SHIP_TRANSFORMS.sendToClient(target, packet)
             is PacketRemoveDistantShips -> VsMessages.REMOVE_DISTANT_SHIPS.sendToClient(target, packet)

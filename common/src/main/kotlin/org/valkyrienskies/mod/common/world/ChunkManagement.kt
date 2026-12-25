@@ -11,7 +11,6 @@ import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.phys.AABB
 import org.apache.commons.lang3.mutable.MutableObject
 import org.joml.primitives.AABBic
-import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.internal.world.VsiPlayer
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.core.internal.world.chunks.VsiChunkUnwatchTask
@@ -19,7 +18,7 @@ import org.valkyrienskies.core.internal.world.chunks.VsiChunkWatchTask
 import org.valkyrienskies.mod.common.VS2ChunkAllocator
 import org.valkyrienskies.mod.common.assembly.ShipModelOffset
 import org.valkyrienskies.mod.common.dimensionId
-import org.valkyrienskies.mod.common.getLoadedShipManagingPos
+import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.networking.PacketShipModelOffset
 import org.valkyrienskies.mod.common.networking.VsMessages
 import org.valkyrienskies.mod.common.getLevelFromDimensionId
@@ -215,7 +214,7 @@ object ChunkManagement {
     private inline fun forEachResolvedPlayer(
         pending: PendingChunkSend, sentOffsets: MutableMap<Long, MutableSet<VsiPlayer>>, send: (ServerPlayer) -> Unit
     ) {
-        val ship = pending.level.getLoadedShipManagingPos(pending.chunkPos) as? LoadedServerShip
+        val ship = pending.level.getShipManagingPos(pending.chunkPos.x, pending.chunkPos.z)
         val offset = ShipModelOffset.of(ship)
         for (player in pending.players) {
             val minecraftPlayer = player as MinecraftPlayer

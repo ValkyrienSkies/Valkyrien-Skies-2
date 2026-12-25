@@ -9,7 +9,7 @@ import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager;
 
 @Mixin(BlockBehaviour.BlockStateBase.class)
 public abstract class MixinBlockStateBase {
-    @ModifyVariable(method = "getSeed", at = @At("HEAD"), argsOnly = true)
+    @ModifyVariable(method = {"getSeed", "getOffset"}, at = @At("HEAD"), argsOnly = true)
     private BlockPos vs$modelPosition(final BlockPos pos) {
         final SeamlessChunksManager chunks = SeamlessChunksManager.get();
         return chunks == null ? pos : chunks.modelPosition(pos);
