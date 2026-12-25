@@ -49,6 +49,8 @@ import org.valkyrienskies.mod.common.entity.handling.VSEntityManager;
 import org.valkyrienskies.mod.common.entity.handling.WorldEntityHandler;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.create.CreateContraptionCapture;
+import org.valkyrienskies.mod.compat.powergrid.PowerGridCompat;
+import org.valkyrienskies.mod.compat.powergrid.PowerGridWire;
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet;
 
 @Mixin(value = StructureTemplate.class)
@@ -268,6 +270,9 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
 
             CompoundTag entityNbt = new CompoundTag();
             entity.saveWithoutId(entityNbt);
+            if (ownedVoxels != null && entity instanceof PowerGridWire && !PowerGridCompat.movesWith(entityNbt, ownedVoxels)) {
+                continue;
+            }
             if (entity instanceof HangingEntity) entityNbt.putBoolean(VS_RELOCATE_TILE, true);
             // Only when the originals are discarded, as vehicles and passengers keep their UUIDs
             if (ownedVoxels != null && entity.isVehicle()) entityNbt.putUUID(VS_VEHICLE_UUID, entity.getUUID());

@@ -41,6 +41,7 @@ import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
+import org.valkyrienskies.mod.compat.powergrid.PowerGridWire
 import org.valkyrienskies.mod.util.scale
 import java.util.Vector
 import java.util.function.BiFunction
@@ -330,13 +331,18 @@ private fun Level.traceShipActors(shooter: Entity, from: Vec3, to: Vec3, worldBo
     val ships = if (render && this is ClientLevel) getRenderShipsIntersecting(bounds) else getShipsIntersecting(bounds)
     var best: EntityHitResult? = null
     var distance = limit
+    val candidatesFilter = if (render) filter.or { it is PowerGridWire && !it.isSpectator } else filter
     for (ship in ships) forEachRayImage(ship, from, to, render) { image ->
         val localBounds = AABBd(bounds).transform(image.inverse).toMinecraft()
         ShipyardEntityQueryContext.pushShipSpaceQuery(localBounds, ship.id)
-        val candidates = try { getEntities(shooter, localBounds, filter) } finally { ShipyardEntityQueryContext.popShipSpaceQuery() }
+        val candidates = try { getEntities(shooter, localBounds, candidatesFilter) } finally { ShipyardEntityQueryContext.popShipSpaceQuery() }
         for (entity in candidates) {
             if (projectilePadding == null && shooter.rootVehicle === entity.rootVehicle) continue
-            val local = image.clip(entity.boundingBox, projectilePadding ?: entity.pickRadius.toDouble(), projectilePadding == null) ?: continue
+            val local = if (render && entity is PowerGridWire) {
+                entity.raycast(image.from, image.to)
+            } else {
+                image.clip(entity.boundingBox, projectilePadding ?: entity.pickRadius.toDouble(), projectilePadding == null)
+            } ?: continue
             val world = image.world(local)
             val d = from.distanceToSqr(world)
             if (d < distance) {
