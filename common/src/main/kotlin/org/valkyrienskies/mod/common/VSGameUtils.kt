@@ -487,6 +487,21 @@ fun ClientLevel?.getShipObjectManagingPos(chunkPos: ChunkPos) =
     getShipObjectManagingPos(chunkPos.x, chunkPos.z)
 
 // ServerWorld
+fun ServerLevel?.getLoadedServerShipManagingPos(chunkX: Int, chunkZ: Int) =
+    getLoadedShipManagingPos(chunkX, chunkZ)
+
+fun ServerLevel?.getLoadedServerShipManagingPos(blockPos: Vec3i) =
+    getLoadedShipManagingPos(blockPos)
+
+fun ServerLevel?.getLoadedServerShipManagingPos(chunkPos: ChunkPos) =
+    getLoadedShipManagingPos(chunkPos)
+
+fun ServerLevel?.getLoadedServerShipManagingPos(posX: Double, posY: Double, posZ: Double) =
+    getLoadedShipManagingPos(posX, posY, posZ)
+
+fun ServerLevel?.getLoadedServerShipManagingPos(pos: Vector3dc) =
+    getLoadedShipManagingPos(pos)
+
 fun ServerLevel?.getLoadedShipManagingPos(chunkX: Int, chunkZ: Int) =
     getShipObjectManagingPosImpl(this, chunkX, chunkZ) as LoadedServerShip?
 
