@@ -365,7 +365,7 @@ fun BlockGetter.vanillaClip(context: ClipContext): BlockHitResult =
             val blockHitResult = clipWithInteractionOverride(vec3, vec32, blockPos, voxelShape, blockState)
             val voxelShape2 = clipContext.getFluidShape(fluidState, this, blockPos)
             val blockHitResult2 = voxelShape2.clip(vec3, vec32, blockPos)?.takeUnless {
-                this is Level && ShipFluidInteraction.samplePoint(this, it.location).insideDomain()
+                this is Level && ShipFluidInteraction.masksWorldFluid(this, it.location, fluidState.type)
             }
 
             val d = if (blockHitResult == null)

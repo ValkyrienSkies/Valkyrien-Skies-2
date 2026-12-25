@@ -54,7 +54,16 @@ public final class ShipFluidInteraction {
         return world != null && !world.getAllShips().isEmpty();
     }
 
+    public static boolean masksWorldFluid(final Level level, final Vec3 worldPosition, final Fluid fluid) {
+        final PointSample sample = samplePoint(level, worldPosition, false);
+        return sample.insideDomain() && (sample.fluid() == null || !fluid.isSame(sample.fluid()));
+    }
+
     public static PointSample samplePoint(final Level level, final Vec3 worldPosition) {
+        return samplePoint(level, worldPosition, true);
+    }
+
+    private static PointSample samplePoint(final Level level, final Vec3 worldPosition, final boolean includeBlockFluid) {
         final VsiShipWorld shipWorld = shipWorld(level);
         if (shipWorld == null || shipWorld.getAllShips().isEmpty()) return OUTSIDE;
 
@@ -75,9 +84,9 @@ public final class ShipFluidInteraction {
             );
             final LocalPointSample localSample = body == null ? null :
                 body.sampleLocal(local.x, local.y, local.z, shipWorld instanceof VsiClientShipWorld);
-            if (localSample == null || localSample.fluidId() == null) {
+            if (!includeBlockFluid || localSample == null || localSample.fluidId() == null) {
                 final FluidState blockFluid = ShipBlockFluid.at(level, local);
-                if (!blockFluid.isEmpty()) return new PointSample(true, blockFluid.getType());
+                if (!blockFluid.isEmpty()) return new PointSample(true, includeBlockFluid ? blockFluid.getType() : null);
             }
             if (localSample == null) continue;
             if (!localSample.insideDomain()) {
