@@ -42,6 +42,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.core.BlockPos
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.texture.TextureAtlasSprite
+import net.minecraft.resources.ResourceLocation
 import org.joml.Vector3d
 import org.joml.primitives.AABBd
 import java.util.function.Function
@@ -73,6 +74,8 @@ class FluidOcclusionShaderTest {
 
     @Test
     fun `production shader compiles and uploaded masks preserve dry air on the GPU`() {
+        SharedConstants.tryDetectVersion()
+        Bootstrap.bootStrap()
         assertTrue(glfwInit(), "GLFW initialization failed")
         glfwDefaultWindowHints()
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
@@ -288,6 +291,21 @@ class FluidOcclusionShaderTest {
             val dry = FloodedFluidClientCache.CachedSnapshot(floodingSnapshot().copy(streamSequence = 6))
             assertEquals(true, update.invoke(mask, topology, dry))
             upload.invoke(null, handles, 3, ship, mask, 0.0, 0.0, 0.0)
+            val level = mockk<ClientLevel>()
+            val prepare = maskType.declaredMethods.first { it.name == "prepare" }.apply { isAccessible = true }
+            val hull = maskType.getDeclaredField("hull").apply { isAccessible = true }
+            every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
+            FluidOcclusionRenderer.invalidateHull(7L)
+            assertEquals(true, prepare.invoke(mask, level, topology, dry, true))
+            assertTrue((hull.get(mask) as LongArray).isEmpty())
+            val glass = BlockPos(-1, 0, 0)
+            every { level.getBlockState(any()) } answers {
+                if (firstArg<BlockPos>() == glass) Blocks.GLASS.defaultBlockState() else Blocks.AIR.defaultBlockState()
+            }
+            FluidOcclusionRenderer.invalidateHull(7L)
+            assertEquals(true, prepare.invoke(mask, level, topology, dry, true))
+            assertEquals(glass.asLong(), (hull.get(mask) as LongArray).single())
+
             val texture = textureField.getInt(mask)
             assertTrue(glIsTexture(texture))
             FluidOcclusionRenderer.onProgramClosed(program)
@@ -366,9 +384,9 @@ class FluidOcclusionShaderTest {
             val matrix = BufferUtils.createFloatBuffer(16)
             Matrix4f().translation(0f, 0f, 10f).get(matrix)
             glUniformMatrix4fv(glGetUniformLocation(shader, "InverseViewProjection"), false, matrix)
-            fun uploadWater(height: Int, offset: Int = 0) {
+            fun uploadWater(height: Int, offset: Int = 0, start: Int = 6) {
                 val data = BufferUtils.createByteBuffer(16 * 16 * 16)
-                for (z in 6..8) for (y in 0..15) for (x in 0..15) {
+                for (z in start..8) for (y in 0..15) for (x in 0..15) {
                     data.put(x + 16 * (y + 16 * ((z + offset) % 16)), height.toByte())
                 }
                 glUniform3f(glGetUniformLocation(shader, "WaterGridOffset"), 0f, 0f, offset.toFloat())
@@ -385,25 +403,9 @@ class FluidOcclusionShaderTest {
             }
             uploadWater(255)
             val strength = glGetUniformLocation(shader, "FogStrength")
-            glUniform1f(strength, 0f)
-            assertEquals(0.0, opacity(), 0.004)
-            glUniform1f(strength, 0.5f)
-            assertEquals(1.0 - kotlin.math.exp(-1.5 * 0.075), opacity(), 0.008)
             glUniform1f(strength, 1f)
-            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008)
-            uploadWater(255, 10)
-            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008,
-                "water samples must remain correct across the circular texture boundary")
-            uploadWater(0)
-            assertEquals(0.0, opacity(), 0.004, "an air cave below ocean level must remain clear")
-            uploadWater(128)
-            glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.75f, 2.5f)
-            assertEquals(0.0, opacity(), 0.004, "ray is above the partial water surface")
-            glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.25f, 2.5f)
-            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008)
-            uploadWater(255)
-            glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.5f, 2.5f)
-            val mask = FluidOcclusionMaskData.build(maskTopology(Triple(2, 2, 7)), null)!!
+            assertEquals(0.0, opacity(), 0.004, "open water has no exterior hull fog")
+            val mask = FluidOcclusionMaskData.build(maskTopology(Triple(2, 2, 5)), null)!!
             val ship = mockk<ClientShip>(relaxed = true)
             every { ship.id } returns 7L
             every { ship.renderTransform.shipToWorld } returns Matrix4d()
@@ -414,8 +416,35 @@ class FluidOcclusionShaderTest {
                 glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
                 glGetUniformLocation(shader, "VsFluidOverflowCount"), 1)
             glUniform1f(glGetUniformLocation(shader, "VsFluidOcclusionEnabled"), 1f)
-            assertEquals(1.0 - kotlin.math.exp(-2.0 * 0.075), opacity(), 0.008,
-                "a protected dry cell must not contribute underwater fog")
+            assertEquals(0.0, opacity(), 0.004, "a dry cabin above the water must not fog a lake")
+            uploadWater(255, start = 5)
+            glUniform1f(strength, 0f)
+            assertEquals(0.0, opacity(), 0.004)
+            glUniform1f(strength, 0.5f)
+            assertEquals(1.0 - kotlin.math.exp(-1.5 * 0.075), opacity(), 0.008)
+            glUniform1f(strength, 1f)
+            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008)
+            uploadWater(255, 10, start = 5)
+            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008,
+                "water samples must remain correct across the circular texture boundary")
+            uploadWater(0)
+            assertEquals(0.0, opacity(), 0.004, "an air cave below ocean level must remain clear")
+            uploadWater(128, start = 5)
+            glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.75f, 2.5f)
+            assertEquals(0.0, opacity(), 0.004, "ray is above the partial water surface")
+            glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.25f, 2.5f)
+            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008)
+            uploadWater(255)
+            glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.5f, 2.5f)
+            val innerMask = FluidOcclusionMaskData.build(maskTopology(Triple(2, 2, 7)), null)!!
+            val innerEntries = listOf(FluidOcclusionOverflow.Entry(ship, innerMask))
+            overflow.update(innerEntries, 2.5, 2.5, 2.5)
+            overflow.bind(glGetUniformLocation(shader, "VsFluidOverflowMasks"),
+                glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
+                glGetUniformLocation(shader, "VsFluidOverflowCount"), 1)
+            glUniform1f(glGetUniformLocation(shader, "VsFluidOcclusionEnabled"), 1f)
+            assertEquals(1.0 - kotlin.math.exp(-0.075), opacity(), 0.008,
+                "a camera outside the hull sees fog only in the water beyond the glass")
 
             val other = mockk<ClientShip>(relaxed = true)
             every { other.id } returns 8L
@@ -423,11 +452,11 @@ class FluidOcclusionShaderTest {
             every { other.renderTransform.worldToShip } returns Matrix4d()
             for (x in listOf(1, 2)) {
                 val otherMask = FluidOcclusionMaskData.build(maskTopology(Triple(x, 2, 8)), null)!!
-                overflow.update(listOf(FluidOcclusionOverflow.Entry(other, otherMask)) + entries, 2.5, 2.5, 2.5)
+                overflow.update(listOf(FluidOcclusionOverflow.Entry(other, otherMask)) + innerEntries, 2.5, 2.5, 2.5)
                 overflow.bind(glGetUniformLocation(shader, "VsFluidOverflowMasks"),
                     glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
                     glGetUniformLocation(shader, "VsFluidOverflowCount"), 2)
-                val wet = if (x == 1) 2.0 else 1.0
+                val wet = if (x == 1) 1.0 else 0.0
                 assertEquals(1.0 - kotlin.math.exp(-wet * 0.075), opacity(), 0.008,
                     "count only the dry ship cells intersected by the ray")
             }
@@ -437,8 +466,8 @@ class FluidOcclusionShaderTest {
             overflow.bind(glGetUniformLocation(shader, "VsFluidOverflowMasks"),
                 glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
                 glGetUniformLocation(shader, "VsFluidOverflowCount"), 1)
-            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008,
-                "the submerged part of a partially filled cell contributes to the water path")
+            assertEquals(0.0, opacity(), 0.004,
+                "crossing only the submerged part of a partially filled cell leaves the surface visible")
         } finally {
             overflow.close()
             glDeleteTextures(water); glDeleteTextures(depth)
@@ -454,8 +483,6 @@ class FluidOcclusionShaderTest {
     }
 
     private fun verifyOverflowRendering(fragment: String, renderer: String = "vanilla") {
-        SharedConstants.tryDetectVersion()
-        Bootstrap.bootStrap()
         val vertex = """
             #version 150
             uniform vec3 TestPoint;
@@ -515,7 +542,9 @@ class FluidOcclusionShaderTest {
         every { level.shipObjectWorld } returns world
         every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
         every { Minecraft.getInstance() } returns minecraft
-        every { minecraft.getTextureAtlas(any()) } returns Function { sprite }
+        val atlas = mockk<Function<ResourceLocation, TextureAtlasSprite>>()
+        every { atlas.apply(any()) } returns sprite
+        every { minecraft.getTextureAtlas(any()) } returns atlas
         every { sprite.u0 } returns 0f; every { sprite.v0 } returns 0f
         every { sprite.u1 } returns 1f; every { sprite.v1 } returns 1f
         every { world.loadedShips.iterator() } answers { ships.iterator() }

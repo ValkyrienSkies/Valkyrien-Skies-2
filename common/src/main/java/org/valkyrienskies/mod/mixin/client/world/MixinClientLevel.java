@@ -59,6 +59,7 @@ import org.valkyrienskies.mod.common.ShipEffectLocations;
 import org.valkyrienskies.mod.common.util.ClippedShipBox;
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver;
+import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.common.util.EntityLerper;
 import org.valkyrienskies.mod.common.networking.ClientShipMovement;
@@ -111,6 +112,9 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
         final Ship ship = VSGameUtilsKt.getShipManagingPos((ClientLevel) (Object) this, pos);
         if (ship != null) {
             VsDynamicLight.invalidateShipEmitters(ship.getId());
+            if ((!oldState.isAir() && !oldState.canOcclude()) || (!newState.isAir() && !newState.canOcclude())) {
+                FluidOcclusionRenderer.invalidateHull(ship.getId());
+            }
             if (oldState.blocksMotion() != newState.blocksMotion()) {
                 ShipParticleShelter.invalidate(ship.getId());
             }

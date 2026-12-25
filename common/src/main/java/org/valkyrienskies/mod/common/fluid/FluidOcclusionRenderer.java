@@ -17,6 +17,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -75,8 +76,12 @@ public final class FluidOcclusionRenderer {
         if (level == null || !VSGameConfig.CLIENT.getRenderFluidOcclusion()) {
             return false;
         }
-        final VsiClientShipWorld shipWorld = VSGameUtilsKt.getShipObjectWorld(level);
+        return hasActiveCandidates(VSGameUtilsKt.getShipObjectWorld(level), null);
+    }
+
+    static boolean hasActiveCandidates(final VsiClientShipWorld shipWorld, final @Nullable Vec3 camera) {
         for (final ClientShip ship : shipWorld.getLoadedShips()) {
+            if (camera != null && distanceSquared(ship.getRenderAABB(), camera.x, camera.y, camera.z) > 48 * 48) continue;
             final var pair = shipWorld.getFluidGameplaySnapshot(ship.getId());
             if (FluidTopologyClientCache.get(shipWorld, ship.getId(), pair) != null) {
                 return true;
@@ -168,6 +173,11 @@ public final class FluidOcclusionRenderer {
                 handles.overflowCountLocation, 0, handles.maskUnit, handles.descriptorUnit);
             GL20.glUniform1f(handles.enabledLocation, 0.0F);
         }
+    }
+
+    public static void invalidateHull(final long shipId) {
+        final ShipMask mask = SHIP_MASKS.get(shipId);
+        if (mask != null) mask.hullDirty = true;
     }
 
     public static void clear() {
@@ -302,6 +312,7 @@ public final class FluidOcclusionRenderer {
         private Object topologyContent;
         private long sourceRevision;
         private long[] hull = new long[0];
+        private boolean hullDirty;
         private Object floodingContent;
         private int minX;
         private int minY;
@@ -337,11 +348,12 @@ public final class FluidOcclusionRenderer {
             final Object newFloodingContent = flooding == null ? null : flooding.occlusionIdentity();
             final long revision = topology.getSnapshot().getSourceRevision();
             boolean changed = newTopologyContent != topologyContent;
-            if (level != null && (changed || revision != sourceRevision)) {
+            if (level != null && (hullDirty || changed || revision != sourceRevision)) {
                 final long[] updatedHull = FluidOcclusionMaskData.transparentHull(level, topology);
                 changed |= !Arrays.equals(updatedHull, hull);
                 hull = updatedHull;
                 sourceRevision = revision;
+                hullDirty = false;
             }
             if (changed || newFloodingContent != floodingContent) {
                 try {

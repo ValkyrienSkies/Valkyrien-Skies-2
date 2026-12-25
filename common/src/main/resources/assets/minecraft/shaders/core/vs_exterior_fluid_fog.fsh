@@ -50,6 +50,7 @@ void main() {
     int mask = -1;
     float dryLimit = 0.0;
     if (VsFluidOcclusionEnabled > 0.5) dryLimit = lastDryDistance(direction, distance, mask);
+    if (mask == -1) { fragColor = vec4(0.0); return; }
     bool singleMask = mask >= 0;
     vec4 grid;
     mat4 toShip;
@@ -73,6 +74,8 @@ void main() {
     if (abs(direction.z) < 0.0000001) nextBoundary.z = 1e30;
     float start = 0.0;
     float wetDistance = 0.0;
+    float lastWetEnd = -1.0;
+    bool throughHull = false;
     for (int iteration = 0; iteration < 148 && start < distance; iteration++) {
         if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, textureSize(WorldWater, 0)))) break;
         float end = min(distance, min(nextBoundary.x, min(nextBoundary.y, nextBoundary.z)));
@@ -88,8 +91,13 @@ void main() {
                 else wetStart = max(wetStart, crossing);
             }
             float span = max(0.0, wetEnd - wetStart);
-            if (wetStart > dryLimit || mask == -1) wetDistance += span;
-            else if (span > 0.0) {
+            if (span > 0.0) {
+                if (wetStart > lastWetEnd + 0.0001) throughHull = false;
+                lastWetEnd = wetEnd;
+            }
+            if (wetStart > dryLimit) {
+                if (throughHull) wetDistance += span;
+            } else if (span > 0.0) {
                 bool oneVoxel = false;
                 if (singleMask && grid.w == 0.0) {
                     vec3 bias = vec3(0.0, VS_FLUID_SAMPLE_EPSILON, 0.0);
@@ -104,7 +112,8 @@ void main() {
                         dry = singleMask ? vs_shouldCullFluidAtOffset(VsFluidOverflowDescriptors,
                             grid.xyz, localCamera, toShip, int(grid.w), offset) : vs_shouldCullOverflow(VsFluidOverflowDescriptors);
                     }
-                    if (!dry) wetDistance += span * 0.25;
+                    if (dry) throughHull = true;
+                    else if (throughHull) wetDistance += span * 0.25;
                 }
             }
         }
