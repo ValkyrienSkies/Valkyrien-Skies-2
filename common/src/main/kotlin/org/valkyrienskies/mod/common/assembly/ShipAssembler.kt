@@ -1051,6 +1051,7 @@ object ShipAssembler {
 
     @OptIn(GameTickOnly::class)
     fun deleteShip(level: ServerLevel, ship: ServerShip, deleteBlocks: Boolean, dropBlocks: Boolean): Int {
+        if (level.shipObjectWorld.allShips.getById(ship.id) == null) return 0
         FractionalFluidLifecycle.releaseShip(level, ship)
         (ship as? LoadedServerShip)?.splitSettings()?.hold().use {
             if (deleteBlocks) {

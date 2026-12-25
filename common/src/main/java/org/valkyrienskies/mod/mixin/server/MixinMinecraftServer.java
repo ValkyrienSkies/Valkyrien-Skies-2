@@ -547,6 +547,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         ShipFluidInteraction.clear(shipWorld);
         fluidOutflowManager.clearVisuals(dimensionToLevelMap);
         dimensionToLevelMap.clear();
+        shipWorld.destroyWorld();
         shipWorld.setGameServer(null);
         shipWorld = null;
     }
