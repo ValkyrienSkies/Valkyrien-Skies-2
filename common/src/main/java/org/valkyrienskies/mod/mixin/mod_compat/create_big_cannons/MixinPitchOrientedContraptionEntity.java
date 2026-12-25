@@ -29,7 +29,10 @@ public abstract class MixinPitchOrientedContraptionEntity extends OrientedContra
     private void vs$faceCannon(final Entity rider, final CallbackInfo ci) {
         final Ship ship = VSGameUtilsKt.getShipManagingPos(level(), position());
         if (ship == null) return;
-        final Vector3d look = VectorConversionsMCKt.toJOML(Vec3.directionFromRotation(rider.getXRot(), rider.getYRot()));
+        final boolean vertical = pitch != 0.0f && getInitialOrientation().getAxis().isVertical();
+        final float localPitch = vertical ? -pitch : rider.getXRot();
+        final float localYaw = vertical ? yaw + 180.0f : rider.getYRot();
+        final Vector3d look = VectorConversionsMCKt.toJOML(Vec3.directionFromRotation(localPitch, localYaw));
         ship.getTransform().getShipToWorldRotation().transform(look);
         rider.setYRot((float) Math.toDegrees(Math.atan2(-look.x, look.z)));
         rider.setXRot((float) Math.toDegrees(Math.atan2(-look.y, Math.hypot(look.x, look.z))));
