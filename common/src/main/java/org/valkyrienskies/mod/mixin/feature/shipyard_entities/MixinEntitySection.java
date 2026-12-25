@@ -10,6 +10,7 @@ import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents.EntitySectionSetShip;
 import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext;
+import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext.ProjectedBox;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.mixinducks.world.OfShip;
 
@@ -41,6 +42,10 @@ public class MixinEntitySection implements OfShip {
     private AABB vs$moveQueryToShip(final AABB area) {
         if (ofShip == null || ShipyardEntityQueryContext.isShipSpaceQuery(area)
             || ShipyardEntityQueryContext.isUnbounded(area)) return area;
+        if (area instanceof ProjectedBox projected) {
+            final AABB local = projected.localBounds(ofShip.getId());
+            if (local != null) return local;
+        }
         return VectorConversionsMCKt.toMinecraft(
             VectorConversionsMCKt.toJOML(area).transform(ofShip.getWorldToShip()));
     }

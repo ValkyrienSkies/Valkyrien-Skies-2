@@ -5,8 +5,11 @@ import net.minecraft.world.phys.AABB;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext;
+import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext.ProjectedBox;
+import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 
 @Mixin(Level.class)
 public class MixinLevel {
@@ -22,6 +25,8 @@ public class MixinLevel {
     private AABB vs$moveQueryToWorld(final AABB area) {
         if (!Double.isFinite(area.getSize()) || ShipyardEntityQueryContext.isShipSpaceQuery(area)
             || ShipyardEntityQueryContext.isWorldOnlyQuery(area)) return area;
-        return VSGameUtilsKt.transformAabbToWorld(Level.class.cast(this), area);
+        final var bounds = VectorConversionsMCKt.toJOML(area);
+        final Ship ship = VSGameUtilsKt.getShipManagingBounds(Level.class.cast(this), bounds);
+        return ship == null ? area : new ProjectedBox(ship.getId(), area, bounds.transform(ship.getShipToWorld()));
     }
 }

@@ -921,17 +921,13 @@ fun Level.getShipsIntersecting(aabb: AABBdc): Iterable<Ship> = allShips.getInter
 fun Level?.transformAabbToWorld(aabb: AABB): AABB = transformAabbToWorld(aabb.toJOML()).toMinecraft()
 fun Level?.transformAabbToWorld(aabb: AABBd) = this?.transformAabbToWorld(aabb, aabb) ?: aabb
 fun Level?.transformAabbToWorld(aabb: AABBdc, dest: AABBd): AABBd {
-    val ship1 = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ())
-        ?: return dest.set(aabb)
-    val ship2 = getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())
-        ?: return dest.set(aabb)
+    val ship = getShipManagingBounds(aabb) ?: return dest.set(aabb)
+    return aabb.transform(ship.shipToWorld, dest)
+}
 
-    // if both endpoints of the aabb are in the same ship, do the transform
-    if (ship1.id == ship2.id) {
-        return aabb.transform(ship1.shipToWorld, dest)
-    }
-
-    return dest.set(aabb)
+internal fun Level?.getShipManagingBounds(aabb: AABBdc): Ship? {
+    val ship = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ()) ?: return null
+    return ship.takeIf { it.id == getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())?.id }
 }
 
 /**
@@ -946,11 +942,7 @@ fun Level?.transformAabbToWorldObb(
     axisZOut: Vector3d,
     halfExtentsOut: Vector3d,
 ) {
-    val ship1 = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ())
-    val ship2 = getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())
-    val ship = if (ship1 != null && ship2 != null && ship1.id == ship2.id) ship1 else null
-
-    transformAabbToObb(aabb, ship?.shipToWorld, centerOut, axisXOut, axisYOut, axisZOut, halfExtentsOut)
+    transformAabbToObb(aabb, getShipManagingBounds(aabb)?.shipToWorld, centerOut, axisXOut, axisYOut, axisZOut, halfExtentsOut)
 }
 
 internal fun transformAabbToObb(

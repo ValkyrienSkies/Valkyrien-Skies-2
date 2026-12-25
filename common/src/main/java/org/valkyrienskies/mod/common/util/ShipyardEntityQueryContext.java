@@ -3,8 +3,24 @@ package org.valkyrienskies.mod.common.util;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import net.minecraft.world.phys.AABB;
+import org.joml.primitives.AABBdc;
 
 public final class ShipyardEntityQueryContext {
+
+    public static final class ProjectedBox extends AABB {
+        private final long owner;
+        private final AABB local;
+
+        public ProjectedBox(final long owner, final AABB local, final AABBdc world) {
+            super(world.minX(), world.minY(), world.minZ(), world.maxX(), world.maxY(), world.maxZ());
+            this.owner = owner;
+            this.local = local;
+        }
+
+        public AABB localBounds(final long shipId) {
+            return owner == shipId ? local : null;
+        }
+    }
 
     private record Query(AABB box, long owner) {}
     private static final ThreadLocal<Deque<Query>> SHIP_SPACE_QUERIES = ThreadLocal.withInitial(ArrayDeque::new);
