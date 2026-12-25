@@ -1,4 +1,4 @@
-package org.valkyrienskies.mod.forge.mixin.compat.reconnectiblechains;
+package org.valkyrienskies.mod.mixin.mod_compat.reconnectiblechains;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
@@ -14,8 +14,8 @@ import org.valkyrienskies.mod.common.CompatUtil;
 public abstract class MixinChainRaycastHelper {
     @ModifyExpressionValue(method = {"raycastChains*", "tryPlaceBunting", "tryPlaceBanner", "tryPlaceHanging", "tryRemoveDecoration"},
         at = {
-            @At(value = "INVOKE", target = "Lcom/evandev/connectiblechains/entity/Chainable;getChainPos(F)Lnet/minecraft/world/phys/Vec3;"),
-            @At(value = "INVOKE", target = "Lcom/evandev/connectiblechains/entity/ChainKnotEntity;getChainPos(F)Lnet/minecraft/world/phys/Vec3;")
+            @At(value = "INVOKE", target = "Lcom/evandev/connectiblechains/entity/Chainable;getChainPos"),
+            @At(value = "INVOKE", target = "Lcom/evandev/connectiblechains/entity/ChainKnotEntity;getChainPos")
         }, require = 0)
     private static Vec3 vs$pointInRaySpace(final Vec3 point, @Local(argsOnly = true) final Player player) {
         return CompatUtil.INSTANCE.toSameSpaceAs(player.level(), point, player.position());

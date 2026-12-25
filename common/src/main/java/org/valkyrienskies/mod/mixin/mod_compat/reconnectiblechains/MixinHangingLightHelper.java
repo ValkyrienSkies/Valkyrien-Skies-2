@@ -1,4 +1,4 @@
-package org.valkyrienskies.mod.forge.mixin.compat.reconnectiblechains;
+package org.valkyrienskies.mod.mixin.mod_compat.reconnectiblechains;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
