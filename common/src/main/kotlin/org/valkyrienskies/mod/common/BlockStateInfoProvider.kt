@@ -89,6 +89,8 @@ object BlockStateInfo {
         private val blockStateCache: Int2ObjectOpenHashMap<Pair<Double, VsiBlockType>> =
             Int2ObjectOpenHashMap<Pair<Double, VsiBlockType>>(2048, 0.5f)
 
+        internal fun getById(id: Int): Pair<Double, VsiBlockType>? = blockStateCache.get(id) ?: get(Block.stateById(id))
+
         fun get(blockState: BlockState): Pair<Double, VsiBlockType>? {
             val blockId = Block.getId(blockState)
 

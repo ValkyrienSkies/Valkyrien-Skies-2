@@ -28,6 +28,7 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.LevelAccessor
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.chunk.GlobalPalette
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.levelgen.Heightmap
 import net.minecraft.world.phys.AABB
@@ -73,6 +74,7 @@ import org.valkyrienskies.mod.common.util.toJOMLD
 import org.valkyrienskies.mod.common.util.toMinecraft
 import org.valkyrienskies.mod.common.util.WorldMountOffset
 import org.valkyrienskies.mod.mixin.accessors.resource.ResourceKeyAccessor
+import org.valkyrienskies.mod.mixin.accessors.world.level.chunk.PalettedContainerAccessor
 import org.valkyrienskies.mod.mixinducks.world.entity.PlayerDuck
 import java.util.function.Consumer
 
@@ -862,15 +864,34 @@ fun LevelChunkSection.toDenseVoxelUpdate(chunkPos: Vector3ic, level: Level? = nu
     return update.build()
 }
 
+private val sectionPaletteIndices = ThreadLocal.withInitial { IntArray(4096) }
+
 private fun LevelChunkSection.toDenseVoxelUpdateWithoutSourceAmounts(chunkPos: Vector3ic): VsiTerrainUpdate {
     val update = vsCore.newDenseTerrainUpdateBuilder(chunkPos.x(), chunkPos.y(), chunkPos.z())
     val info = BlockStateInfo.cache
-    for (x in 0..15) {
-        for (y in 0..15) {
-            for (z in 0..15) {
-                val blockState = getBlockState(x, y, z)
-                update.addBlock(x, y, z, info.get(blockState)?.second ?: vsCore.blockTypes.air)
-            }
+    @Suppress("UNCHECKED_CAST")
+    val data = (states as? PalettedContainerAccessor<BlockState>)?.`vs$getData`()
+    val palette = data?.palette()
+    if (palette != null && palette.size in 1..256) {
+        val types = Array(palette.size) { info.get(palette.valueFor(it))?.second ?: vsCore.blockTypes.air }
+        if (types.size == 1) {
+            val type = types[0]
+            for (y in 0..15) for (z in 0..15) for (x in 0..15) update.addBlock(x, y, z, type)
+        } else {
+            val indices = sectionPaletteIndices.get()
+            data.storage().unpack(indices)
+            for (i in indices.indices) update.addBlock(i and 15, i shr 8, (i shr 4) and 15, types[indices[i]])
+        }
+    } else if (palette is GlobalPalette<*>) {
+        val indices = sectionPaletteIndices.get()
+        data.storage().unpack(indices)
+        for (i in indices.indices) {
+            val type = info.getById(indices[i])?.second ?: vsCore.blockTypes.air
+            update.addBlock(i and 15, i shr 8, (i shr 4) and 15, type)
+        }
+    } else {
+        for (y in 0..15) for (z in 0..15) for (x in 0..15) {
+            update.addBlock(x, y, z, info.get(getBlockState(x, y, z))?.second ?: vsCore.blockTypes.air)
         }
     }
     return update.build()

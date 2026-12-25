@@ -21,6 +21,7 @@
     "accessors.world.level.NaturalSpawnerSpawnStateInvoker",
     "accessors.world.level.block.SlabBlockAccessor",
     "accessors.world.level.block.StairBlockAccessor",
+    "accessors.world.level.chunk.PalettedContainerAccessor",
     "accessors.world.level.pathfinder.PathAccessor",
     "accessors.world.level.pathfinder.WalkNodeEvaluatorInvoker",
     "commands.MixinDataCommands",
