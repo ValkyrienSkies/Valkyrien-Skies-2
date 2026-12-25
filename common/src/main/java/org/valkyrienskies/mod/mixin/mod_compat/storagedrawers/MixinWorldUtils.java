@@ -12,7 +12,10 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.world.MappedShipHit;
 
 @Pseudo
-@Mixin(targets = "com.jaquadro.minecraft.storagedrawers.util.WorldUtils", remap = false)
+@Mixin(targets = {
+    "com.jaquadro.minecraft.storagedrawers.util.WorldUtils",
+    "com.texelsaurus.minecraft.chameleon.util.WorldUtils"
+}, remap = false)
 public abstract class MixinWorldUtils {
 
     @ModifyExpressionValue(

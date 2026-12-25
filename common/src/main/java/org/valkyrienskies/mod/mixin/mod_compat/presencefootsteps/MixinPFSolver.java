@@ -14,6 +14,7 @@ import net.minecraft.world.phys.AABB;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
@@ -26,17 +27,47 @@ public abstract class MixinPFSolver {
         require = 0)
     private BlockPos vs$footPosition(final double x, final double y, final double z, final Operation<BlockPos> original,
         @Local(argsOnly = true) final LivingEntity entity) {
-        final Ship ship = VSGameUtilsKt.getLoadedShipManagingPos(entity.level(), entity.getOnPos());
+        final Ship ship = vs$footShip(entity);
         if (ship == null) return original.call(x, y, z);
         final Vector3d foot = ship.getWorldToShip().transformPosition(new Vector3d(x, y, z));
-        return original.call(foot.x, foot.y, foot.z);
+        final BlockPos surface = original.call(foot.x, foot.y, foot.z);
+        final BlockPos support = entity.getOnPos();
+        if (surface.getY() == support.getY() + 1 && entity.level().isEmptyBlock(surface)
+            && !entity.level().isEmptyBlock(surface.below())) return surface.below();
+        return surface;
     }
 
-    @ModifyExpressionValue(method = "getCollider", at = @At(value = "INVOKE",
+    @Unique
+    private static Ship vs$footShip(final Entity entity) {
+        final Ship support = VSGameUtilsKt.getLoadedShipManagingPos(entity.level(), entity.getOnPos());
+        if (support != null || !(entity instanceof LivingEntity living)) return support;
+        final BlockPos climbed = living.getLastClimbablePos().orElse(null);
+        if (climbed == null) return null;
+        final Ship ship = VSGameUtilsKt.getLoadedShipManagingPos(entity.level(), climbed);
+        if (ship == null) return null;
+        final Vector3d foot = ship.getWorldToShip().transformPosition(toJOML(entity.position()));
+        return climbed.closerToCenterThan(toMinecraft(foot), 1.5) ? ship : null;
+    }
+
+    @WrapOperation(method = "findAssociation*", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/world/entity/Entity;getX()D", remap = true), require = 0)
+    private double vs$footX(final Entity entity, final Operation<Double> original) {
+        final Ship ship = vs$footShip(entity);
+        return ship == null ? original.call(entity) : ship.getWorldToShip().transformPosition(toJOML(entity.position())).x;
+    }
+
+    @WrapOperation(method = "findAssociation*", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/world/entity/Entity;getZ()D", remap = true), require = 0)
+    private double vs$footZ(final Entity entity, final Operation<Double> original) {
+        final Ship ship = vs$footShip(entity);
+        return ship == null ? original.call(entity) : ship.getWorldToShip().transformPosition(toJOML(entity.position())).z;
+    }
+
+    @ModifyExpressionValue(method = {"getCollider", "findAssociation*"}, at = @At(value = "INVOKE",
         target = "Lnet/minecraft/world/entity/Entity;getBoundingBox()Lnet/minecraft/world/phys/AABB;", remap = true),
         require = 0)
     private AABB vs$footBounds(final AABB bounds, @Local(argsOnly = true) final Entity entity) {
-        final Ship ship = VSGameUtilsKt.getLoadedShipManagingPos(entity.level(), entity.getOnPos());
+        final Ship ship = vs$footShip(entity);
         return ship == null ? bounds : toMinecraft(toJOML(bounds).transform(ship.getWorldToShip()));
     }
 }
