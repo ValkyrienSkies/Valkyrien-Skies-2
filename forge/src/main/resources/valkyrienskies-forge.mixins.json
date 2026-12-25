@@ -32,6 +32,7 @@
     "compat.legendarysurvivaloverhaul.MixinWorldUtil",
     "compat.mahoutsukai.MixinMysticStaff",
     "compat.mahoutsukai.MixinBakuretsu",
+    "compat.mahoutsukai.MixinMysticStaffBeamMahoujinEntity",
     "compat.integrateddynamics.MixinVoxelShapeComponents",
     "compat.mekanism.MixinRadiationManager",
     "compat.mffs.MixinClientPacketHandler",
