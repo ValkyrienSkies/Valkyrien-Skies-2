@@ -80,11 +80,9 @@ public class VsWorldFromShipLightStorage {
      */
     public static final int COVERAGE_START_BYTES = SKY_DEFICIT_START_BYTES + BLOCKS_PER_SECTION;
     public static final int COVERAGE_SIZE_BYTES = BLOCKS_PER_SECTION / 2;
-    /** Then the ships that can shade the section: where VsShipShade put them in this buffer, 0 for none. */
-    public static final int SHIPS_START_BYTES = COVERAGE_START_BYTES + COVERAGE_SIZE_BYTES;
     /** Then what hulls and terrain keep of ships' light, in levels, a nibble per block. */
-    public static final int LOST_START_BYTES = SHIPS_START_BYTES + VsShipShade.SHIPS_PER_SECTION * 4;
-    public static final int SECTION_SIZE_BYTES = LOST_START_BYTES + BLOCKS_PER_SECTION / 2; // 24108
+    public static final int LOST_START_BYTES = COVERAGE_START_BYTES + COVERAGE_SIZE_BYTES;
+    public static final int SECTION_SIZE_BYTES = LOST_START_BYTES + BLOCKS_PER_SECTION / 2; // 24060
     public static final int SECTION_SIZE_INTS = SECTION_SIZE_BYTES / 4;
 
     private static final int DEFAULT_CAPACITY = 64;
@@ -204,7 +202,7 @@ public class VsWorldFromShipLightStorage {
 
     /**
      * Projects the cached voxels one image of a ship has into the world grid: solid bits, trilinear occluder strength
-     * and the emitter seeds the BFS starts from, plus the per-frame emitter and occluder lists.
+     * and the emitter seeds the BFS starts from, plus the per-frame emitter list.
      *
      * <p>Voxels come from {@link VsShipVoxelCache} rather than being rescanned here. The block scan
      * is the expensive half and a ship's blocks only change when someone edits them, so caching it
@@ -212,7 +210,7 @@ public class VsWorldFromShipLightStorage {
      * instead of keeping a second, subtly different copy.
      */
     public void markShipVoxels(LevelAccessor level, ClientShip ship, ShipImage image, VsShipVoxelCache cache,
-        VsShipEmitterList emitters, VsShipOccluderList occluders, int shipIndex) {
+        VsShipEmitterList emitters) {
         final VsShipVoxelCache.ShipVoxels voxels = cache.get(level, ship);
         if (voxels == null || voxels.count() == 0) return;
 
@@ -282,9 +280,6 @@ public class VsWorldFromShipLightStorage {
                 // shadow on the ground tracks the motion instead of
                 // jumping at integer crossings.
                 splatOccluderStrength(cwx, cwy, cwz, image);
-            }
-            if (occluders != null && (word1 & VsShipVoxelCache.AO_OCCLUDER_BIT) != 0) {
-                occluders.appendOccluder(cwx, cwy, cwz, shipIndex, qx, qy, qz, qw);
             }
             if (blockLight > 0) {
                 // Defer BFS dilation to pass 2 — solid bits for this
@@ -768,20 +763,6 @@ public class VsWorldFromShipLightStorage {
         }
     }
 
-    /** Whether a section was asked for this frame, rather than kept for a while from before. */
-    public boolean isRequested(final int x, final int y, final int z) {
-        return requestedThisFrame.contains(SectionPos.asLong(x, y, z));
-    }
-
-    public void addRequested(final it.unimi.dsi.fastutil.longs.LongSet to) {
-        to.addAll(requestedThisFrame);
-    }
-
-    /** Sections asked for so far this frame. */
-    public int requestedSections() {
-        return requestedThisFrame.size();
-    }
-
     /**
      * Write one {@code ivec4(arenaSlot, sectionX, sectionY, sectionZ)} per live section into
      * {@code out}, returning how many were written. The compute dispatches are sized against this
@@ -817,6 +798,11 @@ public class VsWorldFromShipLightStorage {
     /** The int in the section buffer that the room behind the sections starts at; see {@link #uploadForGpu(int)}. */
     public int gpuTail() {
         return gpuSlots * SECTION_SIZE_INTS;
+    }
+
+    /** How many ints the section buffer has. */
+    public int gpuInts() {
+        return currentSectionsByteSize / 4;
     }
 
     /** Changes whenever the section buffer lost its contents. */

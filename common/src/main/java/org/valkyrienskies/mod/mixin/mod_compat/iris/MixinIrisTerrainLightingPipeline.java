@@ -56,11 +56,8 @@ public abstract class MixinIrisTerrainLightingPipeline {
     @Unique private boolean vs$readingRaw;
     @Unique private final Program[] vs$raw = new Program[3];
     @Unique private final Program[] vs$patched = new Program[3];
-    /**
-     * The variant each program was patched for (VSGameConfig.shipAoMerging, whether ship AO's distance tiers dither, and
-     * whether there are compute shaders for ships' light): the patch bakes it in, so a change re-patches.
-     */
-    @Unique private final String[] vs$aoVariant = new String[3];
+    /** Whether each program was patched for compute shaders to do ships' light: the patch bakes it in, so a change re-patches. */
+    @Unique private final boolean[] vs$forCompute = new boolean[3];
 
     // ----- solid
     @ModifyReturnValue(method = "getTerrainSolidVertexShaderSource", at = @At("RETURN"))
@@ -160,19 +157,16 @@ public abstract class MixinIrisTerrainLightingPipeline {
         final Program raw = vs$raw(index);
         // Oculus 1.8 hands out null getters while it builds the pipeline: nothing to patch yet.
         if (raw == null) return null;
-        final boolean dither = IrisTerrainLightingShader.dithersLod();
         final boolean compute = VsDynamicLight.canUseCompute();
-        final String variant = org.valkyrienskies.mod.common.config.VSGameConfig.CLIENT.getShipAoMerging()
-            + (dither ? "/dither" : "/crossfade") + (compute ? "/compute" : "");
-        if (vs$isPatched(index, raw, variant)) return vs$patched[index];
+        if (vs$isPatched(index, raw, compute)) return vs$patched[index];
         // All three together, so that the driver works on them at the same time: each takes it seconds.
         final Program[] raws = new Program[3];
         final Plan[] plans = new Plan[3];
         final List<Program> best = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
             raws[i] = i == index ? raw : vs$raw(i);
-            if (raws[i] == null || vs$isPatched(i, raws[i], variant)) continue;
-            plans[i] = IrisTerrainLightingShader.plan(raws[i], compute, dither, IrisProgramLink::run);
+            if (raws[i] == null || vs$isPatched(i, raws[i], compute)) continue;
+            plans[i] = IrisTerrainLightingShader.plan(raws[i], compute, IrisProgramLink::run);
             if (plans[i] == null) continue;
             if (plans[i].best() != null) best.add(plans[i].best());
             // Water programs often have too many varyings of their own.
@@ -180,11 +174,11 @@ public abstract class MixinIrisTerrainLightingPipeline {
         }
         IrisProgramLink.begin(best);
         for (int i = 0; i < 3; i++) {
-            if (raws[i] == null || vs$isPatched(i, raws[i], variant)) continue;
+            if (raws[i] == null || vs$isPatched(i, raws[i], compute)) continue;
             final Patched patched = plans[i] == null ? new Patched(raws[i], null) : plans[i].patch(IrisProgramLink::failure);
             vs$note(vs$NAMES[i], patched.note());
             vs$raw[i] = raws[i];
-            vs$aoVariant[i] = variant;
+            vs$forCompute[i] = compute;
             vs$patched[i] = patched.program();
         }
         IrisProgramLink.drop();
@@ -192,9 +186,9 @@ public abstract class MixinIrisTerrainLightingPipeline {
     }
 
     @Unique
-    private boolean vs$isPatched(final int index, final Program raw, final String variant) {
+    private boolean vs$isPatched(final int index, final Program raw, final boolean compute) {
         final Program cached = vs$raw[index];
-        return cached != null && variant.equals(vs$aoVariant[index]) && cached.vertex() == raw.vertex()
+        return cached != null && compute == vs$forCompute[index] && cached.vertex() == raw.vertex()
             && cached.tessControl() == raw.tessControl() && cached.tessEval() == raw.tessEval()
             && cached.geometry() == raw.geometry() && cached.fragment() == raw.fragment();
     }

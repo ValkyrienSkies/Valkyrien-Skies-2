@@ -39,7 +39,7 @@ vec2 vs_terrainLight(vec2 world, vec2 ships, vec3 rel, ivec3 renderOrigin, vec3 
         if (vsf_asksFlood()) {
             // From the cells in front of the face only, smoothed as vanilla smooths light.
             vec2 flooded = vsf_deficitVanilla(worldPos, normal);
-            deficit = vec2(flooded.x, mix(deficit.y, flooded.y, v_VsShadeFlood.x));
+            deficit = vec2(flooded.x * v_VsShadeFlood.z, mix(deficit.y, flooded.y, v_VsShadeFlood.x));
         }
         if (v_VsShadeFlood.y > 0.0) fromShips = mix(fromShips, max(vsf_floodTrilinear(worldPos), 0.0), v_VsShadeFlood.y);
         world = max(world - deficit, vec2(0.0));
@@ -74,7 +74,7 @@ vec2 vs_shipLight(vec2 baked, vec2 ships, vec3 rel, ivec3 renderOrigin, vec3 nor
             if (u_VsFloodGridValid != 0) {
                 vec2 flooded = vsf_asksFlood() ? vsf_deficitShip(worldPos, normal) : vec2(0.0);
                 float shade = max(world.light.y + ships.x - 15.0, 0.0);
-                world.light = max(world.light - vec2(flooded.x, mix(shade, flooded.y, v_VsShadeFlood.x)), vec2(0.0));
+                world.light = max(world.light - vec2(flooded.x * v_VsShadeFlood.z, mix(shade, flooded.y, v_VsShadeFlood.x)), vec2(0.0));
             }
 #endif
             // Block light is the ship's own or the world's. Sky light is the world's: in the shipyard it is always day.

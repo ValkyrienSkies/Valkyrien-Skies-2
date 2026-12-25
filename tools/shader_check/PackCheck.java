@@ -35,7 +35,7 @@ public class PackCheck {
                 String name = pack.getFileName() + "/" + vsh.getFileName().toString().replace(".vsh", "") + (flood ? "" : " (no compute)");
                 try {
                     if (flood) describe(name, IrisLightCoords.find(raw.vertex(), PackCheck::run));
-                    var patched = IrisTerrainLightingShader.plan(raw, flood, false, PackCheck::run).patch(PackCheck::link);
+                    var patched = IrisTerrainLightingShader.plan(raw, flood, PackCheck::run).patch(PackCheck::link);
                     String failure = link(patched.program());
                     Path out = Path.of(args[1], name.replaceAll("[^\\w./-]+", "_"));
                     Files.createDirectories(out);

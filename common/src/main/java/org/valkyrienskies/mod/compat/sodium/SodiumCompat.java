@@ -64,7 +64,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.system.MemoryStack;
 import org.valkyrienskies.core.api.ships.properties.ShipTransform;
-import org.valkyrienskies.mod.common.config.ShipAoLodTransition;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
@@ -167,26 +166,7 @@ public class SodiumCompat {
     static final int FEATURE_DEBUG_FLOOD_2 = 64;
     /** debugFloodPaint 3: paint SHIP chunks with where their own block light comes from. */
     static final int FEATURE_DEBUG_SHIP_LIGHT = 128;
-    /** Ship AO merging off: VS_NO_AO_MERGE drops the AO crowd fallback; see VSGameConfig.shipAoMerging. */
-    static final int FEATURE_NO_AO_MERGE = 256;
-    /** Ship AO merging FAST: VS_AO_MERGE_FAST traces the AO crowd fallback in one pass; see VSGameConfig.shipAoMerging. */
-    static final int FEATURE_AO_MERGE_FAST = 512;
-    /** Ship AO's distance tiers dithered: VS_AO_LOD_DITHER; see VSGameConfig.shipAoLodTransition. */
-    static final int FEATURE_AO_LOD_DITHER = 1024;
-    /** The ship AO bits; they change the shader but are not a reason to swap in the VS ship shader. */
-    static final int FEATURE_AO_BITS = FEATURE_NO_AO_MERGE | FEATURE_AO_MERGE_FAST | FEATURE_AO_LOD_DITHER;
 
-    /** The feature bits for VSGameConfig.shipAoMerging and shipAoLodTransition. */
-    static int aoFeatures() {
-        final int merge = switch (VSGameConfig.CLIENT.getShipAoMerging()) {
-            case EXACT -> 0;
-            case FAST -> FEATURE_AO_MERGE_FAST;
-            case OFF -> FEATURE_NO_AO_MERGE;
-        };
-        // No shader pack, so no temporal anti-aliasing to blend a dither: AUTO crossfades.
-        return merge | (VSGameConfig.CLIENT.getShipAoLodTransition() == ShipAoLodTransition.DITHER
-            ? FEATURE_AO_LOD_DITHER : 0);
-    }
 
     static Map<ShaderCacheKey, GlProgram<ShipThing>> cachedPrograms = new HashMap<>();
     private static final ThreadLocal<Matrix4f> CURRENT_TRANSFORM = new ThreadLocal<>();
@@ -327,7 +307,6 @@ public class SodiumCompat {
         if (VSGameConfig.CLIENT.getDynamicShipBiomeTinting()) bits |= FEATURE_BIOME;
         if (VSGameConfig.CLIENT.getDynamicShipLighting()) bits |= FEATURE_LIGHT;
         if (VSGameConfig.CLIENT.getBetterVanillaShipShading()) bits |= FEATURE_SHADE;
-        bits |= aoFeatures();
         if (VSGameConfig.CLIENT.isShipToWorldShaderEnabled()) {
             bits |= FEATURE_SHIP_ON_SHIP;
             if (ShipShadowRenderer.isInUse()) bits |= FEATURE_SHADOW_MAP;
@@ -341,7 +320,7 @@ public class SodiumCompat {
 
     public static boolean anyShipShaderFeatureEnabled() {
         return currentPiece != null || maskMode != 0 || currentMaterials != null
-            || (computeFeatureBits() & ~FEATURE_AO_BITS) != 0;
+            || computeFeatureBits() != 0;
     }
 
     /**
@@ -1319,7 +1298,6 @@ public class SodiumCompat {
             if (paint == 1) features |= FEATURE_DEBUG_FLOOD_1;
             else if (paint >= 2) features |= FEATURE_DEBUG_FLOOD_2;
         }
-        features |= aoFeatures();
         if (ShipShadowRenderer.isInUse()) features |= FEATURE_SHADOW_MAP;
         return features;
     }
@@ -1454,9 +1432,6 @@ public class SodiumCompat {
         if ((features & FEATURE_DEBUG_FLOOD_1) != 0) builder.add("VS_DEBUG_FLOOD", "1");
         if ((features & FEATURE_DEBUG_FLOOD_2) != 0) builder.add("VS_DEBUG_FLOOD", "2");
         if ((features & FEATURE_DEBUG_SHIP_LIGHT) != 0) builder.add("VS_DEBUG_SHIP_LIGHT", VSGameConfig.CLIENT.getDebugFloodPaint() == 4 ? "4" : "3");
-        if ((features & FEATURE_NO_AO_MERGE) != 0) builder.add("VS_NO_AO_MERGE");
-        if ((features & FEATURE_AO_MERGE_FAST) != 0) builder.add("VS_AO_MERGE_FAST");
-        if ((features & FEATURE_AO_LOD_DITHER) != 0) builder.add("VS_AO_LOD_DITHER");
         if ((features & FEATURE_SHADOW_MAP) != 0) builder.add("VS_SHIP_SHADOW_MAP");
         return builder.build();
     }
@@ -1520,7 +1495,7 @@ public class SodiumCompat {
                 new ChunkShaderOptions(ChunkFogMode.SMOOTH, pass, vertexType));
             if (shouldUseWorldFromShipShader()) startWorldProgram(new ShaderCacheKey(options, worldFeatureBits()));
             final int ship = computeFeatureBits();
-            if ((ship & ~FEATURE_AO_BITS) == 0) continue;
+            if (ship == 0) continue;
             if (pass.isReverseOrder() || !ShipIndirectDraw.isAvailable()) {
                 startShipProgram(new ShaderCacheKey(options, ship));
             } else {
@@ -1552,9 +1527,8 @@ public class SodiumCompat {
     private static ShaderConstants createShipShaderConstants(ChunkShaderOptions options, int features) {
         ShaderConstants.Builder builder = ShaderConstants.builder();
 
-        // With no lighting feature on, the mesher packs nothing into the colours. The AO bits are options of ship AO,
-        // set whether or not there is any.
-        final boolean nativeColor = (features & ~(FEATURE_MATERIAL | FEATURE_MASK | FEATURE_PIECE | FEATURE_AO_BITS)) == 0;
+        // With no lighting feature on, the mesher packs nothing into the colours.
+        final boolean nativeColor = (features & ~(FEATURE_MATERIAL | FEATURE_MASK | FEATURE_PIECE)) == 0;
         for (String define : options.constants().getDefineStrings()) {
             String[] parts = define.split("\\s+", 3);
             if (parts.length < 2 || !"#define".equals(parts[0])) {
@@ -1580,9 +1554,6 @@ public class SodiumCompat {
         if ((features & FEATURE_SHADE) != 0) builder.add("VS_DYNAMIC_SHADE");
         if ((features & FEATURE_SHIP_ON_SHIP) != 0) builder.add("VS_SHIP_ON_SHIP");
         if ((features & FEATURE_FLOOD_GRID) != 0) builder.add("VS_FLOOD_GRID");
-        if ((features & FEATURE_NO_AO_MERGE) != 0) builder.add("VS_NO_AO_MERGE");
-        if ((features & FEATURE_AO_MERGE_FAST) != 0) builder.add("VS_AO_MERGE_FAST");
-        if ((features & FEATURE_AO_LOD_DITHER) != 0) builder.add("VS_AO_LOD_DITHER");
         if ((features & FEATURE_SHADOW_MAP) != 0) builder.add("VS_SHIP_SHADOW_MAP");
 
         if ((features & FEATURE_NO_SHIP_AO) != 0) builder.add("VS_NO_SHIP_AO");

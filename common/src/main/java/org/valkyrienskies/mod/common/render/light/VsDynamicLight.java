@@ -140,7 +140,7 @@ public final class VsDynamicLight {
 
     /**
      * Whether ships' light is this frame only what each ship makes of it alone, on its own grid (VsShipShade), without the flood
-     * through the world around them: gpuDynamicLightFlood is off, or there are more ships than the flood can take.
+     * through the world around them: gpuDynamicLightFlood is off.
      */
     public static boolean isWithoutFlood() {
         return isGpuFloodActive() && getGpuLightFlood().isWithoutFlood();
@@ -267,7 +267,8 @@ public final class VsDynamicLight {
         if (level == null || !VSGameConfig.CLIENT.isShipToWorldLightingEnabled()) return;
         EMITTERS.beginFrame(level);
         final VsShipEmitterList list = getShipEmitterList();
-        list.beginFrame();
+        final Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        list.beginFrame(camera.x, camera.y, camera.z);
         if (level != null) {
             final String dimension = VSGameUtilsKt.getDimensionId(level);
             for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
@@ -336,9 +337,8 @@ public final class VsDynamicLight {
             WORLD_LIGHT_FRAME.clear();
             getGpuLightFlood().prepare(level,
                 VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips(), filter,
-                getShipVoxelCache(), storage, null, occluders);
-            occluders.upload();
-            refreshAoLod(occluders);
+                getShipVoxelCache(), storage, occluders);
+            uploadOccluders(occluders);
             return;
         }
 
@@ -355,7 +355,6 @@ public final class VsDynamicLight {
             }
         }
         if (WORLD_LIGHT_FRAME.finish() && storage.canReuseUnchangedFrame() && revision == lightingRevision()) {
-            refreshAoLod(occluders);
             return;
         }
 
@@ -368,23 +367,22 @@ public final class VsDynamicLight {
         // ship's light through every hull marked after it, so whether one ship blocked another's light came down to
         // the order the ships were listed in.
         for (final WorldLightShip lit : WORLD_LIGHT_SHIPS) {
-            storage.markShipVoxels(level, lit.ship(), lit.image(), cache, null, occluders,
-                occluders.indexForShip(lit.ship().getId(), ShipImage.count(level, lit.ship())) + lit.image().index());
+            storage.markShipVoxels(level, lit.ship(), lit.image(), cache, null);
+            final int index = occluders.indexForShip(lit.ship().getId(), ShipImage.count(level, lit.ship())) + lit.image().index();
+            final VsShipVoxelCache.ShipVoxels voxels = cache.get(level, lit.ship());
+            if (voxels != null) occluders.add(lit.ship().getId(), index, lit.image(), voxels);
         }
         storage.runQueuedBfs(level);
         cache.pruneUnused();
         storage.pruneUnused();
         storage.upload();
-        occluders.upload();
-        refreshAoLod(occluders);
+        uploadOccluders(occluders);
         WORLD_LIGHT_FRAME.commit(storage.canReuseUnchangedFrame() && revision == lightingRevision());
     }
 
-    /** The ship AO distance tiers follow the camera every frame, whether or not the occluders changed. */
-    private static void refreshAoLod(final VsShipOccluderList occluders) {
+    private static void uploadOccluders(final VsShipOccluderList occluders) {
         final Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-        occluders.refreshLod(camera.x, camera.y, camera.z, (float) VSGameConfig.CLIENT.getShipAoPixelDistance(),
-            (float) VSGameConfig.CLIENT.getShipAoMergeDistance());
+        occluders.upload(camera.x, camera.y, camera.z);
     }
 
     /**

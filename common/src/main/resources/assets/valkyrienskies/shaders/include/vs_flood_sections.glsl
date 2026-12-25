@@ -6,7 +6,7 @@ uniform usamplerBuffer u_VsWorldFromShipSections;
 uniform usamplerBuffer u_VsWorldFromShipLut;
 
 // Must match VsWorldFromShipLightStorage's packed layout.
-const uint VSF_SECTION_SIZE_INTS = 6027u; // solid bits, ship light, world light deficit (VsWorldFromShipLightStorage)
+const uint VSF_SECTION_SIZE_INTS = 6015u; // solid bits, ship light, world light deficit (VsWorldFromShipLightStorage)
 const uint VSF_DEFICIT_START_INTS = 1641u;
 const uint VSF_SKY_DEFICIT_START_INTS = 3099u;
 const uint VSF_COVERAGE_START_INTS = 4557u;

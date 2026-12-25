@@ -12,9 +12,9 @@ import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingShader.Mode
 import org.valkyrienskies.mod.compat.iris.IrisTerrainLightingShader.Program
 
 class IrisTerrainLightingShaderTest {
-    private val all = Mode(true, true, true, false)
-    private val aoOnly = Mode(true, false, true, false)
-    private val perVertex = Mode(false, false, true, false)
+    private val all = Mode(true, true, true)
+    private val aoOnly = Mode(true, false, true)
+    private val perVertex = Mode(false, false, true)
 
     // What a driver would read back from a vertex shader that passes the light on as level / 15, in the first of its outputs' components.
     private val light = IrisLightCoords.Runner { _, _, components, vertices ->
@@ -81,8 +81,8 @@ class IrisTerrainLightingShaderTest {
         assertTrue(patched.contains("flat out uvec4 v_VsShadeShips;"))
         assertFalse(patched.contains("vs_irisLightAt("))
         // The AO vertex half, fed Iris's normal (which this pack never declared), with its varyings.
-        assertTrue(patched.contains("out vec4 v_VsAoManhattan[VSAO_SLOTS];"))
-        assertTrue(patched.contains("vsao_emit(vsTakesAo, vsWorldPos, vsWorldNormal, u_VsSelfShipIndex);"))
+        assertTrue(patched.contains("flat out uvec3 v_VsAoShips;"))
+        assertTrue(patched.contains("vsao_emit(vsTakesAo, vsFromOrigin, u_VsRenderOrigin, vsWorldNormal, u_VsSelfShipIndex);"))
         assertTrue(patched.contains("flat out vec4 vs_irisTerrainNormal;"))
         assertEquals(1, Regex("""\bin vec3 iris_Normal;""").findAll(patched).count())
         assertTrue(IrisTerrainLightingShader.isPatchedVertex(patched))
@@ -94,14 +94,14 @@ class IrisTerrainLightingShaderTest {
     fun `per vertex the AO goes into the vertex colour, the light into the light coordinate, and nothing crosses over`() {
         val patched = IrisTerrainLightingShader.vertex(plainVertex, perVertex, "")
         assertFalse(IrisTerrainLightingShader.isPerFragmentVertex(patched))
-        assertTrue(patched.contains("vs_irisShipAo(vsWorldPos, vsWorldNormal, u_VsSelfShipIndex)"))
+        assertTrue(patched.contains("vsao_vertexAo(vsFromOrigin, u_VsRenderOrigin, vsWorldNormal, u_VsSelfShipIndex)"))
         assertTrue(patched.contains("_vert_color.rgb * vsAo"))
         assertTrue(patched.contains("vec2 vsLight = vs_irisLightAt(vsGiven, vsFromOrigin, vsWorldNormal,"))
         assertTrue(patched.contains("#define VS_SHADE_NO_VARYINGS"))
         // The ship AO include's varyings are switched off, and nothing else declares any.
         assertTrue(patched.contains("#define VS_AO_NO_VARYINGS"))
         val outsideInclude = Regex("""(?s)#ifdef VS_SHADE_NO_VARYINGS.*?#endif""").replace(
-            Regex("""(?s)#ifndef VS_AO_NO_VARYINGS.*?#endif""").replace(patched, ""), "")
+            Regex("""(?s)#ifdef VS_AO_NO_VARYINGS.*?#endif""").replace(patched, ""), "")
         assertFalse(Regex("""\bout\s+\w+\s+(?:vs_|v_Vs)""").containsMatchIn(outsideInclude))
     }
 
@@ -176,7 +176,7 @@ class IrisTerrainLightingShaderTest {
         assertTrue(patched.contains("fog.color.rgb"))
         assertTrue(patched.contains("vs_irisCopy0 = color;"))
         assertTrue(patched.contains("vs_irisCopy0.rgb = vs_irisColor(vs_irisCopy0.rgb, vsAo, vsPaint);"))
-        assertTrue(patched.contains("in vec4 v_VsAoManhattan[VSAO_SLOTS];"))
+        assertTrue(patched.contains("flat in uvec3 v_VsAoShips;"))
         assertTrue(patched.contains("flat in vec4 vs_irisTerrainNormal;"))
         // The pack's output format is never touched.
         assertFalse(patched.contains("albedoOut.rgb *="))
@@ -191,7 +191,7 @@ class IrisTerrainLightingShaderTest {
             IrisTerrainLightingShader.fragment(blank, aoOnly, listOf(color), listOf())
         }
         assertThrows(IllegalStateException::class.java) {
-            IrisTerrainLightingShader.fragment(blank, Mode(false, true, true, false), listOf(), lightIn(Carrier(null, "lmCoord", "vec2")))
+            IrisTerrainLightingShader.fragment(blank, Mode(false, true, true), listOf(), lightIn(Carrier(null, "lmCoord", "vec2")))
         }
     }
 
@@ -221,7 +221,7 @@ class IrisTerrainLightingShaderTest {
     }
 
     @Test
-    fun `relays the AO varyings through tessellation and geometry stages beside the colour`() {
+    fun `relays the varyings through tessellation and geometry stages beside the colour`() {
         // Eclipse's shape: the colour carried in a named block, copied per invocation, interpolated, re-emitted.
         val vertex = vertexSource(
             "out DATA {\n vec4 color;\n flat int blockID;\n} data_out;",
@@ -264,20 +264,19 @@ class IrisTerrainLightingShaderTest {
             void main() { o = data_in.color; }
         """.trimIndent()
 
-        val plan = IrisTerrainLightingShader.plan(Program(vertex, tcs, tes, gsh, fragment), true, false, lightLess)
+        val plan = IrisTerrainLightingShader.plan(Program(vertex, tcs, tes, gsh, fragment), true, lightLess)
         val patched = plan.patch { null }.program()
 
-        assertTrue(patched.vertex().contains("out vec4 v_VsAoManhattan_vs0[VSAO_SLOTS];"))
+        assertTrue(patched.vertex().contains("flat out uvec3 v_VsAoShips_vs0;"))
         assertTrue(patched.tessControl().contains(
-            "v_VsAoManhattan_vs1[gl_InvocationID][0] = v_VsAoManhattan_vs0[gl_InvocationID][0];"))
+            "vs_irisTerrainFromOrigin_vs1[gl_InvocationID] = vs_irisTerrainFromOrigin_vs0[gl_InvocationID];"))
         // Smooth varyings take the pack's interpolation; flat ones its first input.
         assertTrue(patched.tessEval().contains(
-            "v_VsAoManhattan_vs2[0] = gl_TessCoord.x * v_VsAoManhattan_vs1[0][0] + gl_TessCoord.y * v_VsAoManhattan_vs1[1][0]"))
-        assertTrue(patched.tessEval().contains("v_VsAoCells_vs2[0] = v_VsAoCells_vs1[0][0];"))
-        assertTrue(patched.tessEval().contains("#extension GL_ARB_arrays_of_arrays : require"))
+            "vs_irisTerrainFromOrigin_vs2 = gl_TessCoord.x * vs_irisTerrainFromOrigin_vs1[0] + gl_TessCoord.y * vs_irisTerrainFromOrigin_vs1[1]"))
+        assertTrue(patched.tessEval().contains("v_VsAoShips_vs2 = v_VsAoShips_vs1[0];"))
         // The last stage hands the plain names to the fragment half.
-        assertTrue(patched.geometry().contains("v_VsAoManhattan[0] = v_VsAoManhattan_vs2[i][0];"))
-        assertTrue(patched.geometry().contains("flat out uvec4 v_VsAoCells[3];"))
+        assertTrue(patched.geometry().contains("vs_irisTerrainFromOrigin = vs_irisTerrainFromOrigin_vs2[i];"))
+        assertTrue(patched.geometry().contains("flat out uvec3 v_VsAoShips;"))
         assertTrue(patched.fragment().contains("vs_irisCopy0 = data_in.color;"))
     }
 
@@ -297,7 +296,7 @@ class IrisTerrainLightingShaderTest {
                 when (i % components - at) { 0 -> (i / components % 16) / 15f; 1 -> (i / components / 16) / 15f; else -> 0.5f }
             }
         }
-        val patched = IrisTerrainLightingShader.plan(Program(vertex, null, null, gsh, fragment), true, false, lit).patch { null }
+        val patched = IrisTerrainLightingShader.plan(Program(vertex, null, null, gsh, fragment), true, lit).patch { null }
         assertEquals(null, patched.note())
         assertTrue(patched.program().geometry().contains("v_VsShadeShips = v_VsShadeShips_vs0[i];"))
         // Once for every vertex, with the colour, and not again with the light.
@@ -350,7 +349,7 @@ class IrisTerrainLightingShaderTest {
         }
         for ((runner, why) in listOf(lightLess to "to no output", curve to "by a curve",
             IrisLightCoords.Runner { _, _, _, _ -> throw IllegalStateException("error C1234") } to "error C1234")) {
-            val patched = IrisTerrainLightingShader.plan(Program(plainVertex, null, null, null, fragment), true, false, runner)
+            val patched = IrisTerrainLightingShader.plan(Program(plainVertex, null, null, null, fragment), true, runner)
                 .patch { null }
             assertTrue(patched.note().contains(why), patched.note())
             assertTrue(patched.program().vertex().contains("_vert_tex_light_coord = vsPaint.a > 0.0 ? ivec2(240) : ivec2(vsLight * 16.0 + 0.5);"))
@@ -365,7 +364,7 @@ class IrisTerrainLightingShaderTest {
             "in vec4 color[];\nout vec4 tint;\nvoid main() { tint = vec4(1.0); EmitVertex(); }"
         val fragment = "#version 410 core\nin vec4 tint;\nout vec4 o;\nvoid main() { o = tint; }"
         assertThrows(IllegalStateException::class.java) {
-            IrisTerrainLightingShader.plan(Program(vertex, null, null, gsh, fragment), true, false, lightLess).patch { null }
+            IrisTerrainLightingShader.plan(Program(vertex, null, null, gsh, fragment), true, lightLess).patch { null }
         }
     }
 
@@ -396,7 +395,7 @@ class IrisTerrainLightingShaderTest {
     @Test
     fun `a program short of varyings gives up the AO's first, then all, and says so`() {
         val fragment = "#version 410 core\nin vec2 lmCoord;\nin vec4 color;\nout vec4 o;\nvoid main() { o = color * lmCoord.x; }"
-        val plan = IrisTerrainLightingShader.plan(Program(plainVertex, null, null, null, fragment), true, false, light)
+        val plan = IrisTerrainLightingShader.plan(Program(plainVertex, null, null, null, fragment), true, light)
 
         // The first one asked about is the one with everything, cuts and all.
         val asked = mutableListOf<Program>()
@@ -413,7 +412,7 @@ class IrisTerrainLightingShaderTest {
         assertFalse(tight.program().fragment().contains("vsao_shipAo"))
         assertTrue(tight.note().contains("error C5041"))
 
-        val tighter = plan.patch { if (it.vertex().contains("out vec4 vs_irisTerrainFromOrigin;")) "error C5041" else null }
+        val tighter = plan.patch { if (it.vertex().contains("out vec3 vs_irisTerrainFromOrigin;")) "error C5041" else null }
         assertTrue(IrisTerrainLightingShader.isPatchedVertex(tighter.program().vertex()))
         assertEquals(fragment, tighter.program().fragment())
         assertTrue(tighter.note().contains("all of it is per vertex"))

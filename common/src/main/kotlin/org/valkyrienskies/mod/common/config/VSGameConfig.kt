@@ -177,18 +177,6 @@ object VSGameConfig {
         fun isShipToWorldLightingEnabled(): Boolean =
             dynamicShipToWorldLighting
 
-        @ConfigEntry(description = "Ship AO merging: ships packed close together shade one another as one ship of the same blocks would. Each surface traces up to three nearby ships cheaply; a surface near more ships than that (a crowd, such as a collapsed pile of small ships) has to trace the rest voxel by voxel. EXACT traces them exactly, which can cost several milliseconds per frame in a big pile. FAST traces them at under half that cost, with corners of their lone blocks shading slightly darker than exact. OFF does not trace them: only the three nearest ships shade the surface. Changes rebuild the chunk shaders; under a shader pack, reload the pack.")
-        var shipAoMerging = ShipAoMerging.EXACT
-
-        @ConfigEntry(description = "Ship AO in a crowd (four or more ships packed close together, see shipAoMerging) is worked out per pixel within this many blocks of the camera. Farther out each vertex works it out at its own position and the face blends between them, the way vanilla's smooth AO works, which costs far less. 0 does it per vertex everywhere; a large value per pixel everywhere. Ship AO outside crowds is per pixel at any distance.")
-        var shipAoPixelDistance = 16.0
-
-        @ConfigEntry(description = "Past this many blocks from the camera, per-vertex ship AO stops merging crowds (see shipAoMerging): each surface is shaded by its three nearest ships only.")
-        var shipAoMergeDistance = 48.0
-
-        @ConfigEntry(description = "How ship AO passes from per-pixel to per-vertex at shipAoPixelDistance. DITHER mixes the two pixel by pixel with a pattern that changes every frame, and needs a shader pack with temporal anti-aliasing to smooth it. CROSSFADE switches regions of the world as the camera moves away or closer and fades them over a few frames. AUTO picks DITHER under a shader pack that uses temporal anti-aliasing and CROSSFADE otherwise. Changes rebuild the chunk shaders; under a shader pack, reload the pack.")
-        var shipAoLodTransition = ShipAoLodTransition.AUTO
-
         @ConfigEntry(description = "Draw ship shadows on terrain and other ships with a top-down shadow map. Only used with shipsBlockWorldLight off or without OpenGL 4.3: otherwise ships shade what they cover from the sky the way vanilla's sky light would, and that replaces this. Disable this to skip the shadow map pass.")
         var shipShadows = false
 

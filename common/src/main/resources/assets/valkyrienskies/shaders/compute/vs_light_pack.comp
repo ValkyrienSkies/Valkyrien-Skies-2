@@ -17,8 +17,6 @@ layout(local_size_x = 256) in;
 #include "vs_light_common.glsl"
 
 uniform int u_ActiveCount;
-// Where in vs_slotPos the sections' ships start.
-uniform int u_ListStart;
 // 0 when the world channel was not seeded this frame: the deficit plane is then all zeros.
 uniform int u_WorldChannel;
 
@@ -98,9 +96,6 @@ void main() {
             uint free = light >> VS_FREE_LANE, ship = light & VS_LANE_MASK;
             out_ |= min((max(free, ship) - ship + VS_LIGHT_SCALE / 2u) / VS_LIGHT_SCALE, 15u) << (b * 4u);
         }
-    } else if (local >= VS_SHIPS_START_INTS) {
-        uint k = local - VS_SHIPS_START_INTS;
-        out_ = uint(vs_slotPos[uint(u_ListStart) + si * 3u + (k >> 2u)][k & 3u]);
     } else if (local >= VS_COVERAGE_START_INTS) {
         // Ship hull coverage, a nibble per voxel. The deficits above are honest everywhere, inside a hull too, where
         // nothing gets through; it is the samplers that must not let such a cell stand in for the open air beside it,

@@ -10,7 +10,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.compat.iris.IrisLightCoords.LightCarrier;
 import org.valkyrienskies.mod.compat.sodium.shader.VsShaderSource;
 
@@ -63,25 +62,6 @@ public final class IrisTerrainLightingShader {
         VsShaderSource.load("include/vs_ship_ao.glsl");
 
     /**
-     * Carries the include's one scalar varying in the world position's spare component. A pack's own varyings can leave
-     * so few slots that the linker has to put a scalar of ours and one of the pack's into the same one, which fails when
-     * one is flat and the other smooth (Bliss's gbuffers_water, with its HELD_ITEM_BRIGHTNESS).
-     */
-    private static final String PACKED_VERTEX_AO = "#define v_VsAoVertex vs_irisTerrainFromOrigin.w\n";
-
-    // The per-vertex fallback's AO: the include's per-vertex tier at every distance, crowd or not.
-    private static final String PER_VERTEX_AO = """
-        // Ship AO in [0.4, 1] at a vertex, as the VS chunk shaders' per-vertex tier works it out.
-        float vs_irisShipAo(vec3 worldPos, vec3 normal, int selfShip) {
-            ivec3 slotRun;
-            bvec3 slotContended;
-            bool crowdNear;
-            vsao_pickSlots(worldPos, normal, selfShip, slotRun, slotContended, crowdNear);
-            return any(greaterThanEqual(slotRun, ivec3(0))) ? vsao_vertexAo(worldPos, normal, selfShip, slotRun) : 1.0;
-        }
-        """;
-
-    /**
      * ship_light.glsl's features. Whether ships light anything, and take the world's light, are uniforms here
      * (IrisTerrainLightingState): a pack's programs are only made when the pack is loaded. flood: there are compute shaders.
      */
@@ -90,10 +70,6 @@ public final class IrisTerrainLightingShader {
     }
 
     private static final String BOTH_LIGHTS = "#define VS_LIGHT_TERRAIN\n#define VS_LIGHT_SHIP\n";
-    /** vs_ship_shade.glsl's smooth varying, in the same one as the light the pack was given. */
-    private static final String PACKED_SHADE_FLOOD =
-        "#define VS_SHADE_FLOOD_DECLARED\n#define v_VsShadeFlood vs_irisLightGiven.zw\n";
-
     /** The light of a point, in levels, from what the pack was given or would be; one place for the terrain and the ships. */
     private static final String LIGHT_AT = """
         // worldAo: less than 0 where the world's blocks give this no AO. fromWorld, fromShips: for the debug paint.
@@ -121,27 +97,6 @@ public final class IrisTerrainLightingShader {
         }
         """;
 
-    /** The defines that pick the include's variant: merging (VSGameConfig.shipAoMerging) and the LOD transition. */
-    private static String aoDefines(final boolean dither) {
-        return switch (VSGameConfig.CLIENT.getShipAoMerging()) {
-            case EXACT -> "";
-            case FAST -> "#define VS_AO_MERGE_FAST\n";
-            case OFF -> "#define VS_NO_AO_MERGE\n";
-        } + (dither ? "#define VS_AO_LOD_DITHER\n" : "");
-    }
-
-    /**
-     * Whether ship AO dithers between its distance tiers (VSGameConfig.shipAoLodTransition): forced either way, or
-     * under AUTO, whether the active pack has temporal anti-aliasing on to blend the dither.
-     */
-    public static boolean dithersLod() {
-        return switch (VSGameConfig.CLIENT.getShipAoLodTransition()) {
-            case DITHER -> true;
-            case CROSSFADE -> false;
-            case AUTO -> IrisCompat.shaderPackUsesTaa();
-        };
-    }
-
     // Taint tracking over a vertex shader: assignments (plain or compound, declarations included) whose target is
     // an identifier or member access, optionally indexed and swizzled.
     private static final Pattern ASSIGNMENT = Pattern.compile(
@@ -168,7 +123,7 @@ public final class IrisTerrainLightingShader {
     }
 
     /** How much of the lighting a program does per fragment; the rest of it is done per vertex. flood: see lightDefines. */
-    public record Mode(boolean fragmentAo, boolean fragmentLight, boolean flood, boolean dither) {
+    public record Mode(boolean fragmentAo, boolean fragmentLight, boolean flood) {
         boolean perFragment() {
             return fragmentAo || fragmentLight;
         }
@@ -233,17 +188,17 @@ public final class IrisTerrainLightingShader {
             uniform int u_VsSelfShipIndex;
             uniform int u_VsDebugPaint;
             """);
-        if (mode.perFragment()) out.append("out vec4 vs_irisTerrainFromOrigin;\nflat out vec4 vs_irisTerrainNormal;\n");
-        if (light) out.append("out vec4 vs_irisLightGiven;\n");
-        out.append(aoDefines(mode.dither())).append("#define VS_AO_VERTEX\n");
-        if (ao) out.append("const int ").append(PER_FRAGMENT_MARKER).append(" = 1;\n").append(PACKED_VERTEX_AO);
+        if (mode.perFragment()) out.append("out vec3 vs_irisTerrainFromOrigin;\nflat out vec4 vs_irisTerrainNormal;\n");
+        if (light) out.append("out vec2 vs_irisLightGiven;\n");
+        out.append("#define VS_AO_VERTEX\n");
+        if (ao) out.append("const int ").append(PER_FRAGMENT_MARKER).append(" = 1;\n");
         else out.append("#define VS_AO_NO_VARYINGS\n");
-        out.append(SHIP_AO).append(ao ? "" : PER_VERTEX_AO);
+        out.append(SHIP_AO);
         out.append(lightDefines(mode.flood()));
         if (mode.flood()) {
             out.append(FLOOD_SECTIONS).append("#define VS_SHADE_VERTEX\n")
                 .append("#define VSF_DEFICIT_AT(p, n) (u_VsRenderingShip != 0 ? vsf_deficitShip(p, n) : vsf_deficitVanilla(p, n))\n")
-                .append(light ? PACKED_SHADE_FLOOD : "#define VS_SHADE_NO_VARYINGS\n").append(SHIP_SHADE);
+                .append(light ? "" : "#define VS_SHADE_NO_VARYINGS\n").append(SHIP_SHADE);
         }
         out.append(light ? WORLD_LIGHT : BOTH_LIGHTS + SHIP_LIGHT + LIGHT_AT).append(BIOME_SUPPORT);
         out.append("""
@@ -280,7 +235,7 @@ public final class IrisTerrainLightingShader {
                         _vert_tex_light_coord.y = int(vsWorldLight.light.y * 16.0 + 0.5);
                         vsGiven.y = float(_vert_tex_light_coord.y) / 16.0;
                     }
-                    vs_irisLightGiven.xy = vsGiven;
+                    vs_irisLightGiven = vsGiven;
                 """);
         } else {
             out.append("""
@@ -301,8 +256,8 @@ public final class IrisTerrainLightingShader {
         if (!light) out.append("    if (vsTakesAo && vsWorldAo >= 0.0) vsAo = vsWorldAo;\n");
         if (!ao) {
             out.append("""
-                    if (vsTakesAo && u_VsShipOccluderCount > 0) {
-                        vsAo = max(0.4, vsAo - (1.0 - vs_irisShipAo(vsWorldPos, vsWorldNormal, u_VsSelfShipIndex)));
+                    if (vsTakesAo) {
+                        vsAo = max(0.4, vsAo - (1.0 - vsao_vertexAo(vsFromOrigin, u_VsRenderOrigin, vsWorldNormal, u_VsSelfShipIndex)));
                     }
                 """);
         }
@@ -313,12 +268,11 @@ public final class IrisTerrainLightingShader {
         if (mode.perFragment()) {
             out.append("""
                     // The fragment half takes the same normal the vertex half picked its candidates with.
-                    vs_irisTerrainFromOrigin.xyz = vsFromOrigin;
+                    vs_irisTerrainFromOrigin = vsFromOrigin;
                     vs_irisTerrainNormal = vec4(vsWorldNormal, vsTakesAo ? 1.0 : 0.0);
                 """);
         }
-        out.append(ao ? "    vsao_emit(vsTakesAo, vsWorldPos, vsWorldNormal, u_VsSelfShipIndex);\n"
-            : mode.perFragment() ? "    vs_irisTerrainFromOrigin.w = 1.0;\n" : "").append("}\n");
+        out.append(ao ? "    vsao_emit(vsTakesAo, vsFromOrigin, u_VsRenderOrigin, vsWorldNormal, u_VsSelfShipIndex);\n" : "").append("}\n");
         return wrapVertInit(NORMAL_INPUT.matcher(stripComments(source)).replaceAll(" "), VERTEX_MARKER,
             renameVaryings(out.toString(), varyingSuffix));
     }
@@ -445,20 +399,20 @@ public final class IrisTerrainLightingShader {
         if (!main.find()) throw new IllegalArgumentException("Iris terrain fragment shader has no main function");
         final StringBuilder out = new StringBuilder(main.replaceFirst("void " + FRAGMENT_MARKER + "() {")).append("""
 
-            in vec4 vs_irisTerrainFromOrigin;
+            in vec3 vs_irisTerrainFromOrigin;
             flat in vec4 vs_irisTerrainNormal;
             uniform ivec3 u_VsRenderOrigin;
             uniform int u_VsSelfShipIndex;
             """);
-        if (mode.fragmentAo()) out.append(aoDefines(mode.dither())).append(PACKED_VERTEX_AO).append(SHIP_AO);
+        if (mode.fragmentAo()) out.append(SHIP_AO);
         if (mode.fragmentLight()) {
             out.append("""
-                in vec4 vs_irisLightGiven;
+                in vec2 vs_irisLightGiven;
                 uniform int u_VsRenderingShip;
                 uniform int u_VsDynamicShipLighting;
                 uniform int u_VsDebugPaint;
                 """).append(lightDefines(mode.flood())).append(BOTH_LIGHTS);
-            if (mode.flood()) out.append(FLOOD_SECTIONS).append(PACKED_SHADE_FLOOD).append(SHIP_SHADE);
+            if (mode.flood()) out.append(FLOOD_SECTIONS).append(SHIP_SHADE);
             out.append(SHIP_LIGHT).append(LIGHT_AT).append(IrisLightCoords.RELIGHT_SUPPORT);
         }
         out.append("""
@@ -474,9 +428,9 @@ public final class IrisTerrainLightingShader {
             """);
         if (mode.fragmentLight()) {
             out.append("""
-                    vec2 vsGiven = vs_irisLightGiven.xy;
+                    vec2 vsGiven = vs_irisLightGiven;
                     float vsWorldAo, vsFromWorld, vsFromShips;
-                    vec2 vsLight = vs_irisLightAt(vsGiven, vs_irisTerrainFromOrigin.xyz, vs_irisTerrainNormal.xyz,
+                    vec2 vsLight = vs_irisLightAt(vsGiven, vs_irisTerrainFromOrigin, vs_irisTerrainNormal.xyz,
                         vsWorldAo, vsFromWorld, vsFromShips);
                     if (vsTakesAo && vsWorldAo >= 0.0) vsAo = vsWorldAo;
                     vsPaint = vs_irisDebugPaint(vsGiven.x, vsFromWorld, vsFromShips);
@@ -485,8 +439,8 @@ public final class IrisTerrainLightingShader {
         }
         if (mode.fragmentAo()) {
             out.append("""
-                    if (vsTakesAo && u_VsShipOccluderCount > 0) {
-                        vsAo = max(0.4, vsAo - (1.0 - vsao_shipAo(vs_irisTerrainFromOrigin.xyz + vec3(u_VsRenderOrigin),
+                    if (vsTakesAo) {
+                        vsAo = max(0.4, vsAo - (1.0 - vsao_shipAo(vs_irisTerrainFromOrigin, u_VsRenderOrigin,
                             vs_irisTerrainNormal.xyz, u_VsSelfShipIndex)));
                     }
                 """);
@@ -544,7 +498,7 @@ public final class IrisTerrainLightingShader {
      */
     static String cutFragments(final String source) {
         final Matcher main = MAIN.matcher(source);
-        if (!source.contains("in vec4 vs_irisTerrainFromOrigin;") || source.contains(CUT_MARKER)
+        if (!source.contains("in vec3 vs_irisTerrainFromOrigin;") || source.contains(CUT_MARKER)
             || !main.find()) return null;
         return source.substring(0, main.start()) + "void " + CUT_MARKER + "() "
             + source.substring(source.indexOf('{', main.start())) + """
@@ -554,7 +508,7 @@ public final class IrisTerrainLightingShader {
 
             void main() {
                 for (int i = 0; i < u_VsDropCount; i++) {
-                    if (dot(u_VsCuts[i].xyz, vs_irisTerrainFromOrigin.xyz) + u_VsCuts[i].w < 0.0) discard;
+                    if (dot(u_VsCuts[i].xyz, vs_irisTerrainFromOrigin) + u_VsCuts[i].w < 0.0) discard;
                 }
                 %2$s();
             }
@@ -591,15 +545,14 @@ public final class IrisTerrainLightingShader {
     /** What {@link #plan} found out about a terrain program: enough to patch it in any {@link Mode}. */
     public static final class Plan {
         private final Program program;
-        private final boolean flood, dither, ao, light;
+        private final boolean flood, ao, light;
         private final List<Carrier> colors;
         private final List<LightCarrier> lights;
         private final List<String> notes = new ArrayList<>();
 
-        private Plan(final Program program, final boolean flood, final boolean dither, final IrisLightCoords.Runner runner) {
+        private Plan(final Program program, final boolean flood, final IrisLightCoords.Runner runner) {
             this.program = program;
             this.flood = flood;
-            this.dither = dither;
             colors = colorCarriers(program.vertex());
             if (colors.isEmpty()) notes.add("its vertex shader passes the vertex colour to no output, so ship AO cannot reach it");
             if (program.fragment() == null) {
@@ -618,12 +571,12 @@ public final class IrisTerrainLightingShader {
          * there is none. {@link #patch} asks about the same object.
          */
         public Program best() {
-            return withCuts(new Mode(ao, light, flood, dither));
+            return withCuts(new Mode(ao, light, flood));
         }
 
-        /** The one to try after it, without the AO's varyings: a head start for a program that is likely not to have the room. */
+        /** The one to try after it, without the AO's varying: a head start for a program that is likely not to have the room. */
         public Program second() {
-            return withCuts(new Mode(false, light, flood, dither));
+            return withCuts(new Mode(false, light, flood));
         }
 
         private final Map<Mode, Program> cut = new HashMap<>();
@@ -645,8 +598,8 @@ public final class IrisTerrainLightingShader {
         }
 
         /**
-         * The best program that links, and a note of what it lacks. The varyings take some seventeen slots, twelve of them
-         * the AO's, and a pack that needs most of the slots itself leaves too few; the driver then refuses the program
+         * The best program that links, and a note of what it lacks. The varyings take six slots, one of them
+         * the AO's, and a pack that needs nearly all of the slots itself leaves too few; the driver then refuses the program
          * and the game goes down with it. Such a program has its AO worked out at the vertices, or if that is still too much its
          * light as well. A light coordinate that cannot be found means the same for the light, a vertex colour that goes
          * nowhere that the AO cannot be seen.
@@ -657,9 +610,9 @@ public final class IrisTerrainLightingShader {
         public Patched patch(final Function<Program, String> linkFailure) {
             final List<String> notes = new ArrayList<>(this.notes);
             final Set<Mode> modes = new LinkedHashSet<>();
-            modes.add(new Mode(ao, light, flood, dither));
-            modes.add(new Mode(false, light, flood, dither));
-            modes.add(new Mode(ao, false, flood, dither));
+            modes.add(new Mode(ao, light, flood));
+            modes.add(new Mode(false, light, flood));
+            modes.add(new Mode(ao, false, flood));
             // Without the cuts only when nothing goes with them: they take one slot, and the driver seconds more to say so.
             for (final boolean cuts : new boolean[] {true, false}) {
                 for (final Mode mode : modes) {
@@ -683,7 +636,7 @@ public final class IrisTerrainLightingShader {
                 }
             }
             if (ao || light) notes.add("so all of it is per vertex");
-            return patchCuts(done(new Program(vertex(program.vertex(), new Mode(false, false, flood, dither), ""),
+            return patchCuts(done(new Program(vertex(program.vertex(), new Mode(false, false, flood), ""),
                 program.tessControl(), program.tessEval(), program.geometry(), program.fragment()), notes), linkFailure);
         }
 
@@ -704,13 +657,11 @@ public final class IrisTerrainLightingShader {
      * last of them hands over, and the {@link #cut}.
      *
      * @param flood  whether there are compute shaders, see lightDefines
-     * @param dither see {@link #dithersLod}
      * @param runner runs a vertex shader (IrisProgramLink.run)
      * @return null for a program without anything to patch, which is not Iris's Sodium transform's
      */
-    public static Plan plan(final Program program, final boolean flood, final boolean dither,
-        final IrisLightCoords.Runner runner) {
-        return program.vertex() == null || !canPatchVertex(program.vertex()) ? null : new Plan(program, flood, dither, runner);
+    public static Plan plan(final Program program, final boolean flood, final IrisLightCoords.Runner runner) {
+        return program.vertex() == null || !canPatchVertex(program.vertex()) ? null : new Plan(program, flood, runner);
     }
 
     private static Program patch(final Program program, final Mode mode, final List<Carrier> fromVertex,
@@ -738,33 +689,30 @@ public final class IrisTerrainLightingShader {
         return new Program(vertex, stages[0], stages[1], stages[2], fragment(program.fragment(), mode, colors, lights));
     }
 
-    /** A varying the vertex patch writes and the fragment patch reads; {@code count} 0 for a non-array. */
-    private record Varying(String name, String type, boolean flat, int count) {
+    /** A varying the vertex patch writes and the fragment patch reads. */
+    private record Varying(String name, String type, boolean flat) {
     }
 
     private static final List<Varying> POINT_VARYINGS = List.of(
-        new Varying("vs_irisTerrainFromOrigin", "vec4", false, 0),
-        new Varying("vs_irisTerrainNormal", "vec4", true, 0)
+        new Varying("vs_irisTerrainFromOrigin", "vec3", false),
+        new Varying("vs_irisTerrainNormal", "vec4", true)
     );
-    private static final List<Varying> AO_VARYINGS = List.of(
-        new Varying("v_VsAoManhattan", "vec4", false, 3),
-        new Varying("v_VsAoCells", "uvec4", true, 3),
-        new Varying("v_VsAoOrigin", "vec4", true, 3),
-        new Varying("v_VsAoNormal", "vec4", true, 3)
+    private static final Varying AO_VARYING = new Varying("v_VsAoShips", "uvec3", true);
+    private static final Varying GIVEN_VARYING = new Varying("vs_irisLightGiven", "vec2", false);
+    private static final List<Varying> SHIPS_VARYINGS = List.of(
+        new Varying("v_VsShadeShips", "uvec4", true),
+        new Varying("v_VsShadeFlood", "vec3", false)
     );
-    private static final Varying GIVEN_VARYING = new Varying("vs_irisLightGiven", "vec4", false, 0);
-    private static final Varying SHIPS_VARYING = new Varying("v_VsShadeShips", "uvec4", true, 0);
 
     private static List<Varying> varyings(final Mode mode) {
         final List<Varying> varyings = new ArrayList<>(POINT_VARYINGS);
-        if (mode.fragmentAo()) varyings.addAll(AO_VARYINGS);
+        if (mode.fragmentAo()) varyings.add(AO_VARYING);
         if (mode.fragmentLight()) varyings.add(GIVEN_VARYING);
-        if (mode.fragmentLight() && mode.flood()) varyings.add(SHIPS_VARYING);
+        if (mode.fragmentLight() && mode.flood()) varyings.addAll(SHIPS_VARYINGS);
         return varyings;
     }
 
     private static final String RELAY_MARKER = "vs_irisAoRelay";
-    private static final Pattern VERSION = Pattern.compile("(?m)^\\s*#version\\s+(\\d+)[^\\n]*\\n");
     private static final Pattern STATEMENT = Pattern.compile(
         "(?<![\\w.\\]])([A-Za-z_]\\w*)\\s*(?:\\[([^\\]]+)\\])?\\s*(?:\\.\\s*([A-Za-z_]\\w*))?\\s*=(?!=)([^;{}]*);");
 
@@ -778,7 +726,7 @@ public final class IrisTerrainLightingShader {
     private static String renameVaryings(final String code, final String suffix) {
         if (suffix.isEmpty()) return code;
         String renamed = code;
-        for (final Varying varying : varyings(new Mode(true, true, true, false))) {
+        for (final Varying varying : varyings(new Mode(true, true, true))) {
             renamed = renamed.replaceAll("\\b" + varying.name() + "\\b", varying.name() + suffix);
         }
         return renamed;
@@ -834,17 +782,12 @@ public final class IrisTerrainLightingShader {
             final String lhsIndex = statement.group(2);
             final StringBuilder writes = new StringBuilder();
             for (final Varying varying : varyings) {
-                for (int k = 0; k < Math.max(varying.count(), 1); k++) {
-                    final String element = varying.count() > 0 ? "[" + k + "]" : "";
-                    final String source0 = varying.name() + inSuffix;
-                    final String value = varying.flat()
-                        ? source0 + "[" + firstIndex + "]" + element
-                        : access.matcher(rhs).replaceAll(
-                            Matcher.quoteReplacement(source0) + "[$1]" + Matcher.quoteReplacement(element));
-                    writes.append(' ').append(varying.name()).append(outSuffix)
-                        .append(lhsIndex != null ? "[" + lhsIndex + "]" : "").append(element)
-                        .append(" = ").append(value.trim()).append(';');
-                }
+                final String source0 = varying.name() + inSuffix;
+                final String value = varying.flat() ? source0 + "[" + firstIndex + "]"
+                    : access.matcher(rhs).replaceAll(Matcher.quoteReplacement(source0) + "[$1]");
+                writes.append(' ').append(varying.name()).append(outSuffix)
+                    .append(lhsIndex != null ? "[" + lhsIndex + "]" : "")
+                    .append(" = ").append(value.trim()).append(';');
             }
             patched.append(code, copied, statement.end()).append(writes);
             copied = statement.end();
@@ -862,25 +805,18 @@ public final class IrisTerrainLightingShader {
 
         final StringBuilder declarations = new StringBuilder("const int " + RELAY_MARKER + " = 1;\n");
         for (final Varying varying : varyings) {
-            final String array = varying.count() > 0 ? "[" + varying.count() + "]" : "";
             // Interpolation qualifiers have to match across every stage boundary, not only into the fragment shader.
             final String flat = varying.flat() ? "flat " : "";
             declarations.append(flat).append("in ").append(varying.type()).append(' ').append(varying.name()).append(inSuffix)
-                .append("[]").append(array).append(";\n");
+                .append("[]").append(";\n");
             declarations.append(flat).append("out ").append(varying.type())
                 .append(' ').append(varying.name()).append(outSuffix)
-                .append(stage == Stage.TESS_CONTROL ? "[]" : "").append(array).append(";\n");
+                .append(stage == Stage.TESS_CONTROL ? "[]" : "").append(";\n");
         }
         final Matcher main = MAIN.matcher(code);
         if (!main.find()) throw new IllegalArgumentException("Iris terrain " + stage + " shader has no main function");
         code = code.substring(0, main.start()) + declarations + code.substring(main.start());
 
-        // Per-vertex arrays of the array varyings are arrays of arrays, core from GLSL 4.30.
-        final Matcher version = VERSION.matcher(code);
-        if (version.find() && Integer.parseInt(version.group(1)) < 430) {
-            code = code.substring(0, version.end()) + "#extension GL_ARB_arrays_of_arrays : require\n"
-                + code.substring(version.end());
-        }
         return new Relay(code, new ArrayList<>(outColors), new ArrayList<>(outLights.values()));
     }
 

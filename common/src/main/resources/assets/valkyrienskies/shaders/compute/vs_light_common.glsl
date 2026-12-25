@@ -24,9 +24,9 @@ const uint VS_DEFICIT_START_INTS       = 1641u;
 const uint VS_SKY_DEFICIT_START_INTS   = 3099u;      // 1641 + 5832/4
 // Then ship hull coverage, a nibble per voxel (8 per int), for the samplers to weight their taps by.
 const uint VS_COVERAGE_START_INTS      = 4557u;      // 3099 + 5832/4
-const uint VS_SHIPS_START_INTS         = 5286u;      // 4557 + 5832/8
-const uint VS_LOST_START_INTS          = 5298u;      // after the ships that can shade it (VsShipShade)
-const uint VS_FLOOD_SECTION_SIZE_INTS  = 6027u;      // 5298 + 5832/8
+// Then what hulls and terrain keep of ships' light, a nibble per voxel.
+const uint VS_LOST_START_INTS          = 5286u;      // 4557 + 5832/8
+const uint VS_FLOOD_SECTION_SIZE_INTS  = 6015u;      // 5286 + 5832/8
 
 const uint VS_CORE_VOXELS     = 4096u;               // 16^3
 const uint VS_CORE_SOLID_INTS = 128u;                // 4096 / 32

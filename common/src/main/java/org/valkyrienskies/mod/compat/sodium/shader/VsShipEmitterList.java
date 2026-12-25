@@ -38,9 +38,12 @@ import org.valkyrienskies.mod.common.render.ShipImage;
  * and only the warm glow on nearby surfaces is wanted.
  */
 public class VsShipEmitterList {
-    /** Cap on emitters tracked per frame. The shader's loop is bounded too;
-     *  keep these in sync. 1024 entries × 32 bytes = 32 KB GPU buffer
-     *  (2 RGBA32F texels per emitter: position+light + ship rotation). */
+    /**
+     * Emitters kept per frame, the nearest to the camera: 32 KB of them in the buffer (2 RGBA32F texels each: position+light,
+     * ship rotation). Entities are lit by all, the shaders loop over MAX_RENDER_EMITTERS of them, which come first and are
+     * the nearest. The last fifth of either grows dimmer with distance, down to nothing where the first one is that is
+     * left out ({@link VsShipBudget}), so none is seen to go.
+     */
     public static final int MAX_EMITTERS = 1024;
     public static final int MAX_RENDER_EMITTERS = 128;
     private static final int BYTES_PER_EMITTER = 32; // 8 floats: vec4(worldX, worldY, worldZ, lightLevel) + vec4(qx, qy, qz, qw)
@@ -53,6 +56,12 @@ public class VsShipEmitterList {
     private long lastUploadedPtr;
     private int count = 0;
     private int lastUploadedCount = -1;
+    /** Every emitter there is, eight floats each as in the buffer; and whether the kept ones are still to be picked. */
+    private final it.unimi.dsi.fastutil.floats.FloatArrayList all = new it.unimi.dsi.fastutil.floats.FloatArrayList();
+    private boolean unsettled;
+    private double cameraX, cameraY, cameraZ;
+    /** The light of each kept emitter for entities; the buffer has what the shaders are to see of it. */
+    private final float[] levels = new float[MAX_EMITTERS];
 
     private final int[] buffers = new int[RING_SLOTS];
     private final int[] textures = new int[RING_SLOTS];
@@ -91,11 +100,52 @@ public class VsShipEmitterList {
     }
 
     public void beginFrame() {
-        count = 0;
+        beginFrame(cameraX, cameraY, cameraZ);
+    }
+
+    /** The camera's position, for which emitters to keep when there are too many. */
+    public void beginFrame(final double cameraX, final double cameraY, final double cameraZ) {
+        this.cameraX = cameraX;
+        this.cameraY = cameraY;
+        this.cameraZ = cameraZ;
+        all.clear();
+        unsettled = true;
     }
 
     public int size() {
+        settle();
         return count;
+    }
+
+    /** Picks the emitters to keep and lays them out as the shaders read them. */
+    private void settle() {
+        if (!unsettled) return;
+        unsettled = false;
+        final int found = all.size() / 8;
+        final double[] distances = new double[found > MAX_RENDER_EMITTERS ? found : 0];
+        final VsShipBudget rendered = new VsShipBudget(MAX_RENDER_EMITTERS), kept = new VsShipBudget(MAX_EMITTERS);
+        for (int i = 0; i < distances.length; i++) {
+            final double x = all.getFloat(i * 8) - cameraX, y = all.getFloat(i * 8 + 1) - cameraY, z = all.getFloat(i * 8 + 2) - cameraZ;
+            distances[i] = Math.sqrt(x * x + y * y + z * z);
+            rendered.add(distances[i], 1L);
+            kept.add(distances[i], 1L);
+        }
+        rendered.settle();
+        kept.settle();
+        count = 0;
+        // Each part in the order they came in, by ship: the bounds are of eight in a row.
+        for (int part = 0; part < 2; part++) {
+            for (int i = 0; i < found && count < MAX_EMITTERS; i++) {
+                final float shown = distances.length == 0 ? 1.0f : rendered.share(distances[i]);
+                if (shown > 0.0f != (part == 0)) continue;
+                final float level = all.getFloat(i * 8 + 3) * (distances.length == 0 ? 1.0f : kept.share(distances[i]));
+                if (level <= 0.0f) continue;
+                final long at = arenaPtr + (long) count * BYTES_PER_EMITTER;
+                for (int k = 0; k < 8; k++) MemoryUtil.memPutFloat(at + k * 4L, all.getFloat(i * 8 + k));
+                MemoryUtil.memPutFloat(at + 12, all.getFloat(i * 8 + 3) * shown);
+                levels[count++] = level;
+            }
+        }
     }
 
     /** Sample the same emitter range that the terrain shaders use. */
@@ -104,6 +154,7 @@ public class VsShipEmitterList {
     }
 
     public float sampleLight(final double x, final double y, final double z, final boolean useShipAxes) {
+        settle();
         double best = 0.0;
         for (int i = 0; i < Math.min(count, MAX_RENDER_EMITTERS); i++) {
             final long offset = arenaPtr + (long) i * BYTES_PER_EMITTER;
@@ -136,7 +187,6 @@ public class VsShipEmitterList {
 
         final DoubleArrayList out = new DoubleArrayList();
         ship.getActiveChunksSet().forEach((cx, cz) -> {
-            if (out.size() >= MAX_EMITTERS * 4) return;
             final var chunk = level.getChunk(cx, cz, net.minecraft.world.level.chunk.ChunkStatus.FULL, false);
             if (chunk == null) return;
             for (int sy = Math.max(level.getMinSection(), shipyardAabb.minY() >> 4);
@@ -152,8 +202,7 @@ public class VsShipEmitterList {
                             out.add(y + 0.5);
                             out.add(z + 0.5);
                             out.add(light);
-                            if (out.size() >= MAX_EMITTERS * 4) return;
-                        }
+                                        }
             }
         });
         return out.isEmpty() ? NO_EMITTERS : out.toDoubleArray();
@@ -161,7 +210,7 @@ public class VsShipEmitterList {
 
     /** Appends the emitters of a ship, in shipyard coordinates, that this image of it has. */
     public void appendShipEmitters(final ShipImage image, final double[] shipyardEmitters) {
-        if (shipyardEmitters.length == 0 || count >= MAX_EMITTERS) return;
+        if (shipyardEmitters.length == 0) return;
 
         final Matrix4dc shipToWorld = image.shipToWorld();
         final Quaterniondc rot = shipToWorld.getNormalizedRotation(new Quaterniond());
@@ -171,7 +220,6 @@ public class VsShipEmitterList {
         final float qw = (float) rot.w();
 
         for (int i = 0; i + 3 < shipyardEmitters.length; i += 4) {
-            if (count >= MAX_EMITTERS) return;
             scratch.set(shipyardEmitters[i], shipyardEmitters[i + 1], shipyardEmitters[i + 2]);
             shipToWorld.transformPosition(scratch);
             if (!image.keeps(scratch.x, scratch.y, scratch.z)) continue;
@@ -181,18 +229,9 @@ public class VsShipEmitterList {
 
     public void appendEmitter(final double worldX, final double worldY, final double worldZ, final int lightLevel,
         final float qx, final float qy, final float qz, final float qw) {
-        if (lightLevel <= 0 || count >= MAX_EMITTERS) return;
-
-        long offset = arenaPtr + (long) count * BYTES_PER_EMITTER;
-        MemoryUtil.memPutFloat(offset,        (float) worldX);
-        MemoryUtil.memPutFloat(offset + 4,    (float) worldY);
-        MemoryUtil.memPutFloat(offset + 8,    (float) worldZ);
-        MemoryUtil.memPutFloat(offset + 12,   (float) lightLevel);
-        MemoryUtil.memPutFloat(offset + 16,   qx);
-        MemoryUtil.memPutFloat(offset + 20,   qy);
-        MemoryUtil.memPutFloat(offset + 24,   qz);
-        MemoryUtil.memPutFloat(offset + 28,   qw);
-        count++;
+        if (lightLevel <= 0) return;
+        for (final float value : new float[] {(float) worldX, (float) worldY, (float) worldZ, lightLevel, qx, qy, qz, qw}) all.add(value);
+        unsettled = true;
     }
 
     /**
@@ -207,13 +246,14 @@ public class VsShipEmitterList {
      * {@link VsWorldFromShipLightStorage#getBlockLightAt}.
      */
     public int maxLightAt(final double worldX, final double worldY, final double worldZ) {
+        settle();
         int best = 0;
         for (int i = 0; i < count; i++) {
             final long offset = arenaPtr + (long) i * BYTES_PER_EMITTER;
             final double ex = MemoryUtil.memGetFloat(offset);
             final double ey = MemoryUtil.memGetFloat(offset + 4);
             final double ez = MemoryUtil.memGetFloat(offset + 8);
-            final double level = MemoryUtil.memGetFloat(offset + 12);
+            final double level = levels[i];
             if (level <= best) {
                 continue;
             }
@@ -246,6 +286,7 @@ public class VsShipEmitterList {
     }
 
     public boolean intersectsGlobalBounds(final AABBdc worldAABB) {
+        settle();
         if (count <= 0 || worldAABB == null || arenaPtr == 0L) {
             return false;
         }
@@ -266,6 +307,7 @@ public class VsShipEmitterList {
     }
 
     public void upload() {
+        settle();
         if (lastUploadedCount == count
             && (count == 0 || memEquals(arenaPtr, lastUploadedPtr, count * BYTES_PER_EMITTER))) {
             return;

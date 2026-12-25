@@ -58,7 +58,6 @@ import org.valkyrienskies.mod.client.render.ShipMaterials;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
-import org.valkyrienskies.mod.common.config.ShipAoLodTransition;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.NativeShipPieces;
@@ -139,14 +138,6 @@ public class SodiumCompat {
     static final int FEATURE_DEBUG_FLOOD_2 = 64;
     /** debugFloodPaint 3: paint SHIP chunks with where their own block light comes from. */
     static final int FEATURE_DEBUG_SHIP_LIGHT = 128;
-    /** Ship AO merging off: VS_NO_AO_MERGE drops the AO crowd fallback; see VSGameConfig.shipAoMerging. */
-    static final int FEATURE_NO_AO_MERGE = 256;
-    /** Ship AO merging FAST: VS_AO_MERGE_FAST traces the AO crowd fallback in one pass; see VSGameConfig.shipAoMerging. */
-    static final int FEATURE_AO_MERGE_FAST = 512;
-    /** Ship AO's distance tiers dithered: VS_AO_LOD_DITHER; see VSGameConfig.shipAoLodTransition. */
-    static final int FEATURE_AO_LOD_DITHER = 1024;
-    /** The ship AO bits; they change the shader but are not a reason to swap in the VS ship shader. */
-    static final int FEATURE_AO_BITS = FEATURE_NO_AO_MERGE | FEATURE_AO_MERGE_FAST | FEATURE_AO_LOD_DITHER;
 
     /** The program also draws a material registered through the API, a ship's mask, or a piece of a split ship. */
     private static final int FEATURE_MATERIAL = 1 << 16;
@@ -185,17 +176,6 @@ public class SodiumCompat {
         return currentMaterials != null && currentMaterials.getBlended() ? DefaultTerrainRenderPasses.TRANSLUCENT : source;
     }
 
-    /** The feature bits for VSGameConfig.shipAoMerging and shipAoLodTransition. */
-    static int aoFeatures() {
-        final int merge = switch (VSGameConfig.CLIENT.getShipAoMerging()) {
-            case EXACT -> 0;
-            case FAST -> FEATURE_AO_MERGE_FAST;
-            case OFF -> FEATURE_NO_AO_MERGE;
-        };
-        // No shader pack, so no temporal anti-aliasing to blend a dither: AUTO crossfades.
-        return merge | (VSGameConfig.CLIENT.getShipAoLodTransition() == ShipAoLodTransition.DITHER
-            ? FEATURE_AO_LOD_DITHER : 0);
-    }
 
     private static final Map<ShaderCacheKey, GlProgram<ShipThing>> cachedPrograms = new HashMap<>();
     private static final Map<ShaderCacheKey, GlProgram<WorldThing>> cachedWorldPrograms = new HashMap<>();
@@ -320,7 +300,6 @@ public class SodiumCompat {
         if (VSGameConfig.CLIENT.getBetterVanillaShipShading()) {
             bits |= FEATURE_SHADE;
         }
-        bits |= aoFeatures();
         if (VSGameConfig.CLIENT.getDynamicShipToWorldLighting()) {
             bits |= FEATURE_SHIP_ON_SHIP;
             // The flood grid only ever gates ship-on-ship light, so it rides along with that bit.
@@ -338,7 +317,7 @@ public class SodiumCompat {
      */
     public static boolean anyShipShaderFeatureEnabled() {
         return currentPiece != null || maskMode != 0 || currentMaterials != null
-            || (computeFeatureBits() & ~FEATURE_AO_BITS) != 0;
+            || computeFeatureBits() != 0;
     }
 
     @SuppressWarnings("unchecked")
@@ -380,7 +359,7 @@ public class SodiumCompat {
                 features |= FEATURE_DEBUG_FLOOD_2;
             }
         }
-        return features | aoFeatures();
+        return features;
     }
 
     /**
@@ -450,7 +429,7 @@ public class SodiumCompat {
                 new ChunkShaderOptions(ChunkFogMode.SMOOTH, pass, vertexType));
             if (shouldUseWorldFromShipShader()) startWorldProgram(new ShaderCacheKey(options, worldFeatureBits()));
             final int ship = computeFeatureBits();
-            if ((ship & ~FEATURE_AO_BITS) == 0) continue;
+            if (ship == 0) continue;
             if (pass.isTranslucent() || !VsShipDrawList.isAvailable()) {
                 startShipProgram(new ShaderCacheKey(options, ship));
             } else {
@@ -531,15 +510,6 @@ public class SodiumCompat {
         if ((features & FEATURE_DEBUG_SHIP_LIGHT) != 0) {
             builder.add("VS_DEBUG_SHIP_LIGHT", VSGameConfig.CLIENT.getDebugFloodPaint() == 4 ? "4" : "3");
         }
-        if ((features & FEATURE_NO_AO_MERGE) != 0) {
-            builder.add("VS_NO_AO_MERGE");
-        }
-        if ((features & FEATURE_AO_MERGE_FAST) != 0) {
-            builder.add("VS_AO_MERGE_FAST");
-        }
-        if ((features & FEATURE_AO_LOD_DITHER) != 0) {
-            builder.add("VS_AO_LOD_DITHER");
-        }
         if ((features & FEATURE_NO_SHIP_AO) != 0) {
             builder.add("VS_NO_SHIP_AO");
         }
@@ -552,9 +522,9 @@ public class SodiumCompat {
         if ((features & FEATURE_MATERIAL) != 0) {
             builder.add("VS_MATERIAL_TERRAIN");
         }
-        // With no lighting feature on, the mesher packs nothing into the colours. The AO bits are options of ship AO,
-        // set whether or not there is any. For the world program, which has no such mode, the name means nothing.
-        if ((features & ~(FEATURE_MATERIAL | FEATURE_MASK | FEATURE_PIECE | FEATURE_AO_BITS)) == 0) {
+        // With no lighting feature on, the mesher packs nothing into the colours. For the world program, which has no such
+        // mode, the name means nothing.
+        if ((features & ~(FEATURE_MATERIAL | FEATURE_MASK | FEATURE_PIECE)) == 0) {
             builder.add("VS_NATIVE_SHIP_COLOR");
         }
 

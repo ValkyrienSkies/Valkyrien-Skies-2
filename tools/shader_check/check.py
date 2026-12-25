@@ -81,9 +81,6 @@ def assemble(gen, source, defines):
         lines[i] = "#version 430 core\n#extension GL_ARB_shader_draw_parameters : require"
     return "\n".join(lines[:i + 1] + defs + lines[i + 1:])
 
-AO_VARIANTS = [[], ["VS_AO_MERGE_FAST"], ["VS_NO_AO_MERGE"]]
-LOD_VARIANTS = [[], ["VS_AO_LOD_DITHER"]]
-
 def feature_sets(gen, role):
     """Every define set SodiumCompat can build for this program (debug paints only with the flood they need)."""
     sets = []
@@ -102,15 +99,7 @@ def feature_sets(gen, role):
     # The shadow map, on the fullest set and without the flood, whose sky light replaces it.
     if gen != "sodium09":
         sets += [max(sets, key=len) + ["VS_SHIP_SHADOW_MAP"], (["VS_SHIP_ON_SHIP"] if role == "ship" else []) + ["VS_SHIP_SHADOW_MAP"]]
-    # The AO variants on the program with every other feature on (they only touch ship AO); every other set with
-    # the default AO.
-    out = [list(f) for f in sets]
-    full = max(sets, key=len)
-    for ao in AO_VARIANTS:
-        for lod in LOD_VARIANTS:
-            if ao or lod:
-                out.append(full + ao + lod)
-    return out
+    return [list(f) for f in sets]
 
 # Ships with materials, pieces of split ships and overlay masks, alone and all at once.
 IMAGES = [["VS_MATERIAL_TERRAIN"], ["VS_NATIVE_PIECE"], ["VS_TERRAIN_MASK"],

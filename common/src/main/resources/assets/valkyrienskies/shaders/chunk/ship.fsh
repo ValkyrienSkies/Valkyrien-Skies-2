@@ -183,12 +183,6 @@ uniform int u_VsSelfShipIndex;
 #endif
 
 // Ship AO, both stages: see the include. This is its fragment stage.
-#ifdef VS_FLOOD_GRID
-// The AO of a vertex goes in the spare component of the ships' light's; see include/vs_ship_shade.glsl.
-in vec3 v_VsShadeFlood;
-#define VS_SHADE_FLOOD_DECLARED
-#define v_VsAoVertex v_VsShadeFlood.z
-#endif
 #import <valkyrienskies:include/vs_ship_ao.glsl>
 #endif
 #ifdef VS_FLOOD_GRID
@@ -282,7 +276,7 @@ void main() {
 #if defined(VS_SHIP_ON_SHIP) && !defined(VS_NO_SHIP_AO)
         // Ship-to-ship AO from every OTHER ship's voxels. This ship's own AO is already baked into the
         // mesh, so the vertex shader leaves its voxels out.
-        if (receivesAo) sosShipAo = vsao_shipAo(v_CameraRelWorldPos + vec3(u_VsRenderOrigin), worldN, u_VsSelfShipIndex);
+        if (receivesAo) sosShipAo = vsao_shipAo(v_CameraRelWorldPos, u_VsRenderOrigin, worldN, u_VsSelfShipIndex);
 #endif
     }
 

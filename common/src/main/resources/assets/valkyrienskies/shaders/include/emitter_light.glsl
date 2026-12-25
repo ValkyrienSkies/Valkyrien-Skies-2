@@ -7,7 +7,7 @@
 uniform samplerBuffer u_VsShipEmitters;
 uniform int u_VsShipEmitterCount;
 
-// Should be <= VsShipEmitterList.MAX_EMITTERS; what is past it gives no light.
+// VsShipEmitterList.MAX_RENDER_EMITTERS: with more the nearest to the camera are these, and they fade out towards the last.
 const int VS_EMITTER_LOOP_CAP = 128;
 
 #ifndef VS_SODIUM_09

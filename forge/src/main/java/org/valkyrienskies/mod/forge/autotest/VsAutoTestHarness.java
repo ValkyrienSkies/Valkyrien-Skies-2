@@ -559,6 +559,9 @@ public final class VsAutoTestHarness {
             }
             case "flood_dump" -> floodDump(minecraft, Integer.parseInt(inst[2]), inst.length > 3 ? inst[3] : "light");
             case "dump_programs" -> dumpPrograms(minecraft);
+            // run ship_budget <flood sections> <light cells> <ao texels>: what is there for ships; see VsShipBudget.
+            case "ship_budget" -> org.valkyrienskies.mod.compat.sodium.shader.VsShipBudget.set(Long.parseLong(inst[2]),
+                Long.parseLong(inst[3]), Long.parseLong(inst[4]));
             case "occluders" -> LOGGER.info("[autotest] occluders {}:{}",
                 org.valkyrienskies.mod.common.render.light.VsDynamicLight.getShipOccluderList().size(),
                 org.valkyrienskies.mod.common.render.light.VsDynamicLight.getShipOccluderList().describe());

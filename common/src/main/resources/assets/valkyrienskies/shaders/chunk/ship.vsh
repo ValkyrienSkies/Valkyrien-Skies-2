@@ -245,12 +245,6 @@ uniform int u_VsShipAoFaces;
 
 // Ship AO, both stages: see the include. This is its vertex stage.
 #define VS_AO_VERTEX
-#ifdef VS_FLOOD_GRID
-// The AO of a vertex goes in the spare component of the ships' light's; see include/vs_ship_shade.glsl.
-out vec3 v_VsShadeFlood;
-#define VS_SHADE_FLOOD_DECLARED
-#define v_VsAoVertex v_VsShadeFlood.z
-#endif
 #import <valkyrienskies:include/vs_ship_ao.glsl>
 #endif
 
@@ -366,7 +360,7 @@ void main() {
 #endif
 #endif
 #if defined(VS_SHIP_ON_SHIP) && !defined(VS_NO_SHIP_AO)
-    vsao_emit(faceSlot < 6u && aoLevel < 6u && ((u_VsShipAoFaces >> faceSlot) & 1) != 0, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal,
+    vsao_emit(faceSlot < 6u && aoLevel < 6u && ((u_VsShipAoFaces >> faceSlot) & 1) != 0, v_CameraRelWorldPos, u_VsRenderOrigin, v_WorldNormal,
               u_VsSelfShipIndex);
 #endif
 

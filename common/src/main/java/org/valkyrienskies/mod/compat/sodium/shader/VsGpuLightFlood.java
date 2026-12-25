@@ -13,8 +13,6 @@ import net.minecraft.world.phys.Vec3;
 
 import org.joml.Matrix3f;
 import org.joml.Matrix4dc;
-import org.joml.Quaterniond;
-import org.joml.Quaterniondc;
 import org.joml.Vector3d;
 import org.joml.primitives.AABBdc;
 
@@ -36,9 +34,9 @@ import org.valkyrienskies.mod.common.render.ShipImage;
 /**
  * GPU replacement for {@link VsWorldFromShipLightStorage}'s CPU stamp + BFS.
  *
- * <p>The CPU keeps only the work that is genuinely cheap: transforming each ship's cached voxel list
- * (see {@link VsShipVoxelCache}) into the per-frame emitter and occluder lists the fragment shaders
- * already read, allocating the sections the flood will touch, and handing the ship transforms over as
+ * <p>The CPU keeps only the work that is genuinely cheap: keeping each ship's voxels cached
+ * (see {@link VsShipVoxelCache}), handing them on for ship AO ({@link VsShipOccluderList}) and the ships' own light
+ * ({@link VsShipShade}), allocating the sections the flood will touch, and handing the ship transforms over as
  * uniforms. Everything else — stamping voxels into the world grid, flooding light out of them, and
  * packing the result into the sampled section layout — happens in the five compute passes under
  * {@code assets/valkyrienskies/shaders/compute}.
@@ -59,9 +57,6 @@ public final class VsGpuLightFlood {
      * cubically -- at 6 it more than doubled the section count for a 3x3x3 ship.
      */
     private static final int FLOOD_REGION_MARGIN = 0;
-    /** Ceiling on live sections, bounding the working buffers at roughly 41 MB. */
-    private static final int MAX_ACTIVE_SECTIONS = 512;
-
     /** Section bounds of this frame's ships and their light's reach, and of the frame the storage was last filled for. */
     private final IntArrayList bounds = new IntArrayList();
     private final IntArrayList lastBounds = new IntArrayList();
@@ -84,18 +79,7 @@ public final class VsGpuLightFlood {
     private int savedGeneric;
 
     private static final int CORE_VOXELS = 4096;      // 16^3
-    /** Sections straight under ships that only list them, past the ones the flood covers; see VsShipShade.addColumns. */
-    private final IntArrayList columns = new IntArrayList(), lastColumns = new IntArrayList();
-    private long columnsAt = Long.MIN_VALUE / 2;
-    private static final int MAX_LIST_SECTIONS = 1024;
-    private boolean withoutFlood, lastAsked;
-    /** What the sections that only list ships have in the buffer: their list by slot, and which slots those were last frame. */
-    private final java.util.BitSet listing = new java.util.BitSet(), wasListing = new java.util.BitSet();
-    private int[] listed = new int[0];
-    private int listedInto = -1;
-    /** The sections the flood was asked for, and how many sections there are with the columns' after the activeSections. */
-    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet flooded = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
-    private int sections;
+    private boolean withoutFlood;
     /** The ships' shadows and lamplight on their own grids, behind the sections in the same buffer. */
     private final VsShipShade shade = new VsShipShade();
     /** Ints per cell in the occlusion buffer: hull volume, sky mask, fill and ways in. VS_OCCL_STRIDE in the shaders. */
@@ -129,6 +113,14 @@ public final class VsGpuLightFlood {
         /** The cuts of a split ship's piece, relative to the render origin. */
         float[] cuts;
         int cutCount;
+        int shipIndex;
+        /** The world box of its image, and the sections around it that its light and shade reach: six ints as in bounds. */
+        AABBdc box;
+        final int[] reaches = new int[6];
+        int reach;
+        double distance;
+        /** Whether any of it is where the flood is. */
+        boolean stamped;
     }
 
 
@@ -167,7 +159,6 @@ public final class VsGpuLightFlood {
     private final IntArrayList slotPositions = new IntArrayList();
     private final DoubleArrayList floodRegions = new DoubleArrayList();
     private final Vector3d scratchCorner = new Vector3d();
-    private final Quaterniond scratchRotation = new Quaterniond();
 
     private int activeSections = 0;
     private int floodIterations = 0;
@@ -228,27 +219,21 @@ public final class VsGpuLightFlood {
     }
 
     /**
-     * CPU half of the frame: refresh the ship voxel caches, rebuild the occluder list (and the emitter
-     * list when one is given),
+     * CPU half of the frame: refresh the ship voxel caches, rebuild the occluder list,
      * allocate the sections the flood needs, and stage everything the compute passes will read.
      */
     public void prepare(final ClientLevel level, final Iterable<ClientShip> ships,
         final Predicate<AABBdc> filter, final VsShipVoxelCache voxelCache,
-        final VsWorldFromShipLightStorage storage, final VsShipEmitterList emitters,
-        final VsShipOccluderList occluders) {
+        final VsWorldFromShipLightStorage storage, final VsShipOccluderList occluders) {
         readyToDispatch = false;
         dispatches.clear();
         floodRegions.clear();
         worldChannel = VSGameConfig.CLIENT.getShipsBlockWorldLight();
+        withoutFlood = !VSGameConfig.CLIENT.getGpuDynamicLightFlood();
 
-        // The sections are only gone through again when a ship reaches into new ones or out of old ones.
-        final boolean sameStorage = storage == lastStorage && storage.isGpuMode();
-        lastStorage = storage;
-        bounds.clear();
         storage.setGpuMode(true);
         voxelCache.beginFrame();
         shade.begin();
-        if (emitters != null) emitters.beginFrame();
         occluders.beginFrame();
 
         final Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
@@ -272,7 +257,7 @@ public final class VsGpuLightFlood {
                 }
                 if (voxels == null) {
                     voxels = voxelCache.get(level, ship);
-                    if (voxels == null || voxels.count() == 0) {
+                    if (voxels == null) {
                         break;
                     }
                     firstVoxel = totalVoxels;
@@ -284,6 +269,9 @@ public final class VsGpuLightFlood {
                     signature = (signature ^ voxels.count()) * 1099511628211L;
                     maxLight = Math.max(maxLight, voxels.maxExitLevel());
                 }
+                final int shipIndex = firstIndex + image.index();
+                occluders.add(ship.getId(), shipIndex, image, voxels);
+                if (voxels.count() == 0) continue;
                 final Matrix4dc shipToWorld = image.shipToWorld();
 
                 // shipToWorld is affine, so transforming the AABB-min voxel centre once here in double
@@ -306,15 +294,13 @@ public final class VsGpuLightFlood {
                 dispatch.exitSourcePtr = voxels.exitPointer();
                 dispatch.exitCount = voxels.exitCount();
                 dispatch.firstExit = firstExit;
+                dispatch.shipIndex = shipIndex;
+                dispatch.box = box;
+                dispatch.reach = (worldChannel ? MAX_LIGHT_LEVEL : Math.min(voxels.maxExitLevel(), MAX_LIGHT_LEVEL))
+                    + FLOOD_REGION_MARGIN;
                 fillCuts(image, dispatch);
                 dispatches.add(dispatch);
-                shade.add(ship.getId(), firstIndex + image.index(), image, voxels, (int) voxelCache.revision(), worldChannel);
-
-                // Sections holding the ship's own voxels: solid bits, occluder strength, emitter seeds.
-                VsShipLightStorage.addSections(bounds,
-                    box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
-
-                appendListsAndFloodRegion(image, voxels, dispatch, emitters, occluders, firstIndex + image.index());
+                shade.add(ship.getId(), shipIndex, image, voxels, worldChannel);
             }
         }
 
@@ -326,51 +312,27 @@ public final class VsGpuLightFlood {
 
         voxelRevision = voxelCache.revision();
         voxelCache.pruneUnused();
-        // The sections that only list the ships that matter in them: the ground's under ships, settled once a second since it does
-        // not move, and without a flood all that ships' light reaches.
-        final boolean asked = VSGameConfig.CLIENT.getGpuDynamicLightFlood();
-        final boolean moved = !sameStorage || !bounds.equals(lastBounds) || asked != lastAsked;
-        if (moved || level.getGameTime() - columnsAt >= 20L) {
-            columnsAt = level.getGameTime();
-            columns.clear();
-            shade.addColumns(level, columns);
-        }
-        final boolean sameSections = !moved && columns.equals(lastColumns);
-        if (!sameSections) {
-            lastAsked = asked;
+        shade.fade(camera.x, camera.y, camera.z);
+        shade.findAlone(level);
+        chooseFlooded(camera);
+
+        // The sections are only gone through again when a ship reaches into new ones or out of old ones.
+        if (storage != lastStorage || !bounds.equals(lastBounds)) {
+            lastStorage = storage;
             lastBounds.clear();
             lastBounds.addAll(bounds);
-            lastColumns.clear();
-            lastColumns.addAll(columns);
             storage.beginFrame();
-            withoutFlood = !asked;
-            for (int i = 0; i < bounds.size() && !withoutFlood; i += 6) {
-                storage.ensureSections(bounds, i);
-                withoutFlood = storage.requestedSections() > MAX_ACTIVE_SECTIONS;
-            }
-            flooded.clear();
-            if (withoutFlood) {
-                // More than the flood can take, or none wanted: every ship by itself.
-                storage.beginFrame();
-                shade.addReach(columns);
-            } else {
-                storage.addRequested(flooded);
-            }
-            final int most = storage.requestedSections() + MAX_LIST_SECTIONS;
-            for (int i = 0; i < columns.size() && storage.requestedSections() < most; i += 6) {
-                storage.ensureSections(columns, i);
-            }
+            for (int i = 0; i < bounds.size(); i += 6) storage.ensureSections(bounds, i);
             storage.pruneUnused();
-            listActiveSections(storage);
+            activeSections = storage.fillActiveSlotPositions(slotPositions);
         } else if (storage.hasLingeringSections()) {
             // The ships are where they were, but sections they have left still count down to going.
             storage.pruneUnused();
-            listActiveSections(storage);
+            activeSections = storage.fillActiveSlotPositions(slotPositions);
         }
-        if (withoutFlood) floodRegions.clear();
 
         storage.uploadForGpu(shade.layOut());
-        if (sections == 0 || totalVoxels == 0) {
+        if (shade.isEmpty()) {
             // No light to have: the grid is empty, so it is not an authority on anything.
             gridValid = false;
             return;
@@ -400,117 +362,96 @@ public final class VsGpuLightFlood {
             dispatch.firstExit += totalVoxels;
         }
         if (activeSections > 0) uploadVoxels(totalVoxels, totalExits, signature);
-        // The sections' ships go after the sections themselves, which stay from the last frame when they are the same.
-        slotPositions.size(sections * 4);
-        shade.findAlone(level);
-        shade.listBySection(slotPositions, sections, storage.gpuTail(), !withoutFlood);
         uploadSlotPositions();
         if (activeSections > 0) ensureWorkingBuffers(storage.gpuSlots());
         readyToDispatch = true;
     }
 
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet wanted = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
     /**
-     * Appends this ship's voxels to the per-frame emitter and occluder lists (which the fragment
-     * shaders read for the continuous, sub-block-precise part of the lighting) and grows the flood
-     * region to cover every emitter's reach.
+     * Picks the ships the flood is for and lists the sections they reach in bounds. One with nothing of the world and no
+     * other ship near has no need of it. With more than the flood has sections for it is for those nearest to the camera, and
+     * the others have what they make of the light by themselves (VsShipShade); from the one to the other goes gradually, by
+     * VsShipBudget.
      */
-    private void appendListsAndFloodRegion(final ShipImage image, final VsShipVoxelCache.ShipVoxels voxels,
-        final ShipDispatch dispatch, final VsShipEmitterList emitters,
-        final VsShipOccluderList occluders, final int shipIndex) {
-
-        final Quaterniondc rotation = image.shipToWorld().getNormalizedRotation(scratchRotation);
-        final float qx = (float) rotation.x();
-        final float qy = (float) rotation.y();
-        final float qz = (float) rotation.z();
-        final float qw = (float) rotation.w();
-
-        final Matrix3f m = dispatch.rotation;
-        final double originX = dispatch.originX;
-        final double originY = dispatch.originY;
-        final double originZ = dispatch.originZ;
-
-        // The voxels are walked for these two lists alone, so once neither can take more the rest of the ship is skipped:
-        // the occluder list holds 1024 voxels in all, and walking every block of every large ship each frame for it was
-        // most of the render thread's time.
-        final long base = voxels.pointer();
-        final boolean cut = image.isCut();
-        for (int i = 0; i < voxels.count() && (emitters != null || !occluders.isFull()); i++) {
-            final long entry = base + (long) i * VsShipVoxelCache.BYTES_PER_VOXEL;
-            final int word0 = MemoryUtil.memGetInt(entry);
-            final int word1 = MemoryUtil.memGetInt(entry + 4);
-            final float dx = word0 & 0xFFFF;
-            final float dy = (word0 >>> 16) & 0xFFFF;
-            final float dz = word1 & 0xFFFF;
-            final int light = (word1 >>> 16) & 0xFF;
-            final boolean castsAo = (word1 & VsShipVoxelCache.AO_OCCLUDER_BIT) != 0;
-
-            final double wx = m.m00 * dx + m.m10 * dy + m.m20 * dz + originX;
-            final double wy = m.m01 * dx + m.m11 * dy + m.m21 * dz + originY;
-            final double wz = m.m02 * dx + m.m12 * dy + m.m22 * dz + originZ;
-
-            if (cut && !image.keeps(wx, wy, wz)) continue;
-            if (castsAo) {
-                occluders.appendOccluder(wx, wy, wz, shipIndex, qx, qy, qz, qw);
+    private void chooseFlooded(final Vec3 camera) {
+        bounds.clear();
+        final it.unimi.dsi.fastutil.ints.Int2FloatOpenHashMap shares = new it.unimi.dsi.fastutil.ints.Int2FloatOpenHashMap();
+        final List<ShipDispatch> asking = new ArrayList<>();
+        wanted.clear();
+        for (final ShipDispatch dispatch : dispatches) {
+            // A hull blocks world light within vanilla's full reach of it, lit or not.
+            if (withoutFlood || dispatch.exitCount == 0 && !worldChannel || !shade.wantsFlood(dispatch.shipIndex)) continue;
+            // Sized to the light's reach: past that the flood is zero anyway.
+            final double reach = dispatch.reach;
+            final AABBdc box = dispatch.box;
+            final int[] to = dispatch.reaches;
+            to[0] = (int) Math.floor(box.minX() - reach - 1.0) >> 4;
+            to[1] = (int) Math.floor(box.minY() - reach - 1.0) >> 4;
+            to[2] = (int) Math.floor(box.minZ() - reach - 1.0) >> 4;
+            to[3] = (int) Math.floor(box.maxX() + reach + 1.0) >> 4;
+            to[4] = (int) Math.floor(box.maxY() + reach + 1.0) >> 4;
+            to[5] = (int) Math.floor(box.maxZ() + reach + 1.0) >> 4;
+            asking.add(dispatch);
+            if (wanted.size() <= VsShipBudget.sections) want(dispatch);
+        }
+        final boolean all = wanted.size() <= VsShipBudget.sections;
+        if (!all) {
+            for (final ShipDispatch dispatch : asking) {
+                final AABBdc box = dispatch.box;
+                dispatch.distance = VsShipBudget.distance(camera.x, camera.y, camera.z, box.minX(), box.minY(), box.minZ(),
+                    box.maxX(), box.maxY(), box.maxZ());
             }
-            if (light > 0 && emitters != null) emitters.appendEmitter(wx, wy, wz, light, qx, qy, qz, qw);
+            asking.sort(java.util.Comparator.comparingDouble(dispatch -> dispatch.distance));
+            wanted.clear();
+            final VsShipBudget budget = new VsShipBudget(VsShipBudget.sections);
+            for (final ShipDispatch dispatch : asking) {
+                final int before = wanted.size();
+                // What is past the limit need not be counted to the last.
+                if (before <= VsShipBudget.sections) want(dispatch);
+                budget.add(dispatch.distance, wanted.size() - before);
+            }
+            budget.settle();
+            for (final ShipDispatch dispatch : asking) shares.put(dispatch.shipIndex, budget.share(dispatch.distance));
         }
-
-        // The flood now starts at the ship's EXIT CELLS, which sit on its outer surface rather than at
-        // its emitters, so the region has to be grown from the hull outward. Expanding the render AABB
-        // by the brightest exit level covers every cell any of them can reach.
-        final AABBdc renderAabb = image.bounds();
-        // A hull blocks world light within vanilla's full reach of it, lit or not.
-        if (renderAabb == null || (voxels.exitCount() == 0 && !worldChannel)) {
-            return;
+        wanted.clear();
+        for (final ShipDispatch dispatch : asking) {
+            if (!all && shares.get(dispatch.shipIndex) <= 0.0f) continue;
+            for (final int section : dispatch.reaches) bounds.add(section);
+            final AABBdc box = dispatch.box;
+            final double reach = dispatch.reach;
+            floodRegions.add(box.minX() - reach);
+            floodRegions.add(box.minY() - reach);
+            floodRegions.add(box.minZ() - reach);
+            floodRegions.add(box.maxX() + reach);
+            floodRegions.add(box.maxY() + reach);
+            floodRegions.add(box.maxZ() + reach);
         }
-        // Reach plus a margin. Sized to the reach exactly, the tracked region ends where the flood
-        // still holds a level or two, and the shaders read "no section here" as a hard zero -- so the
-        // region's own edge became a visible straight line sweeping across the ground as the ship
-        // moved. The margin pushes the boundary out to where the flood is genuinely 0, making the cut
-        // invisible instead of merely small.
-        final int reach = (worldChannel ? MAX_LIGHT_LEVEL : Math.min(voxels.maxExitLevel(), MAX_LIGHT_LEVEL))
-            + FLOOD_REGION_MARGIN;
-        final double floodMinX = renderAabb.minX() - reach;
-        final double floodMinY = renderAabb.minY() - reach;
-        final double floodMinZ = renderAabb.minZ() - reach;
-        final double floodMaxX = renderAabb.maxX() + reach;
-        final double floodMaxY = renderAabb.maxY() + reach;
-        final double floodMaxZ = renderAabb.maxZ() + reach;
-
-        floodRegions.add(floodMinX);
-        floodRegions.add(floodMinY);
-        floodRegions.add(floodMinZ);
-        floodRegions.add(floodMaxX);
-        floodRegions.add(floodMaxY);
-        floodRegions.add(floodMaxZ);
-
-        VsShipLightStorage.addSections(bounds, floodMinX, floodMinY, floodMinZ, floodMaxX, floodMaxY, floodMaxZ);
+        // The hulls of the others count where that comes near them.
+        for (final ShipDispatch dispatch : dispatches) {
+            final AABBdc box = dispatch.box;
+            for (int i = 0; i < bounds.size() && !dispatch.stamped; i += 6) {
+                dispatch.stamped = box.maxX() + 1.0 >= bounds.getInt(i) << 4 && box.minX() - 1.0 <= (bounds.getInt(i + 3) + 1) << 4
+                    && box.maxY() + 1.0 >= bounds.getInt(i + 1) << 4 && box.minY() - 1.0 <= (bounds.getInt(i + 4) + 1) << 4
+                    && box.maxZ() + 1.0 >= bounds.getInt(i + 2) << 4 && box.minZ() - 1.0 <= (bounds.getInt(i + 5) + 1) << 4;
+            }
+        }
+        shares.defaultReturnValue(all ? 1.0f : 0.0f);
+        shade.setFlooded(shares);
     }
 
-    /** Fills slotPositions: first the sections to flood, those kept from before among them, then the columns'. */
-    private void listActiveSections(final VsWorldFromShipLightStorage storage) {
-        sections = storage.fillActiveSlotPositions(slotPositions);
-        final IntArrayList others = new IntArrayList();
-        int kept = 0;
-        for (int i = 0; i < sections; i++) {
-            final int slot = slotPositions.getInt(i * 4), x = slotPositions.getInt(i * 4 + 1),
-                y = slotPositions.getInt(i * 4 + 2), z = slotPositions.getInt(i * 4 + 3);
-            if (storage.isRequested(x, y, z) && !flooded.contains(net.minecraft.core.SectionPos.asLong(x, y, z))) {
-                others.add(slot);
-                others.add(x);
-                others.add(y);
-                others.add(z);
-                continue;
+    private void want(final ShipDispatch dispatch) {
+        final int[] to = dispatch.reaches;
+        for (int y = to[1]; y <= to[4]; y++) {
+            for (int z = to[2]; z <= to[5]; z++) {
+                for (int x = to[0]; x <= to[3]; x++) {
+                    wanted.add(net.minecraft.core.SectionPos.asLong(x, y, z));
+                    // One ship can reach as far as it likes.
+                    if (wanted.size() > VsShipBudget.sections) return;
+                }
             }
-            slotPositions.set(kept * 4, slot);
-            slotPositions.set(kept * 4 + 1, x);
-            slotPositions.set(kept * 4 + 2, y);
-            slotPositions.set(kept * 4 + 3, z);
-            kept++;
         }
-        slotPositions.size(kept * 4);
-        slotPositions.addAll(others);
-        activeSections = kept;
     }
 
     private void fillCuts(final ShipImage image, final ShipDispatch dispatch) {
@@ -567,7 +508,7 @@ public final class VsGpuLightFlood {
         dispatchedState = now;
 
         saveBindings();
-        shade.update(storage.sectionsBufferId(), storage.gpuTail(), storage.gpuGeneration());
+        shade.update(storage.sectionsBufferId(), storage.gpuTail(), storage.gpuInts(), storage.gpuGeneration());
         bind(BIND_OCCL, occlBuffer);
         bind(BIND_SOLID, solidBuffer);
         bind(BIND_LUT, storage.lutBufferId());
@@ -587,12 +528,10 @@ public final class VsGpuLightFlood {
             sweep();
             packProgram.bind();
             packProgram.set("u_ActiveCount", activeSections);
-            packProgram.set("u_ListStart", sections);
             packProgram.set("u_WorldChannel", worldChannel ? 1 : 0);
             packProgram.dispatch(activeSections * SECTION_SIZE_INTS);
             GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
         }
-        writeLists(storage);
         gridValid = true;
 
         VsComputeProgram.unbind();
@@ -608,7 +547,7 @@ public final class VsGpuLightFlood {
     private long stateOf(final VsWorldFromShipLightStorage storage, final VsShipLightStorage worldLight) {
         long state = 1469598103934665603L;
         final long[] parts = {System.identityHashCode(storage), storage.gpuGeneration(), storage.gpuTail(),
-            System.identityHashCode(worldLight), worldLight.revision(), voxelRevision, floodIterations, activeSections, sections,
+            System.identityHashCode(worldLight), worldLight.revision(), voxelRevision, floodIterations, activeSections, storage.gpuInts(),
             worldChannel ? 1 : 0, shade.state()};
         for (final long part : parts) state = (state ^ part) * 1099511628211L;
         for (int i = 0; i < slotPositions.size(); i++) state = (state ^ slotPositions.getInt(i)) * 1099511628211L;
@@ -626,42 +565,6 @@ public final class VsGpuLightFlood {
         return state;
     }
 
-    /** Writes the sections that only list ships, those whose list is not in the buffer yet. */
-    private void writeLists(final VsWorldFromShipLightStorage storage) {
-        if (listedInto != storage.gpuGeneration()) {
-            listedInto = storage.gpuGeneration();
-            wasListing.clear();
-        }
-        listing.clear();
-        final int each = VsShipShade.SHIPS_PER_SECTION;
-        if (listed.length < storage.gpuSlots() * each) listed = java.util.Arrays.copyOf(listed, storage.gpuSlots() * each);
-        GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, storage.sectionsBufferId());
-        for (int i = activeSections; i < sections; i++) {
-            final int slot = slotPositions.getInt(i * 4);
-            final long at = (long) slot * VsWorldFromShipLightStorage.SECTION_SIZE_BYTES;
-            boolean same = wasListing.get(slot);
-            if (!same) {
-                GL43.glClearBufferSubData(GL31.GL_TEXTURE_BUFFER, GL30.GL_R32UI, at, VsWorldFromShipLightStorage.SECTION_SIZE_BYTES,
-                    GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, (java.nio.ByteBuffer) null);
-            }
-            for (int k = 0; k < each; k++) {
-                final int ship = slotPositions.getInt(sections * 4 + i * each + k);
-                same &= listed[slot * each + k] == ship;
-                listed[slot * each + k] = ship;
-            }
-            if (!same) {
-                try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
-                    GL15.glBufferSubData(GL31.GL_TEXTURE_BUFFER, at + VsWorldFromShipLightStorage.SHIPS_START_BYTES,
-                        stack.mallocInt(each).put(listed, slot * each, each).flip());
-                }
-            }
-            listing.set(slot);
-        }
-        GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
-        wasListing.clear();
-        wasListing.or(listing);
-    }
-
     /** The flood itself: terrain, hulls and light sources in, and the sweeps. Leaves the result bound as the source of light. */
     private void sweep() {
         bakeProgram.bind();
@@ -672,6 +575,7 @@ public final class VsGpuLightFlood {
         stampProgram.bind();
         stampProgram.set("u_RenderOrigin", renderOriginX, renderOriginY, renderOriginZ);
         for (final ShipDispatch dispatch : dispatches) {
+            if (!dispatch.stamped) continue;
             stampProgram.setMatrix3("u_Rot", dispatch.rotation);
             stampProgram.set("u_PosRel", dispatch.posRelX, dispatch.posRelY, dispatch.posRelZ);
             stampProgram.set("u_FirstVoxel", dispatch.firstVoxel);
@@ -687,6 +591,7 @@ public final class VsGpuLightFlood {
         seedProgram.bind();
         seedProgram.set("u_RenderOrigin", renderOriginX, renderOriginY, renderOriginZ);
         for (final ShipDispatch dispatch : dispatches) {
+            if (!dispatch.stamped) continue;
             seedProgram.setMatrix3("u_Rot", dispatch.rotation);
             seedProgram.set("u_PosRel", dispatch.posRelX, dispatch.posRelY, dispatch.posRelZ);
             seedProgram.set("u_FirstVoxel", dispatch.firstExit);

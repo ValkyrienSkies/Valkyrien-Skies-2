@@ -160,7 +160,7 @@ void main() {
     // AO level 6: a face that is not a full cube's (a stair, a slab), whose own AO is already in the colour
     // (VsVertexFlagPacker.AO_LEVEL_IN_COLOR). 3: shaded by its face, no ship AO.
     v_IsShaded = (faceSlot < 6u) ? (aoLevel == 7u ? 2 : (aoLevel == 6u ? 3 : 1)) : 0;
-    vsao_emit(faceSlot < 6u && aoLevel < 6u, v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal, -1);
+    vsao_emit(faceSlot < 6u && aoLevel < 6u, v_CameraRelWorldPos, u_VsRenderOrigin, v_WorldNormal, -1);
 
     // _vert_tex_light_coord is already normalised to [0, 1] by chunk_vertex.glsl; we sample u_LightTex
     // per-fragment in the FSH rather than here, so it goes across as-is.

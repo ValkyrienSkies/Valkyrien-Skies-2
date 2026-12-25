@@ -24,19 +24,16 @@ import org.valkyrienskies.core.api.ships.ClientShip;
  * <p>Entries are 8 bytes, two uints, so the stamp compute shader can read them as a {@code uvec2}:
  * <pre>
  *   word0: dx | (dy &lt;&lt; 16)                          offsets from the ship AABB min, uint16 each
- *   word1: dz | (light &lt;&lt; 16) | (solidFlag &lt;&lt; 24) | (aoFlag &lt;&lt; 25)
+ *   word1: dz | (light &lt;&lt; 16) | (solidFlag &lt;&lt; 24)
  * </pre>
  *
- * <p>{@code solidFlag} blocks light; {@code aoFlag} casts ship AO ({@link #castsAo}). They differ: glowstone blocks
- * light but casts no AO, and a voxel can carry either alone.
+ * <p>{@code solidFlag} blocks light. Which blocks cast ship AO ({@link #castsAo}) is apart from that, see
+ * {@link ShipVoxels#aoPtr}: glowstone blocks light but casts no AO, and a block can do either alone.
  *
  * <p>Invalidation mirrors {@code ShipRenderObject}'s {@code emittersDirty}: a client block update in a
  * ship's chunk marks that ship dirty and the next request rebuilds it.
  */
 public final class VsShipVoxelCache {
-    /** word1 bit of a voxel that casts ship AO; see {@link #castsAo}. */
-    public static final int AO_OCCLUDER_BIT = 1 << 25;
-
     /**
      * Whether a block casts AO, by the rule the terrain's own AO uses, so ship AO shades the way the same blocks
      * would if they were terrain. Vanilla's AO occluder is any block whose {@code getShadeBrightness} is below 1
@@ -104,6 +101,16 @@ public final class VsShipVoxelCache {
         int exitCapacity;
         int exitCount;
         int maxExitLevel;
+        /**
+         * The blocks that cast AO, a bit each, in the texels of four ints that include/vs_ship_ao.glsl reads: 8 along x by
+         * 4 along z in an int, a layer of y in each of the four, the texels in the order x, z, y.
+         */
+        long aoPtr;
+        int aoTexels;
+        int aoCapacity;
+        int aoCount;
+        /** Another number whenever any of this changes, never one another ship has had. */
+        long version;
         int sizeX;
         int sizeY;
         int sizeZ;
@@ -197,6 +204,28 @@ public final class VsShipVoxelCache {
             facesBytes = needed;
         }
 
+        /** Lays the AO bits out for the size the ship has now, all of them 0. */
+        private void clearAo() {
+            aoCount = 0;
+            aoTexels = aoCellsX() * ((sizeZ + 3) >> 2) * ((sizeY + 3) >> 2);
+            if (aoCapacity < aoTexels) {
+                aoPtr = MemoryUtil.nmemRealloc(aoPtr, aoTexels * 16L);
+                aoCapacity = aoTexels;
+            }
+            MemoryUtil.memSet(aoPtr, 0, aoTexels * 16L);
+        }
+
+        private int aoCellsX() {
+            return (sizeX + 7) >> 3;
+        }
+
+        private void setAo(final int x, final int y, final int z) {
+            final long texel = (x >> 3) + (long) aoCellsX() * ((z >> 2) + (long) ((sizeZ + 3) >> 2) * (y >> 2));
+            final long word = aoPtr + texel * 16L + (y & 3) * 4L;
+            MemoryUtil.memPutInt(word, MemoryUtil.memGetInt(word) | 1 << ((x & 7) | (z & 3) << 3));
+            aoCount++;
+        }
+
         private void ensureExitCapacity(final int needed) {
             if (exitCapacity >= needed) {
                 return;
@@ -227,6 +256,11 @@ public final class VsShipVoxelCache {
                 facesPtr = 0L;
             }
             facesBytes = 0;
+            if (aoPtr != 0L) {
+                MemoryUtil.nmemFree(aoPtr);
+                aoPtr = 0L;
+            }
+            aoCapacity = aoTexels = aoCount = 0;
             capacity = 0;
             count = 0;
         }
@@ -234,6 +268,8 @@ public final class VsShipVoxelCache {
 
     private final Long2ObjectMap<ShipVoxels> byShip = new Long2ObjectOpenHashMap<>();
     private long revision = 0L;
+    private long versions = 0L;
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet warnedOfSize = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
     /**
      * Bumped whenever any ship's voxel list actually changes. Consumers that mirror this cache into a
@@ -324,7 +360,7 @@ public final class VsShipVoxelCache {
 
         final int previousCount = voxels.count;
         final boolean wasSettled = !voxels.dirty && !aabbMoved;
-        if (!rescan(level, aabb, voxels)) {
+        if (!rescan(ship.getId(), level, aabb, voxels)) {
             // Shipyard data wasn't readable at all; stay dirty and retry next frame.
             return null;
         }
@@ -337,6 +373,7 @@ public final class VsShipVoxelCache {
             // to hold still again before we stop scanning.
             voxels.confirmations = 1;
             revision++;
+            voxels.version = ++versions;
         }
         return voxels;
     }
@@ -372,7 +409,7 @@ public final class VsShipVoxelCache {
      * <p>The AABB is max-EXCLUSIVE, matching {@code scanShipEmitters} and the bounds checks in the
      * fluid-containment mixins.
      */
-    private boolean rescan(final LevelAccessor level, final AABBic aabb, final ShipVoxels voxels) {
+    private boolean rescan(final long shipId, final LevelAccessor level, final AABBic aabb, final ShipVoxels voxels) {
         final int xMin = aabb.minX();
         final int yMin = aabb.minY();
         final int zMin = aabb.minZ();
@@ -381,6 +418,11 @@ public final class VsShipVoxelCache {
         final int zMax = aabb.maxZ();
 
         final long volume = (long) (xMax - xMin) * (yMax - yMin) * (zMax - zMin);
+        if (volume > MAX_VOXELS_PER_SHIP && warnedOfSize.add(shipId)) {
+            org.slf4j.LoggerFactory.getLogger("VS2").warn("Ship {} is {} by {} by {} blocks, more than the {} in all that ships' "
+                + "light, shadow and ambient occlusion are worked out for: it casts none", shipId, xMax - xMin, yMax - yMin,
+                zMax - zMin, MAX_VOXELS_PER_SHIP);
+        }
         if (volume <= 0L || volume > MAX_VOXELS_PER_SHIP) {
             voxels.count = 0;
             return false;
@@ -395,6 +437,7 @@ public final class VsShipVoxelCache {
         voxels.count = 0;
         voxels.maxLightLevel = 0;
 
+        voxels.clearAo();
         final int solidInts = (int) ((volume + 31L) >> 5);
         voxels.ensureSolidCapacity(solidInts);
         MemoryUtil.memSet(voxels.solidPtr, 0, (long) solidInts * Integer.BYTES);
@@ -425,7 +468,8 @@ public final class VsShipVoxelCache {
                     }
                     final int light = state.getLightEmission() & 0xF;
                     final boolean ao = castsAo(state, level, pos);
-                    if (!isSolid && light == 0 && !ao) {
+                    if (ao) voxels.setAo(sx - xMin, sy - yMin, sz - zMin);
+                    if (!isSolid && light == 0) {
                         continue;
                     }
                     final int dx = sx - xMin;
@@ -436,7 +480,7 @@ public final class VsShipVoxelCache {
                         final long word = voxels.solidPtr + (long) (bit >>> 5) * Integer.BYTES;
                         MemoryUtil.memPutInt(word, MemoryUtil.memGetInt(word) | (1 << (bit & 31)));
                     }
-                    append(voxels, dx, dy, dz, light, isSolid, ao);
+                    append(voxels, dx, dy, dz, light, isSolid);
                 }
             }
         }
@@ -598,12 +642,11 @@ public final class VsShipVoxelCache {
     }
 
     private void append(final ShipVoxels voxels, final int dx, final int dy, final int dz,
-        final int light, final boolean solid, final boolean ao) {
+        final int light, final boolean solid) {
         voxels.ensureCapacity(voxels.count + 1);
         final long entry = voxels.ptr + (long) voxels.count * BYTES_PER_VOXEL;
         MemoryUtil.memPutInt(entry, (dx & 0xFFFF) | ((dy & 0xFFFF) << 16));
-        MemoryUtil.memPutInt(entry + 4, (dz & 0xFFFF) | (light << 16) | ((solid ? 1 : 0) << 24)
-            | (ao ? AO_OCCLUDER_BIT : 0));
+        MemoryUtil.memPutInt(entry + 4, (dz & 0xFFFF) | (light << 16) | ((solid ? 1 : 0) << 24));
         voxels.count++;
         if (light > voxels.maxLightLevel) {
             voxels.maxLightLevel = light;

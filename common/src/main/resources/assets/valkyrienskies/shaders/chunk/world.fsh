@@ -187,14 +187,14 @@ void main() {
     // 2 is a light-emitting block: face shade, but no AO of either kind.
 #else
     float shipAo = (v_IsShaded == 1)
-            ? vsao_shipAo(v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal, -1)
+            ? vsao_shipAo(v_CameraRelWorldPos, u_VsRenderOrigin, v_WorldNormal, -1)
             : 1.0;
     // 2 is a light-emitting block: face shade, but no AO of either kind (shipAo is 1 for it above).
 #endif
     if (v_IsShaded != 0) {
 #ifdef VS_SODIUM_09
         float shipAo = v_IsShaded == 1
-            ? vsao_shipAo(v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal, -1) : 1.0;
+            ? vsao_shipAo(v_CameraRelWorldPos, u_VsRenderOrigin, v_WorldNormal, -1) : 1.0;
 #endif
         float combined = max(0.4, ao - (1.0 - shipAo)); // vanilla's deepest AO, see vsao_shipAo
         float shade = 1.0;
