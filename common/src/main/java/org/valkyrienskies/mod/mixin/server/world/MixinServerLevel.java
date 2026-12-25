@@ -49,7 +49,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.LoadedServerShip;
 import org.valkyrienskies.core.api.ships.Wing;
 import org.valkyrienskies.core.api.ships.WingManager;
-import org.valkyrienskies.core.api.util.AerodynamicUtils;
 import org.valkyrienskies.core.impl.api_impl.config.ConfigFracturingMode;
 import org.valkyrienskies.core.impl.api_impl.config.ConfigPhysicsBackendType;
 import org.valkyrienskies.core.impl.config.VSCoreConfig;
@@ -76,7 +75,6 @@ import org.valkyrienskies.mod.mixin.accessors.server.level.DistanceManagerAccess
 import org.valkyrienskies.mod.mixinducks.server.TerrainCandidateSource;
 import org.valkyrienskies.mod.mixinducks.world.OfLevel;
 import org.valkyrienskies.mod.mixinducks.world.level.NoVSLevelDuck;
-import org.valkyrienskies.mod.util.McMathUtilKt;
 
 @Mixin(ServerLevel.class)
 public abstract class MixinServerLevel implements IShipObjectWorldServerProvider, VSServerLevel {
@@ -142,32 +140,9 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
 
     @Inject(method = "<init>", at = @At("RETURN"))
     void onInit(final CallbackInfo ci) {
-        // Fake / wrapped ServerLevels are used by Create, Supplementaries and maybe others.
         if (this instanceof NoVSLevelDuck) return;
-
-        // This only happens when overworld gets loaded on startup, we have a mixin in MixinMinecraftServer for this specific case
-        if (getShipObjectWorld() != null) {
-            DimensionParametersResolver.Parameters params = DimensionParametersResolver.INSTANCE.getDimensionMap().get(
-                VSGameUtilsKt.getDimensionId((ServerLevel) (Object) this)
-            );
-            if (params != null) {
-                getShipObjectWorld().addDimension(
-                    VSGameUtilsKt.getDimensionId((ServerLevel) (Object) this),
-                    VSGameUtilsKt.getYRange((ServerLevel) (Object) this),
-                    params.getGravity(),
-                    params.getSeaLevel(),
-                    params.getMaxY()
-                );
-                return;
-            }
-            getShipObjectWorld().addDimension(
-                VSGameUtilsKt.getDimensionId((ServerLevel) (Object) this),
-                VSGameUtilsKt.getYRange((ServerLevel) (Object) this),
-                McMathUtilKt.getDEFAULT_WORLD_GRAVITY(),
-                AerodynamicUtils.DEFAULT_SEA_LEVEL,
-                AerodynamicUtils.DEFAULT_MAX
-            );
-        }
+        final VsiServerShipWorld world = getShipObjectWorld();
+        if (world != null) DimensionParametersResolver.registerDimension(world, ServerLevel.class.cast(this));
     }
 
     @Inject(method = "getPoiManager", at = @At("HEAD"))

@@ -267,34 +267,25 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
             .map(VSGameUtilsKt::getPlayerWrapper).collect(Collectors.toSet());
         shipWorld.setPlayers(vsPlayers);
 
-        // region Tell the VS world to load new levels
-        final Map<String, ServerLevel> newLoadedLevels = new HashMap<>();
+        final Set<String> newLoadedLevels = new HashSet<>();
         for (final ServerLevel level : getAllLevels()) {
             final String dimensionId = VSGameUtilsKt.getDimensionId(level);
-            newLoadedLevels.put(dimensionId, level);
+            if (!loadedLevels.contains(dimensionId)) DimensionParametersResolver.registerDimension(shipWorld, level);
+            newLoadedLevels.add(dimensionId);
             dimensionToLevelMap.put(dimensionId, level);
         }
-        /*
-        for (final var entry : newLoadedLevels.entrySet()) {
-            if (!loadedLevels.contains(entry.getKey())) {
-                final var yRange = VSGameUtilsKt.getYRange(entry.getValue());
-                shipWorld.addDimension(entry.getKey(), yRange);
-            }
-        }
-        */
-        // endregion
 
         vsPipeline.preTickGame();
 
         // region Tell VS to unload deleted levels and update the loaded level set.
         // VsiServerShipWorld::removeDimension must happen after the PRE_TICK stage, otherwise the game crashes.
         for (final String oldLoadedLevelId : loadedLevels) {
-            if (!newLoadedLevels.containsKey(oldLoadedLevelId)) {
+            if (!newLoadedLevels.contains(oldLoadedLevelId)) {
                 shipWorld.removeDimension(oldLoadedLevelId);
                 dimensionToLevelMap.remove(oldLoadedLevelId);
             }
         }
-        loadedLevels = newLoadedLevels.keySet();
+        loadedLevels = newLoadedLevels;
         // endregion
     }
 

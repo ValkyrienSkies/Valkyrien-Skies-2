@@ -201,7 +201,7 @@ object ValkyrienSkiesMod {
             event.ship.setAttachment(WorldBorderAttachment())
             event.ship.setAttachment(VoidAttachment())
             event.ship.getAttachment(CollisionDisablerAttachment::class.java)?.markDirty()
-            val level = currentServer?.getLevelFromDimensionId(event.ship.chunkClaimDimension)
+            val level = currentServer?.allLevels?.firstOrNull { it.dimensionId == event.ship.chunkClaimDimension }
             // Maybe we should perf test this?
             level?.let {
                 CollisionDisablerAttachment.GroundBodyIdHolder.dimensionToGroundBodyIdImmutable = level.shipObjectWorld.dimensionToGroundBodyIdImmutable
