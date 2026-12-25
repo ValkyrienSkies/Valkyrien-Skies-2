@@ -4,7 +4,6 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
-import io.mockk.verify
 import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,6 +17,7 @@ import org.valkyrienskies.core.internal.joints.VSFixedJoint
 import org.valkyrienskies.core.internal.joints.VSJoint
 import org.valkyrienskies.core.internal.joints.VSJointPose
 import org.valkyrienskies.core.internal.world.VsiPhysLevel
+import org.valkyrienskies.mod.common.schematic.VdexWrapper.PendingPaste
 
 class GameToPhysicsJointBatchTest {
     private val adapter = GameToPhysicsAdapter()
@@ -134,6 +134,37 @@ class GameToPhysicsJointBatchTest {
         assertEquals((0..8).toSet(), pending.getNow(null).values.toSet())
         assertEquals(joints, indexed.getNow(null))
         verify(exactly = 9) { physics.addJoint(any()) }
+    }
+
+    @Test
+    fun deletingOnePastedShipKeepsUnrelatedJoints() {
+        val joints = (1L..9L).associate { it.toInt() to joint(it, it + 1) }
+        val paste = PendingPaste(adapter, (1L..10L).toSet(), joints)
+        bodies.addAll((1L..10L).filter { it != 4L })
+        tick()
+        assertFalse(paste.ready { true })
+        paste.retainShips { it in bodies }
+        tick()
+        assertTrue(paste.ready { it in bodies })
+        assertEquals(joints.keys - setOf(3, 4), paste.finish().keys)
+        bodies.add(4L)
+        tick()
+        assertEquals(7, inserted.size)
+    }
+
+    @Test
+    fun timeoutKeepsFinishedJointsAndPreventsLateInsertions() {
+        val ids = setOf(1L, 2L, 3L)
+        val first = PendingPaste(adapter, ids, mapOf(14 to joint(1, 2)))
+        val second = PendingPaste(adapter, ids, mapOf(17 to joint(2, 3)))
+        bodies.addAll(listOf(1L, 2L))
+        tick()
+        assertFalse(first.ready { it in bodies })
+        assertEquals(mapOf(14 to 0), first.finish())
+        assertTrue(second.finish().isEmpty())
+        bodies.add(3L)
+        tick()
+        assertEquals(1, inserted.size)
     }
 
     @Test

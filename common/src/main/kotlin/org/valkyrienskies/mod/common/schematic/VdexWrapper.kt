@@ -51,6 +51,7 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
 import org.valkyrienskies.mod.common.safeRenameTo
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.common.util.GameToPhysicsAdapter
 import org.valkyrienskies.mod.common.util.floorToInt
 import org.valkyrienskies.mod.common.util.toBlockPos
 import org.valkyrienskies.mod.common.util.toJOML
@@ -165,9 +166,6 @@ object VdexWrapper {
             shipsNeedingAttachmentLoad.put(ship.id, vdexShipEntry.attachedData)
         }
 
-        // Put them into maps that ICopyableBlock expects
-        val oldIdToNewId: Map<Long, Long> = oldIdToNewShip.mapValues { it.value.id }
-
         val blocksToProcess: MutableMap<Long, List<StructureTemplate.StructureBlockInfo>> = mutableMapOf()
         val entitiesToProcess: MutableMap<Long, List<StructureTemplate.StructureEntityInfo>> = mutableMapOf()
         // Place the structures
@@ -243,24 +241,21 @@ object VdexWrapper {
             oldJointIdsToNewJoints[pair.previousId] = newJoint.serialized()
         }
 
-        finishPasteWhenReady(level, blocksToProcess.keys, oldJointIdsToNewJoints) { oldJointIdsToNewIds ->
+        finishPasteWhenReady(level, blocksToProcess.keys, oldJointIdsToNewJoints) { remaining, oldJointIdsToNewIds ->
+            oldIdToNewShip.values.removeIf { it.id !in remaining }
+            val oldIdToNewId = oldIdToNewShip.mapValues { it.value.id }
             val newCenters = oldIdToNewShip.values.toList().centerPositions(level)
 
-            // basically just store (oldId, (oldCenter, newCenter))
-            // NOTE: the old centers are the center of Ship AABB. Since we haven't pasted blocks yet, we can't do that.
-            // So instead we pass in center of chunk claim. Since we paste the blocks such that their new AABB is centered in the
-            // new plot, these centers work out to be equivalent.
-            val centerMigrate: Map<Long, Pair<Vector3d, Vector3d>> =
-                oldIdToOldCenter.mapValues { (oldId, oldCenter) ->
-                    val newShip = oldIdToNewShip.getValue(oldId)
-                    Vector3d(oldCenter) to newCenters.getValue(newShip.id)
-                }
+            val centerMigrate = oldIdToNewShip.mapValues { (oldId, newShip) ->
+                Vector3d(oldIdToOldCenter.getValue(oldId)) to newCenters.getValue(newShip.id)
+            }
 
-            blocksToProcess.values.forEach { blockInfos ->
-                blockInfos.forEach { blockInfo ->
+            for ((shipId, blockInfos) in blocksToProcess) {
+                if (shipId !in remaining) continue
+                for (blockInfo in blockInfos) {
                     val pos = blockInfo.pos
                     val state = level.getBlockState(pos)
-                    if (state.isAir || state.block !is ICopyableBlock) return@forEach
+                    if (state.block !== blockInfo.state.block || state.block !is ICopyableBlock) continue
 
                     val be = level.getBlockEntity(pos)
                     var tag = blockInfo.nbt?.copy()
@@ -280,8 +275,9 @@ object VdexWrapper {
                 }
             }
             val pastedEntities = mutableSetOf<UUID>()
-            entitiesToProcess.values.forEach { entityInfos ->
-                entityInfos.forEach { entityInfo ->
+            for ((shipId, entityInfos) in entitiesToProcess) {
+                if (shipId !in remaining) continue
+                for (entityInfo in entityInfos) {
                     val typeId = entityInfo.nbt.getString("id")
                     val box = AABB(entityInfo.pos, entityInfo.pos).inflate(0.5)
                     level.getEntitiesOfClass(Entity::class.java, box).forEach { entity ->
@@ -294,6 +290,7 @@ object VdexWrapper {
                 }
             }
             for ((shipId, attachmentBytes) in shipsNeedingAttachmentLoad) {
+                if (shipId !in remaining) continue
                 val ship = level.shipObjectWorld.loadedShips.getById(shipId) ?: continue
 
                 val attachmentData = NbtIo.read(DataInputStream(ByteArrayInputStream(attachmentBytes)))
@@ -317,36 +314,66 @@ object VdexWrapper {
         return null
     }
 
+    internal class PendingPaste(
+        private val adapter: GameToPhysicsAdapter,
+        shipIds: Set<Long>,
+        joints: Map<Int, VSJoint>
+    ) {
+        var ships = shipIds
+            private set
+        private var retained = joints
+        private var pending = adapter.addJointsWhenReady(joints)
+
+        fun retainShips(present: (Long) -> Boolean) {
+            if (ships.all(present)) return
+            ships = ships.filterTo(mutableSetOf(), present)
+            retained = retained.filterValues { it.shipId0 in ships && it.shipId1 in ships }
+            if (pending.cancel(false)) pending = adapter.addJointsWhenReady(retained)
+        }
+
+        fun ready(loaded: (Long) -> Boolean) = pending.isDone && ships.all(loaded)
+
+        fun finish(): Map<Int, Int> {
+            if (!pending.isDone && pending.cancel(false)) return emptyMap()
+            return pending.join().filterKeys { it in retained }
+        }
+
+        fun cancel() {
+            pending.cancel(false)
+        }
+    }
+
     private fun finishPasteWhenReady(
         level: ServerLevel,
         shipIds: Set<Long>,
         joints: Map<Int, VSJoint>,
-        finish: (Map<Int, Int>) -> Unit
+        finish: (Set<Long>, Map<Int, Int>) -> Unit
     ) {
         val world = level.shipObjectWorld
         val startTick = level.server.tickCount
-        val pending = ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId).addJointsWhenReady(joints)
+        val dimension = level.dimensionId
+        val paste = PendingPaste(ValkyrienSkiesMod.getOrCreateGTPA(dimension), shipIds, joints)
         lateinit var onStop: RegisteredListener
         val onTick = ValkyrienSkiesMod.api.tickEndEvent.on { event, listener ->
             if (event.world !== world) return@on
-            val ids = pending.getNow(null)?.takeIf { shipIds.all { world.loadedShips.getById(it) != null } }
-            if (ids == null && level.server.tickCount - startTick < PASTE_TIMEOUT_TICKS) return@on
+            paste.retainShips { world.allShips.getById(it)?.chunkClaimDimension == dimension }
+            val ready = paste.ready { world.loadedShips.getById(it) != null }
+            if (!ready && level.server.tickCount - startTick < PASTE_TIMEOUT_TICKS) return@on
             listener.unregister()
             onStop.unregister()
-            if (ids == null) {
-                pending.cancel(false)
-                logger.warn("Timed out waiting for {} pasted ships and {} joints", shipIds.size, joints.size)
-                return@on
+            if (!ready) {
+                logger.warn("Timed out waiting for {} pasted ships and {} joints, restoring available data", shipIds.size, joints.size)
             }
+            val ids = paste.finish()
             if (ids.size != joints.size) {
                 logger.warn("Failed to restore schematic joints {}", joints.keys - ids.keys)
             }
-            finish(ids)
+            finish(paste.ships, ids)
         }
         onStop = VSGameEvents.serverStopped.on { _, listener ->
             onTick.unregister()
             listener.unregister()
-            pending.cancel(false)
+            paste.cancel()
         }
     }
 
