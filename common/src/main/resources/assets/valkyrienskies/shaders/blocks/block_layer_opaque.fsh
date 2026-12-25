@@ -38,7 +38,8 @@ uniform usamplerBuffer u_VsLightLut;
 #ifdef VS_SHIP_ON_SHIP
 // Use the shared shadow boxes when ships affect world lighting.
 #import <valkyrienskies:include/ship_shadows.glsl>
-#import <valkyrienskies:include/emitter_groups.glsl>
+#define VS_EMITTER_MANHATTAN
+#import <minecraft:include/vs_emitter_groups.glsl>
 // Per-frame ship-emitter list. TWO RGBA32F texels per emitter:
 //   texel 2i:   vec4(worldX, worldY, worldZ, lightLevel)
 //   texel 2i+1: vec4(qx, qy, qz, qw)   ship-to-world rotation quaternion
@@ -338,46 +339,7 @@ bool vs_lightSmooth(vec3 worldPos, vec3 normal, out VsLightAo lightAoOut) {
 #endif // VS_DYNAMIC_LIGHT
 
 #ifdef VS_SHIP_ON_SHIP
-// ===== Ship-on-ship: distance-attenuated emitter list ====================
-// Loop bounds for the per-fragment scans. Should be ≤ the corresponding
-// MAX_* constants in the Java lists; 128 covers most real ship setups.
-const int VS_SOS_EMITTER_LOOP_CAP = 128;
 const int VS_SOS_OCCLUDER_LOOP_CAP = 128;
-
-// Max distance-attenuated contribution from any ship emitter (incl. own
-// ship) at this fragment's world position. Manhattan falloff is taken in
-// the emitter's owning-ship frame so the octahedral light bubble rotates
-// with the hull.
-float vs_sosEmitterLight(vec3 worldPos) {
-    float maxLight = 0.0;
-    int n = min(u_VsShipEmitterCount, VS_SOS_EMITTER_LOOP_CAP);
-    if (n <= 0) return maxLight;
-    int mode = vs_emitterBoundsMode(u_VsShipEmitters, worldPos, n);
-    if (mode < 0) return maxLight;
-    if (mode == 0) {
-        for (int i = 0; i < n; i++) {
-            vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-            vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-            vec3 offset_ship = vs_sosQuatRotateInv(q, worldPos - e.xyz);
-            float dist = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-            float light = max(0.0, e.w - dist);
-            maxLight = max(maxLight, light);
-        }
-        return maxLight;
-    }
-    for (int first = 0; first < n; first += 8) {
-        if (vs_emitterGroupOutside(u_VsShipEmitters, worldPos, first / 8)) continue;
-        for (int i = first; i < min(first + 8, n); i++) {
-            vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-            vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-            vec3 offset_ship = vs_sosQuatRotateInv(q, worldPos - e.xyz);
-            float dist = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-            float light = max(0.0, e.w - dist);
-            maxLight = max(maxLight, light);
-        }
-    }
-    return maxLight;
-}
 
 // Per-fragment ship-to-ship AO. Mirrors the world-FSH ws_shipAo: each
 // solid ship voxel projects an octagonal Manhattan tent on the face,
@@ -551,7 +513,7 @@ void main() {
         // distance from each fragment varies continuously — the lit area
         // tracks ship motion without any block-grid quantization.
         vec3 sosWorldPos = v_CameraRelWorldPos + vec3(u_VsRenderOrigin);
-        float sosLight = vs_sosEmitterLight(sosWorldPos);
+        float sosLight = vs_emitterLight(u_VsShipEmitters, sosWorldPos, u_VsShipEmitterCount);
         if (sosLight > 0.0) {
             lightCoord.x = max(lightCoord.x, (sosLight + 0.5) / 16.0);
         }

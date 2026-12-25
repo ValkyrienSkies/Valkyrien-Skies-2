@@ -58,6 +58,7 @@ public class VsShipEmitterList {
     private final int[] currentByteSizes = new int[RING_SLOTS];
     private int ringSlot = 0;
 
+    private final ShipEmitterGrid grid = new ShipEmitterGrid();
     private final Vector3d scratch = new Vector3d();
 
     public VsShipEmitterList() {
@@ -217,7 +218,7 @@ public class VsShipEmitterList {
             && (count == 0 || memEquals(arenaPtr, lastUploadedPtr, count * BYTES_PER_EMITTER))) {
             return;
         }
-        final int headerBytes = ShipEmitterBounds.writeWithMasks(arenaPtr, count);
+        final int headerBytes = ShipEmitterBounds.writeWithMasks(arenaPtr, count, grid);
         ringSlot = (ringSlot + 1) % RING_SLOTS;
         final int slot = ringSlot;
         ensureGlObjects(slot);

@@ -1,6 +1,7 @@
 #version 330 core
 #import <valkyrienskies:include/ship_shadows.glsl>
-#import <valkyrienskies:include/emitter_groups.glsl>
+#define VS_EMITTER_MANHATTAN
+#import <minecraft:include/vs_emitter_groups.glsl>
 
 #import <sodium:include/fog.glsl>
 
@@ -13,7 +14,6 @@
 // the lit region jump per-block.
 
 in vec4 v_Color;            // RGB = chunk-mesher tinted color, .a = pure vanilla AO (no shade)
-in vec2 v_TexCoord;
 in vec2 v_LightCoord;       // _vert_tex_light_coord (vanilla world lightmap UV)
 in vec3 v_CameraRelWorldPos;// world pos relative to camera; + u_VsRenderOrigin = absolute
 // Decoded face data from the VSH (see VsVertexFlagPacker). Flat
@@ -177,46 +177,8 @@ float ws_shipAo(vec3 worldPosWorld, vec3 nf) {
     occlusion = clamp(occlusion, 0.0, 1.0);
     return mix(0.2, 1.0, 1.0 - occlusion);
 }
-// Loop bound for the per-fragment emitter scan. Should match
-// VsShipEmitterList.MAX_EMITTERS — 1024 entries fit but is excessive per
-// fragment; 128 is plenty for typical scenes (ships rarely have that many
-// torches in the inner radius). Excess emitters in the buffer beyond this
-// cap are silently ignored at fragment time.
-const int VS_EMITTER_LOOP_CAP = 128;
 
-// Distance-attenuated max ship-emitter contribution at this fragment's
-// world position. Manhattan distance in the emitter's owning-ship frame
-// so the octahedral light bubble visibly rotates with the hull.
-float vs_shipEmitterLight(vec3 worldPos) {
-    float maxLight = 0.0;
-    int n = min(u_VsShipEmitterCount, VS_EMITTER_LOOP_CAP);
-    if (n <= 0) return maxLight;
-    int mode = vs_emitterBoundsMode(u_VsShipEmitters, worldPos, n);
-    if (mode < 0) return maxLight;
-    if (mode == 0) {
-        for (int i = 0; i < n; i++) {
-            vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-            vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-            vec3 offset_ship = vs_quatRotateInv(q, worldPos - e.xyz);
-            float dist = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-            float light = max(0.0, e.w - dist);
-            maxLight = max(maxLight, light);
-        }
-        return maxLight;
-    }
-    for (int first = 0; first < n; first += 8) {
-        if (vs_emitterGroupOutside(u_VsShipEmitters, worldPos, first / 8)) continue;
-        for (int i = first; i < min(first + 8, n); i++) {
-            vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-            vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-            vec3 offset_ship = vs_quatRotateInv(q, worldPos - e.xyz);
-            float dist = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-            float light = max(0.0, e.w - dist);
-            maxLight = max(maxLight, light);
-        }
-    }
-    return maxLight;
-}
+in vec2 v_TexCoord;
 
 void main() {
     vec4 diffuseColor = texture(u_BlockTex, v_TexCoord, v_MaterialMipBias);
@@ -232,7 +194,7 @@ void main() {
 
     // Ship emitters: max-merge their distance-attenuated contribution into the
     // block-light UV. Sub-block-precise because the emitter coords are floats.
-    float shipLight = vs_shipEmitterLight(worldPos);
+    float shipLight = vs_emitterLight(u_VsShipEmitters, worldPos, u_VsShipEmitterCount);
     if (shipLight > 0.0) {
         // MC packs block-light at U = (lightLevel + 0.5) / 16.
         float shipLightUv = (shipLight + 0.5) / 16.0;

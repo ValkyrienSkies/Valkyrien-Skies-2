@@ -24,18 +24,28 @@ public final class ShipEmitterBounds {
         writeBounds(data, count);
     }
 
-    static int writeWithMasks(final long data, final int count) {
-        if (!writeBounds(data, count)) return HEADER_BYTES;
-        writeMasks(data, Math.min(count, GROUPS * GROUP_SIZE));
-        MemoryUtil.memPutFloat(data + MASK_FLAG_OFFSET, 1);
-        return MASKED_HEADER_BYTES;
+    static int writeWithMasks(final long data, final int count, final ShipEmitterGrid grid) {
+        final int rendered = Math.min(count, GROUPS * GROUP_SIZE);
+        if (writeBounds(data, count)) {
+            writeMasks(data, rendered);
+            MemoryUtil.memPutFloat(data + MASK_FLAG_OFFSET, 1);
+            return MASKED_HEADER_BYTES;
+        }
+        if (rendered >= 24 && MemoryUtil.memGetFloat(data + GLOBAL_OFFSET + 12) == MODE_GLOBAL) {
+            final int mode = grid.write(data, rendered, data + MASK_OFFSET);
+            if (mode != 0) {
+                MemoryUtil.memPutFloat(data + MASK_FLAG_OFFSET, mode);
+                return HEADER_BYTES + ShipEmitterGrid.BYTES;
+            }
+        }
+        return HEADER_BYTES;
     }
 
     private static boolean writeBounds(final long data, final int count) {
         final int renderCount = Math.min(Math.max(count, 0), 128);
         double globalMinX = Double.POSITIVE_INFINITY, globalMinY = globalMinX, globalMinZ = globalMinX;
         double globalMaxX = Double.NEGATIVE_INFINITY, globalMaxY = globalMaxX, globalMaxZ = globalMaxX;
-        double groupVolume = 0, lightVolume = 0;
+        double groupVolume = 0, lightVolume = 0, maxRadius = 0;
         boolean globalBounded = renderCount > 0;
         for (int group = 0; group < GROUPS; group++) {
             double minX = Double.POSITIVE_INFINITY, minY = minX, minZ = minX;
@@ -63,6 +73,7 @@ public final class ShipEmitterBounds {
                 final double rx = radius + Math.ulp(x) * 2.0;
                 final double ry = radius + Math.ulp(y) * 2.0;
                 final double rz = radius + Math.ulp(z) * 2.0;
+                maxRadius = Math.max(maxRadius, radius);
                 lightVolume += 8 * rx * ry * rz;
                 minX = Math.min(minX, x - rx); minY = Math.min(minY, y - ry); minZ = Math.min(minZ, z - rz);
                 maxX = Math.max(maxX, x + rx); maxY = Math.max(maxY, y + ry); maxZ = Math.max(maxZ, z + rz);
@@ -109,7 +120,10 @@ public final class ShipEmitterBounds {
         MemoryUtil.memPutFloat(global + 20, globalBounded ? (float) globalMaxY : 0);
         MemoryUtil.memPutFloat(global + 24, globalBounded ? (float) globalMaxZ : 0);
         MemoryUtil.memPutFloat(global + 28, renderCount);
-        return mode == MODE_GLOBAL && renderCount >= 16 && lightVolume < globalVolume * renderCount * 0.4;
+        final double span = Math.max(globalMaxX - globalMinX,
+            Math.max(globalMaxY - globalMinY, globalMaxZ - globalMinZ));
+        return mode == MODE_GLOBAL && renderCount >= 16 && span > 4 * maxRadius
+            && lightVolume < globalVolume * renderCount * 0.4;
     }
 
     private static void writeMasks(final long data, final int count) {
@@ -123,7 +137,8 @@ public final class ShipEmitterBounds {
                 final long entry = data + i * 32L;
                 final float position = MemoryUtil.memGetFloat(entry + axis * 4L);
                 final double center = (position - start) * scale;
-                final double radius = (MemoryUtil.memGetFloat(entry + 12) + 2.0 * Math.ulp(position)) * scale + 0.001;
+                final double radius = (Math.max(0, MemoryUtil.memGetFloat(entry + 12)) / 0.996
+                    + 2.0 * Math.ulp(position)) * scale + 0.001;
                 final int first = Math.max(0, (int) (center - radius));
                 final int last = Math.min(BINS - 1, (int) (center + radius));
                 for (int j = first; j <= last; j++) {
