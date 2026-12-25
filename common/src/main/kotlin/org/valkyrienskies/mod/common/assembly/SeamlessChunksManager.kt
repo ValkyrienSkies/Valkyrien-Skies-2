@@ -10,6 +10,7 @@ import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket
 import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.level.chunk.LevelChunk
 import org.joml.primitives.AABBd
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.properties.ChunkClaim
@@ -330,22 +331,26 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     private fun destinationState(level: ClientLevel?, pos: ChunkPos): Destination {
         if (level == null) return Destination.READY
         val ship = level.getShipManagingPos(pos.x, pos.z) as? ClientShip ?: return Destination.MISSING
-        return if (canReleaseOldBlocks(level, pos, ship)) Destination.READY else Destination.LOADING
-    }
-
-    // Other ship renderers have no readiness check, so for them the blocks' arrival counts
-    private fun canReleaseOldBlocks(level: ClientLevel, pos: ChunkPos, ship: ClientShip): Boolean {
         val chunk = (level.chunkSource as? ClientChunkCacheDuck)?.`vs$getShipChunks`()?.get(pos.toLong())
-        if (chunk == null) {
-            val player = Minecraft.getInstance().player ?: return false
-            val bounds = ship.shipAABB ?: return false
+        if (chunk == null || chunk.sections.all { it.hasOnlyAir() }) {
+            val bounds = ship.shipAABB ?: return Destination.LOADING
+            if (pos.maxBlockX < bounds.minX() || pos.minBlockX >= bounds.maxX() ||
+                pos.maxBlockZ < bounds.minZ() || pos.minBlockZ >= bounds.maxZ()) return Destination.READY
+            if (chunk != null) return if (deferredDispatch.hasPending(pos.toLong())) Destination.LOADING else Destination.EMPTY
+            val player = Minecraft.getInstance().player ?: return Destination.LOADING
             val column = AABBd(
                 pos.minBlockX.toDouble(), bounds.minY().toDouble(), pos.minBlockZ.toDouble(),
                 pos.minBlockX + 16.0, bounds.maxY() + 1.0, pos.minBlockZ + 16.0
             ).transform(ship.shipToWorld)
-            return column.signedDistanceTo(player.position().toJOML()) >= VSCoreConfig.SERVER.shipLoadDistance
+            return if (column.signedDistanceTo(player.position().toJOML()) >= VSCoreConfig.SERVER.shipLoadDistance) {
+                Destination.READY
+            } else Destination.LOADING
         }
-        if (chunk.sections.all { it.hasOnlyAir() }) return false
+        return if (canReleaseOldBlocks(level, pos, ship, chunk)) Destination.READY else Destination.LOADING
+    }
+
+    // Other ship renderers have no readiness check, so for them the blocks' arrival counts
+    private fun canReleaseOldBlocks(level: ClientLevel, pos: ChunkPos, ship: ClientShip, chunk: LevelChunk): Boolean {
         val sodium = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM
         val terrain = ship.usesTerrainChunkRenderer ||
             (sodium && ship.usesBatchedRenderer && LoadedMods.iris && IrisCompat.isIrisShaderActive())

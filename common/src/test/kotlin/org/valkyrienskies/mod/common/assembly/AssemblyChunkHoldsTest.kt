@@ -112,14 +112,74 @@ class AssemblyChunkHoldsTest {
     }
 
     @Test
+    fun emptyInitialPacketsWaitForBlocks() {
+        move(world, first)
+        holds.releaseReady(11, { Destination.EMPTY }, released::add)
+        assertTrue(world.toLong() in holds)
+        holds.releaseReady(12, { Destination.READY }, released::add)
+        assertEquals(listOf(first, world), released)
+    }
+
+    @Test
+    fun splitCanEmptyAnInteriorColumnBeforeTheParentIsDrawn() {
+        move(world, first)
+        move(first, second)
+        val state = { pos: ChunkPos -> if (pos == first) Destination.EMPTY else Destination.READY }
+        holds.releaseReady(11, state, released::add)
+        assertEquals(listOf(first, second, first), released)
+        holds.releaseReady(12, state, released::add)
+        assertEquals(listOf(first, second, first, world), released)
+        assertFalse(holds.awaitingReplacement)
+    }
+
+    @Test
     fun overlappingSplitsKeepTheSourceUntilBothReplacementsAreReady() {
         move(oldShip, first)
         move(oldShip, second)
         holds.releaseReady(12, { if (it == second) Destination.READY else Destination.LOADING }, released::add)
         assertEquals(listOf(first, second), released)
+        assertTrue(holds.isReplacement(ChunkClaim.getClaimThenToLong(second.x, second.z)))
         holds.releaseReady(13, { if (it == first) Destination.READY else Destination.LOADING }, released::add)
         assertEquals(listOf(first, second, oldShip), released)
         assertEquals(0, holds.size)
+        assertFalse(holds.awaitingReplacement)
+    }
+
+    @Test
+    fun overlappingWorldMovesShareTheLastSourceUpload() {
+        val firstClaim = ChunkClaim.getClaimThenToLong(first.x, first.z)
+        val secondClaim = ChunkClaim.getClaimThenToLong(second.x, second.z)
+        move(world, first)
+        move(world, second)
+        holds.releaseReady(12, { if (it == first) Destination.READY else Destination.LOADING }, released::add)
+        assertTrue(holds.isReplacement(firstClaim))
+        var drawn = true
+        holds.releaseReady(13, { Destination.READY }, released::add) { it == world && drawn }
+        assertEquals(listOf(first, second, world), released)
+        assertTrue(holds.isReplacement(firstClaim))
+        assertTrue(holds.isReplacement(secondClaim))
+        drawn = false
+        assertFalse(holds.isReplacement(firstClaim))
+        assertFalse(holds.isReplacement(secondClaim))
+        holds.releaseReady(14, { error("already released") }, released::add)
+        assertFalse(holds.awaitingReplacement)
+    }
+
+    @Test
+    fun partiallySharedSourcesKeepEarlierUploads() {
+        val claim = ChunkClaim.getClaimThenToLong(first.x, first.z)
+        move(world, oldShip, first)
+        move(oldShip, second)
+        var drawn = true
+        holds.releaseReady(12, { if (it == first) Destination.READY else Destination.LOADING }, released::add) {
+            it == world && drawn
+        }
+        assertEquals(listOf(first, second, world), released)
+        holds.releaseReady(13, { Destination.READY }, released::add)
+        assertEquals(listOf(first, second, world, oldShip), released)
+        assertTrue(holds.isReplacement(claim))
+        drawn = false
+        assertFalse(holds.isReplacement(claim))
     }
 
     @Test

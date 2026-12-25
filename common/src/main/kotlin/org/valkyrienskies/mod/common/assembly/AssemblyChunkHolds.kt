@@ -1,47 +1,53 @@
 package org.valkyrienskies.mod.common.assembly
 
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.world.level.ChunkPos
 import org.valkyrienskies.core.api.ships.properties.ChunkClaim
 
 internal class AssemblyChunkHolds {
-    enum class Destination { MISSING, LOADING, READY }
+    enum class Destination { MISSING, LOADING, EMPTY, READY }
 
-    private class Hold(val sources: List<ChunkPos>, val destinations: List<ChunkPos>, val started: Long) {
-        private var releasedAt = 0L
+    private class Stop(val pos: ChunkPos, val hadShipBlocks: Boolean) {
+        var count = 0
+        var drawn: ((ChunkPos) -> Boolean)? = null
+        fun visible() = count > 0 || drawn?.invoke(pos) == true
+    }
+
+    private class Hold(val sources: List<Stop>, val destinations: List<ChunkPos>, val started: Long) {
+        val movedAgain = LongOpenHashSet()
+        var ready = false
+        private var releasedAt: Long? = null
         private var lastProgress = 0L
         private var remaining = 0
-        private var stillDrawn: ((ChunkPos) -> Boolean)? = null
 
-        fun replacing() = stillDrawn?.let { sources.any(it) } ?: true
+        fun replacing() = sources.any { it.visible() }
 
-        fun released(now: Long, drawn: (ChunkPos) -> Boolean): Boolean {
-            releasedAt = now
-            lastProgress = now
-            stillDrawn = drawn
-            remaining = sources.count(drawn)
-            return remaining == 0
-        }
-
-        fun finishedUploading(now: Long): Boolean? {
-            val drawn = stillDrawn ?: return null
-            val count = sources.count(drawn)
+        fun finishedUploading(now: Long, clock: () -> Long): Boolean {
+            if (!ready || sources.any { it.count != 0 }) return false
+            val count = sources.count { it.visible() }
+            if (count == 0) return true
+            val start = releasedAt
+            if (start == null) {
+                lastProgress = clock()
+                releasedAt = lastProgress
+                remaining = count
+                return false
+            }
             if (count < remaining) {
                 remaining = count
                 lastProgress = now
             }
-            return count == 0 || now - lastProgress >= UPLOAD_STALL_NANOS || now - releasedAt >= UPLOAD_LIMIT_NANOS
+            return now - lastProgress >= UPLOAD_STALL_NANOS || now - start >= UPLOAD_LIMIT_NANOS
         }
 
         val claims = LongOpenHashSet().apply {
             for (pos in destinations) add(ChunkClaim.getClaimThenToLong(pos.x, pos.z))
-            for (pos in sources) remove(ChunkClaim.getClaimThenToLong(pos.x, pos.z))
+            for (source in sources) remove(ChunkClaim.getClaimThenToLong(source.pos.x, source.pos.z))
         }
     }
 
-    private val stops = Long2IntOpenHashMap()
-    private val existingShipChunks = LongOpenHashSet()
+    private val stops = Long2ObjectOpenHashMap<Stop>()
     private val held = ArrayList<Hold>()
 
     val size: Int get() = stops.size
@@ -58,17 +64,25 @@ internal class AssemblyChunkHolds {
     fun stop(chunks: List<ChunkPos>, hasShipBlocks: (Long) -> Boolean) {
         for (pos in chunks) {
             val key = pos.toLong()
-            if (stops.addTo(key, 1) == 0 && hasShipBlocks(key)) existingShipChunks.add(key)
+            stops.getOrPut(key) { Stop(pos, hasShipBlocks(key)) }.count++
         }
     }
 
     fun restart(chunks: List<ChunkPos>, now: Long, isShipyard: (ChunkPos) -> Boolean, release: (ChunkPos) -> Unit) {
-        val (destinations, sources) = chunks.partition { isShipyard(it) && it.toLong() !in existingShipChunks }
+        val previous = if (held.isEmpty()) null else destinationChunks()
+        val (destinations, sources) = chunks.mapNotNull { stops.get(it.toLong()) }
+            .partition { isShipyard(it.pos) && !it.hadShipBlocks && previous?.contains(it.pos.toLong()) != true }
+        if (previous != null && sources.any { it.pos.toLong() in previous }) {
+            val moved = sources.mapTo(LongOpenHashSet()) { it.pos.toLong() }
+            for (hold in held) {
+                for (pos in hold.destinations) if (pos.toLong() in moved) hold.movedAgain.add(pos.toLong())
+            }
+        }
         releaseChunks(destinations, release)
         if (destinations.isEmpty()) {
             releaseChunks(sources, release)
         } else if (sources.isNotEmpty()) {
-            held.add(Hold(sources, destinations, now))
+            held.add(Hold(sources, destinations.map { it.pos }, now))
         }
     }
 
@@ -79,39 +93,38 @@ internal class AssemblyChunkHolds {
         releasedAt: () -> Long = { now },
         stillDrawn: (ChunkPos) -> Boolean = { false }
     ) {
-        held.removeIf { hold ->
-            hold.finishedUploading(now)?.let { return@removeIf it }
+        for (hold in held) {
+            if (hold.ready) continue
             val age = now - hold.started
             val done = age >= HOLD_LIMIT_NANOS || hold.destinations.all {
                 when (state(it)) {
                     Destination.READY -> true
+                    Destination.EMPTY -> it.toLong() in hold.movedAgain && it.toLong() !in stops
                     Destination.MISSING -> age >= MISSING_SHIP_LIMIT_NANOS
                     Destination.LOADING -> false
                 }
             }
-            if (!done) return@removeIf false
-            releaseChunks(hold.sources, release)
-            hold.released(releasedAt(), stillDrawn)
+            if (!done) continue
+            releaseChunks(hold.sources, release, stillDrawn)
+            hold.ready = true
         }
+        held.removeIf { it.finishedUploading(now, releasedAt) }
     }
 
-    private fun releaseChunks(chunks: List<ChunkPos>, release: (ChunkPos) -> Unit) {
-        for (pos in chunks) {
-            val key = pos.toLong()
-            val count = stops.get(key)
-            if (count > 1) {
-                stops.put(key, count - 1)
-            } else if (count == 1) {
-                stops.remove(key)
-                existingShipChunks.remove(key)
-                release(pos)
+    private fun releaseChunks(
+        chunks: List<Stop>, release: (ChunkPos) -> Unit, stillDrawn: ((ChunkPos) -> Boolean)? = null
+    ) {
+        for (stop in chunks) {
+            if (--stop.count == 0) {
+                stops.remove(stop.pos.toLong())
+                stop.drawn = stillDrawn
+                release(stop.pos)
             }
         }
     }
 
     fun clear() {
         stops.clear()
-        existingShipChunks.clear()
         held.clear()
     }
 

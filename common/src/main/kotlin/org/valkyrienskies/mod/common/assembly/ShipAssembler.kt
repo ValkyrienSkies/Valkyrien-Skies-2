@@ -31,6 +31,7 @@ import net.minecraft.world.ticks.ScheduledTick
 import org.joml.Matrix4dc
 import org.joml.Quaterniond
 import org.joml.RoundingMode
+import org.joml.Vector2i
 import org.joml.Vector3d
 import org.joml.Vector3i
 import org.valkyrienskies.core.api.ships.LoadedServerShip
@@ -230,6 +231,17 @@ object ShipAssembler {
             // blockUpdated notifies only neighbours, so a block with no moved neighbour is notified here.
             // Rails, wire, and repeaters check support only when notified. Torches and signs and such check it in updateShape.
             if (drop && !hasMovedNeighbour && !state.isAir) level.neighborChanged(dest, state.block, dest)
+        }
+    }
+
+    private fun restartChunkUpdates(level: ServerLevel, chunks: List<Vector2i>, discarded: Set<ChunkPos>) {
+        val (empty, remaining) = if (discarded.isEmpty()) emptyList<Vector2i>() to chunks
+            else chunks.partition { ChunkPos(it.x, it.y) in discarded }
+        level.players().forEach { player ->
+            with(vsCore.simplePacketNetworking) {
+                if (empty.isNotEmpty()) sendRestartChunkUpdates(empty, player.playerWrapper)
+                if (remaining.isNotEmpty()) sendRestartChunkUpdates(remaining, player.playerWrapper)
+            }
         }
     }
 
@@ -594,13 +606,9 @@ object ShipAssembler {
                 // ========== Resume Chunk Updates
                 val timeAtExecution = level.server.tickCount
                 // Clients hold the old blocks until the ship is drawn, so resuming only has to follow a tick's block broadcast
+                val discard = toShipWasEmpty && !anyBlockLeft
                 level.server.executeIf({ level.server.tickCount > timeAtExecution }) {
-                    level.players().forEach { player ->
-                        ASSEMBLY_LOGGER.debug("Resuming chunk updates for ${player.name}")
-                        with (vsCore.simplePacketNetworking) {
-                            sendRestartChunkUpdates(chunkPosesJOML, player.playerWrapper)
-                        }
-                    }
+                    restartChunkUpdates(level, chunkPosesJOML, if (discard) destChunks else emptySet())
                 }
                 level.server.executeIf(
                     // This condition will return true if all modified chunks have been both loaded
@@ -635,7 +643,7 @@ object ShipAssembler {
                         }
                     }
 
-                    if (toShipWasEmpty && !anyBlockLeft && level.shipObjectWorld.allShips.getById(toShip!!.id) != null) {
+                    if (discard && level.shipObjectWorld.allShips.getById(toShip!!.id) != null) {
                         level.shipObjectWorld.deleteShip(toShip)
                     }
                 }
@@ -830,6 +838,7 @@ object ShipAssembler {
 
         // Phase 3: Execute all block moves
         val phase3Start = System.currentTimeMillis()
+        val discarded = mutableSetOf<ChunkPos>()
         for (pending in pendingAssemblies) {
             // Cache block states during filtering to avoid double getBlockState calls
             val filteredBlocksWithState = mutableListOf<Pair<BlockPos, BlockState>>()
@@ -841,6 +850,7 @@ object ShipAssembler {
             }
 
             if (filteredBlocksWithState.isEmpty()) {
+                discarded.addAll(pending.destChunks)
                 discardShip(level, pending.toShip, pending.destChunks)
                 continue
             }
@@ -969,6 +979,7 @@ object ShipAssembler {
                 }
 
                 if (filteredBlocks.all { level.getBlockState(it.offset(blockOffset)).isAir }) {
+                    discarded.addAll(pending.destChunks)
                     discardShip(level, pending.toShip, pending.destChunks)
                     continue
                 }
@@ -1006,7 +1017,7 @@ object ShipAssembler {
         }
 
         // Phase 4: ONE batch executeIf callback for ALL ships
-        val destChunkPoses = allDestChunkPoses
+        val destChunkPoses = allDestChunkPoses - discarded
         val timeAtExecution = level.server.tickCount
         level.server.executeIf(
             { level.server.tickCount > timeAtExecution && (destChunkPoses.all(level::isChunkLoadedForVS) || level.server.tickCount - timeAtExecution > 60) }
@@ -1015,11 +1026,7 @@ object ShipAssembler {
                 ASSEMBLY_LOGGER.warn("Batch assembly: timed out waiting for ${destChunkPoses.size} chunks")
             }
             // Resume chunk updates for ALL ships at once
-            level.players().forEach { player ->
-                with(vsCore.simplePacketNetworking) {
-                    sendRestartChunkUpdates(allChunkPosesJOML, player.playerWrapper)
-                }
-            }
+            restartChunkUpdates(level, allChunkPosesJOML, discarded)
             // Batch connectivity updates for all destination chunks
             if (VSCoreConfig.SERVER.sp.enableConnectivity) {
                 for (pos in destChunkPoses) {
