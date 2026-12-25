@@ -67,6 +67,7 @@ import org.valkyrienskies.mod.compat.LoadedMods
 import org.valkyrienskies.mod.compat.immersiveportals.ImmersiveShipPortals
 import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
+import org.valkyrienskies.mod.util.MixedDistanceTracker
 import org.valkyrienskies.mod.util.PlatformUtils
 import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
@@ -155,6 +156,7 @@ object ValkyrienSkiesMod {
     @OptIn(PhysTickOnly::class, GameTickOnly::class)
     fun init() {
         val core = this.vsCore
+        if (System.getProperty("vs.traceMixedDistances").toBoolean()) MixedDistanceTracker.enable()
 
         ShipPortalRegistry.init()
         if (LoadedMods.immersivePortals) ImmersiveShipPortals.init()
