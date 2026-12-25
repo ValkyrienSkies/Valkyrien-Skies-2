@@ -135,6 +135,10 @@
   "command.valkyrienskies.shoot.success": "Fired %dx%dx%d %s ship #%s at %s m/s",
   "command.valkyrienskies.shoot.success.impact_note": "Fired %dx%dx%d %s ship #%s at %s m/s  (note: impact fracture needs ~%d+ m/s to trigger)",
 
+  "misc.valkyrienskies.create.hose_pulley_mode": "Fluid target",
+  "misc.valkyrienskies.create.hose_pulley_mode.automatic": "Automatic",
+  "misc.valkyrienskies.create.hose_pulley_mode.ship": "Current ship",
+  "misc.valkyrienskies.create.hose_pulley_mode.world": "World",
   "misc.valkyrienskies.create.deployer_working_mode": "Ship Behaviour",
   "command.valkyrienskies.debug.physics.running": "Physics is running at a target of %s ticks per second.",
   "command.valkyrienskies.debug.physics.frozen": "Physics is frozen with a target of %s ticks per second and %s steps remaining.",
