@@ -8,6 +8,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult.Type;
 import net.minecraft.world.phys.Vec3;
@@ -60,7 +61,7 @@ public abstract class MixinExplosion implements ShipExplosion {
 
     @Override
     public ExplosionBlockLookup vs$explosionBlocks() {
-        return new ExplosionBlockLookup(level, x, y, z, radius);
+        return new ExplosionBlockLookup(level, x, y, z, radius * 2.0);
     }
 
     @Inject(method = "explode", at = @At("HEAD"))
@@ -94,6 +95,8 @@ public abstract class MixinExplosion implements ShipExplosion {
         }
         final Vec3 origin = VSGameUtilsKt.toWorldCoordinates(this.level, new Vec3(this.x, this.y, this.z));
         final int radius = (int) Math.ceil(this.radius);
+        if (radius <= 0 || !VSGameUtilsKt.getShipsIntersecting(level, new AABB(origin, origin).inflate(radius))
+            .iterator().hasNext()) return;
         final double blastForce = VSGameConfig.SERVER.getExplosionBlastForce();
         final int rayCount = (2 * radius + 1) * (2 * radius + 1) * (2 * radius + 1) - 1;
         final double rayDensityCorrection = 728.0 / rayCount;

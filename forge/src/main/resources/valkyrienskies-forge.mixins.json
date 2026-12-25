@@ -6,7 +6,9 @@
   "mixins": [
     "compat.ars_nouveau.MixinCameraEvents",
     "compat.ars_nouveau.MixinScryerCamera",
-    "compat.ars_nouveau.MixinANExplosion",
+    "compat.ars_nouveau.MixinEffectExplosion",
+    "compat.ars_nouveau.MixinProjectileSpell",
+    "compat.MixinModExplosion",
     "compat.cgm.MixinProjectileEntity",
     "compat.codechicken.MixinRayTracer",
     "compat.codechicken.MixinBlockMultipart",

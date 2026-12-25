@@ -1,4 +1,4 @@
-package org.valkyrienskies.mod.forge.mixin.compat.ars_nouveau;
+package org.valkyrienskies.mod.forge.mixin.compat;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -13,8 +13,11 @@ import org.valkyrienskies.mod.common.world.ExplosionBlockLookup;
 import org.valkyrienskies.mod.mixinducks.feature.explosions.ShipExplosion;
 
 @Pseudo
-@Mixin(targets = "com.hollingsworth.arsnouveau.api.util.ANExplosion", remap = false)
-public abstract class MixinANExplosion {
+@Mixin(targets = {
+    "com.hollingsworth.arsnouveau.api.util.ANExplosion",
+    "com.mrcrayfish.guns.world.ProjectileExplosion"
+}, remap = false)
+public abstract class MixinModExplosion {
     @Unique
     private ExplosionBlockLookup vs$blocks;
 
