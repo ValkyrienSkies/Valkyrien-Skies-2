@@ -63,7 +63,7 @@ public final class ShipCollisionQuery {
 
     public boolean hasSupport(final double minX, final double minY, final double minZ,
         final double maxX, final double maxY, final double maxZ) {
-        return !Double.isNaN(supportHeight(minX, minY, minZ, maxX, maxY, maxZ, false));
+        return !Double.isNaN(verticalContact(minX, minY, minZ, maxX, maxY, maxZ, Probe.ANY_SUPPORT));
     }
 
     public Vector3d penetrationResponse(final double minX, final double minY, final double minZ,
@@ -113,7 +113,12 @@ public final class ShipCollisionQuery {
     /** Highest walkable contact under the full footprint, or NaN when none exists in the probe. */
     public double supportHeight(final double minX, final double minY, final double minZ,
         final double maxX, final double maxY, final double maxZ) {
-        return supportHeight(minX, minY, minZ, maxX, maxY, maxZ, true);
+        return verticalContact(minX, minY, minZ, maxX, maxY, maxZ, Probe.FLOOR);
+    }
+
+    public double ceilingHeight(final double minX, final double minY, final double minZ,
+        final double maxX, final double maxY, final double maxZ) {
+        return verticalContact(minX, minY, minZ, maxX, maxY, maxZ, Probe.CEILING);
     }
 
     /** Whether VS-core's below-feet slice resolves upward instead of out through a nearby edge. */
@@ -157,11 +162,13 @@ public final class ShipCollisionQuery {
         return false;
     }
 
-    private double supportHeight(final double minX, final double minY, final double minZ,
-        final double maxX, final double maxY, final double maxZ, final boolean highest) {
+    private enum Probe { ANY_SUPPORT, FLOOR, CEILING }
+
+    private double verticalContact(final double minX, final double minY, final double minZ,
+        final double maxX, final double maxY, final double maxZ, final Probe probe) {
         // Boolean probes need a stable overlap margin; settling needs the actual
         // contact height at the outer edge of the player's collision box.
-        final double inset = highest ? 0.0 : standingInset(maxY - minY);
+        final double inset = probe == Probe.ANY_SUPPORT ? standingInset(maxY - minY) : 0.0;
         final double halfX = (maxX - minX) * 0.5 - inset;
         final double halfZ = (maxZ - minZ) * 0.5 - inset;
         if (halfX <= 0.0 || halfZ <= 0.0 || maxY - minY <= EPSILON * 2.0) {
@@ -182,12 +189,14 @@ public final class ShipCollisionQuery {
                     || maxY - EPSILON <= box.center.y - box.worldHalfExtents.y) {
                     continue;
                 }
-                final double height = ship.verticalLimit(box, dx, dz, halfX, halfZ, false);
+                final double height = ship.verticalLimit(box, dx, dz, halfX, halfZ, probe == Probe.CEILING);
                 if (height > minY + EPSILON && height < maxY - EPSILON) {
-                    if (!highest) {
+                    if (probe == Probe.ANY_SUPPORT) {
                         return height;
                     }
-                    result = Double.isNaN(result) ? height : Math.max(result, height);
+                    if (Double.isNaN(result) || (probe == Probe.CEILING ? height < result : height > result)) {
+                        result = height;
+                    }
                 }
             }
         }

@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.common.util;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -8,6 +9,17 @@ import org.joml.Vector3d;
 import org.junit.jupiter.api.Test;
 
 class ShipCollisionQueryTest {
+    @Test
+    void overheadProbeFindsTheNearestThinBarWithoutSlidingOff() {
+        final ShipCollisionQuery query = new ShipCollisionQuery();
+        final var shapes = query.addShip(new Matrix4d().translation(5.4, 2.0, 6.7).rotateY(Math.PI / 2));
+        shapes.addBox(-1, 0.8, -0.1, 1, 0.9, 0.1);
+        shapes.addBox(-1, 0.4, -0.1, 1, 0.6, 0.1);
+        assertEquals(2.4, query.ceilingHeight(5.1, 2.2, 6.4, 5.7, 3.2, 7.0), 1e-7);
+        assertTrue(Double.isNaN(query.ceilingHeight(5.6, 2.2, 6.4, 6.2, 3.2, 7.0)));
+        assertTrue(Double.isNaN(query.ceilingHeight(5.1, 2.1, 6.4, 5.7, 2.3, 7.0)));
+    }
+
     @Test
     void groundingRequiresFootContactRatherThanANearbyBlock() {
         final ShipCollisionQuery query = unitBlock(new Matrix4d());
