@@ -1,0 +1,16 @@
+sourceSets {
+    gametest {
+        java.srcDir project(':common').file('src/gametest/java')
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+def gameTestJar = tasks.register('gameTestJar', Jar) {
+    archiveFileName.set('valkyrienskies-tests.jar')
+    destinationDirectory.set(layout.buildDirectory.dir('gametest/mods'))
+    from sourceSets.gametest.output
+}
+
+tasks.named('runGameTestServer') {
+    dependsOn gameTestJar
+}

@@ -1,0 +1,184 @@
+package org.valkyrienskies.mod.gametest;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.ai.village.poi.PoiManager;
+import net.minecraft.world.entity.ai.village.poi.PoiRecord;
+import net.minecraft.world.entity.ai.village.poi.PoiTypes;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3d;
+import org.valkyrienskies.core.api.ships.ServerShip;
+import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
+import org.valkyrienskies.mod.common.assembly.ShipAssembler;
+import org.valkyrienskies.mod.common.schematic.VdexWrapper;
+import org.valkyrienskies.mod.util.ShipAwareDismount;
+
+final class ShipChecks {
+    private record Deck(ServerLevel level, ServerShip ship, BlockPos origin, BlockPos local) {
+        void delete() {
+            ShipAssembler.INSTANCE.deleteShip(level, ship, true, false);
+        }
+    }
+
+    private static Deck assemble(final GameTestHelper helper) {
+        final ServerLevel level = helper.getLevel();
+        final BlockPos origin = helper.absolutePos(new BlockPos(3, 2, 3));
+        level.setBlock(origin.west(), Blocks.IRON_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
+        level.setBlock(origin, Blocks.GOLD_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
+        level.setBlock(origin.east(), Blocks.IRON_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
+        final ServerShip ship = ShipAssembler.assembleToShip(level, Set.of(origin.west(), origin, origin.east()), 1.0);
+        ship.setStatic(true);
+        final Vector3d center = ship.getWorldToShip().transformPosition(
+            new Vector3d(origin.getX() + 0.5, origin.getY() + 0.5, origin.getZ() + 0.5));
+        return new Deck(level, ship, origin, BlockPos.containing(center.x, center.y, center.z));
+    }
+
+    static void assemblyPreservesBlocks(final GameTestHelper helper) {
+        final Deck deck = assemble(helper);
+        try {
+            for (int x = -1; x <= 1; x++) {
+                helper.assertTrue(deck.level.getBlockState(deck.origin.offset(x, 0, 0)).isAir(), "Source block remained");
+                final Block expected = x == 0 ? Blocks.GOLD_BLOCK : Blocks.IRON_BLOCK;
+                helper.assertTrue(deck.level.getBlockState(deck.local.offset(x, 0, 0)).is(expected), "Ship block changed");
+            }
+        } finally {
+            deck.delete();
+        }
+        helper.succeed();
+    }
+
+    static void dismountReturnsToWorld(final GameTestHelper helper) {
+        final Deck deck = assemble(helper);
+        try {
+            final Vec3 target = Vec3.atBottomCenterOf(deck.origin.above());
+            final Vec3 result = ShipAwareDismount.tryShipyardSpots(deck.level, helper.makeMockPlayer(), deck.ship,
+                List.of(target.add(0, 3, 0), target.add(0, 0.1, 0)), 0);
+            helper.assertTrue(result != null && result.distanceToSqr(target) < 1.0E-6, "Expected a world-space deck position");
+        } finally {
+            deck.delete();
+        }
+        helper.succeed();
+    }
+
+    static void poisAreVisibleFromLandAndShip(final GameTestHelper helper) {
+        final Deck deck = assemble(helper);
+        final BlockPos ship = deck.local.above();
+        final BlockPos land = deck.origin.above().south(2);
+        for (final BlockPos marker : List.of(ship, land, land.above(4))) {
+            deck.level.setBlock(marker, Blocks.LODESTONE.defaultBlockState(), Block.UPDATE_ALL);
+        }
+        helper.runAfterDelay(5, () -> {
+            try {
+                final PoiManager manager = deck.level.getPoiManager();
+                for (final BlockPos seed : List.of(land, ship)) {
+                    final List<BlockPos> square = manager.getInSquare(type -> type.is(PoiTypes.LODESTONE), seed, 3,
+                        PoiManager.Occupancy.ANY).map(PoiRecord::getPos).toList();
+                    final List<BlockPos> nearby = manager.getInRange(type -> type.is(PoiTypes.LODESTONE), seed, 3,
+                        PoiManager.Occupancy.ANY).map(PoiRecord::getPos).toList();
+                    helper.assertTrue(square.size() == 3 && square.containsAll(List.of(ship, land, land.above(4))),
+                        "Wrong square search from " + seed + " " + square);
+                    helper.assertTrue(nearby.size() == 2 && nearby.containsAll(List.of(ship, land)),
+                        "Wrong radius search from " + seed + " " + nearby);
+                    final BlockPos other = seed.equals(ship) ? land : ship;
+                    helper.assertTrue(manager.getCountInRange(type -> type.is(PoiTypes.LODESTONE), seed, 3,
+                        PoiManager.Occupancy.ANY) == 2, "Wrong count from " + seed);
+                    helper.assertTrue(manager.findClosest(type -> type.is(PoiTypes.LODESTONE), other::equals, seed,
+                        3, PoiManager.Occupancy.ANY).filter(other::equals).isPresent(), "No match across spaces");
+                    helper.assertTrue(manager.getRandom(type -> type.is(PoiTypes.LODESTONE), other::equals,
+                        PoiManager.Occupancy.ANY, seed, 3, deck.level.getRandom()).filter(other::equals).isPresent(),
+                        "Random search did not honor the predicate");
+                }
+                final BlockPos above = deck.origin.above();
+                helper.assertTrue(manager.findClosest(type -> type.is(PoiTypes.LODESTONE), above, 3,
+                    PoiManager.Occupancy.ANY).filter(ship::equals).isPresent(), "Nearest lodestone is on the ship");
+                helper.assertTrue(manager.findClosestWithType(type -> type.is(PoiTypes.LODESTONE), above, 3,
+                    PoiManager.Occupancy.ANY).filter(pair -> pair.getSecond().equals(ship)).isPresent(),
+                    "Typed search chose the wrong lodestone");
+                final List<BlockPos> sorted = manager.findAllClosestFirstWithType(type -> type.is(PoiTypes.LODESTONE),
+                    pos -> true, above, 3, PoiManager.Occupancy.ANY).map(pair -> pair.getSecond()).toList();
+                helper.assertTrue(sorted.equals(List.of(ship, land)), "Wrong distance order " + sorted);
+            } finally {
+                deck.delete();
+            }
+            helper.succeed();
+        });
+    }
+
+    static void vdexSavesShipBlocks(final GameTestHelper helper) {
+        final Deck deck = assemble(helper);
+        helper.runAfterDelay(5, () -> {
+            final VdexWrapper wrapper = VdexWrapper.INSTANCE;
+            final String name = "gametest-" + UUID.randomUUID();
+            try {
+                try {
+                    wrapper.saveShip(deck.level, deck.ship, name, "GameTest", "");
+                    final var saved = wrapper.loadShipRaw(deck.level, name);
+                    final var ships = saved.getMetadata().getShips();
+                    helper.assertTrue(ships.size() == 1, "Expected one ship");
+                    final var tag = saved.getNbtData().get(ships.get(0).getNbtFile());
+                    helper.assertTrue(tag != null && tag.getList("blocks", Tag.TAG_COMPOUND).size() == 3,
+                        "Expected three blocks in the VDex structure");
+                } finally {
+                    Files.deleteIfExists(wrapper.getSchematicDirectory(deck.level.getServer()).resolve(name + ".vdex"));
+                }
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            } finally {
+                deck.delete();
+            }
+            helper.succeed();
+        });
+    }
+
+    static void removingBridgeSeparatesShip(final GameTestHelper helper) {
+        final Deck deck = assemble(helper);
+        helper.runAfterDelay(12, () -> {
+            final List<ServerShip> pieces = new ArrayList<>();
+            try {
+                final var loaded = VSGameUtilsKt.getShipObjectWorld(deck.level).getLoadedShips().getById(deck.ship.getId());
+                helper.assertTrue(loaded != null, "Ship was not loaded before splitting");
+                loaded.getActiveChunksSet().forEach((x, z) -> deck.level.getChunk(x, z));
+                helper.assertTrue(deck.level.removeBlock(deck.local, false), "Bridge was not removed");
+                ValkyrienSkiesMod.getSplitHandler().split(deck.level, deck.ship.getId(), pieces::add);
+                helper.assertTrue(pieces.size() == 1, "Expected one detached piece");
+                final boolean west = deck.level.getBlockState(deck.local.west()).is(Blocks.IRON_BLOCK);
+                final boolean east = deck.level.getBlockState(deck.local.east()).is(Blocks.IRON_BLOCK);
+                helper.assertTrue(west != east, "Expected one block on the original ship");
+                final BlockPos other = west ? deck.origin.east() : deck.origin.west();
+                final Vector3d point = pieces.get(0).getWorldToShip().transformPosition(
+                    new Vector3d(other.getX() + 0.5, other.getY() + 0.5, other.getZ() + 0.5));
+                helper.assertTrue(deck.level.getBlockState(BlockPos.containing(point.x, point.y, point.z)).is(Blocks.IRON_BLOCK),
+                    "Missing block on the detached piece");
+            } finally {
+                pieces.forEach(ship -> ShipAssembler.INSTANCE.deleteShip(deck.level, ship, true, false));
+                deck.delete();
+            }
+            helper.succeed();
+        });
+    }
+
+    static void deletingShipClearsBlocks(final GameTestHelper helper) {
+        final Deck deck = assemble(helper);
+        helper.runAfterDelay(5, () -> {
+            deck.delete();
+            helper.runAfterDelay(2, () -> {
+                final var world = VSGameUtilsKt.getShipObjectWorld(deck.level);
+                helper.assertTrue(world.getAllShips().getById(deck.ship.getId()) == null, "Deleted ship still exists");
+                helper.assertTrue(deck.level.getBlockState(deck.local).isAir(), "Deleted ship left blocks behind");
+                helper.succeed();
+            });
+        });
+    }
+}
