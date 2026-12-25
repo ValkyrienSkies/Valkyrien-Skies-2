@@ -298,6 +298,15 @@ public final class ShipFluidInteraction {
             return !domains.isEmpty() || !hulls.isEmpty();
         }
 
+        public boolean overlapsDomain() {
+            if (!retained.isEmpty()) return true;
+            if (!hullsRead && !hulls.isEmpty()) readHullMasks();
+            for (final FluidVolumeGeometry.Box box : domains) {
+                if (Double.isFinite(box.intersectionTop(relativeBounds))) return true;
+            }
+            return false;
+        }
+
         private void readHullMasks() {
             hullsRead = true;
             for (final Hull hull : hulls) {
