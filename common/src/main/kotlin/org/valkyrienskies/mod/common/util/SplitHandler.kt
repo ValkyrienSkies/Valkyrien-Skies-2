@@ -50,7 +50,9 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
     }
 
     fun tick(level: ServerLevel) {
-        for ((shipId, bounds) in splitQueue.tick(level.dimensionId)) split(level, shipId, null, bounds)
+        for ((shipId, request) in splitQueue.tick(level.dimensionId)) {
+            split(level, shipId, request.after, request.assemblyBounds)
+        }
     }
 
     fun split(level: Level, shipId: ShipId, after: Consumer<ServerShip>? = null) {
@@ -61,7 +63,7 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
         val loadedShip: LoadedServerShip = level.shipObjectWorld.loadedShips.getById(shipId) ?: return
         val settings = loadedShip.splitSettings()
         if (!settings.canSplit()) {
-            if (settings.isBusy && after == null) splitQueue.queue(level.dimensionId, shipId, 0)
+            if (settings.isBusy) splitQueue.queue(level.dimensionId, shipId, 0, assemblyBounds, after)
             return
         }
 
