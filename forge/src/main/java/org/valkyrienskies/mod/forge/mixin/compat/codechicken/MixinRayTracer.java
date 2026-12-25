@@ -32,8 +32,9 @@ public abstract class MixinRayTracer {
         if (ship == null || VSGameUtilsKt.isBlockInShipyard(player.level(), from)) {
             return original.call(shape, from, to, pos);
         }
-        final Vec3 start = VectorConversionsMCKt.transformPosition(ship.getWorldToShip(), from);
-        final Vec3 end = VectorConversionsMCKt.transformPosition(ship.getWorldToShip(), to);
+        final Vec3 eye = player.getEyePosition();
+        final Vec3 start = VectorConversionsMCKt.transformPosition(ship.getWorldToShip(), eye);
+        final Vec3 end = VectorConversionsMCKt.transformPosition(ship.getWorldToShip(), eye.add(to.subtract(from)));
         return original.call(shape, start, end, pos);
     }
 }

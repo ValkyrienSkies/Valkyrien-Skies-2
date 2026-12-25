@@ -88,6 +88,8 @@
     "compat.etched.MixinStopListeningSound",
     "compat.fairylights.MixinClientEventHandler",
     "compat.fairylights.MixinFeatureCollisionTree",
+    "compat.codechicken.MixinHaloRenderer",
+    "compat.codechicken.MixinMicroblockRender",
     "compat.gtceu.MixinBlockHighlightRenderer",
     "compat.mekanism.MixinRenderData",
     "compat.mekanism.MixinRenderResizableCuboid",
