@@ -94,8 +94,10 @@ public final class ShipFluidStateQueries {
     public static @Nullable Cell local(final Level level, final Ship ship, final BlockPos pos) {
         final VsiShipWorld world = shipWorld(level);
         // A live solid may be newer than the snapshot; preserve its real (possibly waterlogged) state.
-        return world == null || level.getBlockState(pos).blocksMotion()
-            ? null : localCell(ShipFluidInteraction.bodyFor(world, ship.getId()), pos, world instanceof VsiClientShipWorld);
+        if (world == null) return null;
+        final BlockState raw = level.getBlockState(pos);
+        return raw.blocksMotion() ? null : localCell(ShipFluidInteraction.bodyFor(world, ship.getId()), pos,
+            raw, world instanceof VsiClientShipWorld);
     }
 
     public static @Nullable Cell atWorld(final Level level, final double x, final double y, final double z) {
@@ -139,12 +141,12 @@ public final class ShipFluidStateQueries {
     }
 
     private static @Nullable Cell localCell(final @Nullable ShipFluidInteraction.CachedBody body, final BlockPos pos,
-        final boolean clientSide) {
+        final BlockState raw, final boolean clientSide) {
         if (body == null) return null;
         // Sample the cell's bottom, not its center: a one-unit fill still occupies this cell.
         final var sample = body.sampleLocal(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
         if (!sample.insideDomain()) return null;
-        if (sample.fluidId() == null) return new Cell(Fluids.EMPTY.defaultFluidState(), null);
+        if (sample.fluidId() == null) return new Cell(raw.getFluidState(), null);
         final FlowingFluid fluid = MassDatapackResolver.INSTANCE.getFlowingFluid(sample.fluidId(), clientSide);
         if (fluid == null) return null; // Unavailable registered fluid is not proof of dry air.
         final var voxel = body.getFloodedVoxel(pos.getX(), pos.getY(), pos.getZ());
@@ -191,7 +193,7 @@ public final class ShipFluidStateQueries {
         @Nullable Cell resolve(final BlockPos pos) {
             if (frame instanceof PathfindingFrame.InShip inShip) {
                 final BlockState raw = level.getBlockState(pos);
-                final Cell cell = localCell(bodies.get(inShip.getShipId()), pos, clientSide);
+                final Cell cell = localCell(bodies.get(inShip.getShipId()), pos, raw, clientSide);
                 if (cell != null) return raw.blocksMotion() ? new Cell(Fluids.EMPTY.defaultFluidState(), raw) : cell;
                 if (inShip.getShip().getChunkClaim().contains(pos.getX() >> 4, pos.getZ() >> 4)
                     && (!raw.getFluidState().isEmpty() || raw.blocksMotion())) return null;
@@ -221,7 +223,7 @@ public final class ShipFluidStateQueries {
                     if (projectedBlocks == null) projectedBlocks = new ArrayList<>(2);
                     projectedBlocks.add(pos);
                 }
-                final Cell cell = localCell(bodies.get(ship.ship.getId()), pos, clientSide);
+                final Cell cell = localCell(bodies.get(ship.ship.getId()), pos, raw, clientSide);
                 controlled |= cell != null;
                 final FluidState candidate = cell != null ? cell.fluid() : raw.getFluidState();
                 if (!candidate.isEmpty() && (wet == null || candidate.is(FluidTags.LAVA)

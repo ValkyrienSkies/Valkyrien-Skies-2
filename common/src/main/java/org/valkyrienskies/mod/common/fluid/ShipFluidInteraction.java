@@ -242,6 +242,28 @@ public final class ShipFluidInteraction {
         }
     }
 
+    static final class BlockFlow {
+        private int count;
+        private Vec3 sum = Vec3.ZERO;
+        private double volume;
+
+        void add(final double depth, final double amount, final Vec3 flow) {
+            count++;
+            volume += amount;
+            sum = sum.add(depth < 0.4 ? flow.scale(depth) : flow);
+        }
+
+        Vec3 push(final Vec3 movement, final double scale, final boolean player) {
+            if (count == 0 || scale <= 0 || sum.lengthSqr() == 0) return Vec3.ZERO;
+            final Vec3 average = sum.scale(1.0 / count);
+            final Vec3 push = (player ? average : average.normalize()).scale(scale);
+            if (Math.abs(movement.x) < 0.003 && Math.abs(movement.z) < 0.003 && push.length() < 0.0045) {
+                return push.normalize().scale(0.0045);
+            }
+            return push;
+        }
+    }
+
     public static final class VolumeQuery {
         private final @Nullable Level level;
         private final Vec3 origin;
@@ -254,7 +276,7 @@ public final class ShipFluidInteraction {
         private final Object2DoubleOpenHashMap<Fluid> retained =
             new Object2DoubleOpenHashMap<>();
         private final Map<FlowingFluid, CurrentContact> currents = new HashMap<>();
-        private final Map<Fluid, CurrentContact> blockFlows = new HashMap<>();
+        private final Map<Fluid, BlockFlow> blockFlows = new HashMap<>();
 
         private VolumeQuery(final AABB bounds) {
             this(null, bounds);
@@ -329,7 +351,6 @@ public final class ShipFluidInteraction {
             }
         }
 
-        /** Retained domains own their local cell; vanilla block fluid must not be reintroduced there. */
         private void readBlockFluids(final Level level, final Ship ship, final AABB bounds,
             final @Nullable CachedBody body) {
             CachedBody.visitIndexedCells(bounds, 4096, (x, y, z) -> {
@@ -342,17 +363,23 @@ public final class ShipFluidInteraction {
                 final Vec3 flow = state.getFlow(level, pos);
                 final Vector3d rotated = flow.lengthSqr() == 0 ? null :
                     ship.getTransform().getShipToWorldRotation().transform(new Vector3d(flow.x, flow.y, flow.z));
+                double depth = 0;
+                double volume = 0;
                 for (final AABB part : ShipBlockFluid.shape(level, pos, state).toAabbs()) {
                     final var box = new FluidVolumeGeometry.Box(part.move(x, y, z),
                         ship.getShipToWorld(), ship.getWorldToShip(), origin);
                     final var contact = rotated == null ? null : box.contact(relativeBounds);
                     final double top = rotated == null ? box.intersectionTop(relativeBounds) :
                         contact == null ? Double.NaN : contact.top();
-                    if (Double.isFinite(top) && top > 0) retained.put(fluid, Math.max(retained.getDouble(fluid), top));
-                    if (contact != null && rotated.isFinite()) {
-                        blockFlows.computeIfAbsent(fluid, ignored -> new CurrentContact())
-                            .add(contact.volume(), new Vec3(rotated.x, rotated.y, rotated.z));
-                    }
+                    if (Double.isFinite(top)) depth = Math.max(depth, top);
+                    if (contact != null) volume += contact.volume();
+                }
+                if (depth <= 0) return;
+                retained.put(fluid, Math.max(retained.getDouble(fluid), depth));
+                if (rotated == null || rotated.isFinite()) {
+                    final Fluid type = fluid instanceof FlowingFluid flowing ? flowing.getSource() : fluid;
+                    blockFlows.computeIfAbsent(type, ignored -> new BlockFlow()).add(depth, volume,
+                        rotated == null ? Vec3.ZERO : new Vec3(rotated.x, rotated.y, rotated.z));
                 }
             });
         }
@@ -373,6 +400,11 @@ public final class ShipFluidInteraction {
 
         public Vec3 currentMovement(final Vec3 before, final Vec3 after, final Predicate<FluidState> accepts,
             final ToDoubleFunction<FluidState> motionScale) {
+            return currentMovement(before, after, accepts, motionScale, false);
+        }
+
+        public Vec3 currentMovement(final Vec3 before, final Vec3 after, final Predicate<FluidState> accepts,
+            final ToDoubleFunction<FluidState> motionScale, final boolean player) {
             if (!valid || currents.isEmpty() && blockFlows.isEmpty()) return after;
             final double entityVolume = relativeBounds.getXsize() * relativeBounds.getYsize() * relativeBounds.getZsize();
             double volume = 0;
@@ -388,9 +420,9 @@ public final class ShipFluidInteraction {
             for (final var entry : blockFlows.entrySet()) {
                 final FluidState fluid = entry.getKey().defaultFluidState();
                 if (!accepts.test(fluid)) continue;
-                final CurrentContact contact = entry.getValue();
-                volume += contact.volume;
-                push = push.add(contact.moment.scale(motionScale.applyAsDouble(fluid) / entityVolume));
+                final BlockFlow flow = entry.getValue();
+                volume += flow.volume;
+                push = push.add(flow.push(before, motionScale.applyAsDouble(fluid), player));
             }
             if (volume > entityVolume) push = push.scale(entityVolume / volume);
             return before.add(after.subtract(before).scale(1 - Math.min(1, volume / entityVolume))).add(push);

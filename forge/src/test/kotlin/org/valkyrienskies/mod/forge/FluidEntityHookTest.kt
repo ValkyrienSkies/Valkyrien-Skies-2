@@ -52,7 +52,7 @@ class FluidEntityHookTest {
         mockkStatic(ShipFluidInteraction::class)
         every { ShipFluidInteraction.hasShips(level) } returns true
         every { ShipFluidInteraction.prepareVolume(level, any()) } returns query
-        every { query.currentMovement(any(), any(), any(), any()) } answers { secondArg() }
+        every { query.currentMovement(any(), any(), any(), any(), false) } answers { secondArg() }
         every { waterState.fluidType } returns waterType
         every { waterType.isAir } returns false
         every { query.forEachRetained(any()) } answers {
@@ -77,10 +77,10 @@ class FluidEntityHookTest {
     @Test fun `retained current replaces Forge motion once after its fluid loop`() {
         val world = Vec3(.01, 0.0, 0.0)
         val retained = Vec3(0.0, .005, 0.0)
-        every { query.currentMovement(Vec3.ZERO, world, any(), any()) } returns retained
+        every { query.currentMovement(Vec3.ZERO, world, any(), any(), false) } returns retained
         invoke("vs\$mergeRetainedFluid", Predicate<FluidState> { true }, Operation<Void> { movement = world; null })
         assertEquals(retained, movement)
-        verify(exactly = 1) { query.currentMovement(Vec3.ZERO, world, any(), any()) }
+        verify(exactly = 1) { query.currentMovement(Vec3.ZERO, world, any(), any(), false) }
     }
 
     @Test fun `real Forge type map merges retained depth after the original flow loop and respects its predicate`() {

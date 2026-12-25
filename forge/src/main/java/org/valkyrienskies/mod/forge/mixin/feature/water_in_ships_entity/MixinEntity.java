@@ -6,6 +6,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import it.unimi.dsi.fastutil.objects.Object2DoubleMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FluidState;
@@ -64,7 +65,7 @@ public abstract class MixinEntity {
             setDeltaMovement(vs$fluidQuery.currentMovement(before, getDeltaMovement(), predicate, fluid -> {
                 final Entity entity = (Entity) (Object) this;
                 return entity.isPushedByFluid(fluid.getFluidType()) ? entity.getFluidMotionScale(fluid.getFluidType()) : 0;
-            }));
+            }, (Object) this instanceof Player));
             vs$fluidQuery.forEachRetained((fluid, depth) -> {
                 if (predicate.test(fluid)) {
                     final FluidType type = fluid.getFluidType();
