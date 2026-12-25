@@ -84,7 +84,7 @@ cmd fill 61 -60 1 94 -40 34 minecraft:water
 cmd fill 72 -54 12 81 -49 21 minecraft:oak_planks
 cmd fill 73 -53 13 80 -50 20 minecraft:air
 run shipify_box 72 -54 12 81 -49 21
-wait-ships 2
+wait-ships 1
 run use_shipified 1
 cmd tp @s 63 -44 3 -45 20
 look -45 20

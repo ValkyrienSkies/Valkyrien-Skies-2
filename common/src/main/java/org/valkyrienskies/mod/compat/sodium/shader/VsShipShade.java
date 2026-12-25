@@ -45,8 +45,7 @@ final class VsShipShade {
     /** How many cells are worked out at once: what the two light buffers have to hold. */
     private static final int CELLS_AT_ONCE = 1 << 23;
     /**
-     * How many cells of shade are redone in a frame because ships tilt: some five end city ships' worth. 27 of them falling
-     * took 18 ms of every frame when all were.
+     * How many cells of shade are redone in a frame because ships tilt: two dozen end city ships' worth.
      */
     private static final int CELLS_A_FRAME = 1 << 18;
     /** Ints at the end of the buffer, the first of them where the table of columns starts. */
@@ -58,8 +57,12 @@ final class VsShipShade {
     private static final int TILE = VsComputeProgram.LOCAL_SIZE;
     /** VsShade in vs_shade_common.glsl. */
     private static final long SHADE_BYTES = 96L;
-    /** Lines per cell the edge of a tilted ship runs through, and how many when there is much to do at once. */
+    /**
+     * Places looked at in a cell that the edge of a tilted ship runs through, and how many when there is much to do at once;
+     * and how many tops to a cell's side there are for that, see vs_shade_tops.comp.
+     */
     private static final int RAYS = 64, FEW_RAYS = 24;
+    private static final int TOPS = 8, FEW_TOPS = 6;
     private static final int MANY_CELLS = 1 << 17;
     private static final int LAMP_HULL = 0x80000000;
 
@@ -144,7 +147,7 @@ final class VsShipShade {
     }
 
     /** One place a ship shows up in. */
-    private record Place(long shipId, int image) { }
+    record Place(long shipId, int image) { }
 
     private final List<Box> boxes = new ArrayList<>();
     /** Every box that has room in the buffer. */
@@ -157,9 +160,11 @@ final class VsShipShade {
     private int columnInts;
     private final IntArrayList entries = new IntArrayList();
 
-    private VsComputeProgram direct, spread, corners, flat, lampSpread, lampCorners;
-    private int shadesBuffer, tilesBuffer, blocksBuffer, lightA, lightB;
-    private long lightBytes;
+    private VsComputeProgram tops, direct, spread, corners, flat, lampSpread, lampCorners;
+    /** For -Dvs.floodtrace: where to say how long each step takes, or null. */
+    VsGpuTimes times;
+    private int shadesBuffer, tilesBuffer, blocksBuffer, topsBuffer, lightA, lightB;
+    private long lightBytes, topsBytes;
 
     void begin() {
         boxes.clear();
@@ -345,11 +350,11 @@ final class VsShipShade {
     }
 
     /**
-     * How much of each ship the flood has, for the shaders to know where it has nothing to say. {@code share} by the ship's
-     * index; ones that the flood need not know of are not asked about.
+     * How much of each ship the flood has, for the shaders to know where it has nothing to say: {@code share}, but all of one
+     * that the flood need not know of.
      */
-    void setFlooded(final it.unimi.dsi.fastutil.ints.Int2FloatFunction share) {
-        for (final Box box : boxes) box.flooded = Math.min(box.strength, box.secluded ? 1.0f : share.get(box.shipIndex));
+    void setFlooded(final it.unimi.dsi.fastutil.objects.Object2FloatFunction<Place> share) {
+        for (final Box box : boxes) box.flooded = Math.min(box.strength, box.secluded ? 1.0f : share.getFloat(box.place));
     }
 
     /** Whether the flood may have something to add to what a ship makes of the light by itself, by its index. */
@@ -489,7 +494,7 @@ final class VsShipShade {
     }
 
     /**
-     * Writes the records and columns, and redoes the boxes that need it. Uses the shader storage bindings 0 to 5.
+     * Writes the records and columns, and redoes the boxes that need it. Uses the shader storage bindings 0 to 6.
      *
      * @param sections the buffer with the flood's sections, {@code tail} the int in it the boxes start at, {@code size} how
      *     many it has, and {@code generation} a number that changes whenever the buffer loses its contents
@@ -508,6 +513,7 @@ final class VsShipShade {
         GL15.glBufferSubData(GL31.GL_TEXTURE_BUFFER, (size - FOOTER_INTS) * 4L, new int[] {columnInts > 0 ? table : 0, 0, 0, 0});
         GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
 
+        step("records");
         final List<Box> shade = new ArrayList<>(), lamps = new ArrayList<>();
         for (final Box box : boxes) {
             if (box.voxels == null) continue;
@@ -520,6 +526,7 @@ final class VsShipShade {
         }
         if (shade.isEmpty() && lamps.isEmpty()) return;
         if (direct == null) {
+            tops = VsComputeProgram.load("vs_shade_tops.comp");
             direct = VsComputeProgram.load("vs_shade_direct.comp");
             spread = VsComputeProgram.load("vs_shade_spread.comp");
             corners = VsComputeProgram.load("vs_shade_corners.comp");
@@ -572,7 +579,7 @@ final class VsShipShade {
 
     /** Works these ships' shade out, or with {@code lamps} their lamplight. */
     private void build(final List<Box> ships, final boolean lamps, final int sections, final int tail) {
-        int blockInts = 0, cells = 0, cellTiles = 0, wordTiles = 0, flatTiles = 0, flatWordTiles = 0;
+        int blockInts = 0, cells = 0, flatCells = 0, cellTiles = 0, wordTiles = 0, flatTiles = 0, flatWordTiles = 0;
         for (final Box box : ships) {
             final int margin = lamps ? box.reach : 1;
             blockInts += (box.sizeX * box.sizeY * box.sizeZ + 3) / 4;
@@ -582,9 +589,15 @@ final class VsShipShade {
             if (lamps) continue;
             // The maps' cells come behind the boxes' in the same buffers.
             cells += box.flatWidth * box.flatHeight;
+            flatCells += box.flatWidth * box.flatHeight;
             flatTiles += (box.flatWidth * box.flatHeight + TILE - 1) / TILE;
             flatWordTiles += (box.flatWords() + TILE - 1) / TILE;
         }
+        int perSide = cells > MANY_CELLS ? FEW_TOPS : TOPS;
+        // As many groups as every driver runs at once.
+        while (perSide > 1 && (long) flatCells * perSide * perSide / TILE + ships.size() > 65535L) perSide--;
+        final IntArrayList topTiles = new IntArrayList();
+        int topsAt = 0;
         final long shades = MemoryUtil.nmemAllocChecked(ships.size() * SHADE_BYTES);
         final long tiles = MemoryUtil.nmemAllocChecked((cellTiles + wordTiles + flatTiles + flatWordTiles) * 8L);
         final long blocks = MemoryUtil.nmemAllocChecked(blockInts * 4L);
@@ -604,7 +617,7 @@ final class VsShipShade {
                 MemoryUtil.memPutInt(at + 16, cellAt);
                 MemoryUtil.memPutInt(at + 20, tail + (lamps ? box.lampData() : box.shadeData()));
                 MemoryUtil.memPutInt(at + 24, margin);
-                MemoryUtil.memPutInt(at + 28, 0);
+                MemoryUtil.memPutInt(at + 28, topsAt);
                 MemoryUtil.memPutFloat(at + 32, (float) box.up.x);
                 MemoryUtil.memPutFloat(at + 36, (float) box.up.y);
                 MemoryUtil.memPutFloat(at + 40, (float) box.up.z);
@@ -629,6 +642,12 @@ final class VsShipShade {
                     MemoryUtil.memPutInt(wordTile + 4, w);
                 }
                 if (lamps) continue;
+                final int topsOfIt = box.flatWidth * box.flatHeight * perSide * perSide;
+                topsAt += topsOfIt;
+                for (int c = 0; c < topsOfIt; c += TILE) {
+                    topTiles.add(i);
+                    topTiles.add(c);
+                }
                 cellAt += box.flatWidth * box.flatHeight;
                 for (int c = 0; c < box.flatWidth * box.flatHeight; c += TILE, flatTile += 8) {
                     MemoryUtil.memPutInt(flatTile, i);
@@ -641,7 +660,10 @@ final class VsShipShade {
             }
             shadesBuffer = upload(shadesBuffer, ships.size() * SHADE_BYTES, shades);
             blocksBuffer = upload(blocksBuffer, blockInts * 4L, blocks);
-            tilesBuffer = upload(tilesBuffer, cellTiles * 8L, tiles);
+            if (topsAt * 4L > topsBytes) {
+                topsBytes = topsAt * 5L;
+                topsBuffer = upload(topsBuffer, topsBytes, MemoryUtil.NULL);
+            }
             if (cells * 4L > lightBytes) {
                 lightBytes = cells * 5L;
                 lightA = upload(lightA, lightBytes, MemoryUtil.NULL);
@@ -653,28 +675,50 @@ final class VsShipShade {
                 GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
             }
             bind(0, shadesBuffer);
-            bind(1, tilesBuffer);
             bind(2, blocksBuffer);
             bind(3, lightA);
             bind(4, lightB);
             bind(5, sections);
             final int rays = cells > MANY_CELLS ? FEW_RAYS : RAYS;
             if (!lamps) {
+                bind(6, topsBuffer);
+                final long list = MemoryUtil.nmemAllocChecked(topTiles.size() * 4L);
+                try {
+                    MemoryUtil.memIntBuffer(list, topTiles.size()).put(topTiles.elements(), 0, topTiles.size());
+                    tilesBuffer = upload(tilesBuffer, topTiles.size() * 4L, list);
+                } finally {
+                    MemoryUtil.nmemFree(list);
+                }
+                bind(1, tilesBuffer);
+                tops.bind();
+                tops.set("u_Tops", perSide);
+                GL43.glDispatchCompute(topTiles.size() / 2, 1, 1);
+                GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                step("tops");
+            }
+            tilesBuffer = upload(tilesBuffer, cellTiles * 8L, tiles);
+            bind(1, tilesBuffer);
+            if (!lamps) {
                 direct.bind();
+                direct.set("u_Tops", perSide);
                 direct.set("u_Rays", rays);
                 GL43.glDispatchCompute(cellTiles, 1, 1);
                 GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                step("direct");
             }
             (lamps ? lampSpread : spread).bind();
             spread(cellTiles);
+            step(lamps ? "lamps" : "spread");
             tilesBuffer = upload(tilesBuffer, wordTiles * 8L, tiles + cellTiles * 8L);
             bind(1, tilesBuffer);
             (lamps ? lampCorners : corners).bind();
             GL43.glDispatchCompute(wordTiles, 1, 1);
+            step("corners");
             if (!lamps) {
                 tilesBuffer = upload(tilesBuffer, flatTiles * 8L, tiles + (cellTiles + wordTiles) * 8L);
                 bind(1, tilesBuffer);
                 flat.bind();
+                flat.set("u_Tops", perSide);
                 flat.set("u_Rays", rays);
                 flat.set("u_Step", 0);
                 GL43.glDispatchCompute(flatTiles, 1, 1);
@@ -685,6 +729,7 @@ final class VsShipShade {
                 bind(1, tilesBuffer);
                 flat.set("u_Step", 2);
                 GL43.glDispatchCompute(flatWordTiles, 1, 1);
+                step("map");
             }
             // The buffers above are used again, from here, for the other kind.
             GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
@@ -694,6 +739,10 @@ final class VsShipShade {
             MemoryUtil.nmemFree(blocks);
             if (start != MemoryUtil.NULL) MemoryUtil.nmemFree(start);
         }
+    }
+
+    private void step(final String name) {
+        if (times != null) times.step(name);
     }
 
     /** Runs the bound program once for every block light goes, between the two light buffers. It ends up in the first. */
@@ -755,15 +804,15 @@ final class VsShipShade {
     }
 
     void delete() {
-        for (final VsComputeProgram program : new VsComputeProgram[] {direct, spread, corners, flat, lampSpread, lampCorners}) {
+        for (final VsComputeProgram program : new VsComputeProgram[] {tops, direct, spread, corners, flat, lampSpread, lampCorners}) {
             if (program != null) program.delete();
         }
-        direct = spread = corners = flat = lampSpread = lampCorners = null;
-        for (final int buffer : new int[] {shadesBuffer, tilesBuffer, blocksBuffer, lightA, lightB}) {
+        tops = direct = spread = corners = flat = lampSpread = lampCorners = null;
+        for (final int buffer : new int[] {shadesBuffer, tilesBuffer, blocksBuffer, topsBuffer, lightA, lightB}) {
             if (buffer != 0) GL15.glDeleteBuffers(buffer);
         }
-        shadesBuffer = tilesBuffer = blocksBuffer = lightA = lightB = 0;
-        lightBytes = 0L;
+        shadesBuffer = tilesBuffer = blocksBuffer = topsBuffer = lightA = lightB = 0;
+        lightBytes = topsBytes = 0L;
         boxes.clear();
         placed.clear();
         room.clear();

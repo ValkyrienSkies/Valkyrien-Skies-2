@@ -80,6 +80,22 @@ public final class VsGpuLightFlood {
 
     private static final int CORE_VOXELS = 4096;      // 16^3
     private boolean withoutFlood;
+
+    /*
+     * A flood of more than VsShipBudget.sweeps is spread over some frames and shows when it is done, up to the frames it took
+     * behind the ships. What ships themselves make of the light is worked out every frame all the same (VsShipShade); the
+     * flood has only what else is in the way. That of a few ships takes no longer than a frame.
+     */
+    /** Whether a flood has begun that is not done, how many of its sweeps are, and what it began with. */
+    private boolean flooding;
+    private int sweepsDone, sweepsInAll;
+    private boolean floodOfWorld;
+    private long flooded = Long.MIN_VALUE;
+    /** The {@link VsWorldFromShipLightStorage#gpuGeneration} that has a finished flood in it. */
+    private int floodedInto = -1;
+    /** Sections as last flooded or about to be, for those that are new to be emptied; section by slot. */
+    private final it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap sectionBySlot = new it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap();
+    private final IntArrayList newSlots = new IntArrayList();
     /** The ships' shadows and lamplight on their own grids, behind the sections in the same buffer. */
     private final VsShipShade shade = new VsShipShade();
     /** Ints per cell in the occlusion buffer: hull volume, sky mask, fill and ways in. VS_OCCL_STRIDE in the shaders. */
@@ -114,6 +130,7 @@ public final class VsGpuLightFlood {
         float[] cuts;
         int cutCount;
         int shipIndex;
+        VsShipShade.Place place;
         /** The world box of its image, and the sections around it that its light and shade reach: six ints as in bounds. */
         AABBdc box;
         final int[] reaches = new int[6];
@@ -227,7 +244,6 @@ public final class VsGpuLightFlood {
         final VsWorldFromShipLightStorage storage, final VsShipOccluderList occluders) {
         readyToDispatch = false;
         dispatches.clear();
-        floodRegions.clear();
         worldChannel = VSGameConfig.CLIENT.getShipsBlockWorldLight();
         withoutFlood = !VSGameConfig.CLIENT.getGpuDynamicLightFlood();
 
@@ -295,6 +311,7 @@ public final class VsGpuLightFlood {
                 dispatch.exitCount = voxels.exitCount();
                 dispatch.firstExit = firstExit;
                 dispatch.shipIndex = shipIndex;
+                dispatch.place = new VsShipShade.Place(ship.getId(), image.index());
                 dispatch.box = box;
                 dispatch.reach = (worldChannel ? MAX_LIGHT_LEVEL : Math.min(voxels.maxExitLevel(), MAX_LIGHT_LEVEL))
                     + FLOOD_REGION_MARGIN;
@@ -314,21 +331,27 @@ public final class VsGpuLightFlood {
         voxelCache.pruneUnused();
         shade.fade(camera.x, camera.y, camera.z);
         shade.findAlone(level);
-        chooseFlooded(camera);
+        // While a flood is under way its sections and what it began with stay.
+        if (storage != lastStorage || withoutFlood || worldChannel != floodOfWorld) flooding = false;
+        if (!flooding) chooseFlooded(camera);
+        markStamped();
+        shade.setFlooded(shares);
 
         // The sections are only gone through again when a ship reaches into new ones or out of old ones.
-        if (storage != lastStorage || !bounds.equals(lastBounds)) {
+        if (flooding) {
+            // Not now.
+        } else if (storage != lastStorage || !bounds.equals(lastBounds)) {
             lastStorage = storage;
             lastBounds.clear();
             lastBounds.addAll(bounds);
             storage.beginFrame();
             for (int i = 0; i < bounds.size(); i += 6) storage.ensureSections(bounds, i);
             storage.pruneUnused();
-            activeSections = storage.fillActiveSlotPositions(slotPositions);
+            listSections(storage);
         } else if (storage.hasLingeringSections()) {
             // The ships are where they were, but sections they have left still count down to going.
             storage.pruneUnused();
-            activeSections = storage.fillActiveSlotPositions(slotPositions);
+            listSections(storage);
         }
 
         storage.uploadForGpu(shade.layOut());
@@ -367,6 +390,21 @@ public final class VsGpuLightFlood {
         readyToDispatch = true;
     }
 
+    private void listSections(final VsWorldFromShipLightStorage storage) {
+        activeSections = storage.fillActiveSlotPositions(slotPositions);
+        final it.unimi.dsi.fastutil.ints.IntOpenHashSet slots = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
+        for (int i = 0; i < activeSections * 4; i += 4) {
+            final int slot = slotPositions.getInt(i);
+            final long section = net.minecraft.core.SectionPos.asLong(slotPositions.getInt(i + 1), slotPositions.getInt(i + 2),
+                slotPositions.getInt(i + 3));
+            slots.add(slot);
+            // A slot's section before last may still be in it.
+            if (!sectionBySlot.containsKey(slot) || sectionBySlot.get(slot) != section) newSlots.add(slot);
+            sectionBySlot.put(slot, section);
+        }
+        sectionBySlot.keySet().retainAll(slots);
+    }
+
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet wanted = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
     /**
@@ -377,7 +415,8 @@ public final class VsGpuLightFlood {
      */
     private void chooseFlooded(final Vec3 camera) {
         bounds.clear();
-        final it.unimi.dsi.fastutil.ints.Int2FloatOpenHashMap shares = new it.unimi.dsi.fastutil.ints.Int2FloatOpenHashMap();
+        floodRegions.clear();
+        shares.clear();
         final List<ShipDispatch> asking = new ArrayList<>();
         wanted.clear();
         for (final ShipDispatch dispatch : dispatches) {
@@ -413,11 +452,13 @@ public final class VsGpuLightFlood {
                 budget.add(dispatch.distance, wanted.size() - before);
             }
             budget.settle();
-            for (final ShipDispatch dispatch : asking) shares.put(dispatch.shipIndex, budget.share(dispatch.distance));
+            for (final ShipDispatch dispatch : asking) shares.put(dispatch.place, budget.share(dispatch.distance));
+        } else {
+            for (final ShipDispatch dispatch : asking) shares.put(dispatch.place, 1.0f);
         }
         wanted.clear();
         for (final ShipDispatch dispatch : asking) {
-            if (!all && shares.get(dispatch.shipIndex) <= 0.0f) continue;
+            if (shares.getFloat(dispatch.place) <= 0.0f) continue;
             for (final int section : dispatch.reaches) bounds.add(section);
             final AABBdc box = dispatch.box;
             final double reach = dispatch.reach;
@@ -428,7 +469,10 @@ public final class VsGpuLightFlood {
             floodRegions.add(box.maxY() + reach);
             floodRegions.add(box.maxZ() + reach);
         }
-        // The hulls of the others count where that comes near them.
+    }
+
+    /** Marks the ships that are anywhere in the flood's sections: the hulls of those it is not for count there too. */
+    private void markStamped() {
         for (final ShipDispatch dispatch : dispatches) {
             final AABBdc box = dispatch.box;
             for (int i = 0; i < bounds.size() && !dispatch.stamped; i += 6) {
@@ -437,9 +481,11 @@ public final class VsGpuLightFlood {
                     && box.maxZ() + 1.0 >= bounds.getInt(i + 2) << 4 && box.minZ() - 1.0 <= (bounds.getInt(i + 5) + 1) << 4;
             }
         }
-        shares.defaultReturnValue(all ? 1.0f : 0.0f);
-        shade.setFlooded(shares);
     }
+
+    /** How much of each ship the flood has, 0 for one that it has not been asked about yet. */
+    private final it.unimi.dsi.fastutil.objects.Object2FloatOpenHashMap<VsShipShade.Place> shares =
+        new it.unimi.dsi.fastutil.objects.Object2FloatOpenHashMap<>();
 
     private void want(final ShipDispatch dispatch) {
         final int[] to = dispatch.reaches;
@@ -502,35 +548,32 @@ public final class VsGpuLightFlood {
         }
         readyToDispatch = false;
 
+        final boolean whole = storage.gpuGeneration() != floodedInto;
+        if (whole) flooding = false;
         // Ships at rest under light that does not change: the last frame's result is this one's.
-        final long now = stateOf(storage, worldLight);
-        if (now == dispatchedState && gridValid) return;
+        final long now = stateOf(storage), wantedFlood = floodStateOf(storage, worldLight);
+        final boolean moved = now != dispatchedState || !gridValid;
+        if (!flooding && (whole || wantedFlood != flooded) && activeSections > 0) {
+            flooded = wantedFlood;
+            flooding = true;
+            sweepsDone = 0;
+        } else if (!moved && !flooding) {
+            if (TRACE) times.frame();
+            return;
+        }
         dispatchedState = now;
 
         saveBindings();
-        shade.update(storage.sectionsBufferId(), storage.gpuTail(), storage.gpuInts(), storage.gpuGeneration());
-        bind(BIND_OCCL, occlBuffer);
-        bind(BIND_SOLID, solidBuffer);
-        bind(BIND_LUT, storage.lutBufferId());
-        bind(BIND_SECTIONS, storage.sectionsBufferId());
-        bind(BIND_WORLD_LUT, worldLight.lutBufferId());
-        bind(BIND_WORLD_SECTIONS, worldLight.sectionsBufferId());
-        bind(BIND_SLOT_POS, slotPosBuffer);
-        bind(BIND_VOXELS, voxelBuffer);
-        bind(BIND_LIGHT_SRC, lightABuffer);
-        bind(BIND_LIGHT_DST, lightBBuffer);
-
-        if (activeSections > 0) {
-            clearProgram.bind();
-            clearProgram.set("u_ActiveCount", activeSections);
-            clearProgram.dispatch(activeSections * CORE_VOXELS);
-            barrier();
-            sweep();
-            packProgram.bind();
-            packProgram.set("u_ActiveCount", activeSections);
-            packProgram.set("u_WorldChannel", worldChannel ? 1 : 0);
-            packProgram.dispatch(activeSections * SECTION_SIZE_INTS);
-            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+        if (TRACE) {
+            times.begin();
+            shade.times = times;
+        }
+        if (moved) shade.update(storage.sectionsBufferId(), storage.gpuTail(), storage.gpuInts(), storage.gpuGeneration());
+        if (TRACE) times.step("rest of ships");
+        if (flooding) flood(storage, worldLight, whole);
+        if (activeSections == 0) {
+            floodedInto = storage.gpuGeneration();
+            flooded = Long.MIN_VALUE;
         }
         gridValid = true;
 
@@ -539,34 +582,117 @@ public final class VsGpuLightFlood {
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
 
         restoreBindings();
+        if (TRACE) times.frame();
     }
+
+    private final VsGpuTimes times = new VsGpuTimes();
+
+    /** Takes the flood as far as it gets this frame, or with {@code whole}, for there is no other to show till then, to the end. */
+    private void flood(final VsWorldFromShipLightStorage storage, final VsShipLightStorage worldLight, final boolean whole) {
+        bind(BIND_OCCL, occlBuffer);
+        bind(BIND_SOLID, solidBuffer);
+        bind(BIND_LUT, storage.lutBufferId());
+        bind(BIND_SECTIONS, storage.sectionsBufferId());
+        bind(BIND_WORLD_LUT, worldLight.lutBufferId());
+        bind(BIND_WORLD_SECTIONS, worldLight.sectionsBufferId());
+        bind(BIND_SLOT_POS, slotPosBuffer);
+        bind(BIND_VOXELS, voxelBuffer);
+        if (sweepsDone == 0) {
+            floodOfWorld = worldChannel;
+            sweepsInAll = BENCH == 2 ? 0 : floodIterations;
+            empty(storage);
+            bind(BIND_LIGHT_SRC, lightABuffer);
+            bind(BIND_LIGHT_DST, lightBBuffer);
+            clearProgram.bind();
+            clearProgram.set("u_ActiveCount", activeSections);
+            clearProgram.dispatch(activeSections * CORE_VOXELS);
+            barrier();
+            seed();
+            if (TRACE) times.step("seed");
+        }
+
+        // Ping-pong: each sweep reads whatever is bound at BIND_LIGHT_SRC and writes BIND_LIGHT_DST,
+        // so the two swap every iteration and the last write is re-bound as the source for the pack.
+        final int most = whole ? sweepsInAll : (int) Math.max(1L, VsShipBudget.sweeps / activeSections);
+        final int until = Math.min(sweepsInAll, sweepsDone + most);
+        floodProgram.bind();
+        floodProgram.set("u_ActiveCount", activeSections);
+        floodProgram.set("u_Lamps", floodHasLamps ? 1 : 0);
+        for (; sweepsDone < until; sweepsDone++) {
+            bind(BIND_LIGHT_SRC, sweepsDone % 2 == 0 ? lightABuffer : lightBBuffer);
+            bind(BIND_LIGHT_DST, sweepsDone % 2 == 0 ? lightBBuffer : lightABuffer);
+            floodProgram.dispatch(activeSections * CORE_VOXELS);
+            barrier();
+        }
+        if (TRACE) times.step("sweep");
+        if (sweepsDone < sweepsInAll) return;
+
+        bind(BIND_LIGHT_SRC, sweepsDone % 2 == 0 ? lightABuffer : lightBBuffer);
+        packProgram.bind();
+        packProgram.set("u_ActiveCount", activeSections);
+        packProgram.set("u_WorldChannel", floodOfWorld ? 1 : 0);
+        packProgram.dispatch(activeSections * SECTION_SIZE_INTS);
+        GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+        if (TRACE) times.step("pack");
+        flooding = false;
+        floodedInto = storage.gpuGeneration();
+    }
+
+    /** Empties the sections that are new, in which there is still what was there before, until the flood gets to them. */
+    private void empty(final VsWorldFromShipLightStorage storage) {
+        if (!newSlots.isEmpty() && storage.gpuGeneration() == floodedInto) {
+            GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, storage.sectionsBufferId());
+            for (int i = 0; i < newSlots.size(); i++) {
+                GL43.glClearBufferSubData(GL31.GL_TEXTURE_BUFFER, GL30.GL_R32UI,
+                    (long) newSlots.getInt(i) * VsWorldFromShipLightStorage.SECTION_SIZE_BYTES,
+                    VsWorldFromShipLightStorage.SECTION_SIZE_BYTES, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, (java.nio.ByteBuffer) null);
+            }
+            GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
+        }
+        newSlots.clear();
+    }
+
+    private boolean floodHasLamps;
 
     private long dispatchedState;
 
-    /** A hash of everything the passes read. */
-    private long stateOf(final VsWorldFromShipLightStorage storage, final VsShipLightStorage worldLight) {
+    /** A hash of what the ships' own light and shade are made from. */
+    private long stateOf(final VsWorldFromShipLightStorage storage) {
         long state = 1469598103934665603L;
-        final long[] parts = {System.identityHashCode(storage), storage.gpuGeneration(), storage.gpuTail(),
-            System.identityHashCode(worldLight), worldLight.revision(), voxelRevision, floodIterations, activeSections, storage.gpuInts(),
-            worldChannel ? 1 : 0, shade.state()};
+        final long[] parts = {System.identityHashCode(storage), storage.gpuGeneration(), storage.gpuInts(), shade.state()};
+        for (final long part : parts) state = (state ^ part) * 1099511628211L;
+        for (final ShipDispatch dispatch : dispatches) state = stateOf(dispatch, state);
+        return state;
+    }
+
+    /** A hash of everything the flood reads. */
+    private long floodStateOf(final VsWorldFromShipLightStorage storage, final VsShipLightStorage worldLight) {
+        long state = 1469598103934665603L;
+        final long[] parts = {System.identityHashCode(storage), storage.gpuGeneration(), System.identityHashCode(worldLight),
+            worldLight.revision(), voxelRevision, floodIterations, activeSections, worldChannel ? 1 : 0};
         for (final long part : parts) state = (state ^ part) * 1099511628211L;
         for (int i = 0; i < slotPositions.size(); i++) state = (state ^ slotPositions.getInt(i)) * 1099511628211L;
-        for (final ShipDispatch dispatch : dispatches) {
-            final Matrix3f m = dispatch.rotation;
-            final double[] ship = {dispatch.originX, dispatch.originY, dispatch.originZ, m.m00, m.m01, m.m02, m.m10, m.m11, m.m12,
-                m.m20, m.m21, m.m22};
-            for (final double part : ship) state = (state ^ Double.doubleToRawLongBits(part)) * 1099511628211L;
-            state = (state ^ dispatch.voxelCount ^ (long) dispatch.exitCount << 32) * 1099511628211L;
-            for (int i = 0; i < dispatch.cutCount * 4; i++) {
-                // From the render origin; the plane's direction and its distance from the ship are what counts.
-                state = (state ^ Float.floatToRawIntBits(dispatch.cuts[i])) * 1099511628211L;
-            }
+        for (final ShipDispatch dispatch : dispatches) if (dispatch.stamped) state = stateOf(dispatch, state);
+        return state;
+    }
+
+    private static long stateOf(final ShipDispatch dispatch, final long before) {
+        long state = before;
+        final Matrix3f m = dispatch.rotation;
+        final double[] ship = {dispatch.originX, dispatch.originY, dispatch.originZ, m.m00, m.m01, m.m02, m.m10, m.m11, m.m12,
+            m.m20, m.m21, m.m22};
+        for (final double part : ship) state = (state ^ Double.doubleToRawLongBits(part)) * 1099511628211L;
+        state = (state ^ dispatch.voxelCount ^ (long) dispatch.exitCount << 32) * 1099511628211L;
+        for (int i = 0; i < dispatch.cutCount * 4; i++) {
+            // From the render origin; the plane's direction and its distance from the ship are what counts.
+            state = (state ^ Float.floatToRawIntBits(dispatch.cuts[i])) * 1099511628211L;
         }
         return state;
     }
 
-    /** The flood itself: terrain, hulls and light sources in, and the sweeps. Leaves the result bound as the source of light. */
-    private void sweep() {
+    /** Puts terrain, hulls and light sources in for the sweeps to start from. */
+    private void seed() {
+        floodHasLamps = dispatches.stream().anyMatch(dispatch -> dispatch.exitCount > 0);
         bakeProgram.bind();
         bakeProgram.set("u_ActiveCount", activeSections);
         bakeProgram.dispatch(activeSections * CORE_VOXELS);
@@ -617,22 +743,6 @@ public final class VsGpuLightFlood {
             worldSeedProgram.dispatch(activeSections * CORE_VOXELS);
             barrier();
         }
-
-        // Ping-pong: each sweep reads whatever is bound at BIND_LIGHT_SRC and writes BIND_LIGHT_DST,
-        // so the two swap every iteration and the last write is re-bound as the source for the pack.
-        final int sweeps = BENCH == 2 ? 0 : floodIterations;
-        boolean resultInA = true;
-        floodProgram.bind();
-        floodProgram.set("u_ActiveCount", activeSections);
-        floodProgram.set("u_Lamps", dispatches.stream().anyMatch(dispatch -> dispatch.exitCount > 0) ? 1 : 0);
-        for (int i = 0; i < sweeps; i++) {
-            bind(BIND_LIGHT_SRC, resultInA ? lightABuffer : lightBBuffer);
-            bind(BIND_LIGHT_DST, resultInA ? lightBBuffer : lightABuffer);
-            floodProgram.dispatch(activeSections * CORE_VOXELS);
-            barrier();
-            resultInA = !resultInA;
-        }
-        bind(BIND_LIGHT_SRC, resultInA ? lightABuffer : lightBBuffer);
     }
 
     /**
@@ -809,6 +919,11 @@ public final class VsGpuLightFlood {
 
     public void delete() {
         gridValid = false;
+        flooding = false;
+        flooded = Long.MIN_VALUE;
+        floodedInto = -1;
+        lastStorage = null;
+        sectionBySlot.clear();
         shade.delete();
         deletePrograms();
         for (final int buffer : new int[] {lightABuffer, lightBBuffer, occlBuffer, solidBuffer,

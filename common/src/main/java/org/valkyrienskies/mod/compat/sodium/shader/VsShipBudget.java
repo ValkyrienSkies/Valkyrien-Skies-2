@@ -16,8 +16,14 @@ public final class VsShipBudget {
     /** Texels of ships' blocks for AO, 128 blocks and 16 bytes each (VsShipOccluderList). */
     static final long TEXELS = 1L << 21;
 
+    /**
+     * How many sections the flood sweeps in a frame, each of its 14 sweeps counting. A flood of more than that is spread
+     * over some frames (VsGpuLightFlood).
+     */
+    static final long SWEEPS = 2048;
+
     /** What there is of each of those now: the autotests set them lower and higher to see what that looks like. */
-    public static long sections = SECTIONS, cells = CELLS, texels = TEXELS;
+    public static long sections = SECTIONS, cells = CELLS, texels = TEXELS, sweeps = SWEEPS;
 
     public static void set(final long sections, final long cells, final long texels) {
         VsShipBudget.sections = sections;

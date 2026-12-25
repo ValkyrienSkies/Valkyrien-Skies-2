@@ -4,9 +4,13 @@
 //
 // Every dispatch covers all ships being redone, one workgroup per tile: 256 cells (or words of output) of one ship.
 
+#ifndef VS_TOPS_ACCESS
+#define VS_TOPS_ACCESS readonly
+#endif
+
 struct VsShade {
     ivec4 dims;     // box size in cells; .w: first word of its blocks
-    ivec4 starts;   // first cell of its working light; first word of its output; how much wider the box is than the ship; -
+    ivec4 starts;   // first cell of its working light; first word of its output; how much wider the box is than the ship; its first top
     vec4 up;        // the world's up in the ship's axes, unit length
     ivec4 flatMap;  // size of its shadow's map in cells; first cell of the working light; first word of the output (vs_shade_flat.comp)
     vec4 flatX, flatY;  // the map's directions, level, in the ship's axes
@@ -16,6 +20,10 @@ layout(std430, binding = 1) readonly buffer VsShadeTiles { ivec2 vs_shadeTiles[]
 layout(std430, binding = 2) readonly buffer VsShadeBlocks { uint vs_shadeBlocks[]; };   // four cells a word
 layout(std430, binding = 3) buffer VsShadeSrc { uint vs_shadeSrc[]; };
 layout(std430, binding = 4) buffer VsShadeDst { uint vs_shadeDst[]; };
+// How high the topmost thing of the ship is that stops light, seen from above: the map of its shadow with u_Tops by u_Tops to a cell,
+// heights along the world's up from the middle of the box (vs_shade_tops.comp).
+layout(std430, binding = 6) VS_TOPS_ACCESS buffer VsShadeTops { float vs_shadeTops[]; };
+uniform int u_Tops;
 
 // Sky light in 16ths of a level, as in the world's flood; this for a cell of hull.
 const uint VS_SHADE_HULL = 0xFFFFu;
@@ -75,14 +83,24 @@ bool vs_clearAbove(VsShade s, vec3 from) {
     return true;
 }
 
+// The same for one of the many places that vs_direct asks about: all of them look the same way, so what is topmost there tells.
+// To an eighth of a block or so.
+bool vs_clearByTops(VsShade s, vec3 from) {
+    vec3 p = from - 0.5 * vec3(s.dims.xyz);
+    ivec2 at = ivec2(floor((vec2(dot(p, s.flatX.xyz), dot(p, s.flatY.xyz)) + 0.5 * vec2(s.flatMap.xy)) * float(u_Tops)));
+    ivec2 size = s.flatMap.xy * u_Tops;
+    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size))) return true;
+    return vs_shadeTops[s.starts.w + at.x + size.x * at.y] <= dot(p, s.up.xyz);
+}
+
 uniform int u_Rays;
 
 // The sky light straight into the square around `centre` that `a` and `b` span, in 16ths of a level.
 float vs_direct(VsShade s, vec3 centre, vec3 a, vec3 b) {
     // Most are all clear or all shut, and blocks are as wide as cells: when the middle and the corners agree so does the rest.
-    int clear = vs_clearAbove(s, centre) ? 1 : 0;
+    int clear = vs_clearByTops(s, centre) ? 1 : 0;
     for (int k = 0; k < 4; k++) {
-        if (vs_clearAbove(s, centre + (float(k & 1) - 0.5) * 0.96 * a + (float(k >> 1) - 0.5) * 0.96 * b)) clear++;
+        if (vs_clearByTops(s, centre + (float(k & 1) - 0.5) * 0.96 * a + (float(k >> 1) - 0.5) * 0.96 * b)) clear++;
     }
     float closed = 1.0 - float(clear) / 5.0;
     if (clear != 0 && clear != 5) {
@@ -90,7 +108,7 @@ float vs_direct(VsShade s, vec3 centre, vec3 a, vec3 b) {
         // whole row at a time, and all the shade that comes from there jumped with it.
         clear = 0;
         for (int k = 0; k < u_Rays; k++) {
-            if (vs_clearAbove(s, centre + ((float(k) + 0.5) / float(u_Rays) - 0.5) * a
+            if (vs_clearByTops(s, centre + ((float(k) + 0.5) / float(u_Rays) - 0.5) * a
                 + (fract((float(k) + 0.5) * 0.61803399) - 0.5) * b)) clear++;
         }
         closed = 1.0 - float(clear) / float(u_Rays);

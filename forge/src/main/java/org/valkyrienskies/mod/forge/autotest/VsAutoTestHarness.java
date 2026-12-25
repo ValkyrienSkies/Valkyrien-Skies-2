@@ -562,6 +562,11 @@ public final class VsAutoTestHarness {
             // run ship_budget <flood sections> <light cells> <ao texels>: what is there for ships; see VsShipBudget.
             case "ship_budget" -> org.valkyrienskies.mod.compat.sodium.shader.VsShipBudget.set(Long.parseLong(inst[2]),
                 Long.parseLong(inst[3]), Long.parseLong(inst[4]));
+            // run window <width> <height>: the size of the game's window; AUTOTEST_W and _H are the display's.
+            case "window" -> org.lwjgl.glfw.GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(),
+                Integer.parseInt(inst[2]), Integer.parseInt(inst[3]));
+            // run flood_sweeps <sections a frame>: how much of the light flood is done in a frame; 2048 is normal.
+            case "flood_sweeps" -> org.valkyrienskies.mod.compat.sodium.shader.VsShipBudget.sweeps = Long.parseLong(inst[2]);
             case "occluders" -> LOGGER.info("[autotest] occluders {}:{}",
                 org.valkyrienskies.mod.common.render.light.VsDynamicLight.getShipOccluderList().size(),
                 org.valkyrienskies.mod.common.render.light.VsDynamicLight.getShipOccluderList().describe());
@@ -654,7 +659,7 @@ public final class VsAutoTestHarness {
             case "ride" -> Film.ride = new double[] {Double.parseDouble(inst[2]), Double.parseDouble(inst[3]),
                 Double.parseDouble(inst[4]), Double.parseDouble(inst[5]), Double.parseDouble(inst[6])};
             case "ride_stop" -> Film.ride = null;
-            case "film" -> Film.start(inst[2], Integer.parseInt(inst[3]));
+            case "film" -> Film.start(inst[2], Integer.parseInt(inst[3]), inst.length > 4 ? Integer.parseInt(inst[4]) : 1);
             case "drag_stop" -> dragDelta = null;
             case "drift_ship" -> driftShip(minecraft,
                 Double.parseDouble(inst[2]), Double.parseDouble(inst[3]), Double.parseDouble(inst[4]));
@@ -1343,9 +1348,14 @@ public final class VsAutoTestHarness {
         private static int left;
         private static final List<com.mojang.blaze3d.platform.NativeImage> frames = new ArrayList<>();
 
-        static void start(final String film, final int count) {
+        private static int every, wait;
+
+        /** One in {@code every} frames, {@code count} in all. */
+        static void start(final String film, final int count, final int every) {
             name = film;
             left = count;
+            Film.every = every;
+            wait = 0;
         }
 
         static boolean running() {
@@ -1375,6 +1385,8 @@ public final class VsAutoTestHarness {
         static void onRenderTick(final TickEvent.RenderTickEvent event) {
             if (event.phase != TickEvent.Phase.END || !running()) return;
             if (left > 0) {
+                if (wait-- > 0) return;
+                wait = every - 1;
                 frames.add(Screenshot.takeScreenshot(Minecraft.getInstance().getMainRenderTarget()));
                 left--;
                 return;

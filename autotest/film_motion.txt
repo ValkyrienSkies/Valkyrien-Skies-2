@@ -44,14 +44,14 @@ run ride -6.0 6.5 -7.0 -41 48
 wait 40
 run drag_ship 0.05 0 0.03
 wait 10
-run film f_flat 60
+run film f_flat 60 10
 wait 2
 run drag_stop
 cmd time set midnight
 wait 40
 run drag_ship 0.05 0 0.03
 wait 10
-run film f_lamp 60
+run film f_lamp 60 10
 wait 2
 run drag_stop
 cmd time set noon
@@ -59,7 +59,7 @@ run move_ship 0 -6 0
 wait 40
 run drag_ship 0.03 0 0.02 0.4 0.25 0.15
 wait 10
-run film f_spin 90
+run film f_spin 90 10
 wait 2
 run drag_stop
 run move_ship 0 90 0
@@ -71,7 +71,7 @@ run ride -13.0 12.0 -15.0 -41 50
 wait 40
 run drag_ship 0.05 0 0.03
 wait 10
-run film f_big 60
+run film f_big 60 10
 wait 2
 run drag_stop
 run move_ship 0 90 0
@@ -88,14 +88,14 @@ run ride -6.0 6.5 -7.0 -41 48
 wait 60
 run drag_ship 0.05 0 0.03
 wait 10
-run film f_rough 90
+run film f_rough 90 10
 wait 2
 run drag_stop
 run move_ship -2 -8.4 4
 wait 40
 run drag_ship 0.05 0 0.03
 wait 10
-run film f_graze 60
+run film f_graze 60 10
 wait 2
 run drag_stop
 run ride_stop
