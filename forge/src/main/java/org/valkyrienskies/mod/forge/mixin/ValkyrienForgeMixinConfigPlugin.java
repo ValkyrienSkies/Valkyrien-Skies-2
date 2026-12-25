@@ -65,6 +65,9 @@ public class ValkyrienForgeMixinConfigPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains("MixinEmbeddiumShaderModBridge")) {
             return LoadingModList.get().getModFileById("embeddium") != null;
         }
+        if (mixinClassName.contains(".compat.outofsight.")) {
+            return LoadingModList.get().getModFileById("out_of_sight") != null;
+        }
         if (mixinClassName.endsWith(".MixinConduitShape")) {
             return LoadingModList.get().getModFileById("enderio") != null;
         }

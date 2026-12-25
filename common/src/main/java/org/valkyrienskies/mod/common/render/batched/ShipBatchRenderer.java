@@ -1557,6 +1557,9 @@ public final class ShipBatchRenderer {
             final BlockEntityRenderer<BlockEntity>[] renderers = renderObject.blockEntityRenderers(dispatcher);
             final ShipTransform transform = renderObject.ship.getRenderTransform();
             final Matrix4dc shipToWorld = transform.getShipToWorld();
+            final Vec3 localCamera = data == null
+                ? blockEntityCamera(transform, cam)
+                : new Vec3(data.camShipX, data.camShipY, data.camShipZ);
             blockEntityCameraShip.translation(-cam.x, -cam.y, -cam.z).mul(shipToWorld);
             for (int i = 0; i < shipBlockEntities.size(); i++) {
                 final BlockEntity blockEntity = shipBlockEntities.get(i);
@@ -1571,7 +1574,7 @@ public final class ShipBatchRenderer {
                     continue;
                 }
                 // Skip what the dispatcher would not draw anyway, before the pose work and the dispatcher call.
-                if (!isInRenderRange(renderer, blockEntity, pos, shipToWorld, cam)) {
+                if (!renderer.shouldRender(blockEntity, blockEntityView(localCamera, pos, transform.getScaling()))) {
                     continue;
                 }
                 if (data != null && !renderer.shouldRenderOffScreen(blockEntity)) {
@@ -1618,19 +1621,16 @@ public final class ShipBatchRenderer {
         return renderingLight;
     }
 
-    private static boolean isInRenderRange(final BlockEntityRenderer<BlockEntity> renderer,
-        final BlockEntity blockEntity, final BlockPos pos, final Matrix4dc m, final Vec3 cam) {
-        if (renderer.shouldRender(blockEntity, cam)) {
-            return true;
-        }
-        final double x = pos.getX();
-        final double y = pos.getY();
-        final double z = pos.getZ();
-        final double dx = m.m00() * x + m.m10() * y + m.m20() * z + m.m30() - cam.x;
-        final double dy = m.m01() * x + m.m11() * y + m.m21() * z + m.m31() - cam.y;
-        final double dz = m.m02() * x + m.m12() * y + m.m22() * z + m.m32() - cam.z;
-        final double viewDistance = renderer.getViewDistance();
-        return dx * dx + dy * dy + dz * dz < viewDistance * viewDistance;
+    public static Vec3 blockEntityCamera(final ShipTransform transform, final Vec3 camera) {
+        final Vector3d local = new Vector3d();
+        cameraInShip(transform, camera.x, camera.y, camera.z, local);
+        return VectorConversionsMCKt.toMinecraft(local);
+    }
+
+    public static Vec3 blockEntityView(final Vec3 local, final BlockPos pos, final Vector3dc scale) {
+        if (scale.x() == 1.0 && scale.y() == 1.0 && scale.z() == 1.0) return local;
+        final Vec3 center = pos.getCenter();
+        return local.subtract(center).multiply(scale.x(), scale.y(), scale.z()).add(center);
     }
 
     public void freeAll() {

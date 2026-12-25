@@ -57,7 +57,7 @@ public abstract class MixinChainConveyorBlockEntity extends KineticBlockEntity i
         //This part will check if the Chain Conveyor is on a ship, and update current velocity and omega(angular velocity)
         vs$ship = VSClientGameUtils.getClientShip(worldPosition.getX(), worldPosition.getY(), worldPosition.getZ());
         if (vs$ship != null) {
-            vs$shipCurrentVelocity = vs$ship.getVelocity();
+            vs$shipCurrentVelocity = new Vector3d(vs$ship.getVelocity());
             vs$shipCurrentOmega = new Vector3d(vs$ship.getOmega());
         }
         else {
@@ -88,10 +88,10 @@ public abstract class MixinChainConveyorBlockEntity extends KineticBlockEntity i
             vs$ship.getWorldToShip().transformDirection(acceleration);
 
             //Too big acceleration(e.g teleport command) might be better to be clamped, to prevent jitter.
-            if (acceleration.length() > 3) acceleration.normalize().mul(3);
+            if (acceleration.lengthSquared() > 9.0) acceleration.normalize(3.0);
 
             //This was the ship acceleration. By the Galilean relativity we should invert it for boxes' local acceleration.
-            original.call(instance, value.add(VectorConversionsMCKt.toMinecraft(acceleration).scale(-0.2)));
+            original.call(instance, value.add(VectorConversionsMCKt.toMinecraft(acceleration).scale(-1.0 / 20.0)));
         } else original.call(instance, value);
     }
 

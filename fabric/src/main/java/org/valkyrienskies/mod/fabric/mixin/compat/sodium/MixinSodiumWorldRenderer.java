@@ -1,8 +1,10 @@
 package org.valkyrienskies.mod.fabric.mixin.compat.sodium;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
@@ -24,8 +26,10 @@ public abstract class MixinSodiumWorldRenderer {
     }
 
     @Inject(method = "drawChunkLayer", at = @At("TAIL"))
-    private void afterChunkLayer(RenderType renderLayer, ChunkRenderMatrices matrices, double x, double y, double z,
-            CallbackInfo ci) {
-            SodiumCompat.renderShips(renderSectionManager, renderLayer, matrices, x, y, z);
+    private void afterChunkLayer(RenderType renderLayer, @Coerce Object transforms, double x, double y, double z,
+        CallbackInfo ci) {
+        final ChunkRenderMatrices matrices = transforms instanceof PoseStack stack
+            ? ChunkRenderMatrices.from(stack) : (ChunkRenderMatrices) transforms;
+        SodiumCompat.renderShips(renderSectionManager, renderLayer, matrices, x, y, z);
     }
 }

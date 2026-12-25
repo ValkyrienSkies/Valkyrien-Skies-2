@@ -367,6 +367,8 @@ object MassDatapackResolver : BlockStateInfoProvider {
             .build()
 
         // A dummy world used to get the VoxelShape for each block state
+        val cableBus = BuiltInRegistries.BLOCK.getOptional(ResourceLocation("ae2", "cable_bus")).orElse(null)
+        val cableShape = Block.box(6.0, 6.0, 6.0, 10.0, 10.0, 10.0)
         val dummyBlockGetter = object: BlockGetter {
             override fun getHeight(): Int = 255
 
@@ -430,12 +432,12 @@ object MassDatapackResolver : BlockStateInfoProvider {
                 vsBlockState = if (blockState.liquid()) { //TODO: This is also deprecated. I could check if the blockState is wet and not waterlogged but couldn't be sure if that's what this is for.
                     VsiBlockState(null, getFluidState(blockState.fluidState))
                 } else {
-                    val voxelShape: VoxelShape
-                    if (blockState.isSolid) {
-                        voxelShape = blockState.getShape(dummyBlockGetter, BlockPos.ZERO)
+                    val staticShape = if (blockState.isSolid) {
+                        blockState.getShape(dummyBlockGetter, BlockPos.ZERO)
                     } else {
-                        voxelShape = blockState.getCollisionShape(dummyBlockGetter, BlockPos.ZERO)
+                        blockState.getCollisionShape(dummyBlockGetter, BlockPos.ZERO)
                     }
+                    val voxelShape = if (staticShape.isEmpty && blockState.block === cableBus) cableShape else staticShape
 
                     var collisionShape: SolidBlockShape = if (voxelShapeToCollisionShapeMap.contains(voxelShape)) {
                         voxelShapeToCollisionShapeMap[voxelShape]!!

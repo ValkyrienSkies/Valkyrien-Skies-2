@@ -57,7 +57,7 @@ public abstract class MixinEntity {
     @WrapMethod(method = "updateFluidHeightAndDoFluidPushing(Lnet/minecraft/tags/TagKey;D)Z")
     private boolean vs$mergeRetainedFluid(final TagKey<Fluid> tag, final double motionScale,
         final Operation<Boolean> original) {
-        if (touchingUnloadedChunk()) return original.call(tag, motionScale);
+        if (!ShipFluidInteraction.hasShips(level) || touchingUnloadedChunk()) return original.call(tag, motionScale);
         final ShipFluidInteraction.VolumeQuery previous = vs$fluidQuery;
         vs$fluidQuery = ShipFluidInteraction.prepareVolume(level, bb.deflate(0.001));
         try {

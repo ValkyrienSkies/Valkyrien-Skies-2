@@ -7,6 +7,7 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.LevelReader
 import net.minecraft.world.phys.AABB
 import org.joml.primitives.AABBd
+import org.valkyrienskies.mod.common.allShips
 import org.valkyrienskies.mod.common.getShipsIntersecting
 
 // Vanilla Level.noCollision reads world chunks only — ship blocks at the same world AABB live in shipyard chunks and aren't seen. Wrap projects the input AABB through each intersecting ship's worldToShip and re-runs noCollision in shipyard space; non-empty in either frame returns false.
@@ -51,7 +52,7 @@ object ShipAwareCollisionUtil {
     // Readers that aren't a full Level (e.g. WorldGenRegion during chunk generation) can't see ships, so they pass.
     @JvmStatic
     fun isSpawnPosClearOfShips(level: LevelReader, pos: BlockPos, type: EntityType<*>): Boolean {
-        if (level !is Level) return true
+        if (level !is Level || level.allShips.isEmpty()) return true
         return noShipCollision(level, type.getAABB(pos.x + 0.5, pos.y.toDouble(), pos.z + 0.5))
     }
 }

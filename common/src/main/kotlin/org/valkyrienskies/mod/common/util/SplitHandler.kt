@@ -66,11 +66,13 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
         }
 
         val bounds = assemblyBounds?.takeIf { it == loadedShip.shipAABB }
-        val allBlocks = collectShipBlocks(level, loadedShip, bounds) ?: run {
+        val sections = collectShipSections(level, loadedShip, bounds) ?: run {
             // Give missing chunks time to load before the next scan.
             splitQueue.queue(level.dimensionId, shipId, maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer), bounds)
             return
         }
+        if (sections.areFaceConnected()) return
+        val allBlocks = sections.collectBlocks()
         if (allBlocks.size <= 1) return
 
         val links = if (LoadedMods.create) steamEngineConnections(level, loadedShip, allBlocks) else emptyMap()

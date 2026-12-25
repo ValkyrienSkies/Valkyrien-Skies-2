@@ -129,7 +129,7 @@ public abstract class MixinMinecraft
         final VsiClientShipWorld shipObjectWorldCopy = shipObjectWorld;
 
         if (shipObjectWorldCopy == null) {
-            if (lastLog + 5000 < System.currentTimeMillis()) {
+            if (level != null && lastLog + 5000 < System.currentTimeMillis()) {
                 lastLog = System.currentTimeMillis();
                 log.warn("Requested getShipObjectWorld() but failed returning dummy world",
                     new IllegalStateException("shipObjectWorld is null"));

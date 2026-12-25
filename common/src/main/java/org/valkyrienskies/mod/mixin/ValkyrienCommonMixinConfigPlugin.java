@@ -128,7 +128,7 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.sodium_common")) {
             return renderer == VSRenderer.SODIUM;
         }
-        if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.sodium")) {
+        if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.sodium.")) {
             return getSodiumGeneration() == SodiumGeneration.LEGACY;
         }
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.optifine_vanilla")) {
