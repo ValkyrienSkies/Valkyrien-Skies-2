@@ -201,62 +201,18 @@ void main() {
         lightCoord.x = max(lightCoord.x, shipLightUv);
     }
 
-    vec4 lightSample = vs_shipShadowLight(u_LightTex,
-        clamp(lightCoord, vec2(WS_UV_MIN), vec2(WS_UV_MAX)), worldPos + v_WorldNormal * 0.04, v_WorldNormal);
-
-    // Tint × lightmap. AO and shade are applied below as a single combined
-    // multiplier so vanilla world AO and ship-to-world AO stack the way
-    // vanilla's per-vertex averaging would, instead of multiplying
-    // independently.
-    diffuseColor.rgb *= v_Color.rgb * lightSample.rgb;
-
-    // Combined AO + shade. v_Color.a is PURE vanilla AO (no shade); ship
-    // AO comes from per-fragment ws_shipAo() with dynamic triangle split.
-    // Combine the two AO sources additively — vanilla's per-vertex
-    // averaging compounds overlap that way (two op cells at a corner →
-    // loss 0.2 + 0.2 = 0.4, not 0.8 × 0.8 = 0.64). Floor 0.2 matches
-    // sodium's deepest AO value for opaque blocks. Face shade (UP=1,
-    // DOWN=0.5, N/S=0.8, E/W=0.6) is applied after, mirroring sodium's
-    // applySidedBrightness step. Slot 6/7 (unshaded/fullbright) skip
-    // both AO and shade via v_IsShaded.
-    float ao = v_Color.a;
-    float shipAo = (v_IsShaded == 1)
-            ? ws_shipAo(v_CameraRelWorldPos + vec3(u_VsRenderOrigin), v_WorldNormal)
-            : 1.0;
+    float shipAo = v_IsShaded == 1 ? ws_shipAo(worldPos, v_WorldNormal) : 1.0;
+    vec3 lightSample = vs_shipSurfaceLight(u_LightTex, clamp(lightCoord, vec2(WS_UV_MIN), vec2(WS_UV_MAX)),
+        worldPos + v_WorldNormal * 0.04, v_WorldNormal, v_Color.a, shipAo);
+    diffuseColor.rgb *= v_Color.rgb * lightSample;
     if (v_IsShaded == 1) {
-        float combined = max(0.2, ao - (1.0 - shipAo));
         float shade = 1.0;
         if (v_WorldNormal.y < -0.5)       shade = 0.5; // DOWN
         else if (abs(v_WorldNormal.y) > 0.5) shade = 1.0; // UP
         else if (abs(v_WorldNormal.x) > 0.5) shade = 0.6; // EAST / WEST
         else                                  shade = 0.8; // NORTH / SOUTH
-        diffuseColor.rgb *= combined * shade;
-    } else {
-        diffuseColor.rgb *= ao;
+        diffuseColor.rgb *= shade;
     }
-
-    // DEBUG: visualize ship AO loss vs vanilla AO loss as separate channels
-    // so a real solid block (vanilla AO baked into v_Color.a) and a ship
-    // voxel (per-fragment ws_shipAo()) can be placed side-by-side and
-    // compared.
-    //
-    // RED   — ship AO loss (1 - shipAo, scaled).
-    // GREEN — vanilla world AO loss (1 - v_Color.a, scaled).
-    //
-    // If the two formulas produce the same darkening, equivalent setups
-    // produce visually identical shapes. Where they disagree, you'll see
-    // pure red (ship darker) or pure green (vanilla darker).
-    //
-    // Tiny +lightSample.rgb keeps u_LightTex alive against GLSL dead-code
-    // elimination — without it the compiler strips the texture sample
-    // and sodium's bindUniform throws NPE at link time.
-    // {
-    //     // DEBUG: red = ship AO loss; green = vanilla AO loss.
-    //     float dbgVanillaLoss = clamp((1.0 - v_Color.a) * 1.25, 0.0, 1.0);
-    //     float dbgShipLoss = clamp((1.0 - shipAo) * 1.25, 0.0, 1.0);
-    //     diffuseColor.rgb = vec3(dbgShipLoss, dbgVanillaLoss, 0.0)
-    //             + lightSample.rgb * 1e-3;
-    // }
 
     fragColor = _linearFog(diffuseColor, v_FragDistance, u_FogColor, u_FogStart, u_FogEnd);
 }

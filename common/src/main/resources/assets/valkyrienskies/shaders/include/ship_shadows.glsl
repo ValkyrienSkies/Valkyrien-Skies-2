@@ -205,11 +205,21 @@ float vs_shipSkyVisibility(vec3 worldPos, vec3 worldNormal) {
     return 1.0;
 }
 
-vec4 vs_shipShadowLight(sampler2D lightmap, vec2 lightCoord, vec3 worldPos, vec3 worldNormal) {
-    vec4 skyLight = texture(lightmap, lightCoord);
+vec4 vs_applyShipShadow(sampler2D lightmap, vec2 lightCoord, vec3 worldPos, vec3 worldNormal, vec4 skyLight) {
     if (u_VsShipShadowStrength <= 0.0 || u_VsShipShadowMapEnabled == 0) return skyLight;
     float shadow = (1.0 - vs_shipSkyVisibility(worldPos, worldNormal)) * clamp(u_VsShipShadowStrength, 0.0, 1.0);
     if (shadow <= 0.0) return skyLight;
     vec4 blockLight = texture(lightmap, vec2(lightCoord.x, 1.0 / 32.0));
     return mix(skyLight, blockLight, shadow);
+}
+
+vec4 vs_shipShadowLight(sampler2D lightmap, vec2 lightCoord, vec3 worldPos, vec3 worldNormal) {
+    return vs_applyShipShadow(lightmap, lightCoord, worldPos, worldNormal, texture(lightmap, lightCoord));
+}
+
+vec3 vs_shipSurfaceLight(sampler2D lightmap, vec2 lightCoord, vec3 worldPos, vec3 worldNormal, float ao, float shipAo) {
+    vec4 skyLight = texture(lightmap, lightCoord);
+    vec3 shadowed = vs_applyShipShadow(lightmap, lightCoord, worldPos, worldNormal, skyLight).rgb;
+    float combined = max(0.2, ao - (1.0 - shipAo));
+    return min(shadowed * ao, skyLight.rgb * combined);
 }

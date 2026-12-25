@@ -525,35 +525,17 @@ void main() {
     }
 #endif
 
-    vec4 lightSample = texture(u_LightTex, lightCoord);
 #ifdef VS_SHIP_ON_SHIP
-    if (!isFullbright) {
-        lightSample = vs_shipShadowLight(u_LightTex, lightCoord,
-            v_CameraRelWorldPos + vec3(u_VsRenderOrigin) + worldN * 0.04, worldN);
-    }
+    vec3 lightSample = isFullbright ? texture(u_LightTex, lightCoord).rgb
+        : vs_shipSurfaceLight(u_LightTex, lightCoord, v_CameraRelWorldPos + vec3(u_VsRenderOrigin) + worldN * 0.04,
+            worldN, aoMultiplier, sosShipAo);
+#else
+    vec3 lightSample = texture(u_LightTex, lightCoord).rgb * aoMultiplier;
 #endif
-    diffuseColor.rgb *= vertTint * lightSample.rgb;
-
-#ifdef VS_SHIP_ON_SHIP
-    // Stack the ship-to-ship AO with the existing aoMultiplier additively
-    // by occlusion loss, the same compounding rule the world FSH uses
-    // for vanilla×ship AO so two op cells at a corner sum to loss 0.4
-    // instead of 0.64. Floor at 0.2 matches sodium's deepest opaque AO.
-    aoMultiplier = max(0.2, aoMultiplier - (1.0 - sosShipAo));
-#endif
+    diffuseColor.rgb *= vertTint * lightSample;
 
 #ifdef VS_DYNAMIC_SHADE
-    // Directional shade (vanilla "side darkening"): applied only when the quad
-    // requests shade (BakedQuad.isShade()) and is not fullbright.
-    // aoMultiplier is already 1.0 for fullbright so the else-branch is a no-op
-    // there too.
-    if (isShade && !isFullbright) {
-        diffuseColor.rgb *= vanillaShadeFromNormal(worldN) * aoMultiplier;
-    } else {
-        diffuseColor.rgb *= aoMultiplier;
-    }
-#else
-    diffuseColor.rgb *= aoMultiplier;
+    if (isShade && !isFullbright) diffuseColor.rgb *= vanillaShadeFromNormal(worldN);
 #endif
 #endif
 

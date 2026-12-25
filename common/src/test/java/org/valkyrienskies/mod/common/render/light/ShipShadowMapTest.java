@@ -18,9 +18,12 @@ import static org.lwjgl.glfw.GLFW.glfwTerminate;
 import static org.lwjgl.glfw.GLFW.glfwWindowHint;
 import static org.lwjgl.opengl.GL11.GL_FALSE;
 import static org.lwjgl.opengl.GL11.GL_FLOAT;
+import static org.lwjgl.opengl.GL11.GL_NEAREST;
 import static org.lwjgl.opengl.GL11.GL_NO_ERROR;
 import static org.lwjgl.opengl.GL11.GL_RGBA;
 import static org.lwjgl.opengl.GL11.GL_TEXTURE_2D;
+import static org.lwjgl.opengl.GL11.GL_TEXTURE_MAG_FILTER;
+import static org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER;
 import static org.lwjgl.opengl.GL11.GL_TRIANGLES;
 import static org.lwjgl.opengl.GL11.GL_TRUE;
 import static org.lwjgl.opengl.GL11.glBindTexture;
@@ -30,6 +33,7 @@ import static org.lwjgl.opengl.GL11.glGenTextures;
 import static org.lwjgl.opengl.GL11.glGetError;
 import static org.lwjgl.opengl.GL11.glReadPixels;
 import static org.lwjgl.opengl.GL11.glTexImage2D;
+import static org.lwjgl.opengl.GL11.glTexParameteri;
 import static org.lwjgl.opengl.GL11.glViewport;
 import static org.lwjgl.opengl.GL13.GL_TEXTURE0;
 import static org.lwjgl.opengl.GL13.glActiveTexture;
@@ -127,12 +131,15 @@ class ShipShadowMapTest {
             final String fragmentSource = "#version 150\n"
                 + shadowInclude
                 + """
+                uniform sampler2D u_TestLightmap;
                 uniform vec3 u_TestPos;
                 uniform vec3 u_TestNormal;
                 out vec4 fragColor;
                 void main() {
                     float vis = vs_shipSkyVisibility(u_TestPos, u_TestNormal);
-                    fragColor = vec4(vis, 0.0, 0.0, 1.0);
+                    vec3 surface = vs_shipSurfaceLight(u_TestLightmap, vec2(0.5, 0.75),
+                        u_TestPos, u_TestNormal, 0.8, 0.8);
+                    fragColor = vec4(vis, surface);
                 }
                 """;
 
@@ -140,6 +147,7 @@ class ShipShadowMapTest {
             final int vao = glGenVertexArrays();
             final int fbo = glGenFramebuffers();
             final int fboTex = glGenTextures();
+            final int lightmap = glGenTextures();
             final ShipShadowMap shadowMap = new ShipShadowMap();
             try {
                 glBindTexture(GL_TEXTURE_2D, fboTex);
@@ -147,6 +155,12 @@ class ShipShadowMapTest {
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo);
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fboTex, 0);
                 assertEquals(GL_FRAMEBUFFER_COMPLETE, glCheckFramebufferStatus(GL_FRAMEBUFFER));
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, lightmap);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 1, 2, 0, GL_RGBA, GL_FLOAT,
+                    new float[]{0, 0.5f, 1, 1, 1, 1, 1, 1});
                 glBindVertexArray(vao);
 
                 final int uSoftness = glGetUniformLocation(program, "u_VsShipShadowSoftness");
@@ -275,6 +289,7 @@ class ShipShadowMapTest {
                 shadowMap.close();
                 glDeleteFramebuffers(fbo);
                 glDeleteTextures(fboTex);
+                glDeleteTextures(lightmap);
                 glDeleteVertexArrays(vao);
                 glDeleteProgram(program);
             }
@@ -322,6 +337,9 @@ class ShipShadowMapTest {
         glDrawArrays(GL_TRIANGLES, 0, 3);
         final float[] pixel = new float[4];
         glReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, pixel);
+        assertEquals(Math.min(0.6f, 0.8f * pixel[0]), pixel[1], 1e-5f);
+        assertEquals(Math.min(0.6f, 0.4f + 0.4f * pixel[0]), pixel[2], 1e-5f);
+        assertEquals(0.6f, pixel[3], 1e-5f);
         return pixel[0];
     }
 
