@@ -11,6 +11,10 @@ def gameTestJar = tasks.register('gameTestJar', Jar) {
     from sourceSets.gametest.output
 }
 
+tasks.named('check') {
+    dependsOn tasks.named('gametestClasses')
+}
+
 tasks.named('runGameTestServer') {
     dependsOn gameTestJar
 }
