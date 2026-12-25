@@ -20,6 +20,12 @@ public abstract class MixinLivingEntity extends Entity {
         super(entityType, level);
     }
 
+    @ModifyExpressionValue(method = "playBlockFallSound", at = @At(value = "NEW", target = "(III)Lnet/minecraft/core/BlockPos;"))
+    private BlockPos vs$landingSoundPosition(final BlockPos original) {
+        final BlockPos support = getOnPos();
+        return VSGameUtilsKt.isBlockInShipyard(level(), support) ? support : original;
+    }
+
     @ModifyExpressionValue(method = "checkFallDamage", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/world/entity/LivingEntity;blockPosition()Lnet/minecraft/core/BlockPos;"))
     private BlockPos vs$landingParticlePosition(final BlockPos original, @Local(argsOnly = true) final BlockPos landedOn,
