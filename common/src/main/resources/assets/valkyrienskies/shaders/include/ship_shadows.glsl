@@ -38,7 +38,7 @@ void vs_checkBlocker(vec2 uv, int layer, bool hasBottomLayer, float invMapSpan,
     if (dTop < refDepth) {
         float sepTop = max(0.0, (refDepth - dTop) * u_VsShipShadowHeight.y);
         float radTop = min(8.0, softness + blurGrowth * sepTop);
-        if (tapDist <= radTop) {
+        if (tapDist <= 2.0 * radTop) {
             rFar = max(rFar, radTop);
             foundFar = true;
             float radLow = radTop;
@@ -49,7 +49,7 @@ void vs_checkBlocker(vec2 uv, int layer, bool hasBottomLayer, float invMapSpan,
                     radLow = min(8.0, softness + blurGrowth * sepBot);
                 }
             }
-            if (tapDist <= radLow) {
+            if (tapDist <= 2.0 * radLow) {
                 rNear = min(rNear, radLow);
                 foundNear = true;
             }
@@ -64,7 +64,7 @@ float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
     vec2 receiverXZ = pos.xz + normal.xz * (2.0 * texelSize);
     vec2 uv = (receiverXZ - map.xy) * invMapSpan + 0.5;
     float depth = (u_VsShipShadowHeight.x - pos.y) / u_VsShipShadowHeight.y;
-    if (depth <= 0.0) return 1.0;
+    if (depth <= 0.0 || pos.y >= map.w + 0.0625) return 1.0;
     // Compare on the receiving plane to keep a tilted deck from shadowing itself.
     float normalY = normal.y < 0.0 ? min(normal.y, -0.0001) : max(normal.y, 0.0001);
     vec2 slope = clamp(normal.xz / normalY, -64.0, 64.0);
@@ -119,7 +119,8 @@ float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
     }
 
     bool hasBottomLayer = textureSize(u_VsShipShadowMap, 0).z >= 6;
-    float maxSearch = min(8.0, softness + blurGrowth * depth * u_VsShipShadowHeight.y);
+    float separation = max(0.0, map.w - pos.y) + 8.0 * length(slope) * u_VsShipShadowHeight.y;
+    float maxSearch = min(8.0, softness + blurGrowth * separation);
     float rNear = 8.0;
     float rFar = softness;
     bool foundNear = false;
@@ -129,8 +130,7 @@ float vs_shadowCascade(vec3 pos, vec3 normal, int layer) {
     vs_checkBlocker(uv, layer, hasBottomLayer, invMapSpan, depth, slope, bias, softness, blurGrowth,
         vec2(0.0), 0.0, rNear, rFar, foundNear, foundFar);
 
-    // Dense inner ring (4 cardinal + 4 diagonal) guarantees catching any edge/corner within softness
-    float innerRadius = min(maxSearch, clamp(softness, 0.35, 1.0));
+    float innerRadius = min(maxSearch, clamp(softness * 2.0, 0.5, 1.0));
     const vec2 innerDirs[8] = vec2[8](
         vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
         vec2(0.70710678, 0.70710678), vec2(-0.70710678, 0.70710678),

@@ -54,6 +54,22 @@ final class ShipShadowFrame {
         return entry.worldBounds;
     }
 
+    void updateCasterHeights(final ShipShadowMapLayout layout) {
+        for (int i = 0; i < layout.cascades.length; i += 4) {
+            final double x = layout.originX + layout.cascades[i];
+            final double z = layout.originZ + layout.cascades[i + 1];
+            final double radius = layout.cascades[i + 2];
+            double highest = layout.top - layout.range;
+            for (int index = 0; index < size; index++) {
+                final AABBd bounds = entries.get(index).worldBounds;
+                if (bounds.minX > x + radius || bounds.maxX < x - radius
+                    || bounds.minZ > z + radius || bounds.maxZ < z - radius) continue;
+                highest = Math.max(highest, bounds.maxY - layout.originY);
+            }
+            layout.cascades[i + 3] = (float) highest;
+        }
+    }
+
     boolean covers(final double x, final double y, final double z) {
         for (int i = 0; i < size; i++) {
             final Entry entry = entries.get(i);

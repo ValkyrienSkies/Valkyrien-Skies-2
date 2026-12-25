@@ -36,6 +36,31 @@ class ShipShadowFrameTest {
     }
 
     @Test
+    void searchHeightFollowsCastersInsideEachCascade() {
+        final ShipShadowFrame frame = new ShipShadowFrame();
+        final ShipShadowMapLayout layout = new ShipShadowMapLayout();
+        final AABBd box = new AABBd(-1, 0, -1, 1, 1, 1);
+        final List<AABBd> boxes = List.of(box);
+        layout.update(0, 84, 0, -128, 320, 16);
+        frame.begin();
+        frame.add(1, boxes, box, new Matrix4d().translation(33, 63, 0));
+        frame.add(2, boxes, box, new Matrix4d().translation(0, 104, 40));
+        frame.add(3, boxes, box, new Matrix4d().translation(150, 145, 0));
+        frame.finish();
+        frame.updateCasterHeights(layout);
+        assertEquals(-16, layout.cascades[3]);
+        assertEquals(25, layout.cascades[7]);
+        assertEquals(66, layout.cascades[11]);
+        assertFalse(layout.update(0, 84, 0, -128, 320, 16));
+        assertEquals(-16, layout.cascades[3]);
+        frame.begin();
+        frame.add(1, boxes, box, new Matrix4d().translation(0, 70, 0));
+        frame.finish();
+        frame.updateCasterHeights(layout);
+        for (int i = 3; i < layout.cascades.length; i += 4) assertEquals(-9, layout.cascades[i]);
+    }
+
+    @Test
     void shadowStrengthPreservesBlockLight() {
         final int packed = (240 << 16) | 80;
         assertEquals(packed, ShipEntityLighting.withShadow(packed, 0));

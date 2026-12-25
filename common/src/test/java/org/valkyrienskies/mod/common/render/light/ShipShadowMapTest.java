@@ -73,6 +73,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.joml.Matrix4d;
+import org.joml.primitives.AABBd;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.lwjgl.opengl.GL;
@@ -238,6 +241,30 @@ class ShipShadowMapTest {
                     "Lower-to-upper penumbra transition must stay smooth without hard step: 5.75="
                         + sameB1 + " 5.95=" + sameB2);
 
+                for (final float height : new float[]{3f, 20f}) {
+                    final float half = height == 3f ? 0.5f : 2.5f;
+                    renderWorldBoxes(shadowMap, layout, new float[][] {
+                        { 0f, height + 0.5f, 0f, half, 0.5f, half }
+                    });
+                    shadowMap.bind(program, layout, true);
+                    for (int side = 0; side < 4; side++) {
+                        final int dx = side < 2 ? 1 - 2 * side : 0;
+                        final int dz = side >= 2 ? 5 - 2 * side : 0;
+                        float previous = -1;
+                        for (int i = 0; i <= 96; i++) {
+                            final float distance = half + i / 128f;
+                            final float visibility = sampleVis(fbo, program, uTestPos, uTestNormal,
+                                distance * dx, 0.04f, distance * dz);
+                            assertTrue(previous < 0 || Math.abs(previous - visibility) < 0.1f,
+                                "Hard shadow rim at height " + height + " distance " + distance);
+                            if (i == 52 && height == 20f) {
+                                assertTrue(visibility < 0.85f, "Elevated caster lost its penumbra on side " + side);
+                            }
+                            previous = visibility;
+                        }
+                    }
+                }
+
                 assertEquals(GL_NO_ERROR, glGetError());
             } finally {
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -263,7 +290,12 @@ class ShipShadowMapTest {
         final float[][] boxes) {
         final ByteBuffer buf = MemoryUtil.memAlloc(boxes.length * 48);
         try {
+            final ShipShadowFrame frame = new ShipShadowFrame();
+            frame.begin();
             for (final float[] b : boxes) {
+                final AABBd bounds = new AABBd(b[0] - b[3], b[1] - b[4], b[2] - b[5],
+                    b[0] + b[3], b[1] + b[4], b[2] + b[5]);
+                frame.add(frame.entries().size(), List.of(bounds), bounds, new Matrix4d());
                 buf.putFloat(b[0] - (float) layout.originX);
                 buf.putFloat(b[1] - (float) layout.originY);
                 buf.putFloat(b[2] - (float) layout.originZ);
@@ -271,6 +303,8 @@ class ShipShadowMapTest {
                 buf.putFloat(b[3]).putFloat(b[4]).putFloat(b[5]).putFloat(0f);
                 buf.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(1f);
             }
+            frame.finish();
+            frame.updateCasterHeights(layout);
             buf.flip();
             shadowMap.render(buf, boxes.length, layout);
         } finally {

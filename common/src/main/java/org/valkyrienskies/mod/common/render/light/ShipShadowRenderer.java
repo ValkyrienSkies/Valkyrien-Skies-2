@@ -72,6 +72,7 @@ public final class ShipShadowRenderer {
             minecraft.options.getEffectiveRenderDistance());
         final boolean originChanged = oldX != LAYOUT.originX || oldY != LAYOUT.originY || oldZ != LAYOUT.originZ;
         if (!frameChanged && !layoutChanged && ready) return;
+        FRAME.updateCasterHeights(LAYOUT);
         if (!frameChanged && !originChanged && ready) {
             MAP.renderLocal(null, null, count, LAYOUT);
             return;

@@ -40,7 +40,7 @@ public final class ShipShadowMapLayout {
             cascades[i] = cx;
             cascades[i + 1] = cz;
             cascades[i + 2] = radius;
-            cascades[i + 3] = texel;
+            if ((changedLayers & (1 << layer)) != 0) cascades[i + 3] = top;
         }
         return changed;
     }
