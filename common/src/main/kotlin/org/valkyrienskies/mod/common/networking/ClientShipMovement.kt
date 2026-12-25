@@ -35,7 +35,7 @@ object ClientShipMovement {
         info.sweptPiece = piece
         info.ticksSinceSwept = 0
         info.sweptPosition = position
-        info.sweptElasticity = EntityDragger.contactElasticity(entity, info.worldToSwept(ship))
+        info.sweptElasticity = EntityDragger.contactElasticity(entity, info.worldToSwept(ship), ship)
     }
 
     fun receive(packet: PacketEntityShipMotion) {

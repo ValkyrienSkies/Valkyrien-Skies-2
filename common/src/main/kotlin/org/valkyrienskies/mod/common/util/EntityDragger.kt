@@ -379,7 +379,7 @@ object EntityDragger {
             info.sweptBy = ship.id
             info.sweptPiece = part.piece
             info.ticksSinceSwept = 0
-            info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()))
+            info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()), ship)
             val contact = contactPoint(entity, (if (depth > 0.0) inside else Vector3d(movement)).normalize())
             // A carried entity's motion is its own on the ship that carries it
             val velocity = hullVelocity(ship, part.piece, contact).apply {
@@ -535,9 +535,12 @@ object EntityDragger {
         entity.hasImpulse = true
     }
 
-    fun contactElasticity(entity: Entity, worldToShip: Matrix4dc): Double {
+    @JvmOverloads
+    fun contactElasticity(entity: Entity, worldToShip: Matrix4dc, ship: Ship? = null): Double {
         val level = entity.level()
-        val local = entity.boundingBox.inflate(TOUCH_MARGIN).toJOML().transform(worldToShip)
+        val local = BugFixUtil.shipCollisionBounds(
+            entity.boundingBox.inflate(TOUCH_MARGIN).toJOML().transform(worldToShip), ship?.shipAABB
+        ) ?: return 0.0
         var elasticity = 0.0
         for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
             Mth.floor(local.maxX), Mth.floor(local.maxY), Mth.floor(local.maxZ))) {

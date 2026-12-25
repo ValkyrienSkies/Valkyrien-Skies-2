@@ -3,6 +3,7 @@ package org.valkyrienskies.mod.util
 import net.minecraft.core.SectionPos
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.AABB
+import org.joml.primitives.AABBd
 import org.joml.primitives.AABBi
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -19,6 +20,13 @@ class SweepQueryBoundsTest {
         assertSame(fence, BugFixUtil.shipCollisionBounds(fence, hull))
         assertNull(BugFixUtil.shipCollisionBounds(fence.move(0.0, 2.0, 0.0), hull))
         assertNull(BugFixUtil.shipCollisionBounds(query, null))
+    }
+
+    @Test fun `oversized queries can recover a small hull without introducing a multimillion block scan`() {
+        val area = AABBd(-200.0, -425.0, -200.0, 200.0, 425.0, 200.0)
+        assertNull(BugFixUtil.shipCollisionBounds(area, AABBi(-150, -50, -150, 150, 50, 150)))
+        assertEquals(AABB(-5.0, -2.0, -5.0, 5.0, 2.0, 5.0),
+            BugFixUtil.shipCollisionBounds(area, AABBi(-4, -1, -4, 4, 1, 4)))
     }
 
     @Test fun `skip the section where the signed X key wraps`() {

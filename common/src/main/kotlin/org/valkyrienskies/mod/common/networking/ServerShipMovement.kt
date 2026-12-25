@@ -129,7 +129,7 @@ object ServerShipMovement {
             sweptPiece = piece
             ticksSinceSwept = 0
             sweptPosition = Vector3d(position.x, position.y, position.z)
-            sweptElasticity = EntityDragger.contactElasticity(entity, worldToSwept(ship!!))
+            sweptElasticity = EntityDragger.contactElasticity(entity, worldToSwept(ship!!), ship)
         }
         VsMessages.SHIP_CORRECTION.sendToClient(player.playerWrapper,
             PacketShipCorrection(shipID, local.x, local.y, local.z, if (entity === player) -1 else entity.id, position.x, position.y, position.z))
