@@ -109,15 +109,23 @@ object BackendCommand {
         )
     }
 
-    private fun setBackend(source: CommandSourceStack, backend: ConfigPhysicsBackendType): Int {
+    internal fun canSwitch(source: CommandSourceStack, backend: ConfigPhysicsBackendType): Boolean {
+        if (!source.hasPermission(VSGameConfig.SERVER.Commands.changeBackendCommandPerms)) {
+            source.sendFailure(translatable("command.valkyrienskies.backend.permission"))
+            return false
+        }
         val blocker = source.server.vsPipeline.backendSwitchBlocker(backend)
         if (blocker != null) {
             source.sendFailure(translatable("command.valkyrienskies.backend.blocked.${blocker.name.lowercase()}", backend.name))
-            return 0
+            return false
         }
+        return true
+    }
 
+    private fun setBackend(source: CommandSourceStack, backend: ConfigPhysicsBackendType): Int {
+        if (!canSwitch(source, backend)) return 0
         VSCoreConfig.SERVER.physics.physicsBackend = backend
-        (VSConfigUpdater.forgeConfigValuesMap["physicsBackend"] as ForgeConfigSpec.ConfigValue<String>).set(backend.name)
+        (VSConfigUpdater.forgeConfigValuesMap["physicsBackend"] as ForgeConfigSpec.ConfigValue<ConfigPhysicsBackendType>).set(backend)
 
         source.sendSuccess(
             {

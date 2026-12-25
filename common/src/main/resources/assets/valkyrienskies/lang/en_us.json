@@ -102,6 +102,8 @@
   "command.valkyrienskies.config.result": "%s is currently set to %s",
   "command.valkyrienskies.config.set": "Set %s value: %s -> %s",
   "command.valkyrienskies.backend.set": "Backend set to %s",
+  "command.valkyrienskies.backend.invalid": "Unknown physics backend %s",
+  "command.valkyrienskies.backend.permission": "You do not have permission to change the physics backend.",
   "command.valkyrienskies.backend.blocked.tires": "Cannot switch to %s while tires are in use. Tire contacts require Konstant.",
   "command.valkyrienskies.backend.blocked.meshes": "Cannot switch to %s while mesh colliders are in use. Mesh contacts require Konstant.",
   "command.valkyrienskies.backend.blocked.portals": "Cannot switch to %s while physics portals are active. Portals require Konstant.",
