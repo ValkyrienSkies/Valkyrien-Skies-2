@@ -24,6 +24,7 @@ import org.valkyrienskies.core.impl.hooks.VSEvents.ShipLoadEventClient;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils;
 import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext;
+import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext.ProjectedBox;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.mixinducks.world.OfLevel;
 import org.valkyrienskies.mod.mixinducks.world.OfShip;
@@ -49,9 +50,6 @@ public abstract class MixinEntitySectionStorage implements OfLevel {
     public void setLevel(final Level level) {
         this.level = level;
     }
-
-    @Unique
-    private boolean loopingShips = false;
 
     @Unique
     private final ConcurrentHashMap<Long, EntitySection<Entity>> delayedSections = new ConcurrentHashMap<>();
@@ -138,33 +136,38 @@ public abstract class MixinEntitySectionStorage implements OfLevel {
             return;
         }
 
-        if (level != null && !loopingShips && !ShipyardEntityQueryContext.isShipSpaceQuery(aABB)
-            && !ShipyardEntityQueryContext.isWorldOnlyQuery(aABB)) {
-            loopingShips = true;
-            try {
-                VSGameUtilsKt.getShipsIntersecting(level, aABB).forEach(ship -> {
-                    final var transformedAABBJoml = VectorConversionsMCKt.toJOML(aABB).transform(ship.getWorldToShip());
-                    if (!EntityShipCollisionUtils.mayShipIntersectLocalAabb(ship, transformedAABBJoml)) {
-                        return;
-                    }
-                    final var transformedAABB = VectorConversionsMCKt.toMinecraft(transformedAABBJoml);
+        if (level == null || ShipyardEntityQueryContext.isShipSpaceQuery(aABB)
+            || ShipyardEntityQueryContext.isWorldOnlyQuery(aABB)) return;
 
-                    // No idea how this method works or why it throws (subset bounds are messed up)
-                    // but let's just catch it for now.
-
-                    // java.lang.IllegalArgumentException: Start element (9223367638808264704) is larger than end element (-9223372036854775808)
-                    ShipyardEntityQueryContext.pushShipSpaceQuery(transformedAABB, ship.getId());
-                    try {
-                        this.forEachAccessibleNonEmptySection(transformedAABB, abortableIterationConsumer);
-                    } catch (final IllegalArgumentException ex) {
-                        ex.printStackTrace();
-                    } finally {
-                        ShipyardEntityQueryContext.popShipSpaceQuery();
-                    }
-                });
-            } finally {
-                loopingShips = false;
+        final ProjectedBox source = aABB instanceof ProjectedBox box ? box : null;
+        if (source != null && vs$visitShip(source.owner(), source.original(), abortableIterationConsumer)) {
+            ci.cancel();
+            return;
+        }
+        for (final var ship : VSGameUtilsKt.getShipsIntersecting(level, aABB)) {
+            if (source != null && source.owner() == ship.getId()) continue;
+            final var bounds = VectorConversionsMCKt.toJOML(aABB).transform(ship.getWorldToShip());
+            if (!EntityShipCollisionUtils.mayShipIntersectLocalAabb(ship, bounds)) continue;
+            if (vs$visitShip(ship.getId(), VectorConversionsMCKt.toMinecraft(bounds), abortableIterationConsumer)) {
+                ci.cancel();
+                return;
             }
         }
+    }
+
+    @Unique
+    private boolean vs$visitShip(long owner, AABB box, AbortableIterationConsumer<EntitySection<?>> consumer) {
+        final boolean[] aborted = {false};
+        ShipyardEntityQueryContext.pushShipSpaceQuery(box, owner);
+        try {
+            forEachAccessibleNonEmptySection(box, section -> {
+                final var result = consumer.accept(section);
+                aborted[0] = result.shouldAbort();
+                return result;
+            });
+        } finally {
+            ShipyardEntityQueryContext.popShipSpaceQuery();
+        }
+        return aborted[0];
     }
 }

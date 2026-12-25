@@ -17,6 +17,14 @@ public final class ShipyardEntityQueryContext {
             this.local = local;
         }
 
+        public long owner() {
+            return owner;
+        }
+
+        public AABB original() {
+            return local;
+        }
+
         public AABB localBounds(final long shipId) {
             return owner == shipId ? local : null;
         }
