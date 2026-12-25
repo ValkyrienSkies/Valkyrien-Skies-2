@@ -19,7 +19,10 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 
 @Mixin(targets = {
     "dev.imabad.theatrical.client.blockentities.FixtureRenderer$1",
-    "dev.imabad.theatrical.client.blockentities.MovingLightRenderer$1"
+    "dev.imabad.theatrical.client.blockentities.FresnelRenderer$1",
+    "dev.imabad.theatrical.client.blockentities.LEDPanelRenderer$1",
+    "dev.imabad.theatrical.client.blockentities.MovingLightRenderer$1",
+    "dev.imabad.theatrical.client.blockentities.MovingWashRenderer$1"
 })
 public class MixinFixtureRenderer {
     @ModifyExpressionValue(
