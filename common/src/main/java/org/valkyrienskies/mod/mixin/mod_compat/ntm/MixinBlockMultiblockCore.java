@@ -1,4 +1,4 @@
-package org.valkyrienskies.mod.forge.mixin.compat.ntm;
+package org.valkyrienskies.mod.mixin.mod_compat.ntm;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -15,7 +15,7 @@ public abstract class MixinBlockMultiblockCore {
 
     @WrapOperation(
         method = "isWithinInteractionRange",
-        at = @At(value = "INVOKE", target = "Ldev/golem/core/world/SubLevels;distanceSq(Lnet/minecraft/world/level/Level;DDDDDD)D"),
+        at = @At(value = "INVOKE", target = "Ldev/golem/core/world/SubLevels;distanceSq"),
         require = 0
     )
     private static double vs$distanceToCore(final Level level, final double x, final double y, final double z,

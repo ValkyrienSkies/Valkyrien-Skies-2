@@ -39,7 +39,6 @@
     "compat.mffs.MixinClientPacketHandler",
     "compat.mffs.MixinFrequencyGrid",
     "compat.modular_routers.MixinRouterMenu",
-    "compat.ntm.MixinBlockMultiblockCore",
     "compat.parcool.MixinParkourCollisions",
     "compat.parcool.MixinParkourObstacles",
     "compat.parcool.MixinHangOn",
