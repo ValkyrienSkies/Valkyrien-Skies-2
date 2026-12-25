@@ -344,6 +344,13 @@ public class SodiumCompat {
         return bits;
     }
 
+    public static boolean shouldPackVertexColor(final boolean inShipyard) {
+        final boolean customShader = inShipyard ? computeFeatureBits() != 0
+            : VSGameConfig.CLIENT.isShipToWorldShaderEnabled();
+        return customShader && !LoadedMods.getNvidiumEnabled()
+            && !(LoadedMods.getIris() && IrisCompat.isIrisShaderActive());
+    }
+
     public static boolean anyShipShaderFeatureEnabled() {
         return currentPiece != null || maskMode != 0 || currentMaterials != null || computeFeatureBits() != 0;
     }

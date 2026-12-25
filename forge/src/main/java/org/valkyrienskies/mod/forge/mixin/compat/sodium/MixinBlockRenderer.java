@@ -21,9 +21,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import org.valkyrienskies.mod.common.config.VSGameConfig;
-import org.valkyrienskies.mod.compat.LoadedMods;
-import org.valkyrienskies.mod.compat.iris.IrisCompat;
+import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 import org.valkyrienskies.mod.compat.sodium.light.VsVertexFlagPacker;
 
 /**
@@ -31,7 +29,7 @@ import org.valkyrienskies.mod.compat.sodium.light.VsVertexFlagPacker;
  * the per-vertex color packing through {@code ChunkColorWriter.writeColor(int, float)}
  * (a per-instance interface dispatch) instead of sodium's direct
  * {@code ColorABGR.withAlpha} call. We rely on
- * {@link org.valkyrienskies.mod.forge.mixin.compat.sodium.MixinEmbeddiumShaderModBridge}
+ * {@link MixinEmbeddiumShaderModBridge}
  * forcing the LEGACY writer so the alpha byte still carries the AO multiplier
  * — that's what we steal high bits from.
  */
@@ -50,23 +48,8 @@ public class MixinBlockRenderer {
     private void vs$captureFlags(BlockRenderContext ctx, ChunkModelBuilder builder, Vec3 origin,
                                  Material material, BakedQuadView quad, int[] colors, QuadLightData light,
                                  CallbackInfo ci) {
-        boolean anyShipFeature = VSGameConfig.CLIENT.getDynamicShipBiomeTinting()
-                || VSGameConfig.CLIENT.getDynamicShipLighting()
-                || VSGameConfig.CLIENT.getBetterVanillaShipShading();
-        boolean worldFromShip = VSGameConfig.CLIENT.isShipToWorldShaderEnabled();
-        if (!anyShipFeature && !worldFromShip) {
-            vs$shouldPack = false;
-            return;
-        }
-        if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) {
-            vs$shouldPack = false;
-            return;
-        }
-        boolean inShipyard = VsVertexFlagPacker.isShipyardBlock(ctx.pos());
-        // Pack for shipyard blocks when any ship feature is on, and for world
-        // blocks when ship-to-world lighting is on (the world FSH decodes the
-        // face slot to get an exact world normal for AO sampling).
-        vs$shouldPack = (inShipyard && anyShipFeature) || (!inShipyard && worldFromShip);
+        final boolean inShipyard = VsVertexFlagPacker.isShipyardBlock(ctx.pos());
+        vs$shouldPack = SodiumCompat.shouldPackVertexColor(inShipyard);
         if (!vs$shouldPack) return;
         // A quad is biome-tinted only if it has a tintIndex (>=0). A grass
         // block's dirt-side faces are colorIndex == -1 even though the block

@@ -19,9 +19,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import org.valkyrienskies.mod.common.config.VSGameConfig;
-import org.valkyrienskies.mod.compat.LoadedMods;
-import org.valkyrienskies.mod.compat.iris.IrisCompat;
+import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 import org.valkyrienskies.mod.compat.sodium.light.VsVertexFlagPacker;
 
 /**
@@ -48,22 +46,8 @@ public class MixinFluidRenderer {
                                       LightPipeline lighter, Direction dir, float brightness,
                                       ColorProvider<FluidState> colorProvider, FluidState fluidState,
                                       CallbackInfo ci) {
-        boolean anyShipFeature = VSGameConfig.CLIENT.getDynamicShipBiomeTinting()
-                || VSGameConfig.CLIENT.getDynamicShipLighting();
-        boolean worldFromShip = VSGameConfig.CLIENT.isShipToWorldShaderEnabled();
-        if (!anyShipFeature && !worldFromShip) {
-            vs$shouldPack = false;
-            return;
-        }
-        if (LoadedMods.getNvidiumEnabled() || (LoadedMods.getIris() && IrisCompat.isIrisShaderActive())) {
-            vs$shouldPack = false;
-            return;
-        }
-        boolean inShipyard = VsVertexFlagPacker.isShipyardBlock(pos);
-        // Pack shipyard fluids when ship features are on, and world fluids
-        // when ship-to-world lighting is on (so the world FSH gets the
-        // FACE_UNSHADED slot and skips its AO sample for water surfaces).
-        vs$shouldPack = (inShipyard && anyShipFeature) || (!inShipyard && worldFromShip);
+        final boolean inShipyard = VsVertexFlagPacker.isShipyardBlock(pos);
+        vs$shouldPack = SodiumCompat.shouldPackVertexColor(inShipyard);
         vs$resolverType = (inShipyard && vs$shouldPack)
                 ? VsVertexFlagPacker.resolverTypeFor(fluidState) : 0;
     }

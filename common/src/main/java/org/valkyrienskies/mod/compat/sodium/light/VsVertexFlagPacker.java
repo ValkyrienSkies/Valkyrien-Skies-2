@@ -18,15 +18,11 @@ import org.valkyrienskies.mod.common.VS2ChunkAllocator;
  *       transform matrix) without having to fall back to {@code dFdx}/{@code dFdy}
  *       on the camera-relative position;</li>
  *   <li>apply directional shade only when the source quad opted in
- *       ({@link net.minecraft.client.renderer.block.model.BakedQuad#isShade()});</li>
+ *       ({@link BakedQuad#isShade()});</li>
  *   <li>apply a world-space biome tint at fragment time.</li>
  * </ul>
  *
- * <p><b>Only applied for shipyard-chunk blocks.</b> World chunks go through
- * sodium's stock shader, which reads {@code v_Color.a} as an 8-bit AO multiplier
- * and {@code v_Color.rgb} as the BlockColors-baked biome tint.
- *
- * <p>Bit layout in the alpha byte (shipyard blocks only):
+ * <p>Bit layout in the alpha byte:
  * <pre>
  *   bits 0-2: AO level (0=0.0, 1=0.2, 2=0.4, 3=0.6, 4=0.8, 5=1.0, 6/7 unused).
  *             3 bits is enough because sodium's smooth AO produces exactly the
