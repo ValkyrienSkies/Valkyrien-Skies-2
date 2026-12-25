@@ -194,8 +194,9 @@ object PistonShipPush {
     ): Vector3d? {
         val toTarget = if (source == null) target.worldToShip else target.worldToShip.mul(source.shipToWorld, Matrix4d())
         val box = sweep.deflate(1e-6)
-        val bounds = box.toJOML().transform(toTarget).toMinecraft()
-        if (BugFixUtil.isCollisionBoxTooBig(bounds)) return null
+        val bounds = BugFixUtil.shipCollisionBounds(
+            box.toJOML().transform(toTarget).toMinecraft(), target.shipAABB
+        ) ?: return null
 
         val contact = PistonSweep(box, toTarget)
         val local = target.worldToShip.transformPosition(centerWorld, Vector3d())

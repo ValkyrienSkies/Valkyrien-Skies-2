@@ -14,6 +14,7 @@ import net.minecraft.world.phys.Vec3
 import org.joml.Matrix4d
 import org.joml.Quaterniond
 import org.joml.Vector3d
+import org.joml.primitives.AABBi
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -44,6 +45,7 @@ class EntityDraggingCollisionTest {
         val level = mockk<Level>()
         val player = mockk<Player>()
         val ship = mockk<Ship>()
+        every { ship.shipAABB } returns AABBi(-3, 0, -3, 3, 1, 3)
         val feet = AABB(-0.3, 1.0, 2.4974, 0.3, 2.5, 3.0974)
         val deck = Shapes.create(AABB(-2.5, 0.0, -2.5, 2.5, 1.0, 2.5))
         every { level.getBlockCollisions(player, any()) } returns listOf(deck)

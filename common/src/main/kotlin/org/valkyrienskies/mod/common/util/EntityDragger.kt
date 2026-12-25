@@ -26,7 +26,6 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.api.toMinecraft
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.shipObjectWorld
-import org.valkyrienskies.mod.mixinducks.world.entity.ShipStepHeight
 import org.valkyrienskies.core.api.bodies.properties.BodyTransform
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.mod.util.BugFixUtil
@@ -128,7 +127,7 @@ object EntityDragger {
                 info.lastPieces = pieces
                 var movement: Vector3dc = ShipDraggingMath.movement(position, previousToLocal, currentToWorld)
                 if (entity is Player && entity.isShiftKeyDown &&
-                    (entity.onGround() || entity.fallDistance < ShipStepHeight.get(entity)) &&
+                    (entity.onGround() || entity.fallDistance < entity.maxUpStep()) &&
                     !entity.abilities.flying && !entity.noPhysics && entity.deltaMovement.y <= 0.0 && movement.isFinite
                 ) {
                     if (piece == null) info.sneakingSupport = ship.transform
@@ -188,7 +187,7 @@ object EntityDragger {
         oldPiece: ShipPhysicalPiece?, newPiece: ShipPhysicalPiece?, lastSupport: BodyTransform?): Vector3dc {
         var previous: BodyTransform = ship.prevTickTransform
         val current = ship.transform
-        val stepHeight = ShipStepHeight.get(player).toDouble()
+        val stepHeight = player.maxUpStep().toDouble()
         fun sameFootprint(frame: BodyTransform) = frame.rotation == current.rotation && frame.scaling == current.scaling
 
         // Translation preserves the footprint exactly. Only changing orientation
@@ -204,10 +203,9 @@ object EntityDragger {
             .toJOML().transform(oldPiece?.worldToShip ?: previous.toModel)
         val nextBounds = box.move(movement.toMinecraft()).expandTowards(0.0, -stepHeight, 0.0)
             .toJOML().transform(newPiece?.worldToShip ?: current.worldToShip)
-        val localBounds = AABBd(oldBounds).union(nextBounds).toMinecraft()
-        if (BugFixUtil.isCollisionBoxTooBig(localBounds)) {
-            return movement
-        }
+        val localBounds = BugFixUtil.shipCollisionBounds(
+            AABBd(oldBounds).union(nextBounds).toMinecraft(), ship.shipAABB
+        ) ?: return movement
         val support = ShipSneakingDrag(oldPiece?.shipToWorld ?: previous.toWorld, newPiece?.shipToWorld ?: current.shipToWorld)
         // One bounded shape scan on the carrying ship, shared by all fallback candidates.
         for (shape in player.level().getBlockCollisions(player, localBounds)) {

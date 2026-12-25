@@ -9,6 +9,7 @@ import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.shapes.Shapes
 import org.joml.Matrix4d
 import org.joml.Vector3d
+import org.joml.primitives.AABBi
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeAll
@@ -31,6 +32,7 @@ class PistonShipPushTest {
 
     private fun ship(transform: Matrix4d): Ship {
         val ship = mockk<Ship>()
+        every { ship.shipAABB } returns null
         every { ship.shipToWorld } returns transform
         every { ship.worldToShip } returns transform.invert(Matrix4d())
         return ship
@@ -40,6 +42,14 @@ class PistonShipPushTest {
         every { level.getBlockCollisions(null, any()) } returns bounds.map {
             Shapes.create(it).move(cell.x, cell.y, cell.z)
         }
+    }
+
+    @Test
+    fun `tiny ships only scan the occupied hull`() {
+        val target = ship(Matrix4d().scaling(.0001))
+        every { target.shipAABB } returns AABBi(-1, -1, -1, 1, 1, 1)
+        every { level.getBlockCollisions(null, AABB(-2.0, -2.0, -2.0, 2.0, 2.0, 2.0)) } returns listOf(Shapes.block())
+        assertEquals(Vector3d(), PistonShipPush.findContact(level, null, target, sweep, Vector3d()))
     }
 
     @Test
