@@ -387,7 +387,7 @@ public class SodiumCompat {
         shipInterface.setWorldFromShipSamplers(
             WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         shipInterface.setFloodGridValid(lighting && VsDynamicLight.isFloodGridValid(),
-            lighting && getShipEmitterList().size() > 0, !VsDynamicLight.isWithoutFlood());
+            lighting && !getShipEmitterList().isEmpty(), !VsDynamicLight.isWithoutFlood());
     }
 
     /** Stores transform for the next render() call on the current thread. */
@@ -721,7 +721,7 @@ public class SodiumCompat {
         try {
             if (storage != null) storage.bind(LIGHT_SECTIONS_TEXTURE_UNIT, LIGHT_LUT_TEXTURE_UNIT);
             if (biomes != null) biomes.bind(BIOME_SECTIONS_TEXTURE_UNIT, BIOME_LUT_TEXTURE_UNIT);
-            if (lighting) getShipEmitterList().bind(SHIP_EMITTER_LIST_TEXTURE_UNIT);
+            if (lighting) VsDynamicLight.bindEmittersForChunks(SHIP_EMITTER_LIST_TEXTURE_UNIT);
             pushRenderOrigin(originX, originY, originZ);
             cameraOffset.set((float) (originX - x), (float) (originY - y), (float) (originZ - z));
             for (final Iterator<ClientShip> it = ships.iterator(); it.hasNext();) {
@@ -781,7 +781,7 @@ public class SodiumCompat {
     /** Binds what the emitter, flood and occluder samplers read, unless another draw of this frame has. */
     public static void bindListsOncePerFrame() {
         if (!VSGameConfig.CLIENT.isShipToWorldLightingEnabled() || !needsListRebind()) return;
-        getShipEmitterList().bind(SHIP_EMITTER_LIST_TEXTURE_UNIT);
+        VsDynamicLight.bindEmittersForChunks(SHIP_EMITTER_LIST_TEXTURE_UNIT);
         getWorldFromShipStorage().bind(WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         getShipOccluderList().bind(SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
         recordListsBound();
@@ -1048,7 +1048,7 @@ public class SodiumCompat {
             // Same world-from-ship storage the world chunk shader queries —
             // bound here so the ship shader can read it for ship-on-ship.
             if (VSGameConfig.CLIENT.isShipToWorldLightingEnabled()) {
-                getShipEmitterList().bind(SHIP_EMITTER_LIST_TEXTURE_UNIT);
+                VsDynamicLight.bindEmittersForChunks(SHIP_EMITTER_LIST_TEXTURE_UNIT);
             }
         }
 

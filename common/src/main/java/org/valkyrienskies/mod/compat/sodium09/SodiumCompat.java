@@ -581,7 +581,7 @@ public class SodiumCompat {
         shipInterface.setWorldFromShipSamplers(
             WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         shipInterface.setFloodGridValid(VsDynamicLight.isFloodGridValid(),
-            getShipEmitterList().size() > 0, !VsDynamicLight.isWithoutFlood());
+            !getShipEmitterList().isEmpty(), !VsDynamicLight.isWithoutFlood());
         shipInterface.setShipAoFaces(currentShipAoFaces);
         shipInterface.setSelfShipIndex(CURRENT_SELF_SHIP_INDEX.get());
     }
@@ -1119,7 +1119,7 @@ public class SodiumCompat {
             biomeStorage.bind(BIOME_SECTIONS_TEXTURE_UNIT, BIOME_LUT_TEXTURE_UNIT);
         }
         if (VSGameConfig.CLIENT.getDynamicShipToWorldLighting()) {
-            getShipEmitterList().bind(SHIP_EMITTER_LIST_TEXTURE_UNIT);
+            VsDynamicLight.bindEmittersForChunks(SHIP_EMITTER_LIST_TEXTURE_UNIT);
             getShipOccluderList().bind(SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
             getWorldFromShipStorage().bind(WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT, WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         }

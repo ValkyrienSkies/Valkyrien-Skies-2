@@ -57,11 +57,12 @@ public class VsShipEmitterList {
     private int count = 0;
     private int lastUploadedCount = -1;
     /** Every emitter there is, eight floats each as in the buffer; and whether the kept ones are still to be picked. */
-    private final it.unimi.dsi.fastutil.floats.FloatArrayList all = new it.unimi.dsi.fastutil.floats.FloatArrayList();
-    private boolean unsettled;
+    private it.unimi.dsi.fastutil.floats.FloatArrayList all = new it.unimi.dsi.fastutil.floats.FloatArrayList(),
+        settled = new it.unimi.dsi.fastutil.floats.FloatArrayList();
+    private boolean unsettled, unsorted, notUploaded;
+    private double settledX, settledY, settledZ;
+    private volatile Cubes cubes = Cubes.NONE;
     private double cameraX, cameraY, cameraZ;
-    /** The light of each kept emitter for entities; the buffer has what the shaders are to see of it. */
-    private final float[] levels = new float[MAX_EMITTERS];
 
     private final int[] buffers = new int[RING_SLOTS];
     private final int[] textures = new int[RING_SLOTS];
@@ -108,43 +109,133 @@ public class VsShipEmitterList {
         this.cameraX = cameraX;
         this.cameraY = cameraY;
         this.cameraZ = cameraZ;
+        // What was there is kept to see whether anything is another way now.
+        if (!unsettled) {
+            final var before = settled;
+            settled = all;
+            all = before;
+        }
         all.clear();
         unsettled = true;
     }
 
-    public int size() {
-        settle();
-        return count;
+    public boolean isEmpty() {
+        return all.isEmpty();
     }
 
-    /** Picks the emitters to keep and lays them out as the shaders read them. */
-    private void settle() {
+    public int size() {
+        return Math.min(all.size() / 8, MAX_EMITTERS);
+    }
+
+    /** Once all are in: {@link #maxLightAt} knows of them from then on. On the render thread only, as all but that. */
+    public void settle() {
         if (!unsettled) return;
         unsettled = false;
         final int found = all.size() / 8;
-        final double[] distances = new double[found > MAX_RENDER_EMITTERS ? found : 0];
-        final VsShipBudget rendered = new VsShipBudget(MAX_RENDER_EMITTERS), kept = new VsShipBudget(MAX_EMITTERS);
-        for (int i = 0; i < distances.length; i++) {
-            final double x = all.getFloat(i * 8) - cameraX, y = all.getFloat(i * 8 + 1) - cameraY, z = all.getFloat(i * 8 + 2) - cameraZ;
-            distances[i] = Math.sqrt(x * x + y * y + z * z);
-            rendered.add(distances[i], 1L);
-            kept.add(distances[i], 1L);
+        final boolean cameraMoved = cameraX != settledX || cameraY != settledY || cameraZ != settledZ;
+        final boolean changed = !all.equals(settled);
+        if (changed || cameraMoved && found > MAX_RENDER_EMITTERS) unsorted = notUploaded = true;
+        settledX = cameraX;
+        settledY = cameraY;
+        settledZ = cameraZ;
+        if (!changed && !(cameraMoved && found > MAX_EMITTERS)) return;
+        final VsShipBudget kept = found > MAX_EMITTERS ? new VsShipBudget(MAX_EMITTERS) : null;
+        for (int i = 0; kept != null && i < found; i++) kept.add(distance(i), 1L);
+        if (kept != null) kept.settle();
+        final float[] levels = new float[found];
+        for (int i = 0; i < found; i++) levels[i] = all.getFloat(i * 8 + 3) * (kept == null ? 1.0f : kept.share(distance(i)));
+        cubes = new Cubes(all.toFloatArray(), levels);
+    }
+
+    /**
+     * Where the emitters are, for the light of a place: a look at the few cubes of SIZE blocks within a lamp's reach
+     * instead of at a thousand lamps. With 27 ships' chests and heads to light that was a third of the render thread's frame.
+     *
+     * <p>Never changed once it is there: Flywheel asks for the light of its block entities from many threads.
+     */
+    private static final class Cubes {
+        private static final int SIZE = 16;
+        static final Cubes NONE = new Cubes(new float[0], new float[0]);
+        /** Eight floats each as in the buffer, and the light of each for entities. */
+        private final float[] emitters, levels;
+        /** The first in each cube, and after each the next in the same. */
+        private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap first;
+        private final int[] next;
+
+        Cubes(final float[] emitters, final float[] levels) {
+            this.emitters = emitters;
+            this.levels = levels;
+            first = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+            first.defaultReturnValue(-1);
+            next = new int[levels.length];
+            for (int i = 0; i < levels.length; i++) {
+                if (levels[i] <= 0.0f) continue;
+                next[i] = first.put(cube(at(emitters[i * 8]), at(emitters[i * 8 + 1]), at(emitters[i * 8 + 2])), i);
+            }
         }
-        rendered.settle();
-        kept.settle();
+
+        private static int at(final double x) {
+            return (int) Math.floor(x / SIZE);
+        }
+
+        private static long cube(final int x, final int y, final int z) {
+            return net.minecraft.core.BlockPos.asLong(x, y, z);
+        }
+
+        int maxLightAt(final double x, final double y, final double z) {
+            if (first.isEmpty()) return 0;
+            int best = 0;
+            final int x1 = at(x + 15.0), y1 = at(y + 15.0), z1 = at(z + 15.0);
+            for (int cz = at(z - 15.0); cz <= z1; cz++) {
+                for (int cy = at(y - 15.0); cy <= y1; cy++) {
+                    for (int cx = at(x - 15.0); cx <= x1; cx++) {
+                        for (int i = first.get(cube(cx, cy, cz)); i >= 0; i = next[i]) {
+                            if (levels[i] <= best) continue;
+                            final int k = i * 8;
+                            final double dx = x - emitters[k], dy = y - emitters[k + 1], dz = z - emitters[k + 2];
+                            // Straight there is never further than along the axes, and most are too far even so.
+                            if (dx * dx + dy * dy + dz * dz >= levels[i] * levels[i]) continue;
+                            final double distance = inShipAxes(dx, dy, dz,
+                                emitters[k + 4], emitters[k + 5], emitters[k + 6], emitters[k + 7]);
+                            best = Math.max(best, (int) Math.floor(levels[i] - distance));
+                        }
+                    }
+                }
+            }
+            return best;
+        }
+    }
+
+    private double distance(final int i) {
+        final double x = all.getFloat(i * 8) - cameraX, y = all.getFloat(i * 8 + 1) - cameraY, z = all.getFloat(i * 8 + 2) - cameraZ;
+        return Math.sqrt(x * x + y * y + z * z);
+    }
+
+    /** Picks the emitters to keep and lays them out as the shaders read them. */
+    private void sort() {
+        settle();
+        if (!unsorted) return;
+        unsorted = false;
+        final int found = all.size() / 8;
+        final VsShipBudget rendered = found > MAX_RENDER_EMITTERS ? new VsShipBudget(MAX_RENDER_EMITTERS) : null;
+        for (int i = 0; rendered != null && i < found; i++) rendered.add(distance(i), 1L);
+        if (rendered != null) rendered.settle();
         count = 0;
         // Each part in the order they came in, by ship: the bounds are of eight in a row.
         for (int part = 0; part < 2; part++) {
             for (int i = 0; i < found && count < MAX_EMITTERS; i++) {
-                final float shown = distances.length == 0 ? 1.0f : rendered.share(distances[i]);
-                if (shown > 0.0f != (part == 0)) continue;
-                final float level = all.getFloat(i * 8 + 3) * (distances.length == 0 ? 1.0f : kept.share(distances[i]));
-                if (level <= 0.0f) continue;
+                final float shown = rendered == null ? 1.0f : rendered.share(distance(i));
+                if (shown > 0.0f != (part == 0) || cubes.levels[i] <= 0.0f) continue;
                 final long at = arenaPtr + (long) count * BYTES_PER_EMITTER;
                 for (int k = 0; k < 8; k++) MemoryUtil.memPutFloat(at + k * 4L, all.getFloat(i * 8 + k));
                 MemoryUtil.memPutFloat(at + 12, all.getFloat(i * 8 + 3) * shown);
-                levels[count++] = level;
+                count++;
             }
+        }
+        // size() counts the ones too that were left out for being too far off: they are there without any light.
+        for (; count < size(); count++) {
+            MemoryUtil.memSet(arenaPtr + (long) count * BYTES_PER_EMITTER, 0, BYTES_PER_EMITTER);
+            MemoryUtil.memPutFloat(arenaPtr + (long) count * BYTES_PER_EMITTER + 28, 1.0f);
         }
     }
 
@@ -154,7 +245,7 @@ public class VsShipEmitterList {
     }
 
     public float sampleLight(final double x, final double y, final double z, final boolean useShipAxes) {
-        settle();
+        sort();
         double best = 0.0;
         for (int i = 0; i < Math.min(count, MAX_RENDER_EMITTERS); i++) {
             final long offset = arenaPtr + (long) i * BYTES_PER_EMITTER;
@@ -163,22 +254,23 @@ public class VsShipEmitterList {
             final double dz = z - MemoryUtil.memGetFloat(offset + 8);
             final double level = MemoryUtil.memGetFloat(offset + 12);
             if (Math.abs(dx) >= level || Math.abs(dy) >= level || Math.abs(dz) >= level) continue;
-            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (useShipAxes) {
-                final double qx = -MemoryUtil.memGetFloat(offset + 16);
-                final double qy = -MemoryUtil.memGetFloat(offset + 20);
-                final double qz = -MemoryUtil.memGetFloat(offset + 24);
-                final double qw = MemoryUtil.memGetFloat(offset + 28);
-                final double tx = 2.0 * (qy * dz - qz * dy);
-                final double ty = 2.0 * (qz * dx - qx * dz);
-                final double tz = 2.0 * (qx * dy - qy * dx);
-                distance = Math.abs(dx + qw * tx + qy * tz - qz * ty)
-                    + Math.abs(dy + qw * ty + qz * tx - qx * tz)
-                    + Math.abs(dz + qw * tz + qx * ty - qy * tx);
-            }
+            final double distance = useShipAxes ? inShipAxes(dx, dy, dz, MemoryUtil.memGetFloat(offset + 16),
+                MemoryUtil.memGetFloat(offset + 20), MemoryUtil.memGetFloat(offset + 24), MemoryUtil.memGetFloat(offset + 28))
+                : Math.sqrt(dx * dx + dy * dy + dz * dz);
             best = Math.max(best, level - distance);
         }
         return (float) Math.min(15.0, best);
+    }
+
+    /** The Manhattan length of a vector in the axes of the ship that q turns: q^-1 applied to it, as in the fragment shaders. */
+    private static double inShipAxes(final double x, final double y, final double z, final double q0, final double q1,
+        final double q2, final double w) {
+        final double qx = -q0, qy = -q1, qz = -q2;
+        final double tx = 2.0 * (qy * z - qz * y);
+        final double ty = 2.0 * (qz * x - qx * z);
+        final double tz = 2.0 * (qx * y - qy * x);
+        return Math.abs(x + w * tx + qy * tz - qz * ty) + Math.abs(y + w * ty + qz * tx - qx * tz)
+            + Math.abs(z + w * tz + qx * ty - qy * tx);
     }
 
     public static double[] scanShipEmitters(final LevelAccessor level, final ClientShip ship) {
@@ -246,47 +338,11 @@ public class VsShipEmitterList {
      * {@link VsWorldFromShipLightStorage#getBlockLightAt}.
      */
     public int maxLightAt(final double worldX, final double worldY, final double worldZ) {
-        settle();
-        int best = 0;
-        for (int i = 0; i < count; i++) {
-            final long offset = arenaPtr + (long) i * BYTES_PER_EMITTER;
-            final double ex = MemoryUtil.memGetFloat(offset);
-            final double ey = MemoryUtil.memGetFloat(offset + 4);
-            final double ez = MemoryUtil.memGetFloat(offset + 8);
-            final double level = levels[i];
-            if (level <= best) {
-                continue;
-            }
-            final double qx = MemoryUtil.memGetFloat(offset + 16);
-            final double qy = MemoryUtil.memGetFloat(offset + 20);
-            final double qz = MemoryUtil.memGetFloat(offset + 24);
-            final double qw = MemoryUtil.memGetFloat(offset + 28);
-
-            // q^-1 applied to (world - emitter), matching vs_quatRotateInv in the fragment shaders.
-            final double vx = worldX - ex;
-            final double vy = worldY - ey;
-            final double vz = worldZ - ez;
-            final double nx = -qx;
-            final double ny = -qy;
-            final double nz = -qz;
-            double tx = ny * vz - nz * vy + qw * vx;
-            double ty = nz * vx - nx * vz + qw * vy;
-            double tz = nx * vy - ny * vx + qw * vz;
-            final double rx = vx + 2.0 * (ny * tz - nz * ty);
-            final double ry = vy + 2.0 * (nz * tx - nx * tz);
-            final double rz = vz + 2.0 * (nx * ty - ny * tx);
-
-            final double distance = Math.abs(rx) + Math.abs(ry) + Math.abs(rz);
-            final int light = (int) Math.floor(level - distance);
-            if (light > best) {
-                best = light;
-            }
-        }
-        return best;
+        return cubes.maxLightAt(worldX, worldY, worldZ);
     }
 
     public boolean intersectsGlobalBounds(final AABBdc worldAABB) {
-        settle();
+        if (notUploaded || unsettled) upload();
         if (count <= 0 || worldAABB == null || arenaPtr == 0L) {
             return false;
         }
@@ -306,8 +362,10 @@ public class VsShipEmitterList {
             && worldAABB.maxZ() >= minZ && worldAABB.minZ() <= maxZ;
     }
 
+    /** For the shaders; {@link #bind} does it when there is something new, which is when they are to read it. */
     public void upload() {
-        settle();
+        sort();
+        notUploaded = false;
         if (lastUploadedCount == count
             && (count == 0 || memEquals(arenaPtr, lastUploadedPtr, count * BYTES_PER_EMITTER))) {
             return;
@@ -358,6 +416,7 @@ public class VsShipEmitterList {
     }
 
     public void bind(final int textureUnit) {
+        if (notUploaded || unsettled) upload();
         final int slot = ringSlot;
         ensureGlObjects(slot);
         GlStateManager._activeTexture(GL13.GL_TEXTURE0 + textureUnit);

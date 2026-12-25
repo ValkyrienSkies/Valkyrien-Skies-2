@@ -86,6 +86,10 @@ public final class VsGpuLightFlood {
      * behind the ships. What ships themselves make of the light is worked out every frame all the same (VsShipShade); the
      * flood has only what else is in the way. That of a few ships takes no longer than a frame.
      */
+    /** When a flood last began; see {@link VsShipBudget#FLOOD_EVERY_NANOS}. */
+    private long floodedAt = System.nanoTime() - 1_000_000_000L;
+    private boolean holding;
+
     /** Whether a flood has begun that is not done, how many of its sweeps are, and what it began with. */
     private boolean flooding;
     private int sweepsDone, sweepsInAll;
@@ -333,12 +337,15 @@ public final class VsGpuLightFlood {
         shade.findAlone(level);
         // While a flood is under way its sections and what it began with stay.
         if (storage != lastStorage || withoutFlood || worldChannel != floodOfWorld) flooding = false;
-        if (!flooding) chooseFlooded(camera);
+        // Nor is another begun right after the last.
+        holding = flooding || storage == lastStorage && storage.gpuGeneration() == floodedInto
+            && System.nanoTime() - floodedAt < VsShipBudget.floodEveryNanos && !withoutFlood && worldChannel == floodOfWorld;
+        if (!holding) chooseFlooded(camera);
         markStamped();
         shade.setFlooded(shares);
 
         // The sections are only gone through again when a ship reaches into new ones or out of old ones.
-        if (flooding) {
+        if (holding) {
             // Not now.
         } else if (storage != lastStorage || !bounds.equals(lastBounds)) {
             lastStorage = storage;
@@ -419,6 +426,7 @@ public final class VsGpuLightFlood {
         shares.clear();
         final List<ShipDispatch> asking = new ArrayList<>();
         wanted.clear();
+        asked.clear();
         for (final ShipDispatch dispatch : dispatches) {
             // A hull blocks world light within vanilla's full reach of it, lit or not.
             if (withoutFlood || dispatch.exitCount == 0 && !worldChannel || !shade.wantsFlood(dispatch.shipIndex)) continue;
@@ -433,9 +441,15 @@ public final class VsGpuLightFlood {
             to[4] = (int) Math.floor(box.maxY() + reach + 1.0) >> 4;
             to[5] = (int) Math.floor(box.maxZ() + reach + 1.0) >> 4;
             asking.add(dispatch);
-            if (wanted.size() <= VsShipBudget.sections) want(dispatch);
+            for (final int section : to) asked.add(section);
         }
-        final boolean all = wanted.size() <= VsShipBudget.sections;
+        // Mostly no ship has got to another section, and they all fit as before.
+        final boolean asBefore = allFit == VsShipBudget.sections && asked.equals(lastAsked);
+        for (int i = 0; !asBefore && i < asking.size() && wanted.size() <= VsShipBudget.sections; i++) want(asking.get(i));
+        final boolean all = asBefore || wanted.size() <= VsShipBudget.sections;
+        allFit = all ? VsShipBudget.sections : -1L;
+        lastAsked.clear();
+        lastAsked.addAll(asked);
         if (!all) {
             for (final ShipDispatch dispatch : asking) {
                 final AABBdc box = dispatch.box;
@@ -486,6 +500,10 @@ public final class VsGpuLightFlood {
     /** How much of each ship the flood has, 0 for one that it has not been asked about yet. */
     private final it.unimi.dsi.fastutil.objects.Object2FloatOpenHashMap<VsShipShade.Place> shares =
         new it.unimi.dsi.fastutil.objects.Object2FloatOpenHashMap<>();
+
+    /** The sections each ship asks for, now and the last time, and the limit that all of those were within, or -1. */
+    private final IntArrayList asked = new IntArrayList(), lastAsked = new IntArrayList();
+    private long allFit = -1L;
 
     private void want(final ShipDispatch dispatch) {
         final int[] to = dispatch.reaches;
@@ -553,7 +571,8 @@ public final class VsGpuLightFlood {
         // Ships at rest under light that does not change: the last frame's result is this one's.
         final long now = stateOf(storage), wantedFlood = floodStateOf(storage, worldLight);
         final boolean moved = now != dispatchedState || !gridValid;
-        if (!flooding && (whole || wantedFlood != flooded) && activeSections > 0) {
+        if (!flooding && activeSections > 0 && (whole || wantedFlood != flooded && !holding)) {
+            floodedAt = System.nanoTime();
             flooded = wantedFlood;
             flooding = true;
             sweepsDone = 0;

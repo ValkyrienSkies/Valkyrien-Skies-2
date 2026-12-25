@@ -77,7 +77,7 @@ public abstract class MixinDefaultChunkRenderer {
             SodiumCompat.setupShipShaderState(accessor.getActiveProgram(), transform);
 
             if (SodiumCompat.needsListRebind()) {
-                SodiumCompat.getShipEmitterList().bind(SodiumCompat.SHIP_EMITTER_LIST_TEXTURE_UNIT);
+                org.valkyrienskies.mod.common.render.light.VsDynamicLight.bindEmittersForChunks(SodiumCompat.SHIP_EMITTER_LIST_TEXTURE_UNIT);
                 SodiumCompat.getWorldFromShipStorage().bind(
                     SodiumCompat.WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT,
                     SodiumCompat.WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
@@ -103,7 +103,7 @@ public abstract class MixinDefaultChunkRenderer {
             SodiumCompat.setupWorldShaderState(accessor.getActiveProgram());
 
             if (SodiumCompat.needsListRebind()) {
-                SodiumCompat.getShipEmitterList().bind(SodiumCompat.SHIP_EMITTER_LIST_TEXTURE_UNIT);
+                org.valkyrienskies.mod.common.render.light.VsDynamicLight.bindEmittersForChunks(SodiumCompat.SHIP_EMITTER_LIST_TEXTURE_UNIT);
                 SodiumCompat.getWorldFromShipStorage().bind(
                     SodiumCompat.WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT,
                     SodiumCompat.WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);

@@ -84,7 +84,7 @@ public final class IrisTerrainLightingState {
         // As ShipThing and WorldThing set it for the VS chunk shaders; see include/vs_ship_shade.glsl.
         final boolean flood = VsDynamicLight.isGpuFloodActive();
         setInt(program, "u_VsFloodGridValid", !shipLight || !VsDynamicLight.isFloodGridValid() ? 0
-            : VsDynamicLight.isWithoutFlood() ? -1 : ship && SodiumCompat.getShipEmitterList().size() > 0 ? 2 : 1);
+            : VsDynamicLight.isWithoutFlood() ? -1 : ship && !SodiumCompat.getShipEmitterList().isEmpty() ? 2 : 1);
         setInt(program, "u_VsWorldFromShipSections", SodiumCompat.WORLD_FROM_SHIP_SECTIONS_TEXTURE_UNIT);
         setInt(program, "u_VsWorldFromShipLut", SodiumCompat.WORLD_FROM_SHIP_LUT_TEXTURE_UNIT);
         if (shipLight && flood && (floodSections >= 0 || floodLut >= 0)) {

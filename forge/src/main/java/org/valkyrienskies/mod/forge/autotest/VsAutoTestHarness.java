@@ -565,8 +565,12 @@ public final class VsAutoTestHarness {
             // run window <width> <height>: the size of the game's window; AUTOTEST_W and _H are the display's.
             case "window" -> org.lwjgl.glfw.GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(),
                 Integer.parseInt(inst[2]), Integer.parseInt(inst[3]));
-            // run flood_sweeps <sections a frame>: how much of the light flood is done in a frame; 2048 is normal.
-            case "flood_sweeps" -> org.valkyrienskies.mod.compat.sodium.shader.VsShipBudget.sweeps = Long.parseLong(inst[2]);
+            // run flood_sweeps <sections a frame> [ms]: how much of the light flood is done in a frame, and how long after one
+            // began the next does; 2048 and 33 are normal.
+            case "flood_sweeps" -> {
+                org.valkyrienskies.mod.compat.sodium.shader.VsShipBudget.sweeps = Long.parseLong(inst[2]);
+                if (inst.length > 3) org.valkyrienskies.mod.compat.sodium.shader.VsShipBudget.floodEveryNanos = Long.parseLong(inst[3]) * 1_000_000L;
+            }
             case "occluders" -> LOGGER.info("[autotest] occluders {}:{}",
                 org.valkyrienskies.mod.common.render.light.VsDynamicLight.getShipOccluderList().size(),
                 org.valkyrienskies.mod.common.render.light.VsDynamicLight.getShipOccluderList().describe());

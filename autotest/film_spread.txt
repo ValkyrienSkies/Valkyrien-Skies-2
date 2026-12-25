@@ -1,11 +1,11 @@
-# film_motion.txt with so little of the light flood done in a frame (run flood_sweeps) that it takes several, as with dozens of large
+# film_motion.txt with so little of the light flood done in a frame, and so seldom (run flood_sweeps), that it takes several, as with dozens of large
 # ships: it is then that much behind the ship, and that must not show. perf/film_check.py, against film_motion.txt's.
 world film_spread
 wait-level
 wait 40
 run flat_textures white_concrete=e0e0e0 light_gray_concrete=b0b0b0 glowstone=d0c090 stone=c0c0c0 dirt=909090 bedrock=808080 deepslate=909090 grass_block_top=909090
 run steady_light
-run flood_sweeps 400
+run flood_sweeps 400 100
 wait 100
 hud off
 fov 60
@@ -95,5 +95,5 @@ run film f_graze 60 10
 wait 2
 run drag_stop
 run ride_stop
-run flood_sweeps 2048
+run flood_sweeps 2048 33
 quit

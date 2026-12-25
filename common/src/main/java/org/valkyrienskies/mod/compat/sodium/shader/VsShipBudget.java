@@ -22,8 +22,12 @@ public final class VsShipBudget {
      */
     static final long SWEEPS = 2048;
 
+    /** How long after one flood began the next does at the soonest, however many frames there are. */
+    static final long FLOOD_EVERY_NANOS = 1_000_000_000L / 30L;
+
     /** What there is of each of those now: the autotests set them lower and higher to see what that looks like. */
-    public static long sections = SECTIONS, cells = CELLS, texels = TEXELS, sweeps = SWEEPS;
+    public static long sections = SECTIONS, cells = CELLS, texels = TEXELS, sweeps = SWEEPS,
+        floodEveryNanos = FLOOD_EVERY_NANOS;
 
     public static void set(final long sections, final long cells, final long texels) {
         VsShipBudget.sections = sections;

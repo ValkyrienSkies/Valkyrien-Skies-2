@@ -280,7 +280,12 @@ public final class VsDynamicLight {
             }
         }
         EMITTERS.endFrame();
-        list.upload();
+        list.settle();
+    }
+
+    /** Binds the list of ships' lamps for the chunk shaders, which only read it where there are no compute shaders to flood their light. */
+    public static void bindEmittersForChunks(final int unit) {
+        if (!isGpuFloodActive()) getShipEmitterList().bind(unit);
     }
 
     public static void populateWorldLightForBatched(final ClientLevel level) {
@@ -454,6 +459,8 @@ public final class VsDynamicLight {
         final VsShipBiomeColorStorage storage = getBiomeStorage();
         storage.beginFrame();
         for (final ClientShip ship : VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips()) {
+            // Sampling the colours of a section takes hundreds of biome lookups, and few ships have any grass, leaves or water.
+            if (shipVoxelCache != null && !shipVoxelCache.takesTint(ship.getId())) continue;
             for (final ShipImage image : ShipImage.of(level, ship)) {
                 final AABBdc aabb = image.bounds();
                 if (aabb == null) {

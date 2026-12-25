@@ -109,6 +109,8 @@ public final class VsShipVoxelCache {
         int aoTexels;
         int aoCapacity;
         int aoCount;
+        /** Whether any of its blocks takes the colour of the biome it is in. */
+        boolean tinted;
         /** Another number whenever any of this changes, never one another ship has had. */
         long version;
         int sizeX;
@@ -323,6 +325,12 @@ public final class VsShipVoxelCache {
         }
     }
 
+    /** Whether a ship may have blocks that take the colour of a biome; true as well of one that has not been looked at yet. */
+    public boolean takesTint(final long shipId) {
+        final ShipVoxels voxels = byShip.get(shipId);
+        return voxels == null || voxels.dirty || voxels.tinted;
+    }
+
     /** A ship's cache entry as it stands, without scanning; for diagnostics. */
     public String describe(final long shipId) {
         final ShipVoxels v = byShip.get(shipId);
@@ -438,6 +446,7 @@ public final class VsShipVoxelCache {
         voxels.maxLightLevel = 0;
 
         voxels.clearAo();
+        voxels.tinted = false;
         final int solidInts = (int) ((volume + 31L) >> 5);
         voxels.ensureSolidCapacity(solidInts);
         MemoryUtil.memSet(voxels.solidPtr, 0, (long) solidInts * Integer.BYTES);
@@ -459,6 +468,10 @@ public final class VsShipVoxelCache {
                         continue;
                     }
                     nonAirSeen++;
+                    if (!voxels.tinted) {
+                        voxels.tinted = BiomeColorResolvers.forBlock(state.getBlock()) != BiomeColorResolvers.NONE
+                            || state.getFluidState().is(net.minecraft.tags.FluidTags.WATER);
+                    }
                     final boolean isSolid = state.canOcclude()
                         && Block.isShapeFullBlock(state.getOcclusionShape(level, pos));
                     final int faces = isSolid ? HULL | 63 : closedFaces(state, level, pos);

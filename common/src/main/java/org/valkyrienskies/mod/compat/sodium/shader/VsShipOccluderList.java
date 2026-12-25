@@ -53,7 +53,8 @@ public class VsShipOccluderList {
      * ways along the face, VSAO_TRIANGLE beside that, and VSAO_FRONT in front.
      */
     static final double REACH = 4.0;
-    private static final double SMALLEST_CELL = 4.0;
+    /** Smaller ones list fewer ships for a vertex to go through, but all around each ship are filled in anew whenever one moves. */
+    private static final double SMALLEST_CELL = 8.0;
     /** With ships far apart the cells get larger instead of more. */
     private static final int MOST_CELLS = 1 << 16;
 

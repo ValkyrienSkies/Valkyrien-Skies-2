@@ -44,10 +44,11 @@ final class VsShipShade {
     private static final int MAX_CELLS = 1 << 21;
     /** How many cells are worked out at once: what the two light buffers have to hold. */
     private static final int CELLS_AT_ONCE = 1 << 23;
-    /**
-     * How many cells of shade are redone in a frame because ships tilt: two dozen end city ships' worth.
-     */
+    /** How often a tilting ship's shade is redone, however many frames there are; and how many cells of all ships' in a frame. */
+    private static final double SHADES_A_SECOND = 60.0;
     private static final int CELLS_A_FRAME = 1 << 18;
+    /** How many cells of lamplight are worked out in a frame, for ships that have just come or changed; one ship at least. */
+    private static final int LAMP_CELLS_A_FRAME = 1 << 19;
     /** Ints at the end of the buffer, the first of them where the table of columns starts. */
     static final int FOOTER_INTS = 4;
     // Flags in a record; VSF_* in the shaders.
@@ -92,7 +93,7 @@ final class VsShipShade {
         int flatWidth, flatHeight, nearestAxis, flatRoom;
         /** Where its boxes are, from the start of all of them: the shade's, the lamps', the map. */
         int start, room;
-        boolean built;
+        boolean built, lampsBuilt;
 
         int shadeData() {
             return start;
@@ -158,6 +159,8 @@ final class VsShipShade {
     private boolean warnedOfSize;
     private int[] columns = new int[0];
     private int columnInts;
+    /** A hash of what the columns were last written for. */
+    private long columnsOf = Long.MIN_VALUE;
     private final IntArrayList entries = new IntArrayList();
 
     private VsComputeProgram tops, direct, spread, corners, flat, lampSpread, lampCorners;
@@ -221,9 +224,14 @@ final class VsShipShade {
         boxes.add(box);
     }
 
+    /** Ships whose lamplight is still to be worked out. */
+    private int lampsLeft;
+    private long rounds;
+
     /** What {@link #update} writes that does not follow from where the ships are and what they are made of. */
     long state() {
-        long state = boxes.size() * 31L + boxesAt;
+        // Another one every time while there is more to do.
+        long state = boxes.size() * 31L + boxesAt + (lampsLeft > 0 ? ++rounds * 7919L : 0L);
         for (final Box box : boxes) {
             state = state * 31L + box.shipIndex;
             state = state * 31L + (box.alone ? 1 : 0) + (box.shades ? 2 : 0) + 4L * box.version;
@@ -251,7 +259,11 @@ final class VsShipShade {
 
     /** Of the ships that have tilted, picks those that keep the shade they have for this frame; see CELLS_A_FRAME. */
     private void keepSomeShades(final Map<Place, Box> before) {
+        final long now = System.nanoTime();
+        final double passed = Math.min(1.0, (now - keptAt) * 1.0e-9);
+        keptAt = now;
         tilted.clear();
+        tiltedCells = 0L;
         long cells = 0L;
         for (final Box box : boxes) {
             if (box.voxels == null || !box.shades) continue;
@@ -262,13 +274,14 @@ final class VsShipShade {
             tilted.add(box);
             cells += box.cells(1);
         }
-        if (cells <= CELLS_A_FRAME) return;
+        tiltedCells = cells;
+        // So much as has all of them done in a sixtieth of a second, those furthest off first. What one takes beyond what
+        // there is is made up for before the next.
+        credit = Math.min(credit + cells * passed * SHADES_A_SECOND, Math.min(cells, CELLS_A_FRAME));
         tilted.sort((a, b) -> Double.compare(b.offBy, a.offBy));
-        cells = 0L;
         for (final Box box : tilted) {
-            // One at least, however large.
-            if (cells == 0L || cells + box.cells(1) <= CELLS_A_FRAME) {
-                cells += box.cells(1);
+            if (credit > 0.0) {
+                credit -= box.cells(1);
                 continue;
             }
             box.up.set(before.get(box.place).builtUp);
@@ -276,6 +289,10 @@ final class VsShipShade {
         }
     }
 
+    private long keptAt = System.nanoTime();
+    private double credit;
+    /** Of all that tilt, whether or not it is their turn. */
+    private long tiltedCells;
     private static final double SAME_UP = 1.0e-10;
     private final List<Box> tilted = new ArrayList<>();
 
@@ -294,6 +311,7 @@ final class VsShipShade {
             box.room = last.room;
             box.flatRoom = last.flatRoom;
             box.built = last.built;
+            box.lampsBuilt = last.lampsBuilt;
             box.builtUp.set(last.builtUp);
             placed.put(box.place, box);
         }
@@ -388,6 +406,18 @@ final class VsShipShade {
      * <p>A ship's shadow goes straight down, however far, so it is in one list for all of a column's height.
      */
     private void writeColumns() {
+        long where = boxes.size();
+        for (final Box box : boxes) {
+            where = where * 31L + Double.doubleToLongBits(box.minX);
+            where = where * 31L + Double.doubleToLongBits(box.minY);
+            where = where * 31L + Double.doubleToLongBits(box.minZ);
+            where = where * 31L + Double.doubleToLongBits(box.maxX);
+            where = where * 31L + Double.doubleToLongBits(box.maxY);
+            where = where * 31L + Double.doubleToLongBits(box.maxZ);
+            where = where * 31L + box.reach * 4 + (box.shades ? 2 : 0) + (box.voxels == null ? 1 : 0);
+        }
+        if (where == columnsOf) return;
+        columnsOf = where;
         // A triangle's corners look 1.5 blocks past themselves, half a block out of its face.
         final double margin = 2.5;
         // Four ints for every ship in every column: x, z, the ship, between which y.
@@ -502,7 +532,27 @@ final class VsShipShade {
     void update(final int sections, final int tail, final int size, final int generation) {
         if (generation != builtInto) {
             builtInto = generation;
-            for (final Box box : boxes) box.built = false;
+            for (final Box box : boxes) box.built = box.lampsBuilt = false;
+        }
+        final List<Box> shade = new ArrayList<>(), lamps = new ArrayList<>();
+        int lampCells = 0;
+        lampsLeft = 0;
+        for (final Box box : boxes) {
+            if (box.voxels == null) continue;
+            if (box.reach > 0 && !box.lampsBuilt) {
+                if (lampCells > 0 && lampCells + box.cells(box.reach) > LAMP_CELLS_A_FRAME) {
+                    lampsLeft++;
+                } else {
+                    lampCells += box.cells(box.reach);
+                    lamps.add(box);
+                    box.lampsBuilt = true;
+                }
+            }
+            if (box.shades && (!box.built || box.up.distanceSquared(box.builtUp) >= SAME_UP)) {
+                shade.add(box);
+                box.builtUp.set(box.up);
+            }
+            box.built = true;
         }
         final int recordsAt = tail + boxesAt, table = recordsAt + boxes.size() * RECORD_INTS;
         final int[] head = new int[boxes.size() * RECORD_INTS + columnInts];
@@ -514,16 +564,6 @@ final class VsShipShade {
         GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
 
         step("records");
-        final List<Box> shade = new ArrayList<>(), lamps = new ArrayList<>();
-        for (final Box box : boxes) {
-            if (box.voxels == null) continue;
-            if (box.reach > 0 && !box.built) lamps.add(box);
-            if (box.shades && (!box.built || box.up.distanceSquared(box.builtUp) >= SAME_UP)) {
-                shade.add(box);
-                box.builtUp.set(box.up);
-            }
-            box.built = true;
-        }
         if (shade.isEmpty() && lamps.isEmpty()) return;
         if (direct == null) {
             tops = VsComputeProgram.load("vs_shade_tops.comp");
@@ -565,7 +605,7 @@ final class VsShipShade {
             z = only ? (int) Math.ceil(box.maxZ - box.minZ) : box.sizeZ + 2;
         out[at + 8] = x | y << 16;
         out[at + 9] = z | (only ? 0 : box.reach) << 16 | box.nearestAxis << 24;
-        out[at + 10] = only ? ONLY_FLOOD : tail + box.start | (box.shades ? SHADE : 0) | (box.reach > 0 ? LAMPS : 0);
+        out[at + 10] = only ? ONLY_FLOOD : tail + box.start | (box.shades ? SHADE : 0) | (box.lampsBuilt ? LAMPS : 0);
         out[at + 11] = ox;
         out[at + 12] = oy;
         out[at + 13] = oz;
@@ -593,7 +633,8 @@ final class VsShipShade {
             flatTiles += (box.flatWidth * box.flatHeight + TILE - 1) / TILE;
             flatWordTiles += (box.flatWords() + TILE - 1) / TILE;
         }
-        int perSide = cells > MANY_CELLS ? FEW_TOPS : TOPS;
+        final boolean many = Math.max(cells, lamps ? 0L : tiltedCells) > MANY_CELLS;
+        int perSide = many ? FEW_TOPS : TOPS;
         // As many groups as every driver runs at once.
         while (perSide > 1 && (long) flatCells * perSide * perSide / TILE + ships.size() > 65535L) perSide--;
         final IntArrayList topTiles = new IntArrayList();
@@ -679,7 +720,7 @@ final class VsShipShade {
             bind(3, lightA);
             bind(4, lightB);
             bind(5, sections);
-            final int rays = cells > MANY_CELLS ? FEW_RAYS : RAYS;
+            final int rays = many ? FEW_RAYS : RAYS;
             if (!lamps) {
                 bind(6, topsBuffer);
                 final long list = MemoryUtil.nmemAllocChecked(topTiles.size() * 4L);
