@@ -78,7 +78,6 @@
     "compat.chunkanimator.MixinAnimationHandler",
     "compat.create.client.MixinChainConveyorBlockEntity",
     "compat.create.client.MixinContraptionHandlerClient",
-    "compat.createaddition.MixinRedstoneRelayBlockEntity",
     "compat.createpropulsion.MixinOpticalSensorRenderer",
     "compat.emf.MixinEMFAnimationEntityContext",
     "compat.etched.MixinStopListeningSound",

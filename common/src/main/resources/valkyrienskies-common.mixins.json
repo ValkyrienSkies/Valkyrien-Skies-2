@@ -567,6 +567,7 @@
     "mod_compat.create.client.MixinValueSettingsClient",
     "mod_compat.create.client.gui.menu.MixinClipboardScreen",
     "mod_compat.create_big_cannons.MixinCBCClientCommon",
+    "mod_compat.createaddition.MixinRedstoneRelayBlockEntity",
     "mod_compat.etf.MixinBlockEntity",
     "mod_compat.flywheel.IndirectDrawAccessor",
     "mod_compat.flywheel.MixinEmbeddedEnvironment",

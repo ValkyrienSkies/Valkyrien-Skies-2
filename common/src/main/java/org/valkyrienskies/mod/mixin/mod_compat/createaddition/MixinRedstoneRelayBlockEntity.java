@@ -1,4 +1,4 @@
-package org.valkyrienskies.mod.forge.mixin.compat.createaddition;
+package org.valkyrienskies.mod.mixin.mod_compat.createaddition;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
