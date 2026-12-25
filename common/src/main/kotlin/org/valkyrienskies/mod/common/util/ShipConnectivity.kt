@@ -17,7 +17,7 @@ internal fun List<ShipBlockSection>.areFaceConnected(): Boolean {
     if (cells > MAX_SCAN_CELLS || cells > size * 65536L) return false
 
     val grid = ShipConnectivity(width, height, depth)
-    forEachBlock { x, y, z -> grid.add(x - minX, y - minY, z - minZ) }
+    forEachBlock(includeLight = false) { x, y, z -> grid.add(x - minX, y - minY, z - minZ) }
     return grid.isFaceConnected()
 }
 

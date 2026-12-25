@@ -88,7 +88,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     private static final String VS_RELOCATE_TILE = "valkyrienskies$relocateHangingTile";
 
     @Unique
-    private static final String VS_VEHICLE_UUID = "valkyrienskies$vehicleUUID";
+    private static final String VS_MOVED_UUID = "valkyrienskies$movedUUID";
 
     @Unique
     private static final double VS_TOUCH_MARGIN = 1.0E-5;
@@ -125,9 +125,9 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
             }
         }
         List<Entity> vehicles = vs$activeVehicles.get();
-        if (vehicles == null || !tag.hasUUID(VS_VEHICLE_UUID)) return original.call(tag, level);
-        tag.putUUID(Entity.UUID_TAG, tag.getUUID(VS_VEHICLE_UUID));
-        tag.remove(VS_VEHICLE_UUID);
+        if (vehicles == null || !tag.hasUUID(VS_MOVED_UUID)) return original.call(tag, level);
+        tag.putUUID(Entity.UUID_TAG, tag.getUUID(VS_MOVED_UUID));
+        tag.remove(VS_MOVED_UUID);
         ListTag pos = tag.getList("Pos", Tag.TAG_DOUBLE);
         if (tag.contains(Entity.PASSENGERS_TAG, Tag.TAG_LIST)) vs$preparePassengers(tag, pos);
         Optional<Entity> vehicle = Optional.ofNullable(EntityType.loadEntityRecursive(tag, level, e -> e));
@@ -274,12 +274,11 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
                 continue;
             }
             if (entity instanceof HangingEntity) entityNbt.putBoolean(VS_RELOCATE_TILE, true);
-            // Only when the originals are discarded, as vehicles and passengers keep their UUIDs
-            if (ownedVoxels != null && entity.isVehicle()) entityNbt.putUUID(VS_VEHICLE_UUID, entity.getUUID());
-            entityNbt.putString(
-                "id",
-                BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()
-            );
+            String type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
+            if (ownedVoxels != null && (entity.isVehicle() || type.equals("fairylights:fastener"))) {
+                entityNbt.putUUID(VS_MOVED_UUID, entity.getUUID());
+            }
+            entityNbt.putString("id", type);
 
             CompoundTag customTag = null;
             if (entity instanceof ICopyableEntity copyable) {

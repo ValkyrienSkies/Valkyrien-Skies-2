@@ -74,7 +74,7 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
             return
         }
         if (sections.areFaceConnected()) return
-        val allBlocks = sections.collectBlocks()
+        val allBlocks = sections.collectBlocks(includeLight = false)
         if (allBlocks.size <= 1) return
 
         val links = if (LoadedMods.create) steamEngineConnections(level, loadedShip, allBlocks) else emptyMap()

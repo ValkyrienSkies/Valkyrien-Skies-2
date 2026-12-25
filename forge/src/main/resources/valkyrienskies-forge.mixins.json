@@ -82,6 +82,8 @@
     "compat.createpropulsion.MixinOpticalSensorRenderer",
     "compat.emf.MixinEMFAnimationEntityContext",
     "compat.etched.MixinStopListeningSound",
+    "compat.fairylights.MixinClientEventHandler",
+    "compat.fairylights.MixinFeatureCollisionTree",
     "compat.gtceu.MixinBlockHighlightRenderer",
     "compat.mekanism.MixinRenderData",
     "compat.mekanism.MixinRenderResizableCuboid",

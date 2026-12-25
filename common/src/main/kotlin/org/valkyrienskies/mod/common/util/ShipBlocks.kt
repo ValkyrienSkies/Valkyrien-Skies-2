@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.common.util
 
 import net.minecraft.core.BlockPos
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.chunk.LevelChunkSection
 import org.joml.primitives.AABBic
 import org.valkyrienskies.core.api.ships.LoadedServerShip
@@ -38,18 +39,19 @@ internal fun collectShipSections(
     return if (missingChunk) null else sections
 }
 
-internal inline fun List<ShipBlockSection>.forEachBlock(action: (Int, Int, Int) -> Unit) {
+internal inline fun List<ShipBlockSection>.forEachBlock(includeLight: Boolean, action: (Int, Int, Int) -> Unit) {
     for (region in this) {
         for (x in 0..15) for (y in 0..15) for (z in 0..15) {
-            if (!region.section.getBlockState(x, y, z).isAir) {
+            val state = region.section.getBlockState(x, y, z)
+            if (!state.isAir && (includeLight || !state.`is`(Blocks.LIGHT))) {
                 action(region.x + x, region.y + y, region.z + z)
             }
         }
     }
 }
 
-internal fun List<ShipBlockSection>.collectBlocks(): Set<BlockPos> {
+internal fun List<ShipBlockSection>.collectBlocks(includeLight: Boolean = true): Set<BlockPos> {
     val blocks = HashSet<BlockPos>()
-    forEachBlock { x, y, z -> blocks.add(BlockPos(x, y, z)) }
+    forEachBlock(includeLight) { x, y, z -> blocks.add(BlockPos(x, y, z)) }
     return blocks
 }
