@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.entity.BlockEntity
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.mod.common.config.ShipRenderer
 import org.valkyrienskies.mod.common.config.shipRenderer
+import org.valkyrienskies.mod.common.render.batched.ShipRenderObject
 import org.valkyrienskies.mod.common.shipObjectWorld
 import java.util.WeakHashMap
 
@@ -27,6 +28,7 @@ class ShipEffect(val ship: ClientShip, val level: ClientLevel) : Effect {
     }
 
     internal var manager: VisualManager<BlockEntity>? = null
+    internal val blockEntityRenderer = ShipRenderObject(ship)
     private var dirtySections = LongSets.synchronize(LongOpenHashSet())
 
     fun queueAddition(blockEntity: BlockEntity) {
@@ -42,6 +44,7 @@ class ShipEffect(val ship: ClientShip, val level: ClientLevel) : Effect {
     }
 
     fun setDirty(sectionX: Int, sectionY: Int, sectionZ: Int, important: Boolean = false) {
+        blockEntityRenderer.invalidateBlockEntities()
         dirtySections.add(SectionPos.asLong(sectionX, sectionY, sectionZ))
     }
 

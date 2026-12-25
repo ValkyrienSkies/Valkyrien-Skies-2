@@ -233,6 +233,8 @@
     "feature.piston_ship_push.MixinMinecraftServer",
     "feature.piston_ship_push.MixinEntity",
     "feature.piston_ship_push.MixinPistonMovingBlockEntity",
+    "feature.mixed_distances.MixinVec3",
+    "feature.mixed_distances.MixinVec3i",
     "feature.poi.MixinPOIManager",
     "feature.save_mob_location_on_ship.MixinChunkMap",
     "feature.save_mob_location_on_ship.MixinMob",

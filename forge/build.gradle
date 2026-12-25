@@ -43,6 +43,16 @@ def vsSodiumRuntime = rootProject.sodium_runtime
 tasks.named("classes") { dependsOn("prepareArchitecturyTransformer") }
 
 loom {
+    runs {
+        gameTestServer {
+            environment "gameTestServer"
+            forgeTemplate("gameTestServer")
+            property "fabric.dli.env", "gameTestServer"
+            property "forge.enabledGameTestNamespaces", "valkyrienskies_tests"
+            runDir "build/gametest"
+        }
+    }
+
     accessWidenerPath = project(":common").loom.accessWidenerPath
 
     // Autotest passthrough: `-Pvs_autotest=<script>` hands the script path to the client, where
@@ -114,6 +124,17 @@ loom {
     }
     mixin {
         defaultRefmapName = "valkyrienskies-refmap.json"
+    }
+}
+
+apply from: '../gradle-scripts/gametest.gradle'
+
+tasks.named('runGameTestServer') {
+    doFirst {
+        copy {
+            from 'src/gametest/structures'
+            into layout.buildDirectory.dir('gametest/gameteststructures')
+        }
     }
 }
 

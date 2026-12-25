@@ -2,12 +2,45 @@ package org.valkyrienskies.mod.common.util
 
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.valkyrienskies.core.api.ships.PhysShip
 import org.valkyrienskies.core.internal.joints.VSJoint
 import org.valkyrienskies.core.internal.world.VsiPhysLevel
 
 class GameToPhysicsJointSnapshotTest {
+    @Test fun aWorldEndpointIsResolvedOnThePhysicsThread() {
+        val physics = mockk<VsiPhysLevel>(relaxed = true)
+        every { physics.getAllPhysShips() } returns emptySet()
+        val adapter = GameToPhysicsAdapter()
+        val first: Long? = 3L
+        val second: Long? = 4L
+        adapter.disableCollisionBetween(3L, null)
+        adapter.enableCollisionBetween(null, 4L)
+        adapter.disableCollisionBetween(null, null)
+        verify(exactly = 0) { physics.disableCollisionBetween(first, null) }
+        adapter.physTick(physics, 1.0 / 60)
+        verify(exactly = 1) { physics.disableCollisionBetween(first, null) }
+        verify(exactly = 1) { physics.enableCollisionBetween(null, second) }
+        verify(exactly = 0) { physics.disableCollisionBetween(null, null) }
+    }
+
+    @Test fun collisionAttachmentReplaysTheSavedWorldEndpoint() {
+        val physics = mockk<VsiPhysLevel>(relaxed = true)
+        val ship = mockk<PhysShip>()
+        every { ship.id } returns 3L
+        val attachment = CollisionDisablerAttachment()
+        attachment.set(-1L, true)
+        attachment.physTick(ship, physics)
+        attachment.markDirty()
+        attachment.physTick(ship, physics)
+        attachment.set(-1L, false)
+        attachment.physTick(ship, physics)
+        verify(exactly = 2) { physics.disableCollisionBetween(3L, null) }
+        verify(exactly = 1) { physics.enableCollisionBetween(3L, null) }
+    }
+
     @Test fun snapshotsOwnTheirIndexesAndConnectedShipTraversal() {
         val joint = mockk<VSJoint>()
         every { joint.shipId0 } returns 3L

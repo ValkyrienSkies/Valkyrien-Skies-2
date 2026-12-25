@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "valkyrienskies_tests",
+  "version": "1.0.0",
+  "name": "Valkyrien Skies GameTests",
+  "mixins": ["valkyrienskies-tests.mixins.json"],
+  "entrypoints": {
+    "fabric-gametest": [
+      "org.valkyrienskies.mod.gametest.FabricShipTests"
+    ]
+  }
+}

@@ -102,6 +102,9 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(final String s, final String mixinClassName) {
+        if (mixinClassName.contains(".mixin.feature.mixed_distances.")) {
+            return Boolean.getBoolean("vs.traceMixedDistances");
+        }
         final VSRenderer renderer = getVSRenderer();
 
         if (mixinClassName.endsWith(".fix_frustum_dead_loop.MixinFrustum") && LoadedMods.getImmersivePortals()) {

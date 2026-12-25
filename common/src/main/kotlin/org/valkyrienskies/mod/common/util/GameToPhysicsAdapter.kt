@@ -49,8 +49,8 @@ class GameToPhysicsAdapter {
 
     private val toBeStatic = ConcurrentLinkedQueue<Pair<ShipId, Boolean>>()
 
-    private val enablePairs = ConcurrentLinkedQueue<Pair<ShipId, ShipId>>()
-    private val disablePairs = ConcurrentLinkedQueue<Pair<ShipId, ShipId>>()
+    private val enablePairs = ConcurrentLinkedQueue<Pair<ShipId?, ShipId?>>()
+    private val disablePairs = ConcurrentLinkedQueue<Pair<ShipId?, ShipId?>>()
 
     private val shipToLiquidOverlap = ConcurrentHashMap<Long, Double>()
 
@@ -356,12 +356,20 @@ class GameToPhysicsAdapter {
         return joints.byShip.mapValues { it.value.toSet() }
     }
 
-    fun enableCollisionBetween(shipA: ShipId, shipB: ShipId) {
-        enablePairs.add(shipA to shipB)
-    }
+    /** A null endpoint uses the ground of this adapter's physics level. */
+    fun enableCollisionBetween(shipA: ShipId, shipB: ShipId) = queueCollision(shipA, shipB, enablePairs)
+    fun enableCollisionBetween(shipA: ShipId?, shipB: ShipId) = queueCollision(shipA, shipB, enablePairs)
+    fun enableCollisionBetween(shipA: ShipId, shipB: ShipId?) = queueCollision(shipA, shipB, enablePairs)
+    fun enableCollisionBetween(shipA: ShipId?, shipB: ShipId?) = queueCollision(shipA, shipB, enablePairs)
 
-    fun disableCollisionBetween(shipA: ShipId, shipB: ShipId) {
-        disablePairs.add(shipA to shipB)
+    /** A null endpoint uses the ground of this adapter's physics level. */
+    fun disableCollisionBetween(shipA: ShipId, shipB: ShipId) = queueCollision(shipA, shipB, disablePairs)
+    fun disableCollisionBetween(shipA: ShipId?, shipB: ShipId) = queueCollision(shipA, shipB, disablePairs)
+    fun disableCollisionBetween(shipA: ShipId, shipB: ShipId?) = queueCollision(shipA, shipB, disablePairs)
+    fun disableCollisionBetween(shipA: ShipId?, shipB: ShipId?) = queueCollision(shipA, shipB, disablePairs)
+
+    private fun queueCollision(shipA: ShipId?, shipB: ShipId?, pairs: ConcurrentLinkedQueue<Pair<ShipId?, ShipId?>>) {
+        if (shipA != shipB) pairs.add(shipA to shipB)
     }
 
     /**

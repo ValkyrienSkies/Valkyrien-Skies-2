@@ -26,6 +26,15 @@ configurations {
 tasks.named("classes") { dependsOn("prepareArchitecturyTransformer") }
 
 loom {
+    runs {
+        gameTestServer {
+            server()
+            property "fabric-api.gametest", "true"
+            property "fabric-api.gametest.report-file", file("build/gametest/results.xml").absolutePath
+            runDir "build/gametest"
+        }
+    }
+
     accessWidenerPath = project(":common").loom.accessWidenerPath
 }
 
@@ -45,6 +54,8 @@ if (rootProject.sodium_runtime == "backport") {
         }
     }
 }
+
+apply from: '../gradle-scripts/gametest.gradle'
 
 dependencies {
     testImplementation "org.junit.jupiter:junit-jupiter-api:5.8.1"

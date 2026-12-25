@@ -65,6 +65,7 @@ import org.valkyrienskies.mod.common.render.light.ShipShadowUniforms;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.compat.VSRenderer;
+import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.compat.lod.LodDepth;
@@ -92,6 +93,8 @@ public final class ShipBatchRenderer {
     private static final float SHADER_PACK_FAR_TERRAIN_FRACTION = 0.5f;
     private boolean frameShaderPack;
     private final Matrix4f shaderPackModelView = new Matrix4f();
+    private final LodCompat.ShipLodFade shaderPackFade = new LodCompat.ShipLodFade();
+    private float shaderPackDistance;
 
     private final ArrayList<ShipFrameData> frameData = new ArrayList<>();
     private final ArrayList<ShipFrameData> translucentShips = new ArrayList<>();
@@ -346,6 +349,7 @@ public final class ShipBatchRenderer {
         final BlockRenderDispatcher dispatcher = Minecraft.getInstance().getBlockRenderer();
         presentScratch.clear();
 
+        drawOrder.clear();
         drawScratch.clear();
         // Under a shader pack, Sodium draws the loaded ships with the pack's terrain programs, except the far ones.
         frameShaderPack = ShipRenderConfig.shaderPackActive();
@@ -363,6 +367,13 @@ public final class ShipBatchRenderer {
             }
             final long id = ship.getId();
             final boolean meshed = !frameShaderPack && usesMesh(level, ship);
+            if (!frameShaderPack && !meshed && ShipRendererKt.getUsesFlywheelHull(ship)) {
+                final ShipRenderObject renderer = FlywheelCompat.INSTANCE.blockEntityRenderer(ship);
+                if (!renderer.getBlockEntities(level).isEmpty()) {
+                    drawOrder.add(renderer);
+                }
+                continue;
+            }
             final boolean drawnFar = !meshed && !nested && farTerrainShips.contains(id);
             // Under a shader pack, Sodium also draws the batched renderer's ships.
             final boolean terrainPath = ShipRendererKt.getUsesTerrainChunkRenderer(ship)
@@ -410,7 +421,6 @@ public final class ShipBatchRenderer {
                     }
                 }
             }
-            drawOrder.clear();
             for (final ShipRenderObject ship : ships.values()) {
                 if (drawScratch.contains(ship.ship.getId())) {
                     drawOrder.add(ship);
@@ -740,6 +750,7 @@ public final class ShipBatchRenderer {
             }
         } finally {
             if (applied) {
+                shaderPackFade.restore();
                 if (shader.CHUNK_OFFSET != null) shader.CHUNK_OFFSET.set(0.0f, 0.0f, 0.0f);
                 shader.clear();
             }
@@ -758,6 +769,7 @@ public final class ShipBatchRenderer {
             shader.MODEL_VIEW_MATRIX.set(shaderPackModelView.set(data.modelView).translate(offsetX, offsetY, offsetZ));
         }
         shader.apply();
+        shaderPackFade.apply(shader.getId(), shaderPackDistance);
     }
 
     private void updateShipFog() {
@@ -1319,6 +1331,8 @@ public final class ShipBatchRenderer {
 
         final float overpaint = LodCompat.overpaintDistanceBlocks();
         final double overpaintSq = Float.isFinite(overpaint) ? (double) overpaint * overpaint : Double.POSITIVE_INFINITY;
+        final boolean shaderPackLod = frameShaderPack && LodCompat.renderDistanceBlocks() > 0;
+        double farthestShipSq = 0.0;
         DistantShips.buildPendingMeshes(currentLevel, Minecraft.getInstance().getBlockRenderer(),
             compiler, animatedSpriteIndex, viewFrustum, camX, camY, camZ, currentFrameToken);
         final Vector3d camScratch = cameraInShip;
@@ -1459,9 +1473,11 @@ public final class ShipBatchRenderer {
                 hasPieces |= piece != null;
                 hasBlended |= data.blended;
 
-                final double farthestSq = overpaintSq != Double.POSITIVE_INFINITY || lodNearClipSq != Double.POSITIVE_INFINITY
+                final double farthestSq = shaderPackLod || overpaintSq != Double.POSITIVE_INFINITY
+                    || lodNearClipSq != Double.POSITIVE_INFINITY
                     ? VSClientGameUtils.farthestCornerDistanceSq(worldAABB, camX, camY, camZ)
                     : 0.0;
+                if (shaderPackLod) farthestShipSq = Math.max(farthestShipSq, farthestSq);
                 if (overpaintSq != Double.POSITIVE_INFINITY && farthestSq > overpaintSq) {
                     data.deferred = true;
                     hasDeferredShips = true;
@@ -1484,6 +1500,7 @@ public final class ShipBatchRenderer {
                 data.featureMask = features;
             }
         }
+        shaderPackDistance = (float) Math.sqrt(farthestShipSq);
         while (frameData.size() > count) {
             frameData.remove(frameData.size() - 1);
         }

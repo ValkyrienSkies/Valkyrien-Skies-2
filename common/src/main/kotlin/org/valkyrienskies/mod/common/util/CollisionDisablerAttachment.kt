@@ -49,14 +49,12 @@ class CollisionDisablerAttachment : ShipPhysicsListener, ICopyableAttachment {
     override fun physTick(
         physShip: PhysShip, physLevel: PhysLevel
     ) {
-        dirty.pollUntilEmpty { pair ->
-            val other = if (pair.first == -1L) dimensionToGroundBodyIdImmutable[physLevel.dimension] else pair.first
-            other?.let {
-                if (pair.second) {
-                    physLevel.disableCollisionBetween(physShip.id, other)
-                } else {
-                    physLevel.enableCollisionBetween(physShip.id, other)
-                }
+        dirty.pollUntilEmpty { (id, disabled) ->
+            val other = id.takeUnless { it == -1L }
+            if (disabled) {
+                physLevel.disableCollisionBetween(physShip.id, other)
+            } else {
+                physLevel.enableCollisionBetween(physShip.id, other)
             }
         }
     }

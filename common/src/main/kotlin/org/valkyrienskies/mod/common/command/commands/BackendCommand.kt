@@ -12,6 +12,7 @@ import org.valkyrienskies.core.impl.api_impl.config.ConfigPhysicsBackendType
 import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.vsPipeline
 
 object BackendCommand {
     private const val LOD_CURRENT_MESSAGE = "command.valkyrienskies.lod.current"
@@ -109,6 +110,12 @@ object BackendCommand {
     }
 
     private fun setBackend(source: CommandSourceStack, backend: ConfigPhysicsBackendType): Int {
+        val blocker = source.server.vsPipeline.backendSwitchBlocker(backend)
+        if (blocker != null) {
+            source.sendFailure(translatable("command.valkyrienskies.backend.blocked.${blocker.name.lowercase()}", backend.name))
+            return 0
+        }
+
         VSCoreConfig.SERVER.physics.physicsBackend = backend
         (VSConfigUpdater.forgeConfigValuesMap["physicsBackend"] as ForgeConfigSpec.ConfigValue<String>).set(backend.name)
 
