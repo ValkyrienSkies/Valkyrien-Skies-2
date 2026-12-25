@@ -17,7 +17,10 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.world.MappedShipHit;
 
 @Pseudo
-@Mixin(targets = "com.gregtechceu.gtceu.common.item.CoverPlaceBehavior", remap = false)
+@Mixin(targets = {
+    "com.gregtechceu.gtceu.common.item.CoverPlaceBehavior",
+    "com.gregtechceu.gtceu.common.item.behavior.CoverPlaceBehavior"
+}, remap = false)
 public abstract class MixinCoverPlaceBehavior {
 
     @WrapOperation(

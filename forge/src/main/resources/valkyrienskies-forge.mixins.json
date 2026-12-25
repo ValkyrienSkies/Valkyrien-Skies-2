@@ -25,6 +25,7 @@
     "compat.enhancedai.MixinMineTowardsTargetGoal",
     "compat.fairylights.MixinConnection",
     "compat.gtceu.GTUtilInvoker",
+    "compat.gtceu.MixinCombinedDirectionalConfigurator",
     "compat.gtceu.MixinCoverPlaceBehavior",
     "compat.immersivengineering.MixinBlockEntityInventory",
     "compat.legendarysurvivaloverhaul.MixinBlockModifier",

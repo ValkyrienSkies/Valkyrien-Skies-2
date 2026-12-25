@@ -169,6 +169,7 @@ dependencies {
     modCompileOnly("maven.modrinth:entitytexturefeatures:7.0.6-forge-1.20.1")
 
     modCompileOnly("curse.maven:vista-1368607:7929283")
+    modCompileOnly("maven.modrinth:B1CBVXHX:ZED9HBe4") { transitive = false }
 
     modCompileOnly("maven.modrinth:create-utilities:0.2.0+1.20.1")
     modCompileOnly("teamreborn:energy:${energy_version}") {
