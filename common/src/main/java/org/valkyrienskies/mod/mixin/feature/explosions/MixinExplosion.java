@@ -27,6 +27,7 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.util.GameToPhysicsAdapter;
+import org.valkyrienskies.mod.common.util.ShipExplosionForce;
 import org.valkyrienskies.mod.common.world.ExplosionBlockLookup;
 import org.valkyrienskies.mod.mixinducks.feature.explosions.ShipExplosion;
 
@@ -120,20 +121,9 @@ public abstract class MixinExplosion implements ShipExplosion {
 
                     // clipIncludeShips back-projects ship hits to world coordinates here.
                     final Vec3 hitWorld = result.getLocation();
-                    final double dx = hitWorld.x - origin.x;
-                    final double dy = hitWorld.y - origin.y;
-                    final double dz = hitWorld.z - origin.z;
-                    final double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                    if (distance < 1.0e-9 || distance >= this.radius * 2.0) {
-                        continue;
-                    }
-                    // Vanilla's entity knockback falloff: linear from 1.0 at center to 0.0 at 2*radius.
-                    final double distanceMult = 1.0 - distance / (this.radius * 2.0);
-                    final double scale = blastForce * powerMult * distanceMult / distance;
-                    final Vector3d forceInWorld = new Vector3d(dx * scale, dy * scale, dz * scale);
-                    if (!forceInWorld.isFinite()) {
-                        continue;
-                    }
+                    final Vector3d forceInWorld = ShipExplosionForce.atWorldHit(origin, hitWorld, this.radius,
+                        blastForce * powerMult);
+                    if (forceInWorld == null) continue;
                     final Vector3d posInWorld = new Vector3d(hitWorld.x, hitWorld.y, hitWorld.z);
 
                     final GameToPhysicsAdapter forceApplier =
