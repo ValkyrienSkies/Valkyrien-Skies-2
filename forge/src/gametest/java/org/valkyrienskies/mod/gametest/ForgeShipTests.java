@@ -36,6 +36,16 @@ public final class ForgeShipTests {
     }
 
     @GameTest(template = "empty")
+    public static void pathTargetsTopOfDeck(final GameTestHelper helper) {
+        ShipChecks.pathTargetsTopOfDeck(helper);
+    }
+
+    @GameTest(template = "empty")
+    public static void terrainMatchesBlockStates(final GameTestHelper helper) {
+        ShipChecks.terrainMatchesBlockStates(helper);
+    }
+
+    @GameTest(template = "empty")
     public static void deletingShipClearsBlocks(final GameTestHelper helper) {
         ShipChecks.deletingShipClearsBlocks(helper);
     }

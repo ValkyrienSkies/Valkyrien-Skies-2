@@ -33,6 +33,16 @@ public final class FabricShipTests implements FabricGameTest {
     }
 
     @GameTest(batch = BATCH, template = EMPTY_STRUCTURE)
+    public void pathTargetsTopOfDeck(final GameTestHelper helper) {
+        ShipChecks.pathTargetsTopOfDeck(helper);
+    }
+
+    @GameTest(batch = BATCH, template = EMPTY_STRUCTURE)
+    public void terrainMatchesBlockStates(final GameTestHelper helper) {
+        ShipChecks.terrainMatchesBlockStates(helper);
+    }
+
+    @GameTest(batch = BATCH, template = EMPTY_STRUCTURE)
     public void deletingShipClearsBlocks(final GameTestHelper helper) {
         ShipChecks.deletingShipClearsBlocks(helper);
     }

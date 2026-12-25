@@ -8,17 +8,23 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
+import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
+import org.joml.Vector3i;
 import org.valkyrienskies.core.api.ships.ServerShip;
+import org.valkyrienskies.mod.common.BlockStateInfo;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.assembly.ShipAssembler;
@@ -167,6 +173,46 @@ final class ShipChecks {
             }
             helper.succeed();
         });
+    }
+
+    static void pathTargetsTopOfDeck(final GameTestHelper helper) {
+        final Deck deck = assemble(helper);
+        helper.runAfterDelay(12, () -> {
+            try {
+                final Pig pig = new Pig(EntityType.PIG, deck.level);
+                pig.moveTo(Vec3.atBottomCenterOf(deck.origin.west().above()));
+                pig.setOnGround(true);
+                final var path = pig.getNavigation().createPath(deck.origin.east(), 0);
+                helper.assertTrue(path != null && path.canReach(), "No path across deck");
+                helper.assertTrue(path.getTarget().equals(deck.origin.east().above()), "Path targets the hull");
+            } finally {
+                deck.delete();
+            }
+            helper.succeed();
+        });
+    }
+
+    static void terrainMatchesBlockStates(final GameTestHelper helper) {
+        final var biomes = helper.getLevel().registryAccess().registryOrThrow(Registries.BIOME);
+        final var core = ValkyrienSkiesMod.getVsCore();
+        final var pos = new Vector3i(-18, -2, 45);
+        final var cache = BlockStateInfo.INSTANCE.getCache();
+        for (final int size : new int[]{1, 4, 17, 256, 320}) {
+            final var section = new LevelChunkSection(biomes);
+            final var expected = core.newDenseTerrainUpdateBuilder(pos.x, pos.y, pos.z);
+            for (int i = 0; i < 4096; i++) {
+                final int x = i & 15;
+                final int y = i >> 8;
+                final int z = (i >> 4) & 15;
+                final var state = Block.stateById(i * 37 % size);
+                section.setBlockState(x, y, z, state, false);
+                final var info = cache.get(state);
+                expected.addBlock(x, y, z, info == null ? core.getBlockTypes().getAir() : info.getSecond());
+            }
+            helper.assertTrue(expected.build().equals(VSGameUtilsKt.toDenseVoxelUpdate(section, pos)),
+                "Terrain differs from block states for palette size " + size);
+        }
+        helper.succeed();
     }
 
     static void deletingShipClearsBlocks(final GameTestHelper helper) {
