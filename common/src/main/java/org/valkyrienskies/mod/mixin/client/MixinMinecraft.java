@@ -36,6 +36,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.internal.world.VsiClientShipWorld;
 import org.valkyrienskies.core.internal.world.VsiPipeline;
+import org.valkyrienskies.mod.client.debug.ShipDebugRenderer;
 import org.valkyrienskies.mod.client.network.VsNetworkClient;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientCreator;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientProvider;
@@ -212,7 +213,7 @@ public abstract class MixinMinecraft
     @Override
     public void createShipObjectWorldClient() {
         if (shipObjectWorld != null) {
-            throw new IllegalStateException("shipObjectWorld was not null when it should be null?");
+            vs$clearShipWorld();
         }
         shipObjectWorld = ValkyrienSkiesMod
             .getVsCoreClient()
@@ -241,11 +242,16 @@ public abstract class MixinMinecraft
     )
     private void postClearLevel(final CallbackInfo ci) {
         VsNetworkClient.detach();
+        vs$clearShipWorld();
+    }
+
+    @Unique
+    private void vs$clearShipWorld() {
         ClientShipMovement.INSTANCE.clear();
         ShipPieceRenderFrames.clear();
         FluidParcelRenderer.clear();
         ClientFluidTypes.clear();
-        org.valkyrienskies.mod.client.debug.ShipDebugRenderer.clear();
+        ShipDebugRenderer.clear();
         DistantShips.onDisconnect();
         if (shipObjectWorld != null) {
             deleteShipObjectWorldClient();

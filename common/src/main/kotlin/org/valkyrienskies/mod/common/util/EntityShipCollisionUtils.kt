@@ -144,7 +144,8 @@ object EntityShipCollisionUtils {
         if (level is ServerLevel || (level.isClientSide && level is ClientLevel)) {
             // The player's own tick count: a new client level's game time jumps when the server's time arrives
             val currentTick = entity.tickCount.toLong()
-            if (level.isClientSide && level is ClientLevel && !level.shipObjectWorld.isSyncedWithServer) {
+            if (level.isClientSide && level is ClientLevel && vsCore.networkHost.clientSessionActive &&
+                !level.shipObjectWorld.isSyncedWithServer) {
                 return shouldBlockPlayerForClientShipSync(entity, currentTick)
             }
 

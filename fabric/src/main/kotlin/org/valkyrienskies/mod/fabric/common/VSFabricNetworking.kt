@@ -8,7 +8,6 @@ import net.fabricmc.fabric.api.networking.v1.PacketByteBufs
 import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents
 import net.fabricmc.fabric.api.networking.v1.ServerLoginNetworking
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking
-import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.network.chat.Component
 import net.minecraft.resources.ResourceLocation
@@ -67,12 +66,7 @@ class VSFabricNetworking(
         ServerLoginConnectionEvents.DISCONNECT.register { handler, _ -> pendingLogins.remove(handler) }
         ServerLoginNetworking.registerGlobalReceiver(VsNetworkPlatform.HANDSHAKE_ID) { _, handler, understood, buf, _, _ ->
             val handshake = pendingLogins.remove(handler) ?: return@registerGlobalReceiver
-            if (!understood) {
-                if (!FabricLoader.getInstance().isModLoaded("fabricproxy-lite")) {
-                    handler.disconnect(Component.literal(handshake.outdatedClientReason))
-                }
-                return@registerGlobalReceiver
-            }
+            if (!understood) return@registerGlobalReceiver
             val connection = (handler as ServerLoginPacketListenerImplAccessor).`valkyrienskies$getConnection`()
             VsNetworkPlatform.finishLogin(connection, handshake, buf)
                 ?.let { reason -> handler.disconnect(Component.literal(reason)) }
