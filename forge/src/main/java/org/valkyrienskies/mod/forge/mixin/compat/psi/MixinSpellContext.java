@@ -9,12 +9,18 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.forge.compat.psi.ShipSpellContext;
 
 @Pseudo
 @Mixin(targets = "vazkii.psi.api.spell.SpellContext", remap = false)
-public abstract class MixinSpellContext {
+public abstract class MixinSpellContext implements ShipSpellContext {
 
     @Shadow public Entity focalPoint;
+
+    @Override
+    public Entity vs$getFocalPoint() {
+        return focalPoint;
+    }
 
     @WrapOperation(
         method = "isInRadius(DDD)Z",
