@@ -67,6 +67,7 @@ import org.valkyrienskies.mod.common.util.DimensionIdProvider
 import org.valkyrienskies.mod.common.util.EntityDragger.serversidePosition
 import org.valkyrienskies.mod.common.util.ClippedShipBox
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
+import org.valkyrienskies.mod.common.util.ShipCollisionQuery
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
 import org.valkyrienskies.mod.common.util.set
 import org.valkyrienskies.mod.common.util.toJOML
@@ -320,7 +321,15 @@ internal fun collisionBottomInBlockSpace(entity: Entity?, pos: BlockPos, bottom:
     val piece = level.allShips.getSplitPieces(ship.id).minByOrNull { it.squaredDistanceToCell(pos, entity.position()) }
     val bounds = entity.boundingBox.toJOML()
     bounds.translate(0.0, bottom - bounds.minY, 0.0)
-    return bounds.transform(piece?.worldToShip ?: ship.worldToShip).minY
+    val info = (entity as? IEntityDraggingInformationProvider)?.draggingInformation
+    val previous = info?.dragStartTransform?.takeIf { info.lastShipStoodOn == ship.id && info.supportPiece === piece }
+    val transform = previous ?: piece?.worldToShip ?: ship.worldToShip
+    if (transform.m01() == 0.0 && transform.m21() == 0.0) return bounds.transform(transform).minY
+    val local = bounds.transform(transform, AABBd())
+    if (local.minX >= pos.x && local.maxX <= pos.x + 1.0 && local.minZ >= pos.z && local.maxZ <= pos.z + 1.0
+    ) return local.minY
+    val bottomOverBlock = ShipCollisionQuery.bottomOverBlock(transform, bounds, pos.x, pos.z)
+    return if (bottomOverBlock.isFinite()) bottomOverBlock else local.minY
 }
 
 private fun getShipObjectManagingPosImpl(world: Level?, chunkX: Int, chunkZ: Int): LoadedShip? {

@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.common.util
 
+import org.joml.Matrix4d
+import org.joml.Matrix4dc
 import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.valkyrienskies.core.api.bodies.properties.BodyTransform
@@ -15,13 +17,13 @@ class EntityDraggingInformation {
     var addedMovementLastTick: Vector3dc = Vector3d()
     var presentedDragShip: ShipId? = null
     // Completed interval, not current gameplay support. Landing can clear the latter before drawing.
-    data class PieceDrag(val previous: org.joml.Matrix4dc, val current: ShipPhysicalPiece, val beforeYaw: Double, val turn: Double) {
+    data class PieceDrag(val previous: Matrix4dc, val current: ShipPhysicalPiece, val beforeYaw: Double, val turn: Double) {
         fun position(from: Vector3dc, to: Vector3dc, frame: ShipPhysicalPiece, t: Double): Vector3d =
             ShipDraggingMath.renderPosition(from, to, previous, current.worldToShip, frame.shipToWorld, t)
 
         fun yaw(frame: ShipPhysicalPiece, t: Double): Double {
             if (t == 0.0 || t == 1.0) return 0.0
-            val start = previous.invert(org.joml.Matrix4d()).getUnnormalizedRotation(Quaterniond()).normalize()
+            val start = previous.invert(Matrix4d()).getUnnormalizedRotation(Quaterniond()).normalize()
             val shown = frame.shipToWorld.getUnnormalizedRotation(Quaterniond()).normalize()
             return ShipDraggingMath.wrapDegrees(ShipDraggingMath.draggedYaw(start, shown, beforeYaw) - t * turn)
         }
@@ -46,6 +48,7 @@ class EntityDraggingInformation {
     var supportPiece: ShipPhysicalPiece? = null
         internal set
     internal var sneakingSupport: BodyTransform? = null
+    internal var dragStartTransform: Matrix4dc? = null
     internal var lastDragPiece: ShipPhysicalPiece? = null
     internal var lastPieces: List<ShipPhysicalPiece> = emptyList()
 

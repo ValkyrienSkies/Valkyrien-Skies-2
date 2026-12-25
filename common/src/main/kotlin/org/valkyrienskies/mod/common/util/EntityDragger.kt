@@ -134,8 +134,12 @@ object EntityDragger {
                     movement = keepSneakingPlayerOnShip(entity, ship, movement, previous, piece, lastSupport)
                 }
                 if (movement.isFinite) {
-                    val collision = if (entity.noPhysics) null else
+                    val collision = if (entity.noPhysics) null else try {
+                        info.dragStartTransform = previousToLocal
                         EntityShipCollisionUtils.adjustShipDraggingMovement(entity, ship.id, movement, piece)
+                    } finally {
+                        info.dragStartTransform = null
+                    }
                     val clipped = collision?.movement ?: movement
                     entity.setPos(entity.x + clipped.x(), entity.y + clipped.y(), entity.z + clipped.z())
                     val controllingPlayer = (entity as? ServerPlayer) ?: (entity.controllingPassenger as? ServerPlayer)

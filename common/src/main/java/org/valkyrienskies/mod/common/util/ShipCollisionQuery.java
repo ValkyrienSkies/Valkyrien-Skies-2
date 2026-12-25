@@ -5,6 +5,7 @@ import java.util.List;
 import org.joml.Matrix4d;
 import org.joml.Matrix4dc;
 import org.joml.Vector3d;
+import org.joml.primitives.AABBdc;
 
 /**
  * A snapshot of nearby ship collision boxes, reused for one movement's support checks.
@@ -181,8 +182,8 @@ public final class ShipCollisionQuery {
                     || maxY - EPSILON <= box.center.y - box.worldHalfExtents.y) {
                     continue;
                 }
-                final double height = ship.supportHeight(box, dx, dz, halfX, halfZ, minY, maxY);
-                if (!Double.isNaN(height)) {
+                final double height = ship.verticalLimit(box, dx, dz, halfX, halfZ, false);
+                if (height > minY + EPSILON && height < maxY - EPSILON) {
                     if (!highest) {
                         return height;
                     }
@@ -191,6 +192,13 @@ public final class ShipCollisionQuery {
             }
         }
         return result;
+    }
+
+    public static double bottomOverBlock(final Matrix4dc worldToShip, final AABBdc bounds, final int x, final int z) {
+        final ShipShapes shapes = new ShipShapes(worldToShip);
+        shapes.addBox(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ());
+        final Box box = shapes.boxes.get(0);
+        return shapes.verticalLimit(box, x + 0.5 - box.center.x, z + 0.5 - box.center.z, 0.5, 0.5, true);
     }
 
     static double standingInset(final double height) {
@@ -264,8 +272,8 @@ public final class ShipCollisionQuery {
             boxes.add(new Box(center, worldHalfExtents, radii, null));
         }
 
-        private double supportHeight(final Box box, final double dx, final double dz,
-            final double halfX, final double halfZ, final double minY, final double maxY) {
+        private double verticalLimit(final Box box, final double dx, final double dz,
+            final double halfX, final double halfZ, final boolean fromBelow) {
             // SAT for a horizontal footprint swept vertically through the box. The
             // upper end of the intersection interval is the first surface hit from
             // above. Merely intersecting a lower walkable face would also accept a
@@ -295,9 +303,8 @@ public final class ShipCollisionQuery {
                     return Double.NaN;
                 }
             }
-            final double surfaceY = box.center.y + top;
-            return topNormalY >= MIN_WALKABLE_NORMAL_Y && surfaceY > minY + EPSILON && surfaceY < maxY - EPSILON
-                ? surfaceY : Double.NaN;
+            if (fromBelow) return box.center.y + bottom;
+            return topNormalY >= MIN_WALKABLE_NORMAL_Y ? box.center.y + top : Double.NaN;
         }
     }
 
