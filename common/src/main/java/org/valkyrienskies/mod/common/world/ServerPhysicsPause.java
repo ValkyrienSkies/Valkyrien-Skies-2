@@ -6,6 +6,14 @@ public final class ServerPhysicsPause {
     private boolean worldTicked;
     private boolean paused;
 
+    public ServerPhysicsPause() {
+        this(false);
+    }
+
+    public ServerPhysicsPause(final boolean initiallyPaused) {
+        paused = initiallyPaused;
+    }
+
     public void beforeWorldTick(final VsiPipeline pipeline) {
         worldTicked = true;
         if (paused) {

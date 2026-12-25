@@ -19,7 +19,6 @@ import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.BlockHitResult;
@@ -35,12 +34,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.internal.world.VsiClientShipWorld;
-import org.valkyrienskies.core.internal.world.VsiPipeline;
 import org.valkyrienskies.mod.client.debug.ShipDebugRenderer;
 import org.valkyrienskies.mod.client.network.VsNetworkClient;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientCreator;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientProvider;
-import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager;
 import org.valkyrienskies.mod.common.fluid.FloodedFluidClientCache;
@@ -68,10 +65,6 @@ public abstract class MixinMinecraft
 
     @Shadow
     private boolean pause;
-
-    @Shadow
-    @Nullable
-    public abstract IntegratedServer getSingleplayerServer();
 
     @Shadow
     public ClientLevel level;
@@ -194,20 +187,6 @@ public abstract class MixinMinecraft
             DistantShips.tick((Minecraft) (Object) this);
         }
         VsNetworkClient.flush();
-    }
-
-    @Inject(
-        method = "runTick",
-        at = @At(value = "TAIL")
-    )
-    public void setGamePause(final boolean pauseOnly, final CallbackInfo ci) {
-        final IShipObjectWorldServerProvider provider = (IShipObjectWorldServerProvider) getSingleplayerServer();
-        if (provider != null) {
-            final VsiPipeline pipeline = provider.getVsPipeline();
-            if (pipeline != null) {
-                pipeline.setArePhysicsRunning(!this.pause);
-            }
-        }
     }
 
     @Override

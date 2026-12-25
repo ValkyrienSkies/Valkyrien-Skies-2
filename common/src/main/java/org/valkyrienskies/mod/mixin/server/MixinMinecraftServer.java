@@ -117,7 +117,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     private VsiPipeline vsPipeline;
 
     @Unique
-    private final ServerPhysicsPause vs$physicsPause = new ServerPhysicsPause();
+    private ServerPhysicsPause vs$physicsPause;
 
     @Unique
     private Set<String> loadedLevels = new HashSet<>();
@@ -202,6 +202,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
 
         // Create ship world and VS Pipeline
         vsPipeline = shipSavedData.getPipeline();
+        vs$physicsPause = new ServerPhysicsPause(!MinecraftServer.class.cast(this).isDedicatedServer());
         fluidOutflowManager = shipSavedData.getFluidOutflowManager();
         fractionalFluidSources = shipSavedData.getFractionalFluidSources();
         fluidBlockInteractions = shipSavedData.getFluidBlockInteractions();
@@ -246,7 +247,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         target = "Lnet/minecraft/server/MinecraftServer;tickServer(Ljava/util/function/BooleanSupplier;)V",
         shift = Shift.AFTER))
     private void vs$afterServerTick(final CallbackInfo ci) {
-        if (vsPipeline != null && MinecraftServer.class.cast(this).isDedicatedServer()) {
+        if (vsPipeline != null) {
             vs$physicsPause.afterServerTick(vsPipeline);
         }
     }
@@ -254,7 +255,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     @WrapOperation(method = "tickServer", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/server/MinecraftServer;tickChildren(Ljava/util/function/BooleanSupplier;)V"))
     private void vs$tickWorlds(final MinecraftServer server, final BooleanSupplier hasTimeLeft, final Operation<Void> tick) {
-        if (server.isDedicatedServer()) vs$physicsPause.beforeWorldTick(vsPipeline);
+        vs$physicsPause.beforeWorldTick(vsPipeline);
         vs$preTick();
         tick.call(server, hasTimeLeft);
         vs$postTick();
