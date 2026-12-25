@@ -55,7 +55,7 @@ public enum HosePulleyMode implements INamedIconOptions {
 
     public BlockPos resolve(final Level level, final BlockPos origin, final BlockPos target) {
         return switch (this) {
-            case AUTOMATIC -> HoseTarget.resolve(level, origin, target);
+            case AUTOMATIC -> HoseTarget.fillRoot(level, origin, target, null);
             case SHIP -> target;
             case WORLD -> BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(level, Vec3.atCenterOf(target)));
         };
