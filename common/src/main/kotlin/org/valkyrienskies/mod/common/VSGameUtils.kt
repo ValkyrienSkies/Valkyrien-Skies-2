@@ -181,10 +181,12 @@ val Player.playerWrapper get() = (this as PlayerDuck).vs_getPlayer()
  * Like [Entity.squaredDistanceTo] except the destination is transformed into world coordinates if it is a ship
  */
 fun Entity.squaredDistanceToInclShips(x: Double, y: Double, z: Double): Double {
-    val pos = if (getShipMountedTo(this) != null) getShipMountedToData(
-        this, null
-    )!!.mountPosInShip.toMinecraft() else this.serversidePosition()
-    return level().squaredDistanceBetweenInclShips(x, y, z, pos.x, pos.y, pos.z)
+    val level = level()
+    if (vehicle == null && level.allShips.isEmpty()) {
+        return serversidePosition().distanceToSqr(x, y, z)
+    }
+    val pos = getShipMountedToData(this)?.mountPosInShip?.toMinecraft() ?: serversidePosition()
+    return level.squaredDistanceBetweenInclShips(x, y, z, pos.x, pos.y, pos.z)
 }
 
 /**
