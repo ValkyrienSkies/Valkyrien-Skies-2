@@ -7,6 +7,7 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.piston.PistonMovingBlockEntity
 import net.minecraft.world.phys.AABB
+import net.minecraft.world.phys.shapes.VoxelShape
 import org.joml.Matrix4d
 import org.joml.Vector3d
 import org.joml.Vector3dc
@@ -14,6 +15,7 @@ import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.api.world.properties.DimensionId
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
+import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
@@ -202,7 +204,7 @@ object PistonShipPush {
         val local = target.worldToShip.transformPosition(centerWorld, Vector3d())
         val closest = Vector3d()
         var distance = Double.POSITIVE_INFINITY
-        for (shape in level.getBlockCollisions(null, bounds)) {
+        fun consider(shape: VoxelShape) {
             shape.forAllBoxes { x0, y0, z0, x1, y1, z1 ->
                 if (!contact.intersects(x0, y0, z0, x1, y1, z1)) return@forAllBoxes
                 val px = local.x.coerceIn(x0, x1)
@@ -213,6 +215,16 @@ object PistonShipPush {
                     closest.set(px, py, pz)
                     distance = candidate
                 }
+            }
+        }
+        for (shape in level.getBlockCollisions(null, bounds)) consider(shape)
+        if (!distance.isFinite()) {
+            val first = BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ)
+            val last = BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ)
+            for (pos in BlockPos.betweenClosed(first, last)) {
+                val chunk = level.getChunkForCollisions(pos.x shr 4, pos.z shr 4) ?: continue
+                val shape = MassDatapackResolver.physicsOnlyShape(chunk.getBlockState(pos), level, pos) ?: continue
+                consider(shape.move(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble()))
             }
         }
         return if (distance.isFinite()) target.shipToWorld.transformPosition(closest) else null

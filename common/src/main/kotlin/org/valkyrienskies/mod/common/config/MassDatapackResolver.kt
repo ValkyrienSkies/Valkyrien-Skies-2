@@ -82,6 +82,12 @@ object MassDatapackResolver : BlockStateInfoProvider {
     fun getBlockStateFriction(blockState: BlockState): Double? =
         map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.friction
 
+    internal fun physicsOnlyShape(state: BlockState, level: BlockGetter, pos: BlockPos): VoxelShape? {
+        if (!state.isSolid || !state.getCollisionShape(level, pos).isEmpty ||
+            map[BuiltInRegistries.BLOCK.getKey(state.block)]?.noCollision == true) return null
+        return state.getShape(level, pos)
+    }
+
     fun getBlockStateElasticity(blockState: BlockState): Double? =
         map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.elasticity
 
