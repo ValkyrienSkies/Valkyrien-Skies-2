@@ -531,6 +531,8 @@
     "feature.vs2_alpha_hud.MixinGui",
     "feature.world_weather.MixinLevelRenderer",
     "mod_compat.ae2.MixinRenderBlockOutlineHook",
+    "mod_compat.chunksfadein.MixinFader",
+    "mod_compat.chunksfadein.MixinLegacyRenderSection",
     "mod_compat.create.blockentity.MixinBlazeBurnerBlockEntity",
     "mod_compat.create.client.MixinAABBOutline",
     "mod_compat.create.client.MixinAbstractContraptionEntityClient",

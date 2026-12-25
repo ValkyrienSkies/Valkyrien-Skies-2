@@ -29,12 +29,12 @@ uniform usamplerBuffer u_VsBiomeLut;
 #ifdef VS_NATIVE_SHIP_COLOR
 uniform sampler2D u_LightTex;
 #endif
+out vec4 v_Color;
 #ifdef VS_MATERIAL_TERRAIN
 uniform vec3 vs_MaterialOrigin;
 out vec3 vs_ShipPos;
 #endif
 
-out vec4 v_Color;
 out vec2 v_TexCoord;
 out vec2 v_BakedLightCoord;
 // Camera-relative WORLD pos; FSH reads it (+ u_VsRenderOrigin) to recover
@@ -61,7 +61,6 @@ flat out int v_IsFullbright;
 // non-biome quads so the FSH multiply is a no-op.
 out vec3 v_VertexBiomeTint;
 
-out float v_MaterialMipBias;
 #ifdef USE_FRAGMENT_DISCARD
 out float v_MaterialAlphaCutoff;
 #endif
@@ -153,6 +152,7 @@ vec3 vs_faceSlotToNormal(uint slot) {
 #ifdef VS_NATIVE_PIECE
 out vec3 vs_PiecePos;
 #endif
+out float v_MaterialMipBias;
 
 void main() {
     _vert_init();

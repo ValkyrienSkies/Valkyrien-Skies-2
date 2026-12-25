@@ -33,6 +33,7 @@ import org.valkyrienskies.core.internal.world.VsiClientShipWorld
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.compat.sodium.SodiumCompat
 import net.minecraft.SharedConstants
 import net.minecraft.server.Bootstrap
 import net.minecraft.client.multiplayer.ClientChunkCache
@@ -45,7 +46,9 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite
 import net.minecraft.resources.ResourceLocation
 import org.joml.Vector3d
 import org.joml.primitives.AABBd
+import java.io.File
 import java.util.function.Function
+import java.util.zip.ZipFile
 
 /** Run with -PfluidGlTests=true on a machine with an OpenGL 3.3 driver. No visible window. */
 @EnabledIfSystemProperty(named = "vs.test.fluidGL", matches = "true")
@@ -630,7 +633,7 @@ class FluidOcclusionShaderTest {
 
             // Optional independent before/after reproduction using the exact archived production shader.
             System.getenv("FLUID_MASK_BASELINE_SHADER")?.let { source ->
-                val baseline = program(vertex, expandImports(java.io.File(source).readText()))
+                val baseline = program(vertex, expandImports(File(source).readText()))
                 try {
                     bindProgram(baseline)
                     pixel(baseline, queries.getValue(40), false)
@@ -1049,8 +1052,8 @@ class FluidOcclusionShaderTest {
 
     private fun verifyInstalledTerrainShaders() {
         val jars = System.getenv("VS_FLUID_RENDERER_JARS") ?: return
-        val root = System.getenv("VS_FLUID_SOURCE_ROOT")?.let { java.io.File(it) }
-        for (path in jars.split(java.io.File.pathSeparator)) java.util.zip.ZipFile(path).use { jar ->
+        val root = System.getenv("VS_FLUID_SOURCE_ROOT")?.let { File(it) }
+        for (path in jars.split(File.pathSeparator)) ZipFile(path).use { jar ->
             fun read(name: String): String = jar.getInputStream(jar.getEntry(name)
                 ?: error("Missing $name in $path")).bufferedReader().use { it.readText() }
             fun expand(source: String): String = Regex("(?m)^#import <([^:]+):([^>]+)>.*$").replace(source) {
@@ -1059,33 +1062,55 @@ class FluidOcclusionShaderTest {
                     else javaClass.getResourceAsStream("/$name")!!.bufferedReader().use { r -> r.readText() }
                 expand(text)
             }
-            val pairs = mutableListOf(
-                read("assets/sodium/shaders/blocks/block_layer_opaque.vsh") to
-                    read("assets/sodium/shaders/blocks/block_layer_opaque.fsh"))
+            val pairs = mutableListOf(Triple(read("assets/sodium/shaders/blocks/block_layer_opaque.vsh"),
+                read("assets/sodium/shaders/blocks/block_layer_opaque.fsh"), false))
             if (root != null) {
                 val platform = if (path.contains("embeddium")) "forge" else "fabric"
-                pairs += java.io.File(root, "$platform/src/main/resources/assets/valkyrienskies/shaders/blocks/world_layer_opaque.vsh").readText() to
-                    java.io.File(root, "common/src/main/resources/assets/valkyrienskies/shaders/blocks/world_layer_opaque.fsh").readText()
+                val blocks = "src/main/resources/assets/valkyrienskies/shaders/blocks"
+                pairs += Triple(File(root, "$platform/$blocks/world/block_layer_opaque.vsh").readText(),
+                    File(root, "common/$blocks/world/block_layer_opaque.fsh").readText(), false)
+                val vertex = File(root, "$platform/$blocks/block_layer_opaque.vsh").readText()
+                val fragment = File(root, "common/$blocks/block_layer_opaque.fsh").readText()
+                val fadeOut = vertex.indexOf('\n', vertex.indexOf("out "))
+                val fadeIn = fragment.indexOf('\n', fragment.lastIndexOf("in "))
+                val withFade = vertex.replaceRange(fadeOut, fadeOut, "\nout float v_FadeCoeff;")
+                    .replace("void main() {", "void main() {\n    v_FadeCoeff = 1.0;")
+                val withSky = fragment.replaceRange(fadeIn, fadeIn,
+                    "\nin float v_FadeCoeff;\nuniform sampler2D cfi_sky;")
+                    .replace("fragColor = _linearFog", "fragColor = texture(cfi_sky, v_TexCoord) * v_FadeCoeff + _linearFog")
+                pairs += Triple(withFade, withSky, true)
             }
-            for ((vertex, fragment) in pairs) for (defines in listOf("", "#define USE_FOG\n#define USE_FRAGMENT_DISCARD\n")) {
+            for ((vertex, fragment, ship) in pairs) for (defines in listOf("", "#define USE_FOG\n#define USE_FRAGMENT_DISCARD\n")) {
                 fun constants(source: String) = expand(source).replaceFirst("\n", "\n" + defines +
                     "#define USE_VERTEX_COMPRESSION\n#define VERT_POS_SCALE 0.00048828125\n" +
                     "#define VERT_POS_OFFSET -8.0\n#define VERT_TEX_SCALE 0.000030517578125\n")
-                val linked = program(FluidOcclusionShader.vertex(constants(vertex), false),
-                    FluidOcclusionShader.fragment(constants(fragment)))
+                val linked = if (ship) {
+                    fun shipShader(source: String) = constants(source).replaceFirst("\n", "\n#define VS_SHIP_ON_SHIP\n")
+                    program(shipShader(vertex), shipShader(fragment))
+                } else {
+                    program(FluidOcclusionShader.vertex(constants(vertex), false),
+                        FluidOcclusionShader.fragment(constants(fragment)))
+                }
                 glUseProgram(linked)
                 for ((name, unit) in mapOf("u_BlockTex" to 0, "u_LightTex" to 2,
-                    "u_VsShipEmitters" to 12, "u_VsShipOccluders" to 13, "u_VsShipShadowBoxes" to 14)) {
+                    "u_VsShipEmitters" to SodiumCompat.SHIP_EMITTER_LIST_TEXTURE_UNIT,
+                    "u_VsShipOccluders" to SodiumCompat.SHIP_OCCLUDER_LIST_TEXTURE_UNIT, "cfi_sky" to 13,
+                    "u_VsShipShadowMap" to 14, "u_VsShipShadowCompare" to 15)) {
                     glUniform1i(glGetUniformLocation(linked, name), unit)
                 }
-                FluidOcclusionRenderer.disableForProgram(linked)
+                if (ship) {
+                    assertTrue(glGetUniformLocation(linked, "cfi_sky") >= 0)
+                    assertTrue(glGetUniformLocation(linked, "u_VsShipOccluders") >= 0)
+                } else {
+                    FluidOcclusionRenderer.disableForProgram(linked)
+                    assertTrue(FluidOcclusionRenderer.supportsProgram(linked))
+                }
                 glValidateProgram(linked)
                 assertEquals(GL_TRUE, glGetProgrami(linked, GL_VALIDATE_STATUS), glGetProgramInfoLog(linked))
-                assertTrue(FluidOcclusionRenderer.supportsProgram(linked))
                 assertEquals(-1, glGetUniformLocation(linked, "VsFluidOcclusionMask0"))
                 FluidOcclusionRenderer.onProgramClosed(linked); glDeleteProgram(linked)
             }
-            println("Compiled and validated stock and VS lighting shaders from ${java.io.File(path).name}")
+            println("Compiled and validated stock and VS lighting shaders from ${File(path).name}")
         }
     }
 

@@ -163,7 +163,7 @@ public class SodiumCompat {
      *  loaded ship. Used by the world chunk shader's per-fragment ship AO so
      *  the shadow shape follows ship rotation/translation continuously
      *  (cell-storage-based AO can only morph between cell-aligned configs). */
-    public static final int SHIP_OCCLUDER_LIST_TEXTURE_UNIT = 13;
+    public static final int SHIP_OCCLUDER_LIST_TEXTURE_UNIT = 17;
 
     private static VsShipBiomeColorStorage biomeStorage;
     private static final ShipLightFrameCache WORLD_LIGHT_FRAME = new ShipLightFrameCache();
@@ -826,7 +826,7 @@ public class SodiumCompat {
     public static GlProgram<ChunkShaderInterface> getOrCreateWorldProgram(ChunkShaderOptions options) {
         GlProgram<WorldThing> program = cachedWorldPrograms.get(options);
         if (program == null) {
-            program = createWorldShader("blocks/world_layer_opaque", options);
+            program = createWorldShader("blocks/world/block_layer_opaque", options);
             cachedWorldPrograms.put(options, program);
         }
         return (GlProgram<ChunkShaderInterface>) (Object) program;

@@ -92,6 +92,9 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.iris")) {
             return renderer == VSRenderer.SODIUM && classExists("net.irisshaders.iris.pipeline.SodiumTerrainPipeline");
         }
+        if (mixinClassName.endsWith(".chunksfadein.MixinLegacyRenderSection")) {
+            return renderer == VSRenderer.SODIUM && classExists("com.koteinik.chunksfadein.extensions.RenderSectionExt");
+        }
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.sodium.")) {
             return renderer == VSRenderer.SODIUM;
         }

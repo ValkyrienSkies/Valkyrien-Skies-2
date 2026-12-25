@@ -16,7 +16,7 @@ public abstract class MixinFluidGlShader {
         final boolean stock = name.getNamespace().equals("sodium")
             && name.getPath().startsWith("blocks/block_layer_opaque.");
         final boolean world = name.getNamespace().equals("valkyrienskies")
-            && name.getPath().startsWith("blocks/world_layer_opaque.");
+            && name.getPath().startsWith("blocks/world/block_layer_opaque.");
         if (!stock && !world) return source;
         return type == ShaderType.VERTEX ? FluidOcclusionShader.vertex(source, false)
             : type == ShaderType.FRAGMENT ? FluidOcclusionShader.fragment(source) : source;

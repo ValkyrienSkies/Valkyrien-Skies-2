@@ -6,7 +6,6 @@
 #endif
 
 in vec4 v_Color;            // RGB = sodium-baked vertex color; .a = AO (decoded in VSH)
-in vec2 v_TexCoord;
 in float v_FragDistance;
 in float v_MaterialMipBias;
 in float v_MaterialAlphaCutoff;
@@ -443,6 +442,8 @@ float vs_sosShipAo(vec3 worldPosWorld, vec3 nf) {
 #import <minecraft:include/vs_native_piece.glsl>
 #endif
 
+in vec2 v_TexCoord;
+
 void main() {
 #ifdef VS_NATIVE_PIECE
     vs_clipNativePiece();
@@ -471,7 +472,7 @@ void main() {
     vec3 worldN = v_WorldNormal;
 #endif
 
-    // Fullbright / emissive: the mesher mixin checks BakedQuad.getVertices()
+    // Fullbright / emissive: the mesher checks BakedQuad.getVertices()
     // at the LIGHT_INDEX offset and packs the FULLBRIGHT face slot if non-zero
     // (i.e. the source model JSON tagged the quad emissive). v_IsFullbright is
     // the decoded flag — no fragment-time heuristic.
@@ -497,7 +498,6 @@ void main() {
     } else if (vs_lightSmooth(worldPos, worldN, vsLight)) {
         // World-space lighting + AO at the ship's rendered location.
         // Block-light: max with baked so ship-internal torches still glow
-        //   (they live in shipyard, the world engine doesn't see them here).
         // Sky-light: take from world (baked sky is from shipyard, irrelevant
         //   to the ship's actual location).
         // AO: combine world-external AO with the ship-internal AO baked into
@@ -521,9 +521,6 @@ void main() {
         aoMultiplier = v_Color.a;
     }
 #else
-    // Dynamic lighting disabled: just use the shipyard-baked lightmap. Caves
-    // and torches in the world will not affect the ship; the shipyard's open-
-    // sky bake means everything looks brightly lit even underground.
     if (isFullbright) {
         lightCoord = vec2(VS_UV_MAX);
         aoMultiplier = 1.0;
@@ -534,9 +531,9 @@ void main() {
 #endif
 
     // BlockColors-baked vertex tint multiplied by the rasterizer-blended
-    // world-biome tint sampled per-vertex in the VSH. v_VertexBiomeTint is
+    // world-biome tint sampled by the VSH. v_VertexBiomeTint is
     // vec3(1.0) for non-biome quads, so this is a no-op there. For biome-
-    // tinted quads the mesher mixin already white-d out v_Color.rgb so the
+    // tinted quads the mesher sets v_Color.rgb to white so the
     // multiply yields just the world-biome color smoothly blended across the
     // quad's vertices.
     vec3 vertTint = v_Color.rgb * v_VertexBiomeTint;
@@ -561,9 +558,7 @@ void main() {
 
         // Ship-to-ship AO: own ship's voxels casting shadows on this ship's
         // concave faces, plus any other ship's voxels that happen to be
-        // adjacent in world space. Both run through the same SDF, in each
-        // contributing voxel's ship-frame, so shadows track each hull's
-        // rotation independently.
+        // adjacent. Each voxel uses its own hull's coordinate frame.
         sosShipAo = vs_sosShipAo(sosWorldPos, worldN);
     }
 #endif
@@ -579,7 +574,7 @@ void main() {
 
 #ifdef VS_SHIP_ON_SHIP
     // Stack the ship-to-ship AO with the existing aoMultiplier additively
-    // (in occlusion-loss space) — same compounding rule the world FSH uses
+    // by occlusion loss, the same compounding rule the world FSH uses
     // for vanilla×ship AO so two op cells at a corner sum to loss 0.4
     // instead of 0.64. Floor at 0.2 matches sodium's deepest opaque AO.
     aoMultiplier = max(0.2, aoMultiplier - (1.0 - sosShipAo));
@@ -587,7 +582,7 @@ void main() {
 
 #ifdef VS_DYNAMIC_SHADE
     // Directional shade (vanilla "side darkening"): applied only when the quad
-    // opted in (BakedQuad.isShade()) AND we didn't detect fullbright above.
+    // requests shade (BakedQuad.isShade()) and is not fullbright.
     // aoMultiplier is already 1.0 for fullbright so the else-branch is a no-op
     // there too.
     if (isShade && !isFullbright) {
