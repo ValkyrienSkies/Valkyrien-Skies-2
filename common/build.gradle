@@ -111,7 +111,7 @@ dependencies {
     testImplementation "io.kotest:kotest-runner-junit5:${kotestVersion}"
     testImplementation "io.kotest:kotest-property:${kotestVersion}"
     testImplementation "io.kotest:kotest-assertions-core:${kotestVersion}"
-    testImplementation "io.mockk:mockk:1.12.5"
+    testImplementation "io.mockk:mockk-jvm:1.13.13"
 }
 
 architectury {
@@ -125,6 +125,7 @@ loom {
 test {
     useJUnitPlatform()
     maxHeapSize = '2g'
+    forkEvery = 40
     testLogging { exceptionFormat = 'full' }
     // Optional hidden-window shader checks; ordinary CI need not have a graphics context.
     def fluidGlTests = (project.findProperty("fluidGlTests") ?: "false").toString().toBoolean()
