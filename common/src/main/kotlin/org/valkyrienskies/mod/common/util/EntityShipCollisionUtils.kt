@@ -673,14 +673,15 @@ object EntityShipCollisionUtils {
         if (!piece.worldBounds.intersectsAABB(bounds)) return
         val local = AABBd(bounds).intersection(piece.worldBounds).transform(piece.worldToShip).toMinecraft()
         if (BugFixUtil.isCollisionBoxTooBig(local)) return
+        val columns = ShipCollisionColumns()
         for (shape in level.getBlockCollisions(entity, local.inflate(1e-7))) {
-            shape.forAllBoxes { x0,y0,z0,x1,y1,z1 ->
-                val box = AABBd(x0,y0,z0,x1,y1,z1)
-                when (ClippedShipBox.classify(box, piece)) {
-                    ClippedShipBox.Location.RETAINED -> whole(box)
-                    ClippedShipBox.Location.CUT -> ClippedShipBox.clip(box, piece)?.takeIf { it.intersects(bounds) }?.let(accept)
-                    ClippedShipBox.Location.REMOVED -> Unit
-                }
+            shape.forAllBoxes(columns)
+        }
+        for (box in columns.boxes) {
+            when (ClippedShipBox.classify(box, piece)) {
+                ClippedShipBox.Location.RETAINED -> whole(box)
+                ClippedShipBox.Location.CUT -> ClippedShipBox.clip(box, piece)?.takeIf { it.intersects(bounds) }?.let(accept)
+                ClippedShipBox.Location.REMOVED -> Unit
             }
         }
     }
