@@ -34,6 +34,7 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
 import org.valkyrienskies.mod.mixinducks.client.player.LocalPlayerDuck;
+import org.valkyrienskies.mod.mixinducks.mod_compat.vivecraft.XRCameraDuck;
 
 @Mixin(Camera.class)
 public abstract class MixinCamera implements IVSCamera {
@@ -143,7 +144,8 @@ public abstract class MixinCamera implements IVSCamera {
 
     @Inject(method = "setRotation", at = @At("TAIL"))
     private void vs$applyMountedRoll(final float yaw, final float pitch, final CallbackInfo ci) {
-        if (this.entity == null || !(VSGameUtilsKt.getShipMountedTo(this.entity) instanceof ClientShip ship)) {
+        if (this.entity == null || (this instanceof XRCameraDuck camera && camera.vs$isXRPass())
+            || !(VSGameUtilsKt.getShipMountedTo(this.entity) instanceof ClientShip ship)) {
             this.vs$zRot = 0.0F;
             return;
         }
