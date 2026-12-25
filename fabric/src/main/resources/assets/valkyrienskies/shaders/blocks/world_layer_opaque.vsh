@@ -5,13 +5,6 @@
 #import <sodium:include/chunk_matrices.glsl>
 #import <sodium:include/chunk_material.glsl>
 
-// Sodium-fabric flavor of the world chunk VSH. Sodium fabric's chunk
-// shader interface unconditionally binds u_TexCoordShrink at link time
-// (used to shrink atlas-coords by half a texel against bleeding), so the
-// uniform must be declared and used here even though our world FSH does
-// nothing with it. Embeddium-on-forge doesn't have this uniform, so the
-// forge copy of this shader uses _vert_tex_diffuse_coord directly.
-
 uniform int u_FogShape;
 uniform vec3 u_RegionOffset;
 uniform vec2 u_TexCoordShrink;
@@ -108,7 +101,11 @@ void main() {
     // clamped (~31/32, ~31/32) every fragment and the world renders
     // uniformly maxed out — vanilla torch falloff disappears.
     v_LightCoord = _vert_tex_light_coord;
+#ifdef VERT_TEX_SCALE
+    v_TexCoord = _vert_tex_diffuse_coord;
+#else
     v_TexCoord = (_vert_tex_diffuse_coord_bias * u_TexCoordShrink) + _vert_tex_diffuse_coord;
+#endif
 
     v_MaterialMipBias = _material_mip_bias(_material_params);
 #ifdef USE_FRAGMENT_DISCARD

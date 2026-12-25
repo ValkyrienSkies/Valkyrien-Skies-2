@@ -224,7 +224,11 @@ void main() {
     v_VertexBiomeTint = vec3(1.0);
 #endif
 
+#ifdef VERT_TEX_SCALE
+    v_TexCoord = _vert_tex_diffuse_coord;
+#else
     v_TexCoord = (_vert_tex_diffuse_coord_bias * u_TexCoordShrink) + _vert_tex_diffuse_coord;
+#endif
 
     v_MaterialMipBias = _material_mip_bias(_material_params);
 #ifdef USE_FRAGMENT_DISCARD

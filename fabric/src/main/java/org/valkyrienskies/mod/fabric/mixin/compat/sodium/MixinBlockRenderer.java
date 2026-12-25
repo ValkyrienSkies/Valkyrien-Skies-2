@@ -54,7 +54,7 @@ public class MixinBlockRenderer {
             vs$shouldPack = false;
             return;
         }
-        if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) {
+        if (LoadedMods.getNvidiumEnabled() || (LoadedMods.getIris() && IrisCompat.isIrisShaderActive())) {
             vs$shouldPack = false;
             return;
         }
