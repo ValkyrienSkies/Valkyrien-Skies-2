@@ -35,6 +35,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.portal.PortalInfo;
@@ -57,6 +58,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.LoadedServerShip;
 import org.valkyrienskies.core.api.ships.properties.IShipActiveChunksSet;
 import org.valkyrienskies.core.internal.VsiGameServer;
+import org.valkyrienskies.core.internal.VsiTerrainTransfer;
+import org.valkyrienskies.core.internal.VsiTerrainTransferException;
 import org.valkyrienskies.core.api.ships.ShipTeleportData;
 import org.valkyrienskies.core.internal.physics.VsiFluidOutflow;
 import org.valkyrienskies.core.internal.physics.VsiFluidOutflowResult;
@@ -629,12 +632,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         @NotNull final String srcDimension,
         @NotNull final String destDimension
     ) {
-        final ServerLevel source = getLevelFromDimensionId(srcDimension);
-        final ServerLevel destination = getLevelFromDimensionId(destDimension);
-        if (source == null || destination == null) {
-            throw new IllegalArgumentException("Cannot transfer ship terrain from " + srcDimension + " to " + destDimension);
-        }
-        shipChunks.forEach((final int x, final int z) -> ShipChunkTransfer.validate(source.getChunk(x, z), destination));
+        prepareTerrainTransfer(shipChunks, srcDimension, destDimension);
     }
 
     @Override
@@ -643,47 +641,61 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         @NotNull final String srcDimension,
         @NotNull final String destDimension
     ) {
+        prepareTerrainTransfer(shipChunks, srcDimension, destDimension).getMove().run();
+    }
+
+    @Override
+    public @NotNull VsiTerrainTransfer prepareTerrainTransfer(
+        @NotNull final IShipActiveChunksSet shipChunks,
+        @NotNull final String srcDimension,
+        @NotNull final String destDimension
+    ) {
         final ServerLevel srcLevel = getLevelFromDimensionId(srcDimension);
         final ServerLevel destLevel = getLevelFromDimensionId(destDimension);
-        if (shipWorld != null) {
-            final long[] movingShipId = {0L};
-            final boolean[] foundShip = {false};
-            shipChunks.forEach((final int x, final int z) -> {
-                if (foundShip[0]) return;
-                final var ship = shipWorld.getAllShips().getByChunkPos(x, z, srcDimension);
-                if (ship != null) {
-                    movingShipId[0] = ship.getId();
-                    foundShip[0] = true;
-                }
-            });
-            if (foundShip[0]) {
-                DistantShipServer.onShipDimensionChanged(movingShipId[0]);
+        if (srcLevel == null || destLevel == null) {
+            throw new VsiTerrainTransferException("Cannot transfer ship terrain from " + srcDimension + " to " + destDimension);
+        }
+        final List<LevelChunk> sources = new ArrayList<>();
+        final List<ProtoChunk> copies = new ArrayList<>();
+        final int offsetY;
+        try {
+            shipChunks.forEach((final int x, final int z) -> sources.add(srcLevel.getChunk(x, z)));
+            offsetY = ShipChunkTransfer.offsetY(sources, destLevel);
+            for (final LevelChunk source : sources) {
+                copies.add(ShipChunkTransfer.copyAsProtoChunk(source, destLevel, offsetY));
             }
+        } catch (final VsiTerrainTransferException ex) {
+            throw ex;
+        } catch (final RuntimeException ex) {
+            throw new VsiTerrainTransferException("Could not copy ship terrain to " + destDimension + ": " + ex.getMessage(), ex);
         }
+        return new VsiTerrainTransfer(offsetY, () -> {
+            if (shipWorld != null) {
+                for (final LevelChunk source : sources) {
+                    final ChunkPos pos = source.getPos();
+                    final var ship = shipWorld.getAllShips().getByChunkPos(pos.x, pos.z, srcDimension);
+                    if (ship != null) {
+                        DistantShipServer.onShipDimensionChanged(ship.getId());
+                        break;
+                    }
+                }
+            }
 
-        try (final FractionalFluidTransferScope transfer =
-                 FractionalFluidLifecycle.beginDimensionMove(srcLevel, destLevel, shipChunks)) {
-        // Copy ship chunks from srcLevel to destLevel
-        shipChunks.forEach((final int x, final int z) -> {
-            final LevelChunk srcChunk = srcLevel.getChunk(x, z);
-
-            // This is a hack, but it fixes destLevel being in the wrong state
-            ((VSServerLevel) destLevel).removeChunk(x, z);
-
-            final LevelChunk destChunk = destLevel.getChunk(x, z);
-            ((VSLevelChunk) destChunk).copyChunkFromOtherDimension((VSLevelChunk) srcChunk);
+            try (final FractionalFluidTransferScope transfer =
+                     FractionalFluidLifecycle.beginDimensionMove(srcLevel, destLevel, shipChunks, offsetY)) {
+                for (final ProtoChunk copy : copies) {
+                    final ChunkPos pos = copy.getPos();
+                    ((VSServerLevel) destLevel).removeChunk(pos.x, pos.z);
+                    ((VSLevelChunk) destLevel.getChunk(pos.x, pos.z)).copyChunkFromOtherDimension(copy);
+                }
+                for (final LevelChunk source : sources) {
+                    final ChunkPos pos = source.getPos();
+                    ((VSLevelChunk) source).clearChunk();
+                    srcLevel.getChunkSource().updateChunkForced(pos, false);
+                    ((VSServerLevel) srcLevel).removeChunk(pos.x, pos.z);
+                }
+                if (transfer != null) transfer.complete();
+            }
         });
-
-        // Delete ship chunks from srcLevel
-        shipChunks.forEach((final int x, final int z) -> {
-            final LevelChunk srcChunk = srcLevel.getChunk(x, z);
-            ((VSLevelChunk) srcChunk).clearChunk();
-
-            final ChunkPos chunkPos = srcChunk.getPos();
-            srcLevel.getChunkSource().updateChunkForced(chunkPos, false);
-            ((VSServerLevel) srcLevel).removeChunk(x, z);
-        });
-        if (transfer != null) transfer.complete();
-        }
     }
 }

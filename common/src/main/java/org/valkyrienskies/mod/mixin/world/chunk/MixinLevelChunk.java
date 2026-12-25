@@ -41,7 +41,6 @@ import org.valkyrienskies.mod.common.VS2ChunkAllocator;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.distant.DistantShipServer;
 import org.valkyrienskies.mod.common.fluid.VanillaFluidFlowWindProvider;
-import org.valkyrienskies.mod.common.util.ShipChunkTransfer;
 import org.valkyrienskies.mod.common.util.VSLevelChunk;
 
 @Mixin(LevelChunk.class)
@@ -158,9 +157,8 @@ public abstract class MixinLevelChunk extends ChunkAccess implements VSLevelChun
     }
 
     @Override
-    public void copyChunkFromOtherDimension(@NotNull final VSLevelChunk srcChunkVS) {
+    public void copyChunkFromOtherDimension(@NotNull final ProtoChunk protoChunk) {
         final ServerLevel destination = (ServerLevel) level;
-        final ProtoChunk protoChunk = ShipChunkTransfer.copyAsProtoChunk((LevelChunk) srcChunkVS, destination);
 
         clearAllBlockEntities();
         pendingBlockEntities.clear();

@@ -77,7 +77,8 @@ object FractionalFluidLifecycle {
     }
 
     @JvmStatic
-    fun beginDimensionMove(source: ServerLevel, destination: ServerLevel, chunks: IShipActiveChunksSet): FractionalFluidTransferScope? {
+    @JvmOverloads
+    fun beginDimensionMove(source: ServerLevel, destination: ServerLevel, chunks: IShipActiveChunksSet, offsetY: Int = 0): FractionalFluidTransferScope? {
         val sources = FractionalFluidSources.forLevel(source)?.takeIf { it.size != 0 } ?: return null
         val fromDimension = source.dimensionId
         val toDimension = destination.dimensionId
@@ -85,7 +86,7 @@ object FractionalFluidLifecycle {
             it.dimension == fromDimension && chunks.contains(it.x shr 4, it.z shr 4)
         }.map { pos ->
             val ship = source.getShipManagingPos(BlockPos(pos.x, pos.y, pos.z))
-            request(pos, pos.copy(dimension = toDimension), ship, ship, false)
+            request(pos, pos.copy(dimension = toDimension, y = pos.y + offsetY), ship, ship, false)
         }
         return sources.transfers.begin(moves, mapOf(fromDimension to source, toDimension to destination), parcels(source))
     }

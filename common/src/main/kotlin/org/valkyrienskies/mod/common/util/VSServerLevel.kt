@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.common.util
 
+import net.minecraft.world.level.chunk.ProtoChunk
+
 // Used on Level to get a Level to remove a chunk from its tracking
 interface VSServerLevel {
     fun removeChunk(chunkX: Int, chunkZ: Int)
@@ -16,5 +18,5 @@ interface VSServerLevel {
 interface VSLevelChunk {
     fun clearChunk()
 
-    fun copyChunkFromOtherDimension(srcChunk: VSLevelChunk)
+    fun copyChunkFromOtherDimension(protoChunk: ProtoChunk)
 }
