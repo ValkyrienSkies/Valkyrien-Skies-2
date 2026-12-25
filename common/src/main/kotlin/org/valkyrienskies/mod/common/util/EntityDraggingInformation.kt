@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.common.util
 
 import org.joml.Quaterniond
 import org.joml.Vector3d
+import org.valkyrienskies.core.api.bodies.properties.BodyTransform
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.joml.Vector3dc
 import org.valkyrienskies.core.api.ships.Ship
@@ -44,6 +45,7 @@ class EntityDraggingInformation {
         }
     var supportPiece: ShipPhysicalPiece? = null
         internal set
+    internal var sneakingSupport: BodyTransform? = null
     internal var lastDragPiece: ShipPhysicalPiece? = null
     internal var lastPieces: List<ShipPhysicalPiece> = emptyList()
 
@@ -108,6 +110,7 @@ class EntityDraggingInformation {
 
     private fun clearRelativeState() {
         supportPiece = null
+        sneakingSupport = null
         lastDragPiece = null
         lastPieces = emptyList()
         lerpPositionOnShip = null
