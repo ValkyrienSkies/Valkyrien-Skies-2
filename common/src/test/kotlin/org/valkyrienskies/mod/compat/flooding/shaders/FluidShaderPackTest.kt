@@ -1,0 +1,29 @@
+package org.valkyrienskies.mod.compat.flooding.shaders
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+class FluidShaderPackTest {
+    @Test
+    fun `shader options identify renamed and unpacked packs`() {
+        val name = "renamed.zip"
+        assertEquals(FluidShaderPack.COMPLEMENTARY, FluidShaderPack.identify(name,
+            mapOf("profile.COMPLEMENTARY" to "", "option.SHADER_STYLE" to "")))
+        assertEquals(FluidShaderPack.BSL, FluidShaderPack.identify(name, mapOf("option.ABOUT" to "BSL v10.1.8")))
+        assertEquals(FluidShaderPack.BLISS,
+            FluidShaderPack.identify(name, mapOf("profile.SHADER_VERSION_LABEL" to "Bliss V2.1.2")))
+        assertEquals(FluidShaderPack.PHOTON, FluidShaderPack.identify(name,
+            mapOf("screen.photonics_sharp" to "", "option.PHOTONICS_LIGHTING_MODE" to "")))
+    }
+
+    @Test
+    fun `fallback accepts family versions but rejects unrelated archives`() {
+        assertEquals(FluidShaderPack.BSL, FluidShaderPack.identify("BSL_v10.1.8.zip", null))
+        assertEquals(FluidShaderPack.COMPLEMENTARY, FluidShaderPack.identify("ComplementaryUnbound_r5.10", null))
+        assertEquals(FluidShaderPack.ITERATION_RP, FluidShaderPack.identify("IterationRP-Shaders-v0.8.7.zip", null))
+        assertEquals(FluidShaderPack.DERIVATIVE, FluidShaderPack.identify("Derivative-Shaders-All-Versions.zip", null))
+        assertEquals(FluidShaderPack.NONE, FluidShaderPack.identify(null, null))
+        assertEquals(FluidShaderPack.NONE, FluidShaderPack.identify("OtherBSL_v10.1.8.zip", emptyMap()))
+        assertEquals(FluidShaderPack.NONE, FluidShaderPack.identify("Other", mapOf("option.ABOUT" to "Custom")))
+    }
+}
