@@ -14,6 +14,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.chunk.ChunkSource;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.joml.Matrix4dc;
@@ -141,12 +142,20 @@ public final class ShipRenderObject implements BatchedShipDrawable {
         return cachedShipyardEmitters;
     }
 
+    public void invalidateBlockEntities() {
+        blockEntitiesDirty = true;
+    }
+
     public List<BlockEntity> getBlockEntities(final ClientLevel level) {
+        return getBlockEntities(level.getChunkSource());
+    }
+
+    List<BlockEntity> getBlockEntities(final ChunkSource chunks) {
         if (blockEntitiesDirty) {
             blockEntities.clear();
             final boolean flywheel = LoadedMods.getFlywheel() == LoadedMods.FlywheelVersion.V1;
             ship.getActiveChunksSet().forEach((x, z) -> {
-                final LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
+                final LevelChunk chunk = chunks.getChunkNow(x, z);
                 if (chunk == null) return;
                 for (final BlockEntity blockEntity : chunk.getBlockEntities().values()) {
                     if (flywheel && FlywheelCompat.INSTANCE.tryAddBlockEntity(blockEntity)) {

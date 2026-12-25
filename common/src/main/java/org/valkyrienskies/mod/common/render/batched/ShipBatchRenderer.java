@@ -65,6 +65,7 @@ import org.valkyrienskies.mod.common.render.light.ShipShadowUniforms;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.compat.VSRenderer;
+import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.compat.lod.LodDepth;
@@ -349,6 +350,7 @@ public final class ShipBatchRenderer {
         final BlockRenderDispatcher dispatcher = Minecraft.getInstance().getBlockRenderer();
         presentScratch.clear();
 
+        drawOrder.clear();
         drawScratch.clear();
         // Under a shader pack, Sodium draws the loaded ships with the pack's terrain programs, except the far ones.
         frameShaderPack = ShipRenderConfig.shaderPackActive();
@@ -366,6 +368,13 @@ public final class ShipBatchRenderer {
             }
             final long id = ship.getId();
             final boolean meshed = !frameShaderPack && usesMesh(level, ship);
+            if (!frameShaderPack && !meshed && ShipRendererKt.getUsesFlywheelHull(ship)) {
+                final ShipRenderObject renderer = FlywheelCompat.INSTANCE.blockEntityRenderer(ship);
+                if (!renderer.getBlockEntities(level).isEmpty()) {
+                    drawOrder.add(renderer);
+                }
+                continue;
+            }
             final boolean drawnFar = !meshed && !nested && farTerrainShips.contains(id);
             // Under a shader pack, Sodium also draws the batched renderer's ships.
             final boolean terrainPath = ShipRendererKt.getUsesTerrainChunkRenderer(ship)
@@ -413,7 +422,6 @@ public final class ShipBatchRenderer {
                     }
                 }
             }
-            drawOrder.clear();
             for (final ShipRenderObject ship : ships.values()) {
                 if (drawScratch.contains(ship.ship.getId())) {
                     drawOrder.add(ship);
