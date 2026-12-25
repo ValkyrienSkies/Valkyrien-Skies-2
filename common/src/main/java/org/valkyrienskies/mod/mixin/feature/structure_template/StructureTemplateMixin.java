@@ -49,6 +49,7 @@ import org.valkyrienskies.mod.common.entity.handling.VSEntityManager;
 import org.valkyrienskies.mod.common.entity.handling.WorldEntityHandler;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.create.CreateContraptionCapture;
+import org.valkyrienskies.mod.compat.immersive_paintings.ImmersiveDecoration;
 import org.valkyrienskies.mod.compat.powergrid.PowerGridCompat;
 import org.valkyrienskies.mod.compat.powergrid.PowerGridWire;
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet;
@@ -253,9 +254,8 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
 
         for (Entity entity : entities) {
             // Even-sized paintings are centred on a block edge, which would floor to the wrong block
-            Vec3 worldPos = entity instanceof HangingEntity hanging
-                ? Vec3.atCenterOf(hanging.getPos())
-                : entity.position();
+            BlockPos attachment = vs$attachment(entity);
+            Vec3 worldPos = attachment != null ? Vec3.atCenterOf(attachment) : entity.position();
             Vec3 relativePos = worldPos.subtract(
                 min.getX(),
                 min.getY(),
@@ -273,7 +273,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
             if (ownedVoxels != null && entity instanceof PowerGridWire && !PowerGridCompat.movesWith(entityNbt, ownedVoxels)) {
                 continue;
             }
-            if (entity instanceof HangingEntity) entityNbt.putBoolean(VS_RELOCATE_TILE, true);
+            if (attachment != null) entityNbt.putBoolean(VS_RELOCATE_TILE, true);
             String type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
             if (ownedVoxels != null && (entity.isVehicle() || type.equals("fairylights:fastener"))) {
                 entityNbt.putUUID(VS_MOVED_UUID, entity.getUUID());
@@ -301,14 +301,21 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     }
 
     @Unique
+    private static @Nullable BlockPos vs$attachment(Entity entity) {
+        if (entity instanceof HangingEntity hanging) return hanging.getPos();
+        if (entity instanceof ImmersiveDecoration decoration) return decoration.getAttachmentPos();
+        return null;
+    }
+
+    @Unique
     private static boolean vs$isOwnedBy(Entity entity, Set<BlockPos> voxels) {
         if (LoadedMods.getCreate()) {
             Boolean owned = CreateContraptionCapture.isOwnedBy(entity, voxels);
             if (owned != null) return owned;
         }
-        if (entity instanceof HangingEntity hanging) {
-            BlockPos pos = hanging.getPos();
-            return voxels.contains(pos) || voxels.contains(pos.relative(hanging.getDirection().getOpposite()));
+        BlockPos pos = vs$attachment(entity);
+        if (pos != null) {
+            return voxels.contains(pos) || voxels.contains(pos.relative(entity.getDirection().getOpposite()));
         }
         Stream<BlockPos> touchedBlocks = BlockPos.betweenClosedStream(entity.getBoundingBox().inflate(VS_TOUCH_MARGIN));
         return touchedBlocks.anyMatch(voxels::contains);
