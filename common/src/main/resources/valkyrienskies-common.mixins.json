@@ -283,6 +283,7 @@
     "feature.world_weather.MixinLightningBolt",
     "feature.world_weather.MixinMeltingBlocks",
     "feature.world_weather.MixinServerLevel",
+    "mod_compat.ae2.MixinSpatialStorageHelper",
     "mod_compat.ae2.MixinWirelessTerminalMenuHost",
     "mod_compat.alex_caves.MixinNuclearExplosion",
     "mod_compat.bluemap.HiresTileModelAccessor",

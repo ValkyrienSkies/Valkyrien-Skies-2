@@ -443,6 +443,24 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
             }
         }
 
+        if (!vs$terrainRefresh.isEmpty()) {
+            final var iterator = vs$terrainRefresh.iterator();
+            while (iterator.hasNext()) {
+                final long section = iterator.nextLong();
+                final int x = SectionPos.x(section);
+                final int y = SectionPos.y(section);
+                final int z = SectionPos.z(section);
+                if (vs$knownChunks.containsKey(ChunkPos.asLong(x, z))) {
+                    final LevelChunk chunk = chunkSource.getChunkNow(x, z);
+                    if (chunk == null) continue;
+                    final LevelChunkSection blocks = chunk.getSection(self.getSectionIndexFromSectionY(y));
+                    voxelShapeUpdates.add(blocks.hasOnlyAir() ? getVsCore().newEmptyVoxelShapeUpdate(x, y, z, true)
+                        : VSGameUtilsKt.toDenseVoxelUpdate(blocks, new Vector3i(x, y, z), self));
+                }
+                iterator.remove();
+            }
+        }
+
         // Send new loaded chunks updates to the ship world
         if (!voxelShapeUpdates.isEmpty()) {
             shipObjectWorld.addTerrainUpdates(
@@ -527,6 +545,22 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
         }
         for (final ServerPlayer player : self.players()) {
             vs$terrainPlanner.addPlayer(player.getX(), player.getZ());
+        }
+    }
+
+    @Unique
+    private final LongOpenHashSet vs$terrainRefresh = new LongOpenHashSet();
+
+    @Override
+    public void queueTerrainRefresh(final BlockPos min, final BlockPos max) {
+        final ServerLevel level = ServerLevel.class.cast(this);
+        final int firstY = Math.max(level.getMinSection(), min.getY() >> 4);
+        final int lastY = Math.min(level.getMaxSection() - 1, max.getY() >> 4);
+        for (int x = min.getX() >> 4; x <= max.getX() >> 4; x++) {
+            for (int z = min.getZ() >> 4; z <= max.getZ() >> 4; z++) {
+                if (!vs$knownChunks.containsKey(ChunkPos.asLong(x, z))) continue;
+                for (int y = firstY; y <= lastY; y++) vs$terrainRefresh.add(SectionPos.asLong(x, y, z));
+            }
         }
     }
 
