@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.valkyrienskies.mod.common.VS2ChunkAllocator;
 
@@ -45,7 +46,8 @@ public final class MixedDistanceTracker {
 
     private static boolean isCaller(final StackFrame frame) {
         final Class<?> type = frame.getDeclaringClass();
-        return type != MixedDistanceTracker.class && type != Vec3.class && type != Vec3i.class && type != BlockPos.class;
+        return type != MixedDistanceTracker.class && type != Vec3.class && type != Vec3i.class
+            && type != BlockPos.class && type != AABB.class;
     }
 
     private static synchronized void report(final StackFrame frame) {
