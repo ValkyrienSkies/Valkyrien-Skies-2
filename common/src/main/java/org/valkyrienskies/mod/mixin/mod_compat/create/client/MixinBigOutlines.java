@@ -19,8 +19,8 @@ public abstract class MixinBigOutlines {
     @Shadow
     static BlockHitResult result;
 
-    @Shadow(aliases = "lambda$pick$0")
-    private static boolean pickAt(Minecraft mc, Vec3 start, Vec3 end, double maxDistanceSquared, BlockPos pos) {
+    @Shadow
+    private static boolean lambda$pick$0(Minecraft mc, Vec3 start, Vec3 end, double maxDistanceSquared, BlockPos pos) {
         throw new AssertionError();
     }
 
@@ -31,7 +31,7 @@ public abstract class MixinBigOutlines {
         try {
             final BlockHitResult hit = RaycastUtilsKt.clipShipOutlines(mc.level, from, to, mc.hitResult, (start, end) -> {
                 result = null;
-                RaycastHelper.rayTraceUntil(start, end, pos -> pickAt(mc, start, end, Double.MAX_VALUE, pos));
+                RaycastHelper.rayTraceUntil(start, end, pos -> lambda$pick$0(mc, start, end, Double.MAX_VALUE, pos));
                 return result;
             });
             if (hit != null) mc.hitResult = hit;
