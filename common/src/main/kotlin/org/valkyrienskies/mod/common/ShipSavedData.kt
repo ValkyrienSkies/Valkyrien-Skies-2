@@ -95,10 +95,5 @@ class ShipSavedData : SavedData() {
         return compoundTag
     }
 
-    /**
-     * Always report as dirty since ship physics transforms change every tick.
-     */
-    override fun isDirty(): Boolean {
-        return true
-    }
+    override fun isDirty(): Boolean = this::pipeline.isInitialized && loadingException == null
 }
