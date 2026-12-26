@@ -38,6 +38,8 @@ data class VdexConstraintMetadata(
 
 /**
  * An individual ship entry in the schematic.
+ *
+ * [templatePivot] is the ship's position in model relative to its structure template's origin. Null for files saved before it existed.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class VdexShipEntry(
@@ -50,6 +52,7 @@ data class VdexShipEntry(
     val previousId: Long = -1,
     val previousCenter: Vector3dc = Vector3d(),
     val attachedData: ByteArray = byteArrayOf(),
+    val templatePivot: Vector3dc? = null,
 )
 
 /**

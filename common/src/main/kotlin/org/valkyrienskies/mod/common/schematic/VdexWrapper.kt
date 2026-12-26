@@ -25,7 +25,6 @@ import org.joml.Vector3d
 import org.joml.Vector3dc
 import org.joml.Vector3i
 import org.slf4j.LoggerFactory
-import org.valkyrienskies.core.api.attachment.AttachmentHolder
 import org.valkyrienskies.core.api.event.RegisteredListener
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
@@ -128,6 +127,8 @@ object VdexWrapper {
         val oldIdToOldCenter = mutableMapOf<Long, Vector3dc>()
 
         val shipsNeedingAttachmentLoad = Long2ObjectOpenHashMap<ByteArray>()
+        val templates = mutableMapOf<Long, StructureTemplate>()
+        val origins = mutableMapOf<Long, BlockPos>()
 
         // Assemble all the ships and store their new ids
         // This does not paste their structure data just yet
@@ -152,6 +153,16 @@ object VdexWrapper {
 
             ShipDebugService.markCreated(level.server, ship, null)
 
+            val template = schem.nbtData[vdexShipEntry.nbtFile]?.let { tag ->
+                StructureTemplate().also { it.load(level.holderLookup(Registries.BLOCK), tag) }
+            }
+            val pivot = template?.let {
+                val origin = templateOrigin(level, ship, it)
+                templates[vdexShipEntry.previousId] = it
+                origins[vdexShipEntry.previousId] = origin
+                vdexShipEntry.templatePivot?.let { local -> Vector3d(local).add(origin.x.toDouble(), origin.y.toDouble(), origin.z.toDouble()) }
+            }
+
             ship.isStatic = vdexShipEntry.isStatic
             ship.safeRenameTo(level, vdexShipEntry.name)
             ship.unsafeSetTransform(
@@ -159,11 +170,13 @@ object VdexWrapper {
                     worldPos,
                     worldRot,
                     Vector3d(vdexShipEntry.scale),
-                    ship.transform.positionInModel
+                    pivot ?: ship.transform.positionInModel
                 )
             )
 
-            shipsNeedingAttachmentLoad.put(ship.id, vdexShipEntry.attachedData)
+            if (vdexShipEntry.attachedData.isNotEmpty()) {
+                shipsNeedingAttachmentLoad.put(ship.id, vdexShipEntry.attachedData)
+            }
         }
 
         val blocksToProcess: MutableMap<Long, List<StructureTemplate.StructureBlockInfo>> = mutableMapOf()
@@ -171,21 +184,8 @@ object VdexWrapper {
         // Place the structures
         schem.metadata.ships.forEach { vdexShipEntry ->
             val ship = oldIdToNewShip[vdexShipEntry.previousId] ?: return@forEach
-            val structureTag = schem.nbtData[vdexShipEntry.nbtFile] ?: return@forEach
-
-            val template = StructureTemplate()
-            template.load(level.holderLookup(Registries.BLOCK), structureTag)
-
-            // Place blocks in the ship's chunk claim
-            val toCenter = ship.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
-
-            // Calculate corner position so the structure is centered in the claim
-            val halfSize = Vector3d(template.size.x / 2.0, template.size.y / 2.0, template.size.z / 2.0)
-            val cornerOfShip = BlockPos(
-                toCenter.x - halfSize.x.toInt(),
-                toCenter.y - halfSize.y.toInt(),
-                toCenter.z - halfSize.z.toInt()
-            )
+            val template = templates[vdexShipEntry.previousId] ?: return@forEach
+            val cornerOfShip = origins.getValue(vdexShipEntry.previousId)
 
             val settings = StructurePlaceSettings()
             val shipBlocksToProcess = mutableListOf<StructureTemplate.StructureBlockInfo>()
@@ -241,8 +241,10 @@ object VdexWrapper {
             oldJointIdsToNewJoints[pair.previousId] = newJoint.serialized()
         }
 
+        val extensions = VdexExtensions.all()
         finishPasteWhenReady(level, blocksToProcess.keys, oldJointIdsToNewJoints) { remaining, oldJointIdsToNewIds ->
             oldIdToNewShip.values.removeIf { it.id !in remaining }
+            origins.keys.retainAll(oldIdToNewShip.keys)
             val oldIdToNewId = oldIdToNewShip.mapValues { it.value.id }
             val newCenters = oldIdToNewShip.values.toList().centerPositions(level)
 
@@ -257,20 +259,24 @@ object VdexWrapper {
                     val state = level.getBlockState(pos)
                     if (state.block !== blockInfo.state.block || state.block !is ICopyableBlock) continue
 
-                    val be = level.getBlockEntity(pos)
-                    var tag = blockInfo.nbt?.copy()
+                    try {
+                        val be = level.getBlockEntity(pos)
+                        var tag = blockInfo.nbt?.copy()
 
-                    tag = (state.block as ICopyableBlock).onPaste(
-                        level, pos, state, oldIdToNewId, centerMigrate, oldJointIdsToNewIds, tag
-                    ) ?: tag
+                        tag = (state.block as ICopyableBlock).onPaste(
+                            level, pos, state, oldIdToNewId, centerMigrate, oldJointIdsToNewIds, tag
+                        ) ?: tag
 
-                    if (be != null && tag != null) {
-                        tag.putInt("x", pos.x)
-                        tag.putInt("y", pos.y)
-                        tag.putInt("z", pos.z)
-                        MovedBlockEntityTags.loadDeferred(be, tag)
-                        be.setChanged()
-                        level.sendBlockUpdated(pos, state, state, Block.UPDATE_CLIENTS)
+                        if (be != null && tag != null) {
+                            tag.putInt("x", pos.x)
+                            tag.putInt("y", pos.y)
+                            tag.putInt("z", pos.z)
+                            MovedBlockEntityTags.loadDeferred(be, tag)
+                            be.setChanged()
+                            level.sendBlockUpdated(pos, state, state, Block.UPDATE_CLIENTS)
+                        }
+                    } catch (e: Exception) {
+                        logger.error("Failed to paste {} at {}", state, pos, e)
                     }
                 }
             }
@@ -309,9 +315,33 @@ object VdexWrapper {
                     ship.setAttachment(attachment)
                 }
             }
+
+            extensions.forEach { (modId, extension) ->
+                val context = VdexPasteContext(
+                    schem,
+                    schem.nbtData[VdexExtensions.payloadFile(modId)]?.copy(),
+                    oldIdToNewShip,
+                    origins,
+                    oldJointIdsToNewIds
+                )
+                try {
+                    extension.onPasted(level, context)
+                } catch (e: Exception) {
+                    logger.error("VDex extension {} failed to paste {}", modId, filename, e)
+                }
+            }
         }
 
         return null
+    }
+
+    private fun templateOrigin(level: ServerLevel, ship: ServerShip, template: StructureTemplate): BlockPos {
+        val toCenter = ship.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
+        return BlockPos(
+            toCenter.x - template.size.x / 2,
+            toCenter.y - template.size.y / 2,
+            toCenter.z - template.size.z / 2
+        )
     }
 
     internal class PendingPaste(
@@ -382,50 +412,43 @@ object VdexWrapper {
         //todo: add stylistic name param to command probably
         val name = filename
 
+        val extensions = VdexExtensions.all()
+
         // Find all connected ships via constraints
         val gtpa = ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId)
-        val connectedIds = gtpa.getAllConnectedShips(mainShip.id)
-        val allShips = connectedIds.mapNotNull { id ->
-            level.shipObjectWorld.loadedShips.getById(id)
-        }
         val collectedModList = mutableListOf<String>()
+        val shipBlocks = collectConnectedShips(level, gtpa, mainShip, extensions.values)
+            .associateWith { collectShipBlocks(level, it, collectedModList) }
+            .filterValues { it.isNotEmpty() }
+        val savedShips = shipBlocks.keys.toList()
+        val excludedJoints = extensions.values.flatMapTo(HashSet()) { it.excludedJoints(level) }
 
-        // Main ship is index 0; find its index in the connected set
-        val mainShipIndex = allShips.indexOfFirst { it.id == mainShip.id }.coerceAtLeast(0)
-
-        // Reorder so main ship is first
-        val orderedShips = mutableListOf<ServerShip>()
-        orderedShips.add(allShips[mainShipIndex])
-        for (i in allShips.indices) {
-            if (i != mainShipIndex) orderedShips.add(allShips[i])
-        }
-
-        val mainTransform = orderedShips[0].transform
+        val mainTransform = (savedShips.firstOrNull() ?: mainShip).transform
         val mainPos = mainTransform.position
         val mainRot = mainTransform.rotation
         val invMainRot = Quaterniond(mainRot).invert()
 
         val shipEntries = mutableListOf<VdexShipEntry>()
+        val origins = mutableMapOf<Long, BlockPos>()
         val nbtData = mutableMapOf<String, CompoundTag>()
+        val centerPositions = savedShips.centerPositions(level)
 
-        for (idx in orderedShips.indices) {
-            val ship = orderedShips[idx]
-            val nbtFileName = "ship_$idx.nbt"
-            val blocks = collectShipBlocks(level, ship, collectedModList)
-            val centerPositions = allShips.centerPositions(level)
-            if (blocks.isEmpty()) continue
+        for ((ship, blocks) in shipBlocks) {
+            val nbtFileName = "ship_${shipEntries.size}.nbt"
 
             val minMax = ShipAssembler.findMinAndMax(blocks)
             val minB = minMax.first
             val maxB = minMax.second
             val template = StructureTemplate()
             (template as StructureTemplateFillFromVoxelSet).`vs$fillFromVoxelSet`(
-                level, blocks, ship, allShips,
+                level, blocks, ship, savedShips,
                 centerPositions,
                 minB, maxB
             )
 
             val tag = template.save(CompoundTag())
+            val templateContext = VdexTemplateContext(ship, nbtFileName, minB, tag, savedShips)
+            extensions.values.forEach { it.editTemplate(level, templateContext) }
             nbtData[nbtFileName] = tag
 
             val relPos = Vector3d(ship.transform.position)
@@ -436,11 +459,10 @@ object VdexWrapper {
                 .mul(Quaterniond(ship.transform.rotation))
 
             val attachmentData = CompoundTag()
-            if (ship is AttachmentHolder) {
-                val attachments = (ship as AttachmentHolder).getAllAttachments()
-                for (attachment in attachments) {
+            if (ship is LoadedServerShip) {
+                for (attachment in ship.getAllAttachments()) {
                     if (attachment is ICopyableAttachment) {
-                        val attachmentTag = attachment.onCopy(level, ship as LoadedServerShip, allShips, centerPositions)
+                        val attachmentTag = attachment.onCopy(level, ship, savedShips, centerPositions)
                         attachmentData.put(attachment.javaClass.name, attachmentTag)
                     }
                 }
@@ -452,7 +474,7 @@ object VdexWrapper {
             val attachmentsAsBytes = baos.toByteArray()
 
             shipEntries.add(VdexShipEntry(
-                name = ship.slug ?: "ship_$idx",
+                name = ship.slug ?: "ship_${shipEntries.size}",
                 nbtFile = nbtFileName,
                 relativePos = relPos,
                 relativeRot = relRot,
@@ -461,32 +483,34 @@ object VdexWrapper {
                 previousId = ship.id,
                 previousCenter = ship.shipAABB?.center(Vector3d()) ?: Vector3d(),
                 attachedData = attachmentsAsBytes,
+                templatePivot = Vector3d(ship.transform.positionInModel).sub(minB.x.toDouble(), minB.y.toDouble(), minB.z.toDouble()),
             ))
+            origins[ship.id] = minB
         }
 
         // Build ship ID -> index map for constraint references
         val shipIdToIndex = mutableMapOf<Long, Int>()
-        for (idx in orderedShips.indices) {
-            shipIdToIndex[orderedShips[idx].id] = idx
+        for (idx in savedShips.indices) {
+            shipIdToIndex[savedShips[idx].id] = idx
         }
 
         // Collect constraints between ships in the set
         val constraintEntries = mutableListOf<VdexConstraintEntry>()
         val seenJoints = mutableSetOf<Any>()
-        for (ship in orderedShips) {
+        for (ship in savedShips) {
             val jointIds = gtpa.getJointsFromShip(ship.id) ?: continue
             for (jointId in jointIds) {
-                //println("test")
                 if (!seenJoints.add(jointId)) continue
                 val joint = gtpa.getJointById(jointId) ?: continue
                 if (!joint.shouldBeSerialized) continue
+                if (jointId in excludedJoints) continue
 
                 val idx0 = shipIdToIndex[joint.shipId0] ?: continue
                 val idx1 = shipIdToIndex[joint.shipId1] ?: continue
 
                 // We can't rely on our ship iterator here because it could be either ship0 OR ship1
-                val firstShip = level.shipObjectWorld.allShips.getById(joint.shipId0!!)!!
-                val secondShip = level.shipObjectWorld.allShips.getById(joint.shipId1!!)!!
+                val firstShip = savedShips[idx0]
+                val secondShip = savedShips[idx1]
 
                 constraintEntries.add(VdexConstraintEntry(
                     joint,
@@ -515,6 +539,13 @@ object VdexWrapper {
             shipIdToIndex = shipIdToIndex
         )
 
+        val saveContext = VdexSaveContext(savedShips, metadata, origins)
+        extensions.forEach { (modId, extension) ->
+            val payload = extension.save(level, saveContext) ?: return@forEach
+            nbtData[VdexExtensions.payloadFile(modId)] = payload
+            if (modId != "valkyrienskies") collectedModList.add(modId)
+        }
+
         val modList = mutableListOf(
             VdexModEntry("valkyrienskies", ValkyrienSkiesMod.platformUtils.getModVersion("valkyrienskies"), true),
         )
@@ -534,6 +565,37 @@ object VdexWrapper {
 
 
         return metadata.copy()
+    }
+
+    private fun collectConnectedShips(
+        level: ServerLevel,
+        gtpa: GameToPhysicsAdapter,
+        mainShip: ServerShip,
+        extensions: Collection<VdexExtension>,
+    ): List<ServerShip> {
+        val root = level.shipObjectWorld.loadedShips.getById(mainShip.id) ?: mainShip
+        val found = linkedMapOf(mainShip.id to root)
+        val coveredByJoints = mutableSetOf<Long>()
+        val queue = ArrayDeque(listOf(mainShip.id))
+
+        fun include(id: Long) {
+            if (id in found) return
+            val ship = level.shipObjectWorld.loadedShips.getById(id) ?: return
+            if (ship.chunkClaimDimension != level.dimensionId) return
+            found[id] = ship
+            queue.add(id)
+        }
+
+        while (queue.isNotEmpty()) {
+            val id = queue.removeFirst()
+            if (id !in coveredByJoints) {
+                val connected = gtpa.getAllConnectedShips(id)
+                coveredByJoints.addAll(connected)
+                connected.forEach(::include)
+            }
+            extensions.forEach { extension -> extension.collectConnectedShips(level, id).forEach(::include) }
+        }
+        return found.values.toList()
     }
 
     fun collectShipBlocks(level: ServerLevel, ship: ServerShip, collectedModList: MutableList<String> = mutableListOf()): List<BlockPos> {

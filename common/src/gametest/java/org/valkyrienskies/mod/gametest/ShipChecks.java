@@ -159,6 +159,13 @@ final class ShipChecks {
                     final var saved = wrapper.loadShipRaw(deck.level, name);
                     final var ships = saved.getMetadata().getShips();
                     helper.assertTrue(ships.size() == 1, "Expected one ship");
+                    helper.assertTrue(saved.getMetadata().getShipIdToIndex().getOrDefault(deck.ship.getId(), -1) == 0,
+                        "Expected the main ship at index zero");
+                    final var pivot = ships.get(0).getTemplatePivot();
+                    final BlockPos min = deck.local.west();
+                    final Vector3d expected = new Vector3d(deck.ship.getTransform().getPositionInModel())
+                        .sub(min.getX(), min.getY(), min.getZ());
+                    helper.assertTrue(pivot != null && expected.distance(pivot) < 1e-6, "Lost the template pivot");
                     final var tag = saved.getNbtData().get(ships.get(0).getNbtFile());
                     helper.assertTrue(tag != null && tag.getList("blocks", Tag.TAG_COMPOUND).size() == 3,
                         "Expected three blocks in the VDex structure");
