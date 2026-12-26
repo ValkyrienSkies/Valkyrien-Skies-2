@@ -20,6 +20,7 @@ import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.joml.Vector3i;
@@ -218,22 +219,28 @@ final class ShipChecks {
     }
 
     static void terrainMatchesBlockStates(final GameTestHelper helper) {
-        final var biomes = helper.getLevel().registryAccess().registryOrThrow(Registries.BIOME);
+        final var biomeRegistry = helper.getLevel().registryAccess().registryOrThrow(Registries.BIOME);
+        final var biomes = new LevelChunkSection(biomeRegistry).getBiomes();
         final var core = ValkyrienSkiesMod.getVsCore();
         final var pos = new Vector3i(-18, -2, 45);
         final var cache = BlockStateInfo.INSTANCE.getCache();
-        for (final int size : new int[]{1, 4, 17, 256, 320}) {
-            final var section = new LevelChunkSection(biomes);
+        for (final int size : new int[]{1, 2, 4, 17, 256, 320}) {
+            final var first = size == 2 ? Blocks.STONE.defaultBlockState() : Block.stateById(0);
+            final var states = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, first,
+                PalettedContainer.Strategy.SECTION_STATES);
             final var expected = core.newDenseTerrainUpdateBuilder(pos.x, pos.y, pos.z);
             for (int i = 0; i < 4096; i++) {
                 final int x = i & 15;
                 final int y = i >> 8;
                 final int z = (i >> 4) & 15;
-                final var state = Block.stateById(i * 37 % size);
-                section.setBlockState(x, y, z, state, false);
+                final var state = size == 2
+                    ? ((i & 1) == 0 ? Blocks.ANDESITE : Blocks.STONE).defaultBlockState()
+                    : Block.stateById(i * 37 % size);
+                states.getAndSet(x, y, z, state);
                 final var info = cache.get(state);
                 expected.addBlock(x, y, z, info == null ? core.getBlockTypes().getAir() : info.getSecond());
             }
+            final var section = new LevelChunkSection(states, biomes);
             helper.assertTrue(expected.build().equals(VSGameUtilsKt.toDenseVoxelUpdate(section, pos)),
                 "Terrain differs from block states for palette size " + size);
         }

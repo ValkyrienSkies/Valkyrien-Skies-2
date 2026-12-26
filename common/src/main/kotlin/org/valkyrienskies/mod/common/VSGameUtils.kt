@@ -54,7 +54,6 @@ import org.valkyrienskies.core.api.world.properties.DimensionId
 import org.valkyrienskies.core.internal.world.VsiPlayer
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.core.internal.world.VsiShipWorld
-import org.valkyrienskies.core.internal.world.chunks.VsiBlockType
 import org.valkyrienskies.core.internal.world.chunks.VsiTerrainUpdate
 import org.valkyrienskies.core.util.expand
 import org.valkyrienskies.core.util.intersectsAABB
@@ -876,22 +875,22 @@ fun LevelChunkSection.toDenseVoxelUpdate(chunkPos: Vector3ic, level: Level? = nu
 private val sectionPaletteIndices = ThreadLocal.withInitial { IntArray(4096) }
 
 private fun LevelChunkSection.toDenseVoxelUpdateWithoutSourceAmounts(chunkPos: Vector3ic): VsiTerrainUpdate {
-    val update = vsCore.newDenseTerrainUpdateBuilder(chunkPos.x(), chunkPos.y(), chunkPos.z())
     val info = BlockStateInfo.cache
     @Suppress("UNCHECKED_CAST")
     val data = (states as? PalettedContainerAccessor<BlockState>)?.`vs$getData`()
     val palette = data?.palette()
     if (palette != null && palette.size in 1..256) {
         val types = Array(palette.size) { info.get(palette.valueFor(it))?.second ?: vsCore.blockTypes.air }
-        if (types.size == 1) {
-            val type = types[0]
-            for (y in 0..15) for (z in 0..15) for (x in 0..15) update.addBlock(x, y, z, type)
-        } else {
-            val indices = sectionPaletteIndices.get()
-            data.storage().unpack(indices)
-            for (i in indices.indices) update.addBlock(i and 15, i shr 8, (i shr 4) and 15, types[indices[i]])
+        if (types.all { it == types[0] }) {
+            val uniform = if (types.size == 1) types else arrayOf(types[0])
+            return vsCore.newDenseTerrainUpdate(chunkPos.x(), chunkPos.y(), chunkPos.z(), uniform, null)
         }
-    } else if (palette is GlobalPalette<*>) {
+        val indices = sectionPaletteIndices.get()
+        data.storage().unpack(indices)
+        return vsCore.newDenseTerrainUpdate(chunkPos.x(), chunkPos.y(), chunkPos.z(), types, indices)
+    }
+    val update = vsCore.newDenseTerrainUpdateBuilder(chunkPos.x(), chunkPos.y(), chunkPos.z())
+    if (palette is GlobalPalette<*>) {
         val indices = sectionPaletteIndices.get()
         data.storage().unpack(indices)
         for (i in indices.indices) {
