@@ -5,12 +5,20 @@ import net.minecraft.client.Minecraft
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerPlayer
+import net.minecraftforge.fml.config.ModConfig
 import org.valkyrienskies.core.api.attachment.getAttachment
 import org.valkyrienskies.core.api.ships.LoadedServerShip
+import org.valkyrienskies.core.impl.api_impl.config.ConfigPhysicsBackendType
 import org.valkyrienskies.mod.api.SeatedControllingPlayer
+import org.valkyrienskies.mod.api.config.VSConfigScreens
 import org.valkyrienskies.mod.api.shipWorld
 import org.valkyrienskies.mod.client.ClientBlockStateInfo
+import org.valkyrienskies.mod.client.gui.config.ConfirmDialog
+import org.valkyrienskies.mod.client.gui.config.VSConfigScreen
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager
+import org.valkyrienskies.mod.common.command.commands.BackendCommand
+import org.valkyrienskies.mod.common.config.VSConfigEdits
+import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.distant.DistantShipServer
 import org.valkyrienskies.mod.common.render.batched.DistantShips
 import org.valkyrienskies.mod.common.entity.ShipMountingEntity
@@ -56,6 +64,33 @@ object VSGamePackets {
             if (packet.hand == net.minecraft.world.InteractionHand.MAIN_HAND) {
                 org.valkyrienskies.mod.common.item.DebugGravitron.freeze(player)
             }
+        }
+        VsMessages.CONFIG_EDITS.onReceiveFromClient { packet, iPlayer ->
+            val player = (iPlayer as MinecraftPlayer).player as ServerPlayer
+            val owner = player.server.isSingleplayerOwner(player.gameProfile)
+            val allowed = owner || player.hasPermissions(VSGameConfig.SERVER.Commands.configCommandPerms)
+            val source = player.createCommandSourceStack().let { if (owner) it.withPermission(4) else it }
+            val applied = if (!allowed) emptyList()
+            else packet.edits.mapNotNull { edit ->
+                val file = VSConfigScreens.file(edit.file)?.takeIf { it.type == ModConfig.Type.SERVER } ?: return@mapNotNull null
+                val backend = VSConfigEdits.parse(file, edit.key, edit.value) as? ConfigPhysicsBackendType
+                if (backend != null && !BackendCommand.canSwitch(source, backend)) return@mapNotNull null
+                VSConfigEdits.applyText(file, edit.key, edit.value, save = true)?.let { edit.copy(value = it) }
+            }
+            VSConfigEdits.broadcast(player.server, applied)
+            VsMessages.CONFIG_EDIT_RESULT.sendToClient(iPlayer, PacketConfigEditResult(applied, packet.edits.size - applied.size))
+        }
+        VsMessages.CONFIG_SYNC.onReceiveFromServer { packet ->
+            if (!Minecraft.getInstance().hasSingleplayerServer()) {
+                for (edit in packet.edits) {
+                    val file = VSConfigScreens.file(edit.file)?.takeIf { it.type == ModConfig.Type.SERVER } ?: continue
+                    VSConfigEdits.applyText(file, edit.key, edit.value, save = false)
+                }
+            }
+        }
+        VsMessages.CONFIG_EDIT_RESULT.onReceiveFromServer { result ->
+            val screen = Minecraft.getInstance().screen
+            (screen as? VSConfigScreen ?: (screen as? ConfirmDialog)?.parent)?.onServerResult(result)
         }
         VsMessages.PHYSICS_DEBUG.onReceiveFromServer { packet ->
             Minecraft.getInstance().connection?.let {

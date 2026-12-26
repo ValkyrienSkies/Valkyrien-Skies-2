@@ -8,14 +8,14 @@ import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands.argument
 import net.minecraft.commands.Commands.literal
 import net.minecraft.network.chat.Component.translatable
-import net.minecraftforge.common.ForgeConfigSpec
+import net.minecraftforge.fml.config.ModConfig
 import org.valkyrienskies.core.impl.api_impl.config.ConfigPhysicsBackendType
-import org.valkyrienskies.core.internal.config.VsiConfigModelEntry
 import org.valkyrienskies.mod.api.config.VSConfigApi
 import org.valkyrienskies.mod.common.config.ConfigType
+import org.valkyrienskies.mod.common.config.VSConfigEdits
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
 import org.valkyrienskies.mod.common.config.VSGameConfig
-import org.valkyrienskies.mod.common.hooks.VSGameEvents
+import org.valkyrienskies.mod.common.networking.ConfigEditEntry
 import java.util.concurrent.CompletableFuture
 
 object ConfigCommand {
@@ -23,6 +23,7 @@ object ConfigCommand {
     const val CONFIG_PROP_NOT_FOUND = "command.valkyrienskies.config.not_found"
     const val CONFIG_PROP_RESULT = "command.valkyrienskies.config.result"
     const val CONFIG_PROP_SET = "command.valkyrienskies.config.set"
+    const val CONFIG_PROP_INVALID = "command.valkyrienskies.config.invalid"
 
     private val CONFIG_TYPES = linkedMapOf(
         "core" to ConfigType.CORE_SERVER,
@@ -128,27 +129,22 @@ object ConfigCommand {
                                 stringToType(valueString, desiredType)
                             }
 
-                            @Suppress("UNCHECKED_CAST")
-                            (resultEntry as ForgeConfigSpec.ConfigValue<Any>).set(value)
-                            try {
-                                resultEntry.save()
-                            } catch (_: Exception) {
+                            // Checked the same way clients check it, so the server can't keep a value that clients would reject
+                            val file = VSConfigUpdater.vsFiles.getValue(configType)
+                            val key = resultEntry.path.joinToString(".")
+                            val applied = VSConfigEdits.applyText(file, key, formatValue(value), save = true)
+                            if (applied == null) {
+                                it.source.sendFailure(translatable(CONFIG_PROP_INVALID, formatValue(value), input))
+                                return@executes 0
                             }
-
-                            val previous = modelEntry.getValue()
-                            @Suppress("UNCHECKED_CAST")
-                            (modelEntry as VsiConfigModelEntry<Any>).setValue(value)
-                            if (previous != value) {
-                                val category = resultEntry.path.dropLast(1)
-                                VSGameEvents.configUpdated.emit(
-                                    setOf(VSGameEvents.ConfigUpdateEntry(configType, category, modelEntry.name))
-                                )
+                            if (file.type == ModConfig.Type.SERVER) {
+                                VSConfigEdits.broadcast(it.source.server, listOf(ConfigEditEntry(file.reference, key, applied)))
                             }
 
                             it.source.sendSuccess(
                                 {
                                     //"Set $input value: $old -> $new"
-                                    translatable(CONFIG_PROP_SET, input, formatValue(desiredType), formatValue(value))
+                                    translatable(CONFIG_PROP_SET, input, formatValue(desiredType), applied)
                                 },
                                 true
                             )
@@ -162,9 +158,12 @@ object ConfigCommand {
         )
     }
 
-    /** Lists print as their comma-separated elements; everything else as itself. */
-    internal fun formatValue(value: Any?): String =
-        if (value is List<*>) value.joinToString(", ") else value.toString()
+    /** Lists print as their comma-separated elements, enums as their name; everything else as itself. */
+    internal fun formatValue(value: Any?): String = when (value) {
+        is List<*> -> value.joinToString(", ")
+        is Enum<*> -> value.name
+        else -> value.toString()
+    }
 
     /**
      * Parses comma-separated [input] for a list option whose default is [default]: elements are trimmed, blank ones

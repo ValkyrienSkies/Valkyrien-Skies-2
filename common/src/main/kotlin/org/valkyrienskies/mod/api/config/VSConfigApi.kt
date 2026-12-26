@@ -144,6 +144,10 @@ object VSConfigApi {
         return loaded.map { listElement(it, elementType) ?: return null }
     }
 
+    // Maps each entry's path in the Forge config spec (its category names, then its own name) to the entry.
+    internal fun entriesByPath(model: VsiConfigModel): Map<List<String>, VsiConfigModelEntry<*>> =
+        buildMap { model.root.forEachEntry { category, entry -> put(category + entry.name, entry) } }
+
     private fun VsiConfigModelCategory.forEachEntry(category: List<String> = emptyList(), callback: (List<String>, VsiConfigModelEntry<*>) -> Unit) {
         for (node in children) {
             val value = node.value

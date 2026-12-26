@@ -708,7 +708,7 @@ object VSGameConfig {
             var applyCommandPerms = 2
 
             @ConfigEntry(
-                description = "The permission level required to use the /vs config (get/set) command",
+                description = "The permission level required to use /vs config and to change server settings in the config screen",
                 min = 0.0,
                 max = 4.0
             )
