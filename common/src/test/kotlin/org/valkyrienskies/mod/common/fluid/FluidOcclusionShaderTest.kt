@@ -49,6 +49,7 @@ import org.joml.primitives.AABBd
 import java.io.File
 import java.util.function.Function
 import java.util.zip.ZipFile
+import kotlin.math.exp
 
 /** Run with -PfluidGlTests=true on a machine with an OpenGL 3.3 driver. No visible window. */
 @EnabledIfSystemProperty(named = "vs.test.fluidGL", matches = "true")
@@ -428,11 +429,11 @@ class FluidOcclusionShaderTest {
             glUniform1f(strength, 0f)
             assertEquals(0.0, opacity(), 0.004)
             glUniform1f(strength, 0.5f)
-            assertEquals(1.0 - kotlin.math.exp(-1.5 * 0.075), opacity(), 0.008)
+            assertEquals(1.0 - exp(-1.5 * 0.075), opacity(), 0.008)
             glUniform1f(strength, 1f)
-            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008)
+            assertEquals(1.0 - exp(-3.0 * 0.075), opacity(), 0.008)
             uploadWater(255, 10, start = 5)
-            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008,
+            assertEquals(1.0 - exp(-3.0 * 0.075), opacity(), 0.008,
                 "water samples must remain correct across the circular texture boundary")
             uploadWater(0)
             assertEquals(0.0, opacity(), 0.004, "an air cave below ocean level must remain clear")
@@ -440,7 +441,7 @@ class FluidOcclusionShaderTest {
             glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.75f, 2.5f)
             assertEquals(0.0, opacity(), 0.004, "ray is above the partial water surface")
             glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.25f, 2.5f)
-            assertEquals(1.0 - kotlin.math.exp(-3.0 * 0.075), opacity(), 0.008)
+            assertEquals(1.0 - exp(-3.0 * 0.075), opacity(), 0.008)
             uploadWater(255)
             glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.5f, 2.5f)
             val innerMask = FluidOcclusionMaskData.build(maskTopology(Triple(2, 2, 7)), null)!!
@@ -450,7 +451,7 @@ class FluidOcclusionShaderTest {
                 glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
                 glGetUniformLocation(shader, "VsFluidOverflowCount"), 1)
             glUniform1f(glGetUniformLocation(shader, "VsFluidOcclusionEnabled"), 1f)
-            assertEquals(1.0 - kotlin.math.exp(-0.075), opacity(), 0.008,
+            assertEquals(1.0 - exp(-0.075), opacity(), 0.008,
                 "a camera outside the hull sees fog only in the water beyond the glass")
 
             val other = mockk<ClientShip>(relaxed = true)
@@ -464,7 +465,7 @@ class FluidOcclusionShaderTest {
                     glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
                     glGetUniformLocation(shader, "VsFluidOverflowCount"), 2)
                 val wet = if (x == 1) 1.0 else 0.0
-                assertEquals(1.0 - kotlin.math.exp(-wet * 0.075), opacity(), 0.008,
+                assertEquals(1.0 - exp(-wet * 0.075), opacity(), 0.008,
                     "count only the dry ship cells intersected by the ray")
             }
             val partial = FluidOcclusionMaskData.build(maskTopology(Triple(2, 2, 7)),
@@ -475,6 +476,25 @@ class FluidOcclusionShaderTest {
                 glGetUniformLocation(shader, "VsFluidOverflowCount"), 1)
             assertEquals(0.0, opacity(), 0.004,
                 "crossing only the submerged part of a partially filled cell leaves the surface visible")
+
+            uploadWater(255, start = 5)
+            val shifted = mockk<ClientShip>(relaxed = true)
+            every { shifted.id } returns 9L
+            every { shifted.renderTransform.shipToWorld } returns Matrix4d().translation(0.0, 0.0, -0.5)
+            every { shifted.renderTransform.worldToShip } returns Matrix4d().translation(0.0, 0.0, 0.5)
+            val overlapping = listOf(
+                FluidOcclusionOverflow.Entry(other, innerMask),
+                FluidOcclusionOverflow.Entry(shifted, innerMask),
+                FluidOcclusionOverflow.Entry(ship, mask)
+            )
+            for (order in listOf(overlapping, overlapping.reversed())) {
+                overflow.update(order, 2.5, 2.5, 2.5)
+                overflow.bind(glGetUniformLocation(shader, "VsFluidOverflowMasks"),
+                    glGetUniformLocation(shader, "VsFluidOverflowDescriptors"),
+                    glGetUniformLocation(shader, "VsFluidOverflowCount"), order.size)
+                assertEquals(1.0 - exp(-1.5 * 0.075), opacity(), 0.008,
+                    "overlapping dry cells exclude water once and preserve the half-block gap in either order")
+            }
         } finally {
             overflow.close()
             glDeleteTextures(water); glDeleteTextures(depth)

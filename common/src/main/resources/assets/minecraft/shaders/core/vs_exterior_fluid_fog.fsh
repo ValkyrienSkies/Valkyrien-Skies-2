@@ -15,8 +15,8 @@ vec3 valkyrienair_CamRelPos;
 #define VS_FLUID_ATLAS_ONLY
 #moj_import <vs_fluid_occlusion.glsl>
 
-float lastDryDistance(vec3 direction, float distance, out int mask) {
-    mask = -1;
+float lastDryDistance(vec3 direction, float distance, out ivec2 masks) {
+    masks = ivec2(-1);
     float last = 0.0;
     for (int ship = 0; ship < VsFluidOverflowCount; ship++) {
         vec3 minimum = vs_fluidDescriptor(ship, 0).xyz;
@@ -33,37 +33,63 @@ float lastDryDistance(vec3 direction, float distance, out int mask) {
             }
         }
         if (exit >= enter) {
-            mask = mask == -1 ? ship : -2;
+            if (masks.x < 0) masks.x = ship;
+            masks.y = ship;
             last = max(last, exit);
         }
     }
     return last + 0.001;
 }
 
-void main() {
-    float depth = texture(SceneDepth, texCoord).r;
-    vec4 endpoint = InverseViewProjection * vec4(texCoord * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    vec3 ray = endpoint.xyz / endpoint.w;
-    float distance = min(length(ray), 48.0);
-    if (distance < 0.0001) { fragColor = vec4(0.0); return; }
-    vec3 direction = normalize(ray);
-    int mask = -1;
-    float dryLimit = 0.0;
-    if (VsFluidOcclusionEnabled > 0.5) dryLimit = lastDryDistance(direction, distance, mask);
-    if (mask == -1) { fragColor = vec4(0.0); return; }
-    bool singleMask = mask >= 0;
+struct DryMask {
     vec4 grid;
     mat4 toShip;
-    vec3 localCamera;
+    vec3 camera;
     int offset;
-    if (singleMask) {
-        grid = vs_fluidDescriptor(mask, 2);
-        toShip = mat4(vec4(vs_fluidDescriptor(mask, 4).xyz, 0.0),
-            vec4(vs_fluidDescriptor(mask, 5).xyz, 0.0), vec4(vs_fluidDescriptor(mask, 6).xyz, 0.0),
-            vec4(0.0, 0.0, 0.0, 1.0));
-        localCamera = vs_fluidDescriptor(mask, 3).xyz;
-        offset = int(vs_fluidDescriptor(mask, 0).w) + int(vs_fluidDescriptor(mask, 1).w) * 65536;
+};
+
+DryMask dryMask(int ship) {
+    mat4 toShip = mat4(vec4(vs_fluidDescriptor(ship, 4).xyz, 0.0),
+        vec4(vs_fluidDescriptor(ship, 5).xyz, 0.0), vec4(vs_fluidDescriptor(ship, 6).xyz, 0.0),
+        vec4(0.0, 0.0, 0.0, 1.0));
+    int offset = int(vs_fluidDescriptor(ship, 0).w) + int(vs_fluidDescriptor(ship, 1).w) * 65536;
+    return DryMask(vs_fluidDescriptor(ship, 2), toShip, vs_fluidDescriptor(ship, 3).xyz, offset);
+}
+
+int drySamples(DryMask mask, vec3 direction, float start, float span) {
+    int sampleCount = 4;
+    if (mask.grid.w == 0.0) {
+        vec3 bias = vec3(0.0, VS_FLUID_SAMPLE_EPSILON, 0.0);
+        vec3 first = mat3(mask.toShip) * (direction * (start + span * 0.125) - bias) + mask.camera;
+        vec3 last = mat3(mask.toShip) * (direction * (start + span * 0.875) - bias) + mask.camera;
+        if (all(equal(floor(first), floor(last)))) sampleCount = 1;
     }
+    int bits = 0;
+    for (int i = 0; i < sampleCount; i++) {
+        valkyrienair_CamRelPos = direction * (start + span * (float(i) + 0.5) * 0.25);
+        bool dry = vs_shouldCullFluidAtOffset(VsFluidOverflowDescriptors, mask.grid.xyz, mask.camera,
+            mask.toShip, int(mask.grid.w), mask.offset);
+        if (dry) bits |= 1 << i;
+    }
+    return sampleCount == 1 ? bits * 15 : bits;
+}
+
+int drySamplesAcrossShips(ivec2 masks, vec3 direction, float start, float end, float span) {
+    vec3 bias = vec3(0.0, VS_FLUID_SAMPLE_EPSILON, 0.0);
+    vec3 a = direction * start - bias, b = direction * end - bias;
+    vec3 minimum = min(a, b), maximum = max(a, b);
+    int bits = 0;
+    for (int ship = masks.x; ship <= masks.y && bits != 15; ship++) {
+        if (any(lessThan(maximum, vs_fluidDescriptor(ship, 0).xyz)) ||
+            any(greaterThanEqual(minimum, vs_fluidDescriptor(ship, 1).xyz))) continue;
+        bits |= drySamples(dryMask(ship), direction, start, span);
+    }
+    return bits;
+}
+
+float traceWater(vec3 direction, float distance, ivec2 masks, float dryLimit, bool singleMask) {
+    DryMask single;
+    if (singleMask) single = dryMask(masks.x);
     ivec3 cell = ivec3(floor(CameraInWaterGrid));
     vec3 stepDirection = sign(direction);
     vec3 reciprocal = 1.0 / max(abs(direction), vec3(0.0000001));
@@ -96,23 +122,13 @@ void main() {
                 lastWetEnd = wetEnd;
             }
             if (wetStart > dryLimit) {
-                if (throughHull) wetDistance += span;
+                if (!throughHull && span > 0.0) break;
+                wetDistance += span;
             } else if (span > 0.0) {
-                bool oneVoxel = false;
-                if (singleMask && grid.w == 0.0) {
-                    vec3 bias = vec3(0.0, VS_FLUID_SAMPLE_EPSILON, 0.0);
-                    vec3 first = mat3(toShip) * (direction * (wetStart + span * 0.125) - bias) + localCamera;
-                    vec3 last = mat3(toShip) * (direction * (wetStart + span * 0.875) - bias) + localCamera;
-                    oneVoxel = all(equal(floor(first), floor(last)));
-                }
-                bool dry = false;
+                int bits = singleMask ? drySamples(single, direction, wetStart, span)
+                    : drySamplesAcrossShips(masks, direction, wetStart, wetEnd, span);
                 for (int i = 0; i < 4; i++) {
-                    if (i == 0 || !oneVoxel) {
-                        valkyrienair_CamRelPos = direction * (wetStart + span * (float(i) + 0.5) * 0.25);
-                        dry = singleMask ? vs_shouldCullFluidAtOffset(VsFluidOverflowDescriptors,
-                            grid.xyz, localCamera, toShip, int(grid.w), offset) : vs_shouldCullOverflow(VsFluidOverflowDescriptors);
-                    }
-                    if (dry) throughHull = true;
+                    if ((bits & (1 << i)) != 0) throughHull = true;
                     else if (throughHull) wetDistance += span * 0.25;
                 }
             }
@@ -126,6 +142,23 @@ void main() {
         }
         start = end;
     }
+    return wetDistance;
+}
+
+void main() {
+    float depth = texture(SceneDepth, texCoord).r;
+    vec4 endpoint = InverseViewProjection * vec4(texCoord * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    vec3 ray = endpoint.xyz / endpoint.w;
+    float distance = min(length(ray), 48.0);
+    if (distance < 0.0001) { fragColor = vec4(0.0); return; }
+    vec3 direction = normalize(ray);
+    if (VsFluidOcclusionEnabled <= 0.5) { fragColor = vec4(0.0); return; }
+    ivec2 masks;
+    float dryLimit = lastDryDistance(direction, distance, masks);
+    if (masks.x < 0) { fragColor = vec4(0.0); return; }
+    float wetDistance;
+    if (masks.x == masks.y) wetDistance = traceWater(direction, distance, masks, dryLimit, true);
+    else wetDistance = traceWater(direction, distance, masks, dryLimit, false);
     wetDistance *= FogStrength;
     fragColor = DistanceOnly != 0 ? vec4(wetDistance, 0.0, 0.0, 1.0)
         : vec4(WaterFogColor, 1.0 - exp(-wetDistance * 0.075));
