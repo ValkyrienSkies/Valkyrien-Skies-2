@@ -73,6 +73,18 @@ public class VsShipLightStorage {
      * and needs to be re-collected the next time the section is requested for a render.
      */
     private final BitSet dirty = new BitSet();
+    /** As {@link #dirty}, but only because light around a new ship was still being worked out. These come after the others. */
+    private final BitSet settling = new BitSet();
+    /** What each slot holds. */
+    private long[] sectionOfIndex = new long[DEFAULT_CAPACITY];
+    /** Where {@link #recollectStale} goes on in each of the two, so that marking them all again does not keep it at the first ones. */
+    private int nextDirty;
+    private int nextSettling;
+    /**
+     * How long {@link #requestAll} may read stale sections again for. Until its turn comes a section keeps the light it had.
+     * A huge ship has over a thousand, which took a quarter of a second, each tick for as long as light around it settled.
+     */
+    private static final long RECOLLECT_NANOS = 2_000_000L;
     private boolean lutDirty = true;
 
     private LongSet requestedThisFrame = new LongOpenHashSet();
@@ -147,19 +159,46 @@ public class VsShipLightStorage {
      * collect or let go of, which is most frames, and none of the thousands of sections is looked at.
      */
     public void requestAll(final LevelAccessor level, final IntArrayList boxes) {
-        if (dirty.isEmpty() && !boxes.isEmpty() && boxes.equals(lastRequests)) return;
+        if (!boxes.isEmpty() && boxes.equals(lastRequests)) {
+            recollectStale(level);
+            return;
+        }
         beginFrame();
         for (int i = 0; i < boxes.size(); i += 6) {
             for (int sy = boxes.getInt(i + 1); sy <= boxes.getInt(i + 4); sy++) {
                 for (int sz = boxes.getInt(i + 2); sz <= boxes.getInt(i + 5); sz++) {
                     for (int sx = boxes.getInt(i); sx <= boxes.getInt(i + 3); sx++) {
-                        requestSection(level, SectionPos.asLong(sx, sy, sz));
+                        request(level, SectionPos.asLong(sx, sy, sz));
                     }
                 }
             }
         }
         pruneUnused();
         lastRequests.addAll(boxes);
+        recollectStale(level);
+    }
+
+    private void recollectStale(final LevelAccessor level) {
+        if (dirty.isEmpty() && settling.isEmpty()) return;
+        final long end = System.nanoTime() + RECOLLECT_NANOS;
+        nextDirty = recollect(level, dirty, nextDirty, end);
+        nextSettling = recollect(level, settling, nextSettling, end);
+    }
+
+    /** Reads sections of the set again from slot {@code next} on, until the time is up, and returns where to go on. */
+    private int recollect(final LevelAccessor level, final BitSet stale, int next, final long end) {
+        while (!stale.isEmpty() && System.nanoTime() < end) {
+            next = stale.nextSetBit(next);
+            if (next < 0) {
+                next = 0;
+                continue;
+            }
+            collectSection(level, sectionOfIndex[next], next);
+            dirty.clear(next);
+            settling.clear(next);
+            next++;
+        }
+        return next;
     }
 
     /** Appends the bounds, in sections, that {@link #requestSectionsInAabb} would request for a box, if it would. */
@@ -182,25 +221,35 @@ public class VsShipLightStorage {
 
     /**
      * Request the section at the given world section pos for this frame. Newly
-     * required sections are populated immediately by reading the level's light engine.
+     * required sections are populated immediately by reading the level's light engine,
+     * and so are stale ones.
      */
     public void requestSection(LevelAccessor level, long sectionPos) {
+        int idx = request(level, sectionPos);
+        if (idx != INVALID && (dirty.get(idx) || settling.get(idx))) {
+            // Section was invalidated by a world light update — re-collect in place.
+            collectSection(level, sectionPos, idx);
+            dirty.clear(idx);
+            settling.clear(idx);
+        }
+    }
+
+    /** As {@link #requestSection}, but leaves a stale section as it is. Returns its slot, or INVALID if it was asked for before. */
+    private int request(LevelAccessor level, long sectionPos) {
         if (!requestedThisFrame.add(sectionPos)) {
-            return;
+            return INVALID;
         }
 
         int idx = section2Index.get(sectionPos);
         if (idx == INVALID) {
             idx = allocate();
             section2Index.put(sectionPos, idx);
+            sectionOfIndex[idx] = sectionPos;
             lut.add(sectionPos, idx);
             lutDirty = true;
             collectSection(level, sectionPos, idx);
-        } else if (dirty.get(idx)) {
-            // Section was invalidated by a world light update — re-collect in place.
-            collectSection(level, sectionPos, idx);
-            dirty.clear(idx);
         }
+        return idx;
     }
 
     /**
@@ -258,6 +307,7 @@ public class VsShipLightStorage {
                 free.set(idx);
                 changed.clear(idx);
                 dirty.clear(idx);
+                settling.clear(idx);
                 lut.remove(sec);
                 it.remove();
                 anyRemoved = true;
@@ -345,7 +395,7 @@ public class VsShipLightStorage {
                 for (int sx = sxMin; sx <= sxMax; sx++) {
                     int idx = section2Index.get(SectionPos.asLong(sx, sy, sz));
                     if (idx != INVALID) {
-                        dirty.set(idx);
+                        settling.set(idx);
                     }
                 }
             }
@@ -561,6 +611,7 @@ public class VsShipLightStorage {
             free.set(i);
         }
         capacity = newCapacity;
+        sectionOfIndex = Arrays.copyOf(sectionOfIndex, newCapacity);
         // upload() sees the size change and copies the old store across on the GPU.
     }
 
