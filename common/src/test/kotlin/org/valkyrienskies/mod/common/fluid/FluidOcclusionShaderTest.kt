@@ -311,6 +311,10 @@ class FluidOcclusionShaderTest {
 
             val texture = textureField.getInt(mask)
             assertTrue(glIsTexture(texture))
+            type.getDeclaredField("lastLevel").apply { isAccessible = true }.set(null, level)
+            FluidOcclusionRenderer.disableAndCleanup(program, null)
+            assertTrue(masks.get(7L) === mask)
+            assertTrue(glIsTexture(texture))
             FluidOcclusionRenderer.onProgramClosed(program)
             assertFalse(glIsTexture(texture))
             assertTrue(masks.isEmpty())

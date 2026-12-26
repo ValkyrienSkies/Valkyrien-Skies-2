@@ -127,6 +127,28 @@ class CameraFluidStateTest {
     }
 
     @Test
+    fun `a thick glass wall masks its corners without crossing an opening`() {
+        val center = BlockPos(-11, 70, 0)
+        val topology = maskTopology(Triple(center.x, center.y, center.z))
+        val glass = BlockPos.betweenClosed(center.offset(-2, -2, -2), center.offset(2, 2, 2))
+            .map { it.immutable() }.toSet() - setOf(center, center.north(), center.north(2))
+        every { level.getBlockState(any()) } answers {
+            val pos = firstArg<BlockPos>()
+            when {
+                pos in glass || pos == center.north(3) -> Blocks.GLASS
+                pos == center.north() -> Blocks.GLASS_PANE
+                else -> Blocks.AIR
+            }.defaultBlockState()
+        }
+        val hull = FluidOcclusionMaskData.transparentHull(level, topology)
+        assertEquals(glass, hull.map { BlockPos.of(it) }.toSet())
+        val mask = FluidOcclusionMaskData.build(topology, null, hull)!!
+        assertEquals(5, mask.sizeZ)
+        assertEquals(1, mask.bytes.get(0).toInt() and 1)
+        assertEquals(0, mask.bytes.get(1).toInt() and 16)
+    }
+
+    @Test
     fun `exterior fog considers nearby masks outside the ship even with no water directly below`() {
         assertFalse(FluidOcclusionRenderer.hasActiveCandidates(world, cameraPosition))
         ship()

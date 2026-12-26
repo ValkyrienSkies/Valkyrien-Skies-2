@@ -90,8 +90,8 @@ public final class FluidOcclusionRenderer {
         return false;
     }
 
-    public static void disableAndCleanup(final int programId, final ClientLevel level) {
-        if (!VSGameConfig.CLIENT.getRenderFluidOcclusion() || lastLevel != level) {
+    public static void disableAndCleanup(final int programId, final @Nullable ClientLevel level) {
+        if (!VSGameConfig.CLIENT.getRenderFluidOcclusion() || (level != null && lastLevel != level)) {
             if (!SHIP_MASKS.isEmpty() || lastLevel != null) {
                 clearMasks();
             }

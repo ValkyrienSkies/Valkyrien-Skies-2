@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.common.fluid;
 
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -40,25 +41,38 @@ final class FluidOcclusionMaskData {
             partialCount == other.partialCount && bytes.equals(other.bytes);
     }
 
-    /** Null means no dry cells. Oversized bounds are rejected before allocating. */
     static long[] transparentHull(final BlockGetter level, final FluidTopologyClientCache.CachedSnapshot topology) {
         final var snapshot = topology.getSnapshot();
         if (!snapshot.getEnabled() || !snapshot.getValid()) return new long[0];
         final var hull = new LongOpenHashSet();
+        final var pending = new LongArrayFIFOQueue();
+        final var cells = snapshot.getVoxels().iterator();
+        final var origin = new BlockPos.MutableBlockPos();
         final var pos = new BlockPos.MutableBlockPos();
         final var directions = Direction.values();
-        for (final var cell : snapshot.getVoxels()) {
+        while (cells.hasNext() || !pending.isEmpty()) {
+            if (pending.isEmpty()) {
+                final var cell = cells.next();
+                origin.set(cell.getPositionX(), cell.getPositionY(), cell.getPositionZ());
+            } else {
+                origin.set(pending.dequeueLong());
+            }
             for (final var face : directions) {
-                pos.set(cell.getPositionX(), cell.getPositionY(), cell.getPositionZ()).move(face);
+                pos.setWithOffset(origin, face);
                 if (topology.get(pos.getX(), pos.getY(), pos.getZ()) != null || hull.contains(pos.asLong())) continue;
                 final var state = level.getBlockState(pos);
                 if (!state.isAir() && !state.canOcclude() && state.getFluidState().isEmpty()
-                    && state.isCollisionShapeFullBlock(level, pos)) hull.add(pos.asLong());
+                    && state.isCollisionShapeFullBlock(level, pos)) {
+                    if (hull.size() >= MAX_VOLUME) return new long[0];
+                    hull.add(pos.asLong());
+                    pending.enqueue(pos.asLong());
+                }
             }
         }
         return hull.toLongArray();
     }
 
+    /** Null means no dry cells. Oversized bounds are rejected before allocating. */
     static @Nullable FluidOcclusionMaskData build(final FluidTopologyClientCache.CachedSnapshot topology,
         final @Nullable FloodedFluidClientCache.CachedSnapshot flooding) {
         return build(topology, flooding, new long[0]);
