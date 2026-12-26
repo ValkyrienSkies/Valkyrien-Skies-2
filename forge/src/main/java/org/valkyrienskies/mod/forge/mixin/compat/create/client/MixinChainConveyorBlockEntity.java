@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.simibubi.create.api.contraption.transformable.TransformableBlockEntity;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
+import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorPackage;
 import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorPackage.ChainConveyorPackagePhysicsData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -76,7 +77,7 @@ public abstract class MixinChainConveyorBlockEntity extends KineticBlockEntity i
         remap = false
     )
     private void adjustToShipAcceleration(final ChainConveyorPackagePhysicsData instance, final Vec3 value,
-        final Operation<Void> original){
+        final Operation<Void> original, final ChainConveyorPackage box) {
         if (vs$ship != null && vs$shipPrevVelocity != null && vs$shipCurrentVelocity != null) {
             //Calculate velocity from linear velocity and angular velocity of the ship.
             final Vector3dc radius = vs$ship.getShipToWorld().transformPosition(VectorConversionsMCKt.toJOML(instance.pos)).sub(vs$ship.getTransform().getPositionInWorld());
@@ -90,8 +91,9 @@ public abstract class MixinChainConveyorBlockEntity extends KineticBlockEntity i
             //Too big acceleration(e.g teleport command) might be better to be clamped, to prevent jitter.
             if (acceleration.lengthSquared() > 9.0) acceleration.normalize(3.0);
 
-            //This was the ship acceleration. By the Galilean relativity we should invert it for boxes' local acceleration.
-            original.call(instance, value.add(VectorConversionsMCKt.toMinecraft(acceleration).scale(-1.0 / 20.0)));
+            final Vec3 motion = value.add(VectorConversionsMCKt.toMinecraft(acceleration).scale(-1.0 / 20.0));
+            final double maxRise = Math.max(0.0, box.worldPosition.y - 0.5 - instance.pos.y);
+            original.call(instance, motion.y > maxRise ? new Vec3(motion.x, maxRise, motion.z) : motion);
         } else original.call(instance, value);
     }
 
