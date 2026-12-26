@@ -15,6 +15,7 @@ import net.irisshaders.iris.vertices.BlockSensitiveBufferBuilder;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.level.material.FluidState;
 import org.valkyrienskies.mod.compat.LoadedMods;
+import org.valkyrienskies.mod.compat.flooding.shaders.iterationrp.IterationRpFluidCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 
 public final class NativeFluidCompat {
@@ -32,6 +33,9 @@ public final class NativeFluidCompat {
             lastSelection = FluidShaderPack.identify(Iris.getCurrentPackName(),
                 pack.getLanguageMap().getTranslations("en_us"));
             lastPack = new WeakReference<>(pack);
+        }
+        if (lastSelection == FluidShaderPack.NONE && IterationRpFluidCompat.matchesPack(pack)) {
+            return FluidShaderPack.ITERATION_RP;
         }
         return lastSelection;
     }
