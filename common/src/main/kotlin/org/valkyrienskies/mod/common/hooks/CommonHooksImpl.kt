@@ -3,6 +3,7 @@ package org.valkyrienskies.mod.common.hooks
 import net.minecraft.client.Minecraft
 import net.minecraft.core.BlockPos
 import net.minecraft.world.level.EmptyBlockGetter
+import net.minecraft.world.level.Level
 import org.valkyrienskies.core.api.util.PhysTickOnly
 import org.valkyrienskies.core.api.world.PhysLevel
 import org.valkyrienskies.core.api.world.ServerShipWorld
@@ -89,24 +90,22 @@ abstract class CommonHooksImpl : VsiCoreHooksOut {
     }
 
     override fun isShipAirBlock(world: ShipWorld, dimensionId: DimensionId, x: Int, y: Int, z: Int): Boolean? {
-        val level = if (world is ServerShipWorld) {
-            val server = ValkyrienSkiesMod.currentServer ?: return null
-            if (!server.isSameThread || server.shipObjectWorld !== world) return null
-            server.getLevelFromDimensionId(dimensionId) ?: return null
-        } else {
-            if (!isPhysicalClient) return null
+        if (world !is ServerShipWorld) {
+            return if (isPhysicalClient) ClientAir.query(world, dimensionId, x, y, z) else null
+        }
+        val server = ValkyrienSkiesMod.currentServer ?: return null
+        if (!server.isSameThread || server.shipObjectWorld !== world) return null
+        val level = server.getLevelFromDimensionId(dimensionId) ?: return null
+        return level.airCell(x, y, z, useRegisteredShape = true)
+    }
+
+    private object ClientAir {
+        fun query(world: ShipWorld, dimensionId: DimensionId, x: Int, y: Int, z: Int): Boolean? {
             val client = Minecraft.getInstance()
             if (!client.isSameThread || client.shipObjectWorld !== world) return null
-            client.level?.takeIf { it.dimensionId == dimensionId } ?: return null
+            val level = client.level?.takeIf { it.dimensionId == dimensionId } ?: return null
+            return level.airCell(x, y, z, useRegisteredShape = client.singleplayerServer != null)
         }
-        val chunk = level.chunkSource.getChunkNow(x shr 4, z shr 4) ?: return null
-        val state = chunk.getBlockState(BlockPos(x, y, z))
-        if (state.isAir) return true
-        if (world is ServerShipWorld || Minecraft.getInstance().singleplayerServer != null) {
-            return MassDatapackResolver.shipAirCell(state)
-        }
-        if (state.block.hasDynamicShape()) return null
-        return if (state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) false else null
     }
 
     override fun generateSlug(): String {
@@ -118,4 +117,13 @@ abstract class CommonHooksImpl : VsiCoreHooksOut {
 
     override val currentShipClientWorld: ShipWorld
         get() = Minecraft.getInstance().shipObjectWorld!!
+}
+
+private fun Level.airCell(x: Int, y: Int, z: Int, useRegisteredShape: Boolean): Boolean? {
+    val chunk = chunkSource.getChunkNow(x shr 4, z shr 4) ?: return null
+    val state = chunk.getBlockState(BlockPos(x, y, z))
+    if (state.isAir) return true
+    if (useRegisteredShape) return MassDatapackResolver.shipAirCell(state)
+    if (state.block.hasDynamicShape()) return null
+    return if (state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) false else null
 }
