@@ -277,8 +277,8 @@ public abstract class MixinContraptionCollider {
     }
 
     @ModifyExpressionValue(method = "savePlayerFromClipping", at = @At(value = "INVOKE",
-        target = "Lcom/simibubi/create/content/contraptions/AbstractContraptionEntity;toGlobalVector"),
-        remap = false, require = 0)
+        target = "Lcom/simibubi/create/content/contraptions/AbstractContraptionEntity;toGlobalVector(Lnet/minecraft/world/phys/Vec3;F)Lnet/minecraft/world/phys/Vec3;"),
+        require = 0)
     private static Vec3 vs$worldContactPoint(final Vec3 hit,
         @Local(argsOnly = true) final AbstractContraptionEntity contraption) {
         final Vec3 anchor = contraption.getAnchorVec();
