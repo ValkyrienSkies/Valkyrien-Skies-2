@@ -47,7 +47,7 @@ public final class ShipSneakingDrag {
         // Like vanilla's isAboveGround, permit a short step down while falling,
         // but require support on this ship before applying any correction.
         final double previousHeight = previous.supportHeight(player.minX(), player.minY() - stepHeight,
-            player.minZ(), player.maxX(), player.maxY() - stepHeight, player.maxZ());
+            player.minZ(), player.maxX(), probeTop(player, stepHeight), player.maxZ());
         if (Double.isNaN(previousHeight) || previousHeight > player.minY() + 0.05) {
             return drag;
         }
@@ -148,14 +148,18 @@ public final class ShipSneakingDrag {
         return face;
     }
 
+    private static double probeTop(final AABBdc player, final double stepHeight) {
+        return Math.max(player.minY() + 0.05, player.maxY() - stepHeight);
+    }
+
     private double supportHeight(final AABBdc player, final Vector3dc drag, final double stepHeight) {
         if (!current.hasSupport(player.minX() + drag.x(), player.minY() + drag.y() - stepHeight,
-            player.minZ() + drag.z(), player.maxX() + drag.x(), player.maxY() + drag.y() - stepHeight,
+            player.minZ() + drag.z(), player.maxX() + drag.x(), probeTop(player, stepHeight) + drag.y(),
             player.maxZ() + drag.z())) {
             return Double.NaN;
         }
         final double height = current.supportHeight(player.minX() + drag.x(), player.minY() + drag.y() - stepHeight,
-            player.minZ() + drag.z(), player.maxX() + drag.x(), player.maxY() + drag.y() - stepHeight,
+            player.minZ() + drag.z(), player.maxX() + drag.x(), probeTop(player, stepHeight) + drag.y(),
             player.maxZ() + drag.z());
         return !Double.isNaN(height) && current.hasStandingSupport(player.minX() + drag.x(), height + CONTACT_EPSILON,
             player.minZ() + drag.z(), player.maxX() + drag.x(), height + CONTACT_EPSILON + player.maxY() - player.minY(),

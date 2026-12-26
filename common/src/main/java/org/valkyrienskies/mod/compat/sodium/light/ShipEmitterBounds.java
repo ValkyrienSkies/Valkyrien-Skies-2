@@ -8,7 +8,12 @@ public final class ShipEmitterBounds {
     public static final int GROUPS = 16;
     public static final int HEADER_OFFSET = 1024 * 32;
     public static final int GLOBAL_OFFSET = HEADER_OFFSET + GROUPS * 32;
+    private static final int BINS = 16;
+    private static final int MASK_OFFSET = GLOBAL_OFFSET + 32;
+    private static final int MASK_BYTES = 3 * BINS * 32;
     public static final int HEADER_BYTES = GROUPS * 32 + 32;
+    static final int MASKED_HEADER_BYTES = HEADER_BYTES + MASK_BYTES;
+    static final int MASK_FLAG_OFFSET = HEADER_OFFSET + 28;
     public static final int MODE_DISABLED = 0;
     public static final int MODE_GLOBAL = 1;
     public static final int MODE_GROUPED = 2;
@@ -16,10 +21,31 @@ public final class ShipEmitterBounds {
     private ShipEmitterBounds() { }
 
     public static void write(final long data, final int count) {
+        writeBounds(data, count);
+    }
+
+    static int writeWithMasks(final long data, final int count, final ShipEmitterGrid grid) {
+        final int rendered = Math.min(count, GROUPS * GROUP_SIZE);
+        if (writeBounds(data, count)) {
+            writeMasks(data, rendered);
+            MemoryUtil.memPutFloat(data + MASK_FLAG_OFFSET, 1);
+            return MASKED_HEADER_BYTES;
+        }
+        if (rendered >= 24 && MemoryUtil.memGetFloat(data + GLOBAL_OFFSET + 12) == MODE_GLOBAL) {
+            final int mode = grid.write(data, rendered, data + MASK_OFFSET);
+            if (mode != 0) {
+                MemoryUtil.memPutFloat(data + MASK_FLAG_OFFSET, mode);
+                return HEADER_BYTES + ShipEmitterGrid.BYTES;
+            }
+        }
+        return HEADER_BYTES;
+    }
+
+    private static boolean writeBounds(final long data, final int count) {
         final int renderCount = Math.min(Math.max(count, 0), 128);
         double globalMinX = Double.POSITIVE_INFINITY, globalMinY = globalMinX, globalMinZ = globalMinX;
         double globalMaxX = Double.NEGATIVE_INFINITY, globalMaxY = globalMaxX, globalMaxZ = globalMaxX;
-        double groupVolume = 0;
+        double groupVolume = 0, lightVolume = 0, maxRadius = 0;
         boolean globalBounded = renderCount > 0;
         for (int group = 0; group < GROUPS; group++) {
             double minX = Double.POSITIVE_INFINITY, minY = minX, minZ = minX;
@@ -47,6 +73,8 @@ public final class ShipEmitterBounds {
                 final double rx = radius + Math.ulp(x) * 2.0;
                 final double ry = radius + Math.ulp(y) * 2.0;
                 final double rz = radius + Math.ulp(z) * 2.0;
+                maxRadius = Math.max(maxRadius, radius);
+                lightVolume += 8 * rx * ry * rz;
                 minX = Math.min(minX, x - rx); minY = Math.min(minY, y - ry); minZ = Math.min(minZ, z - rz);
                 maxX = Math.max(maxX, x + rx); maxY = Math.max(maxY, y + ry); maxZ = Math.max(maxZ, z + rz);
             }
@@ -92,5 +120,35 @@ public final class ShipEmitterBounds {
         MemoryUtil.memPutFloat(global + 20, globalBounded ? (float) globalMaxY : 0);
         MemoryUtil.memPutFloat(global + 24, globalBounded ? (float) globalMaxZ : 0);
         MemoryUtil.memPutFloat(global + 28, renderCount);
+        final double span = Math.max(globalMaxX - globalMinX,
+            Math.max(globalMaxY - globalMinY, globalMaxZ - globalMinZ));
+        return mode == MODE_GLOBAL && renderCount >= 16 && span > 4 * maxRadius
+            && lightVolume < globalVolume * renderCount * 0.4;
+    }
+
+    private static void writeMasks(final long data, final int count) {
+        final long masks = data + MASK_OFFSET;
+        MemoryUtil.memSet(masks, 0, MASK_BYTES);
+        for (int axis = 0; axis < 3; axis++) {
+            final long lower = data + GLOBAL_OFFSET + axis * 4L;
+            final double start = MemoryUtil.memGetFloat(lower);
+            final double scale = BINS / (MemoryUtil.memGetFloat(lower + 16) - start);
+            for (int i = 0; i < count; i++) {
+                final long entry = data + i * 32L;
+                final float position = MemoryUtil.memGetFloat(entry + axis * 4L);
+                final double center = (position - start) * scale;
+                final double radius = (Math.max(0, MemoryUtil.memGetFloat(entry + 12)) / 0.996
+                    + 2.0 * Math.ulp(position)) * scale + 0.001;
+                final int first = Math.max(0, (int) (center - radius));
+                final int last = Math.min(BINS - 1, (int) (center + radius));
+                for (int j = first; j <= last; j++) {
+                    final long mask = masks + (axis * BINS + j) * 32L + (i >> 4) * 4L;
+                    MemoryUtil.memPutInt(mask, MemoryUtil.memGetInt(mask) | (1 << (i & 15)));
+                }
+            }
+        }
+        for (long ptr = masks; ptr < masks + MASK_BYTES; ptr += 4) {
+            MemoryUtil.memPutFloat(ptr, MemoryUtil.memGetInt(ptr));
+        }
     }
 }

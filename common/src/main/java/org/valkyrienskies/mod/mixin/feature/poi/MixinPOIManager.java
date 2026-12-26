@@ -1,13 +1,17 @@
 package org.valkyrienskies.mod.mixin.feature.poi;
 
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.llamalad7.mixinextras.sugar.Local;
+import com.mojang.datafixers.util.Pair;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
+import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiManager.Occupancy;
 import net.minecraft.world.entity.ai.village.poi.PoiRecord;
@@ -16,12 +20,13 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Vector4ic;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.LoadedServerShip;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
@@ -32,7 +37,7 @@ import org.valkyrienskies.mod.mixinducks.world.OfLevel;
  * @author Tomato
  * This atrocious mess of a mixin allows POIs in ship space to be detected.
  */
-@Mixin(PoiManager.class)
+@Mixin(value = PoiManager.class, priority = 1100)
 public abstract class MixinPOIManager implements OfLevel {
 
     @Unique
@@ -41,48 +46,110 @@ public abstract class MixinPOIManager implements OfLevel {
     @Shadow
     public abstract Stream<PoiRecord> getInChunk(Predicate<Holder<PoiType>> predicate, ChunkPos chunkPos, Occupancy occupancy);
 
-    /**
-     * @author Tomato
-     * @reason Walk both the seed's chunks and every intersecting ship's chunks, then
-     * filter in world coords so cross-frame seeds and records compare correctly.
-     */
-    @Overwrite
-    public Stream<PoiRecord> getInSquare(Predicate<Holder<PoiType>> predicate, BlockPos blockPos, int i, Occupancy occupancy) {
-        int j = Math.floorDiv(i, 16) + 1;
-        final Vec3 seedWorld;
-        if (this.valkyrienskies$sLevel != null) {
-            seedWorld = VSGameUtilsKt.toWorldCoordinates(this.valkyrienskies$sLevel,
-                new Vec3(blockPos.getX(), blockPos.getY(), blockPos.getZ()));
-        } else {
-            seedWorld = new Vec3(blockPos.getX(), blockPos.getY(), blockPos.getZ());
-        }
-        final AABB aABB = new AABB(seedWorld, seedWorld).inflate((double) i + 1);
-        Stream<ChunkPos> chunkRange = ChunkPos.rangeClosed(new ChunkPos(blockPos), j);
-        if (this.valkyrienskies$sLevel instanceof ServerLevel sLevel) {
-            for (LoadedServerShip ship : VSGameUtilsKt.getShipObjectWorld(sLevel).getLoadedShips().getIntersecting(
-                VectorConversionsMCKt.toJOML(aABB), VSGameUtilsKt.getDimensionId(sLevel))) {
-                Vector4ic chunkRangeBounds = POIChunkSearcher.INSTANCE.shipChunkBounds(ship.getActiveChunksSet());
-                if (chunkRangeBounds == null) {
-                    continue;
-                }
-                chunkRange = Stream.concat(chunkRange, ChunkPos.rangeClosed(new ChunkPos(chunkRangeBounds.x(), chunkRangeBounds.y()),
-                        new ChunkPos(chunkRangeBounds.z(), chunkRangeBounds.w())));
-            }
-        }
-        // distinct(): a shipyard seed has its initial range and the ship-intersect loop
-        // covering the same chunks, which would return each PoiRecord twice.
-        return chunkRange.distinct().flatMap((chunkPos) -> this.getInChunk(predicate, chunkPos, occupancy)).filter((poiRecord) -> {
-            BlockPos blockPos2 = poiRecord.getPos();
-            Vec3 vecPos = VSGameUtilsKt.toWorldCoordinates(valkyrienskies$sLevel, new Vec3(blockPos2.getX(), blockPos2.getY(), blockPos2.getZ()));
-            return Math.abs(vecPos.x() - seedWorld.x()) <= i && Math.abs(vecPos.z() - seedWorld.z()) <= i;
-        });
+    @Inject(method = "getInSquare", at = @At("HEAD"), cancellable = true)
+    private void vs$getInSquare(final Predicate<Holder<PoiType>> predicate, final BlockPos pos, final int radius,
+        final Occupancy occupancy, final CallbackInfoReturnable<Stream<PoiRecord>> cir) {
+        final var records = vs$findNearbyPois(predicate, pos, radius, occupancy, false);
+        if (records != null) cir.setReturnValue(records);
     }
 
-    @WrapOperation(method = "getInRange", at = @At(value = "INVOKE", target = "Ljava/util/stream/Stream;filter(Ljava/util/function/Predicate;)Ljava/util/stream/Stream;"))
-    private Stream<PoiRecord> onGetInRange(Stream<PoiRecord> instance, Predicate<? super PoiRecord> predicate, Operation<Stream<PoiRecord>> original, @Local(argsOnly = true) BlockPos arg, @Local(argsOnly = true) int i) {
-        final int k = i * i;
-        final Vec3 seedWorld = VSGameUtilsKt.toWorldCoordinates(this.valkyrienskies$sLevel, Vec3.atLowerCornerOf(arg));
-        return instance.filter(poiRecord -> POIChunkSearcher.INSTANCE.getWorldPos(poiRecord, this.valkyrienskies$sLevel).distanceToSqr(seedWorld) <= (double)k);
+    @Inject(method = "getInRange", at = @At("HEAD"), cancellable = true)
+    private void vs$getInRange(final Predicate<Holder<PoiType>> predicate, final BlockPos pos, final int radius,
+        final Occupancy occupancy, final CallbackInfoReturnable<Stream<PoiRecord>> cir) {
+        final var records = vs$findNearbyPois(predicate, pos, radius, occupancy, true);
+        if (records != null) cir.setReturnValue(records);
+    }
+
+    @Inject(method = "getCountInRange", at = @At("HEAD"), cancellable = true)
+    private void vs$countInRange(final Predicate<Holder<PoiType>> predicate, final BlockPos pos, final int radius,
+        final Occupancy occupancy, final CallbackInfoReturnable<Long> cir) {
+        final var records = vs$findNearbyPois(predicate, pos, radius, occupancy, true);
+        if (records != null) cir.setReturnValue(records.count());
+    }
+
+    @Inject(method = "findClosest(Ljava/util/function/Predicate;Lnet/minecraft/core/BlockPos;ILnet/minecraft/world/entity/ai/village/poi/PoiManager$Occupancy;)Ljava/util/Optional;",
+        at = @At("HEAD"), cancellable = true)
+    private void vs$findClosest(final Predicate<Holder<PoiType>> predicate, final BlockPos pos, final int radius,
+        final Occupancy occupancy, final CallbackInfoReturnable<Optional<BlockPos>> cir) {
+        final var records = vs$findNearbyPois(predicate, pos, radius, occupancy, true);
+        if (records != null) cir.setReturnValue(records.min(vs$byDistance(pos)).map(PoiRecord::getPos));
+    }
+
+    @Inject(method = "findClosest(Ljava/util/function/Predicate;Ljava/util/function/Predicate;Lnet/minecraft/core/BlockPos;ILnet/minecraft/world/entity/ai/village/poi/PoiManager$Occupancy;)Ljava/util/Optional;",
+        at = @At("HEAD"), cancellable = true)
+    private void vs$findClosestMatching(final Predicate<Holder<PoiType>> predicate, final Predicate<BlockPos> match,
+        final BlockPos pos, final int radius, final Occupancy occupancy, final CallbackInfoReturnable<Optional<BlockPos>> cir) {
+        final var records = vs$findNearbyPois(predicate, pos, radius, occupancy, true);
+        if (records != null) {
+            cir.setReturnValue(records.filter(record -> match.test(record.getPos()))
+                .min(vs$byDistance(pos)).map(PoiRecord::getPos));
+        }
+    }
+
+    @Inject(method = "findClosestWithType", at = @At("HEAD"), cancellable = true)
+    private void vs$findClosestWithType(final Predicate<Holder<PoiType>> predicate, final BlockPos pos, final int radius,
+        final Occupancy occupancy, final CallbackInfoReturnable<Optional<Pair<Holder<PoiType>, BlockPos>>> cir) {
+        final var records = vs$findNearbyPois(predicate, pos, radius, occupancy, true);
+        if (records != null) {
+            cir.setReturnValue(records.min(vs$byDistance(pos)).map(record -> Pair.of(record.getPoiType(), record.getPos())));
+        }
+    }
+
+    @Inject(method = "findAllClosestFirstWithType", at = @At("HEAD"), cancellable = true)
+    private void vs$findAllClosestFirstWithType(final Predicate<Holder<PoiType>> predicate, final Predicate<BlockPos> match,
+        final BlockPos pos, final int radius, final Occupancy occupancy,
+        final CallbackInfoReturnable<Stream<Pair<Holder<PoiType>, BlockPos>>> cir) {
+        final var records = vs$findNearbyPois(predicate, pos, radius, occupancy, true);
+        if (records != null) {
+            cir.setReturnValue(records.filter(record -> match.test(record.getPos())).sorted(vs$byDistance(pos))
+                .map(record -> Pair.of(record.getPoiType(), record.getPos())));
+        }
+    }
+
+    @Inject(method = "getRandom", at = @At("HEAD"), cancellable = true)
+    private void vs$getRandom(final Predicate<Holder<PoiType>> predicate, final Predicate<BlockPos> match,
+        final Occupancy occupancy, final BlockPos pos, final int radius, final RandomSource random,
+        final CallbackInfoReturnable<Optional<BlockPos>> cir) {
+        final var records = vs$findNearbyPois(predicate, pos, radius, occupancy, true);
+        if (records != null) {
+            cir.setReturnValue(Util.toShuffledList(records, random).stream().map(PoiRecord::getPos).filter(match).findFirst());
+        }
+    }
+
+    @Unique
+    private Comparator<PoiRecord> vs$byDistance(final BlockPos pos) {
+        final Vec3 center = VSGameUtilsKt.toWorldCoordinates(valkyrienskies$sLevel, pos);
+        return Comparator.comparingDouble(record -> POIChunkSearcher.INSTANCE.getWorldPos(record, valkyrienskies$sLevel)
+            .distanceToSqr(center));
+    }
+
+    @Unique
+    @Nullable
+    private Stream<PoiRecord> vs$findNearbyPois(final Predicate<Holder<PoiType>> predicate, final BlockPos pos, final int radius,
+        final Occupancy occupancy, final boolean spherical) {
+        if (!(valkyrienskies$sLevel instanceof final ServerLevel level)) {
+            return null;
+        }
+        final var ships = VSGameUtilsKt.getShipObjectWorld(level).getLoadedShips();
+        if (ships.isEmpty()) return null;
+        final Vec3 center = VSGameUtilsKt.toWorldCoordinates(level, pos);
+        final double extent = radius + 1.0;
+        final AABB bounds = new AABB(center, center).inflate(extent, spherical ? extent : Integer.MAX_VALUE, extent);
+        final Set<ChunkPos> shipChunks = new LinkedHashSet<>();
+        for (final LoadedServerShip ship : ships.getIntersecting(
+            VectorConversionsMCKt.toJOML(bounds), VSGameUtilsKt.getDimensionId(level))) {
+            ship.getActiveChunksSet().forEach((x, z) -> shipChunks.add(new ChunkPos(x, z)));
+        }
+        if (shipChunks.isEmpty() && VSGameUtilsKt.getShipManagingPos(level, pos) == null) {
+            return null;
+        }
+        final var worldChunks = ChunkPos.rangeClosed(new ChunkPos(BlockPos.containing(center)), Math.floorDiv(radius, 16) + 1);
+        final double radiusSquared = (double) radius * radius;
+        return Stream.concat(worldChunks, shipChunks.stream()).flatMap(chunk -> getInChunk(predicate, chunk, occupancy)).filter(record -> {
+            final Vec3 point = POIChunkSearcher.INSTANCE.getWorldPos(record, level);
+            return spherical ? point.distanceToSqr(center) <= radiusSquared
+                : Math.abs(point.x - center.x) <= radius && Math.abs(point.z - center.z) <= radius;
+        });
     }
 
     @Override

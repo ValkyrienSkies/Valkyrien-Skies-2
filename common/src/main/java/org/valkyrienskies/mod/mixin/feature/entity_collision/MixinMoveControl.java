@@ -7,14 +7,19 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.control.MoveControl;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.mod.api.ValkyrienSkies;
+import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
+import org.valkyrienskies.mod.common.util.ShipPathfindingUtils;
+import org.valkyrienskies.mod.mixinducks.world.entity.ShipStepHeight;
 
 @Mixin(MoveControl.class)
 public class MixinMoveControl {
@@ -22,6 +27,19 @@ public class MixinMoveControl {
     @Shadow
     @Final
     protected Mob mob;
+
+    @Shadow
+    protected double wantedY;
+
+    @Unique
+    private boolean vs$pathClimbs() {
+        final double stepY = mob.getY() + ShipStepHeight.get(mob);
+        if (wantedY > stepY) return true;
+        final var path = mob.getNavigation().getPath();
+        if (path == null || path.isDone()) return false;
+        final int next = path.getNextNodeIndex() + 1;
+        return next < path.getNodeCount() && path.getNode(next).y > stepY;
+    }
 
     @WrapOperation(
         method = "tick",
@@ -37,6 +55,11 @@ public class MixinMoveControl {
             return originalShape;
         }
         if (originalShape.isEmpty()) {
+            if (mob.horizontalCollision && mob.onGround() && VSGameConfig.SERVER.getAiOnShips()
+                && vs$pathClimbs() && ShipPathfindingUtils.hasShipCollision(mob.level(), mob,
+                    mob.getBoundingBox().inflate(0.04, -0.02, 0.04))) {
+                return Shapes.block();
+            }
             Iterable<Vector3d> alternates = ValkyrienSkies.positionToNearbyShips(this.mob.level(), blockPos.getX() + 0.5, blockPos.getY() + 0.5, blockPos.getZ() + 0.5);
             for (Vector3d alternate : alternates) {
                 BlockPos alternatePos = BlockPos.containing(ValkyrienSkies.toMinecraft(alternate));

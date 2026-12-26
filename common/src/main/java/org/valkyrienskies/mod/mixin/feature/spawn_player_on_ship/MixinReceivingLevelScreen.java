@@ -17,6 +17,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
+import org.valkyrienskies.mod.client.network.VsNetworkClient;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.networking.ClientShipMovement;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
@@ -45,6 +46,7 @@ public class MixinReceivingLevelScreen {
     @Unique
     private static boolean vs$shipUnderPlayerReady() {
         final Minecraft minecraft = Minecraft.getInstance();
+        if (!VsNetworkClient.isActive()) return true;
         if (!VSGameUtilsKt.getShipObjectWorld(minecraft).isSyncedWithServer() || ClientShipMovement.INSTANCE.isReconnecting()) return false;
         final ClientLevel level = minecraft.level;
         final Vec3 below = minecraft.player.position().subtract(0, 0.5, 0);

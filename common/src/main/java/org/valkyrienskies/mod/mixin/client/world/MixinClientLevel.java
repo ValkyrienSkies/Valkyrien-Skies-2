@@ -7,38 +7,30 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.multiplayer.ClientLevel.ClientLevelData;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3ic;
 import org.joml.primitives.AABBd;
 import org.joml.primitives.AABBdc;
@@ -50,7 +42,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.core.api.util.AerodynamicUtils;
@@ -65,9 +57,11 @@ import org.valkyrienskies.mod.common.ShipEffectLocations;
 import org.valkyrienskies.mod.common.util.ClippedShipBox;
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver;
+import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.common.util.EntityLerper;
 import org.valkyrienskies.mod.common.networking.ClientShipMovement;
+import org.valkyrienskies.mod.mixin.accessors.client.resources.sounds.AbstractSoundInstanceAccessor;
 import org.valkyrienskies.mod.util.McMathUtilKt;
 
 @Mixin(ClientLevel.class)
@@ -117,6 +111,9 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
         final Ship ship = VSGameUtilsKt.getShipManagingPos((ClientLevel) (Object) this, pos);
         if (ship != null) {
             VsDynamicLight.invalidateShipEmitters(ship.getId());
+            if ((!oldState.isAir() && !oldState.canOcclude()) || (!newState.isAir() && !newState.canOcclude())) {
+                FluidOcclusionRenderer.invalidateHull(ship.getId());
+            }
             if (oldState.blocksMotion() != newState.blocksMotion()) {
                 ShipParticleShelter.invalidate(ship.getId());
             }
@@ -124,34 +121,19 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
     }
 
     @Inject(method = "<init>", at = @At("TAIL"))
-    private void postInit(ClientPacketListener clientPacketListener, ClientLevelData clientLevelData,
-        ResourceKey resourceKey, Holder holder, int i, int j, Supplier supplier, LevelRenderer levelRenderer,
-        boolean bl, long l, CallbackInfo ci) {
-        if (getShipObjectWorld() != null) {
-            DimensionParametersResolver.Parameters params = DimensionParametersResolver.INSTANCE.getDimensionMap().get(
-                VSGameUtilsKt.getDimensionId((ClientLevel) (Object) this)
-            );
-            if (params != null) {
-                getShipObjectWorld().addDimension(
-                    VSGameUtilsKt.getDimensionId((ClientLevel) (Object) this),
-                    VSGameUtilsKt.getYRange((ClientLevel) (Object) this),
-                    params.getGravity(),
-                    params.getSeaLevel(),
-                    params.getMaxY()
-                );
-                return;
-            }
-            getShipObjectWorld().addDimension(
-                VSGameUtilsKt.getDimensionId((ClientLevel) (Object) this),
-                VSGameUtilsKt.getYRange((ClientLevel) (Object) this),
-                McMathUtilKt.getDEFAULT_WORLD_GRAVITY(),
-                AerodynamicUtils.DEFAULT_SEA_LEVEL,
-                AerodynamicUtils.DEFAULT_MAX
-            );
-        }
+    private void postInit(final CallbackInfo ci) {
+        final VsiClientShipWorld world = getShipObjectWorld();
+        if (world == null || world == getVsCore().getDummyShipWorldClient()) return;
 
+        final ClientLevel level = (ClientLevel) (Object) this;
+        final String dimension = VSGameUtilsKt.getDimensionId(level);
+        final DimensionParametersResolver.Parameters params =
+            DimensionParametersResolver.INSTANCE.getDimensionMap().get(dimension);
+        world.addDimension(dimension, VSGameUtilsKt.getYRange(level),
+            params == null ? McMathUtilKt.getDEFAULT_WORLD_GRAVITY() : params.getGravity(),
+            params == null ? AerodynamicUtils.DEFAULT_SEA_LEVEL : params.getSeaLevel(),
+            params == null ? AerodynamicUtils.DEFAULT_MAX : params.getMaxY());
     }
-
 
     @Inject(method = "disconnect", at = @At("TAIL"))
     private void afterDisconnect(final CallbackInfo ci) {
@@ -165,16 +147,8 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
         at = @At("TAIL"),
         method = "animateTick"
     )
-    private void afterAnimatedTick(final int posX, final int posY, final int posZ, final CallbackInfo ci) {
-        boolean holdingBarrierItem = false;
-        if (this.minecraft.gameMode.getPlayerMode() == GameType.CREATIVE) {
-            for (final ItemStack itemStack : this.minecraft.player.getHandSlots()) {
-                if (itemStack.getItem() == Blocks.BARRIER.asItem()) {
-                    holdingBarrierItem = true;
-                    break;
-                }
-            }
-        }
+    private void afterAnimatedTick(final int posX, final int posY, final int posZ, final CallbackInfo ci,
+        @Local @Nullable final Block marker) {
         Player player = this.minecraft.player;
         assert player != null;
 
@@ -248,11 +222,11 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
                     VectorConversionsKt.expand(shipVoxelAABB, 1, temp5).intersection(smallerBBTransformed);
 
                 if (biggerBBIntersection.isValid()) {
-                    sampleBudget -= animateTickVS(biggerBBIntersection, biggerBBProbability, holdingBarrierItem,
+                    sampleBudget -= animateTickVS(biggerBBIntersection, biggerBBProbability, marker,
                         sampleBudget, piece);
                 }
                 if (sampleBudget > 0 && smallerBBIntersection.isValid()) {
-                    sampleBudget -= animateTickVS(smallerBBIntersection, smallerBBProbability, holdingBarrierItem,
+                    sampleBudget -= animateTickVS(smallerBBIntersection, smallerBBProbability, marker,
                         sampleBudget, piece);
                 }
             }
@@ -263,7 +237,7 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
     private int animateTickVS(
         final AABBic region,
         final double regionBlockProbability,
-        final boolean holdingBarrierItem,
+        @Nullable final Block marker,
         final int maxBlocksToTick, final ShipPhysicalPiece piece
     ) {
         final int volume = (region.maxX() - region.minX() + 1) * (region.maxY() - region.minY() + 1)
@@ -324,7 +298,7 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
                 }
             }
 
-            if (holdingBarrierItem && blockState.is(Blocks.BARRIER)) {
+            if (blockState.getBlock() == marker) {
                 thisAsClientLevel.addParticle(new BlockParticleOption(ParticleTypes.BLOCK_MARKER, blockState),
                     (double) posX + 0.5, (double) posY + 0.5,
                     (double) posZ + 0.5, 0.0, 0.0, 0.0);
@@ -339,35 +313,32 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
     private double vs$soundDelayDistance(Vec3 camera, double x, double y, double z,
         Operation<Double> original) {
         final var level = (ClientLevel) (Object) this;
+        final Ship ship = VSGameUtilsKt.getShipManagingPos(level, x, y, z);
+        if (ship == null) return original.call(camera, x, y, z);
         final var ships = VSGameUtilsKt.getAllShips(level);
         if (!ships.getSplitShipIds().isEmpty()) {
-            final var ship = VSGameUtilsKt.getLoadedShipManagingPos(level, x, y, z);
-            if (ship != null) {
-                final var p = ShipEffectLocations.nearestBlock(ships.getSplitPieces(ship.getId()), x, y, z, camera);
-                if (p != null) return camera.distanceToSqr(p.x, p.y, p.z);
-            }
+            final var nearest = ShipEffectLocations.nearestBlock(ships.getSplitPieces(ship.getId()), x, y, z, camera);
+            if (nearest != null) return original.call(camera, nearest.x, nearest.y, nearest.z);
         }
-        return original.call(camera, x, y, z);
+        final var world = VSGameUtilsKt.toWorldCoordinates(ship, x, y, z);
+        return original.call(camera, world.x, world.y, world.z);
     }
 
-    @Redirect(
-        at = @At(
-            value = "NEW",
-            target = "(Lnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFLnet/minecraft/util/RandomSource;DDD)Lnet/minecraft/client/resources/sounds/SimpleSoundInstance;"
-        ),
-        method = "playSound(DDDLnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFZJ)V"
+    @ModifyVariable(
+        method = "playSound(DDDLnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFZJ)V",
+        at = @At("LOAD")
     )
-    private SimpleSoundInstance redirectNewSoundInstance(final SoundEvent soundEvent, final SoundSource soundSource,
-        final float volume, final float pitch, final RandomSource randomSource, final double x, final double y,
-        final double z) {
-
+    private SimpleSoundInstance vs$positionShipSound(final SimpleSoundInstance sound) {
+        if (sound == null || sound.getClass() != SimpleSoundInstance.class || sound.isRelative()) return sound;
+        final double x = sound.getX();
+        final double y = sound.getY();
+        final double z = sound.getZ();
         final Ship ship = VSGameUtilsKt.getShipManagingPos(ClientLevel.class.cast(this), x, y, z);
-        if (ship != null) {
-            return new SimpleSoundInstanceOnShip(soundEvent, soundSource, volume, pitch, randomSource, x, y, z,
-                ship);
-        }
+        if (ship == null) return sound;
 
-        return new SimpleSoundInstance(soundEvent, soundSource, volume, pitch, randomSource, x, y, z);
+        final AbstractSoundInstanceAccessor raw = (AbstractSoundInstanceAccessor) sound;
+        return new SimpleSoundInstanceOnShip(sound.getLocation(), sound.getSource(), raw.vs$getVolume(),
+            raw.vs$getPitch(), raw.vs$getRandom(), sound.isLooping(), sound.getDelay(), sound.getAttenuation(),
+            x, y, z, false, ship);
     }
-
 }

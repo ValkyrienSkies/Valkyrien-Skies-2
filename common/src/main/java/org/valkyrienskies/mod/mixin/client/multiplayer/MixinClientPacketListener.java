@@ -15,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.At.Shift;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.mod.client.network.VsNetworkClient;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientCreator;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
@@ -26,6 +27,11 @@ public class MixinClientPacketListener {
     @Shadow
     private ClientLevel level;
 
+    @Inject(method = "handleLogin", at = @At("HEAD"))
+    private void vs$beginPlay(final ClientboundLoginPacket packet, final CallbackInfo ci) {
+        VsNetworkClient.beginPlay();
+    }
+
     @Inject(
         at = @At(
             value = "INVOKE",
@@ -36,8 +42,7 @@ public class MixinClientPacketListener {
     )
     private void beforeHandleLogin(final ClientboundLoginPacket packet, final CallbackInfo ci) {
         ((IShipObjectWorldClientCreator) Minecraft.getInstance()).createShipObjectWorldClient();
-        org.valkyrienskies.mod.client.network.VsNetworkClient.attach(Minecraft.getInstance(),
-            ((net.minecraft.client.multiplayer.ClientPacketListener) (Object) this).getConnection());
+        VsNetworkClient.attach(Minecraft.getInstance(), ((ClientPacketListener) (Object) this).getConnection());
     }
 
     /**

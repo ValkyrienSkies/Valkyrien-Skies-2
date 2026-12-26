@@ -14,14 +14,26 @@ public final class ShipEntityLighting {
     }
 
     public static int apply(final int packedLight, final Entity entity, final float partialTick) {
-        if (!VSGameConfig.CLIENT.isShipToWorldLightingEnabled()) return packedLight;
+        final boolean emitters = VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
+        final boolean shadows = (packedLight >>> 16) != 0 && ShipShadowRenderer.isActive();
+        if (!emitters && !shadows) return packedLight;
         final Vec3 probe = entity.getLightProbePosition(partialTick);
         final var loadedShip = VSGameUtilsKt.getLoadedShipManagingPos(entity.level(), probe.x, probe.y, probe.z);
         final Vector3d world = new Vector3d(probe.x, probe.y, probe.z);
         if (loadedShip instanceof ClientShip ship) ship.getRenderTransform().getShipToWorld().transformPosition(world);
+        int lightmap = packedLight;
+        if (shadows && ShipShadowRenderer.covers(world.x, world.y, world.z)) {
+            lightmap = withShadow(packedLight, VSGameConfig.CLIENT.getShipShadowStrength());
+        }
+        if (!emitters) return lightmap;
         final boolean useShipAxes = ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM;
         final float light = VsDynamicLight.getShipEmitterList().sampleLight(world.x, world.y, world.z, useShipAxes);
-        return withBlockLight(packedLight, light);
+        return withBlockLight(lightmap, light);
+    }
+
+    static int withShadow(final int packedLight, final double strength) {
+        final int sky = (int) Math.round((packedLight >>> 16) * (1.0 - Math.max(0.0, Math.min(1.0, strength))));
+        return (sky << 16) | (packedLight & 0xffff);
     }
 
     public static int withBlockLight(final int packedLight, final float light) {

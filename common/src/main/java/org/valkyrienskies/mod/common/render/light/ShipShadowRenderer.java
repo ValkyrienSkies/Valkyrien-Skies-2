@@ -11,7 +11,6 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkStatus;
-import org.joml.Vector3d;
 import org.joml.primitives.AABBi;
 import org.joml.primitives.AABBd;
 import org.joml.primitives.AABBic;
@@ -29,7 +28,6 @@ public final class ShipShadowRenderer {
     private static final ShipShadowFrame FRAME = new ShipShadowFrame();
     private record Geometry(List<AABBd> boxes, boolean dynamic, AABBd bounds) { }
     private static final ShipGeometryCache<Geometry> GEOMETRY = new ShipGeometryCache<>();
-    private static final Vector3d CENTER = new Vector3d();
     private static int count;
     private static boolean ready;
     private static ClientLevel currentLevel;
@@ -60,18 +58,10 @@ public final class ShipShadowRenderer {
                 ship.getActiveChunksSet(), level.getGameTime(), Geometry::dynamic,
                 () -> collectGeometry(level, ship));
             final List<AABBd> boxes = geometry.boxes();
-            FRAME.add(ship.getId(), boxes, ship.getRenderTransform().getShipToWorld());
-            final AABBd bounds = geometry.bounds();
-            if (bounds != null && !boxes.isEmpty()) {
-                for (int corner = 0; corner < 8; corner++) {
-                    ship.getRenderTransform().getShipToWorld().transformPosition(CENTER.set(
-                        (corner & 1) == 0 ? bounds.minX : bounds.maxX,
-                        (corner & 2) == 0 ? bounds.minY : bounds.maxY,
-                        (corner & 4) == 0 ? bounds.minZ : bounds.maxZ));
-                    minY = Math.min(minY, CENTER.y);
-                    maxY = Math.max(maxY, CENTER.y);
-                }
-            }
+            if (geometry.bounds() == null || boxes.isEmpty()) continue;
+            final AABBd bounds = FRAME.add(ship.getId(), boxes, geometry.bounds(), ship.getRenderTransform().getShipToWorld());
+            minY = Math.min(minY, bounds.minY);
+            maxY = Math.max(maxY, bounds.maxY);
         }
         GEOMETRY.endFrame();
         final boolean frameChanged = FRAME.finish();
@@ -82,6 +72,7 @@ public final class ShipShadowRenderer {
             minecraft.options.getEffectiveRenderDistance());
         final boolean originChanged = oldX != LAYOUT.originX || oldY != LAYOUT.originY || oldZ != LAYOUT.originZ;
         if (!frameChanged && !layoutChanged && ready) return;
+        FRAME.updateCasterHeights(LAYOUT);
         if (!frameChanged && !originChanged && ready) {
             MAP.renderLocal(null, null, count, LAYOUT);
             return;
@@ -165,6 +156,10 @@ public final class ShipShadowRenderer {
             shapeBounds.maxZ = Math.max(shapeBounds.maxZ, box.maxZ);
         }
         return new Geometry(result, dynamic[0], shapeBounds);
+    }
+
+    static boolean covers(final double x, final double y, final double z) {
+        return isActive() && FRAME.covers(x, y, z);
     }
 
     public static boolean isActive() {

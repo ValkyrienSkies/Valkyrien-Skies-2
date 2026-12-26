@@ -19,14 +19,15 @@ public abstract class MixinSawMovementBehaviour extends BlockBreakingMovementBeh
     @WrapMethod(
         method = "dropItemFromCutTree"
     )
-    private void shipCutTree(MovementContext context, BlockPos pos, ItemStack stack, Operation<Void> original){
+    private void shipCutTree(MovementContext context, BlockPos pos, ItemStack stack, Operation<Void> original) {
         final Ship cutTreeShip = VSGameUtilsKt.getShipManagingPos(context.world, pos);
-        final Ship sawShip = VSGameUtilsKt.getShipManagingPos(context.world, context.position);
-        final Vector3d treePos = VectorConversionsMCKt.toJOML(Vec3.atCenterOf(pos));
+        final Vec3 sawPos = context.position;
+        final Ship sawShip = sawPos == null ? null : VSGameUtilsKt.getShipManagingPos(context.world, sawPos);
         if (cutTreeShip == null && sawShip == null) {
             original.call(context, pos, stack);
             return;
         }
+        final Vector3d treePos = VectorConversionsMCKt.toJOML(Vec3.atCenterOf(pos));
         if (cutTreeShip != null) cutTreeShip.getShipToWorld().transformPosition(treePos);
         if (sawShip != null) sawShip.getWorldToShip().transformPosition(treePos);
         original.call(context, BlockPos.containing(treePos.x, treePos.y, treePos.z), stack);

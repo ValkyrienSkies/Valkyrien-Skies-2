@@ -35,6 +35,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.ServerShip;
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.entity.handling.VSEntityManager;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.distant.DistantShipServer;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
@@ -275,10 +276,14 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
 
     @Inject(method = "handleMoveVehicle", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/server/level/ServerLevel;)V",
-        shift = At.Shift.AFTER))
+        shift = At.Shift.AFTER), cancellable = true)
     private void vs$receiveWorldVehicleMovement(ServerboundMoveVehiclePacket packet, CallbackInfo ci) {
         final Entity vehicle = player.getRootVehicle();
         if (vehicle != player && vehicle.getControllingPassenger() == player) {
+            if (VSEntityManager.INSTANCE.isShipyardSeat(vehicle)) {
+                ci.cancel();
+                return;
+            }
             final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) vehicle).getDraggingInformation();
             if (!info.getHandlingClientMovement()) {
                 vs$sweptBy = info.isSwept() ? info.getSweptBy() : null;

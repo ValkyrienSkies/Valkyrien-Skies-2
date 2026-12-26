@@ -26,13 +26,24 @@ configurations {
 tasks.named("classes") { dependsOn("prepareArchitecturyTransformer") }
 
 loom {
+    runs {
+        gameTestServer {
+            server()
+            property "fabric-api.gametest", "true"
+            property "fabric-api.gametest.report-file", file("build/gametest/results.xml").absolutePath
+            runDir "build/gametest"
+        }
+    }
+
     accessWidenerPath = project(":common").loom.accessWidenerPath
 }
+
+apply from: '../gradle-scripts/gametest.gradle'
 
 dependencies {
     testImplementation "org.junit.jupiter:junit-jupiter-api:5.8.1"
     testRuntimeOnly "org.junit.jupiter:junit-jupiter-engine:5.8.1"
-    testImplementation "io.mockk:mockk:1.12.5"
+    testImplementation "io.mockk:mockk-jvm:1.13.13"
     include(implementation(annotationProcessor("io.github.llamalad7:mixinextras-fabric:${rootProject.mixinextras_version}")))
 
     modImplementation("net.fabricmc:fabric-loader:${rootProject.fabric_loader_version}")
@@ -80,8 +91,12 @@ dependencies {
         exclude module: "kotlin-stdlib-jdk8" // Don't shade kotlin-stdlib-jdk8, even though vs-core depends on it
         exclude group: "com.google.guava"
         exclude module: "jsonschema.module.addon"
+        exclude group: "com.fasterxml.jackson.core"
     }
 
+    ["jackson-annotations", "jackson-core", "jackson-databind"].each { module ->
+        include("com.fasterxml.jackson.core:${module}:${rootProject.jackson_version}") { transitive = false }
+    }
     include(implementation("com.fasterxml:classmate:1.5.1"))
 
     // CC Tweaked
@@ -98,8 +113,6 @@ dependencies {
     modCompileOnly("maven.modrinth:entitytexturefeatures:7.0.6-fabric-1.20.1")
 
     modCompileOnly("curse.maven:vista-1368607:7929284")
-
-    //modRuntimeOnly "curse.maven:swinging-lanterns-1477733:10187890"
 
     // Create compat
     //modImplementation("com.simibubi.create:create-fabric:${create_fabric_version}") {

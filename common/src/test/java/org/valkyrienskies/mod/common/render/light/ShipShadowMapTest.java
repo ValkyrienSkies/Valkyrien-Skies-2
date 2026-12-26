@@ -18,9 +18,12 @@ import static org.lwjgl.glfw.GLFW.glfwTerminate;
 import static org.lwjgl.glfw.GLFW.glfwWindowHint;
 import static org.lwjgl.opengl.GL11.GL_FALSE;
 import static org.lwjgl.opengl.GL11.GL_FLOAT;
+import static org.lwjgl.opengl.GL11.GL_NEAREST;
 import static org.lwjgl.opengl.GL11.GL_NO_ERROR;
 import static org.lwjgl.opengl.GL11.GL_RGBA;
 import static org.lwjgl.opengl.GL11.GL_TEXTURE_2D;
+import static org.lwjgl.opengl.GL11.GL_TEXTURE_MAG_FILTER;
+import static org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER;
 import static org.lwjgl.opengl.GL11.GL_TRIANGLES;
 import static org.lwjgl.opengl.GL11.GL_TRUE;
 import static org.lwjgl.opengl.GL11.glBindTexture;
@@ -30,6 +33,7 @@ import static org.lwjgl.opengl.GL11.glGenTextures;
 import static org.lwjgl.opengl.GL11.glGetError;
 import static org.lwjgl.opengl.GL11.glReadPixels;
 import static org.lwjgl.opengl.GL11.glTexImage2D;
+import static org.lwjgl.opengl.GL11.glTexParameteri;
 import static org.lwjgl.opengl.GL11.glViewport;
 import static org.lwjgl.opengl.GL13.GL_TEXTURE0;
 import static org.lwjgl.opengl.GL13.glActiveTexture;
@@ -73,6 +77,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.joml.Matrix4d;
+import org.joml.primitives.AABBd;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.lwjgl.opengl.GL;
@@ -124,12 +131,15 @@ class ShipShadowMapTest {
             final String fragmentSource = "#version 150\n"
                 + shadowInclude
                 + """
+                uniform sampler2D u_TestLightmap;
                 uniform vec3 u_TestPos;
                 uniform vec3 u_TestNormal;
                 out vec4 fragColor;
                 void main() {
                     float vis = vs_shipSkyVisibility(u_TestPos, u_TestNormal);
-                    fragColor = vec4(vis, 0.0, 0.0, 1.0);
+                    vec3 surface = vs_shipSurfaceLight(u_TestLightmap, vec2(0.5, 0.75),
+                        u_TestPos, u_TestNormal, 0.8, 0.8);
+                    fragColor = vec4(vis, surface);
                 }
                 """;
 
@@ -137,6 +147,7 @@ class ShipShadowMapTest {
             final int vao = glGenVertexArrays();
             final int fbo = glGenFramebuffers();
             final int fboTex = glGenTextures();
+            final int lightmap = glGenTextures();
             final ShipShadowMap shadowMap = new ShipShadowMap();
             try {
                 glBindTexture(GL_TEXTURE_2D, fboTex);
@@ -144,6 +155,12 @@ class ShipShadowMapTest {
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo);
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fboTex, 0);
                 assertEquals(GL_FRAMEBUFFER_COMPLETE, glCheckFramebufferStatus(GL_FRAMEBUFFER));
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, lightmap);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 1, 2, 0, GL_RGBA, GL_FLOAT,
+                    new float[]{0, 0.5f, 1, 1, 1, 1, 1, 1});
                 glBindVertexArray(vao);
 
                 final int uSoftness = glGetUniformLocation(program, "u_VsShipShadowSoftness");
@@ -238,6 +255,30 @@ class ShipShadowMapTest {
                     "Lower-to-upper penumbra transition must stay smooth without hard step: 5.75="
                         + sameB1 + " 5.95=" + sameB2);
 
+                for (final float height : new float[]{3f, 20f}) {
+                    final float half = height == 3f ? 0.5f : 2.5f;
+                    renderWorldBoxes(shadowMap, layout, new float[][] {
+                        { 0f, height + 0.5f, 0f, half, 0.5f, half }
+                    });
+                    shadowMap.bind(program, layout, true);
+                    for (int side = 0; side < 4; side++) {
+                        final int dx = side < 2 ? 1 - 2 * side : 0;
+                        final int dz = side >= 2 ? 5 - 2 * side : 0;
+                        float previous = -1;
+                        for (int i = 0; i <= 96; i++) {
+                            final float distance = half + i / 128f;
+                            final float visibility = sampleVis(fbo, program, uTestPos, uTestNormal,
+                                distance * dx, 0.04f, distance * dz);
+                            assertTrue(previous < 0 || Math.abs(previous - visibility) < 0.1f,
+                                "Hard shadow rim at height " + height + " distance " + distance);
+                            if (i == 52 && height == 20f) {
+                                assertTrue(visibility < 0.85f, "Elevated caster lost its penumbra on side " + side);
+                            }
+                            previous = visibility;
+                        }
+                    }
+                }
+
                 assertEquals(GL_NO_ERROR, glGetError());
             } finally {
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -248,6 +289,7 @@ class ShipShadowMapTest {
                 shadowMap.close();
                 glDeleteFramebuffers(fbo);
                 glDeleteTextures(fboTex);
+                glDeleteTextures(lightmap);
                 glDeleteVertexArrays(vao);
                 glDeleteProgram(program);
             }
@@ -263,7 +305,12 @@ class ShipShadowMapTest {
         final float[][] boxes) {
         final ByteBuffer buf = MemoryUtil.memAlloc(boxes.length * 48);
         try {
+            final ShipShadowFrame frame = new ShipShadowFrame();
+            frame.begin();
             for (final float[] b : boxes) {
+                final AABBd bounds = new AABBd(b[0] - b[3], b[1] - b[4], b[2] - b[5],
+                    b[0] + b[3], b[1] + b[4], b[2] + b[5]);
+                frame.add(frame.entries().size(), List.of(bounds), bounds, new Matrix4d());
                 buf.putFloat(b[0] - (float) layout.originX);
                 buf.putFloat(b[1] - (float) layout.originY);
                 buf.putFloat(b[2] - (float) layout.originZ);
@@ -271,6 +318,8 @@ class ShipShadowMapTest {
                 buf.putFloat(b[3]).putFloat(b[4]).putFloat(b[5]).putFloat(0f);
                 buf.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(1f);
             }
+            frame.finish();
+            frame.updateCasterHeights(layout);
             buf.flip();
             shadowMap.render(buf, boxes.length, layout);
         } finally {
@@ -288,6 +337,9 @@ class ShipShadowMapTest {
         glDrawArrays(GL_TRIANGLES, 0, 3);
         final float[] pixel = new float[4];
         glReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, pixel);
+        assertEquals(Math.min(0.6f, 0.8f * pixel[0]), pixel[1], 1e-5f);
+        assertEquals(Math.min(0.6f, 0.4f + 0.4f * pixel[0]), pixel[2], 1e-5f);
+        assertEquals(0.6f, pixel[3], 1e-5f);
         return pixel[0];
     }
 

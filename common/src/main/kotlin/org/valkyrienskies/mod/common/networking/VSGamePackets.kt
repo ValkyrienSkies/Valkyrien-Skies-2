@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerPlayer
 import net.minecraftforge.fml.config.ModConfig
 import org.valkyrienskies.core.api.attachment.getAttachment
 import org.valkyrienskies.core.api.ships.LoadedServerShip
+import org.valkyrienskies.core.impl.api_impl.config.ConfigPhysicsBackendType
 import org.valkyrienskies.mod.api.SeatedControllingPlayer
 import org.valkyrienskies.mod.api.config.VSConfigScreens
 import org.valkyrienskies.mod.api.shipWorld
@@ -15,6 +16,7 @@ import org.valkyrienskies.mod.client.ClientBlockStateInfo
 import org.valkyrienskies.mod.client.gui.config.ConfirmDialog
 import org.valkyrienskies.mod.client.gui.config.VSConfigScreen
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager
+import org.valkyrienskies.mod.common.command.commands.BackendCommand
 import org.valkyrienskies.mod.common.config.VSConfigEdits
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.distant.DistantShipServer
@@ -47,7 +49,10 @@ object VSGamePackets {
         VsMessages.DISTANT_SHIP.onReceiveFromServer(DistantShips::onShip)
         VsMessages.DISTANT_SHIP_SECTIONS.onReceiveFromServer(DistantShips::onSections)
         VsMessages.DISTANT_SHIP_TRANSFORMS.onReceiveFromServer(DistantShips::onTransforms)
-        VsMessages.REMOVE_DISTANT_SHIPS.onReceiveFromServer(DistantShips::onRemove)
+        VsMessages.REMOVE_DISTANT_SHIPS.onReceiveFromServer {
+            SeamlessChunksManager.get()?.forgetDistantShips(it.shipIds)
+            DistantShips.onRemove(it)
+        }
         VsMessages.FLUID_PARCEL.onReceiveFromServer { packet ->
             Minecraft.getInstance().connection?.let { FluidParcelRenderer.enqueue(packet, it) }
         }
@@ -62,11 +67,14 @@ object VSGamePackets {
         }
         VsMessages.CONFIG_EDITS.onReceiveFromClient { packet, iPlayer ->
             val player = (iPlayer as MinecraftPlayer).player as ServerPlayer
-            val allowed = player.server.isSingleplayerOwner(player.gameProfile) ||
-                player.hasPermissions(VSGameConfig.SERVER.Commands.configCommandPerms)
+            val owner = player.server.isSingleplayerOwner(player.gameProfile)
+            val allowed = owner || player.hasPermissions(VSGameConfig.SERVER.Commands.configCommandPerms)
+            val source = player.createCommandSourceStack().let { if (owner) it.withPermission(4) else it }
             val applied = if (!allowed) emptyList()
             else packet.edits.mapNotNull { edit ->
                 val file = VSConfigScreens.file(edit.file)?.takeIf { it.type == ModConfig.Type.SERVER } ?: return@mapNotNull null
+                val backend = VSConfigEdits.parse(file, edit.key, edit.value) as? ConfigPhysicsBackendType
+                if (backend != null && !BackendCommand.canSwitch(source, backend)) return@mapNotNull null
                 VSConfigEdits.applyText(file, edit.key, edit.value, save = true)?.let { edit.copy(value = it) }
             }
             VSConfigEdits.broadcast(player.server, applied)
@@ -143,6 +151,7 @@ object VSGamePackets {
         }
 
         // Seamless chunk copying: one handler for the whole game, forwarding to the current connection's manager.
+        VsMessages.SHIP_MODEL_OFFSET.onReceiveFromServer { SeamlessChunksManager.get()?.setModelOffset(it.claim, it.offset) }
         VsMessages.STOP_CHUNK_UPDATES.onReceiveFromServer { SeamlessChunksManager.get()?.onStopUpdates(it) }
         VsMessages.RESTART_CHUNK_UPDATES.onReceiveFromServer { SeamlessChunksManager.get()?.onRestartUpdates(it) }
     }

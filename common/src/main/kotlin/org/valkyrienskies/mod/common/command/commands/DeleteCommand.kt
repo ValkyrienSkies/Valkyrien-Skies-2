@@ -56,28 +56,28 @@ object DeleteCommand {
             }
         }
 
-        val deletedShips = ships.map {
-                ship -> ShipAssembler.deleteShip(level, ship, deleteBlocks, dropBlocks = false)
+        val deletedShips = ships.filter { ship ->
+            ShipAssembler.deleteShip(level, ship, deleteBlocks, dropBlocks = false) > 0
         }
 
-        if (deletedShips.sum() == 0) {
+        if (deletedShips.isEmpty()) {
             context.source.sendFailure(Component.translatable(GET_SHIP_FAIL_MESSAGE))
             return 0
         }
-        if (deletedShips.sum() == 1) {
+        if (deletedShips.size == 1) {
             context.source.sendSuccess(
                 {
-                    Component.translatable(DELETED_ONE_SHIP_MESSAGE, ships[0].slug)
+                    Component.translatable(DELETED_ONE_SHIP_MESSAGE, deletedShips.single().slug)
                 }, true
             )
         } else {
             context.source.sendSuccess(
                 {
-                    Component.translatable(DELETED_SHIPS_MESSAGE, ships.size)
+                    Component.translatable(DELETED_SHIPS_MESSAGE, deletedShips.size)
                 }, true
             )
         }
 
-        return ships.size
+        return deletedShips.size
     }
 }

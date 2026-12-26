@@ -88,7 +88,10 @@ public abstract class MixinEntityCrossFramePushDirection {
         // (dx, dz) points from self toward other. Our push points from onShip toward
         // offShip — i.e., the direction offShip should move.
         if (!offShip.isVehicle()) offShip.push(push.x, 0.0, push.z);
-        if (!onShip.isVehicle()) onShip.push(-push.x, 0.0, -push.z);
+        if (!onShip.isVehicle()) {
+            ship.getWorldToShip().transformDirection(push);
+            onShip.push(-push.x, 0.0, -push.z);
+        }
         ci.cancel();
     }
 

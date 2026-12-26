@@ -27,6 +27,7 @@ import me.jellysquid.mods.sodium.client.render.viewport.Viewport;
 import me.jellysquid.mods.sodium.client.render.texture.SpriteUtil;
 import me.jellysquid.mods.sodium.client.util.iterator.ByteIterator;
 import net.minecraft.client.Minecraft;
+import org.jetbrains.annotations.Nullable;
 import org.valkyrienskies.mod.mixin.accessors.client.render.LightTextureAccessor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.RenderType;
@@ -75,6 +76,7 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.hooks.VSGameEvents.ShipRenderEventSodium;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
+import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
@@ -161,7 +163,7 @@ public class SodiumCompat {
      *  loaded ship. Used by the world chunk shader's per-fragment ship AO so
      *  the shadow shape follows ship rotation/translation continuously
      *  (cell-storage-based AO can only morph between cell-aligned configs). */
-    public static final int SHIP_OCCLUDER_LIST_TEXTURE_UNIT = 13;
+    public static final int SHIP_OCCLUDER_LIST_TEXTURE_UNIT = 17;
 
     private static VsShipBiomeColorStorage biomeStorage;
     private static final ShipLightFrameCache WORLD_LIGHT_FRAME = new ShipLightFrameCache();
@@ -342,6 +344,13 @@ public class SodiumCompat {
         return bits;
     }
 
+    public static boolean shouldPackVertexColor(final boolean inShipyard) {
+        final boolean customShader = inShipyard ? computeFeatureBits() != 0
+            : VSGameConfig.CLIENT.isShipToWorldShaderEnabled();
+        return customShader && !LoadedMods.getNvidiumEnabled()
+            && !(LoadedMods.getIris() && IrisCompat.isIrisShaderActive());
+    }
+
     public static boolean anyShipShaderFeatureEnabled() {
         return currentPiece != null || maskMode != 0 || currentMaterials != null || computeFeatureBits() != 0;
     }
@@ -424,6 +433,15 @@ public class SodiumCompat {
                 }
             }
         }
+    }
+
+    public static boolean hasWorldGeometry(final int x, final int y, final int z) {
+        return worldGeometry(x, y, z) != null;
+    }
+
+    public static @Nullable Object worldGeometry(final int x, final int y, final int z) {
+        return SodiumWorldRenderer.instanceNullable() instanceof SodiumWorldRendererDuck duck
+            ? duck.vs$worldGeometry(x, y, z) : null;
     }
 
     public static boolean isSectionReadyOrOutOfView(final int x, final int y, final int z) {
@@ -815,7 +833,7 @@ public class SodiumCompat {
     public static GlProgram<ChunkShaderInterface> getOrCreateWorldProgram(ChunkShaderOptions options) {
         GlProgram<WorldThing> program = cachedWorldPrograms.get(options);
         if (program == null) {
-            program = createWorldShader("blocks/world_layer_opaque", options);
+            program = createWorldShader("blocks/world/block_layer_opaque", options);
             cachedWorldPrograms.put(options, program);
         }
         return (GlProgram<ChunkShaderInterface>) (Object) program;
@@ -848,6 +866,28 @@ public class SodiumCompat {
         wt.setShipOccluders(SHIP_OCCLUDER_LIST_TEXTURE_UNIT, lighting ? getShipOccluderList().size() : 0);
     }
 
+    private static GlProgram.Builder chunkProgram(String name, GlShader vertex, GlShader fragment, ShaderConstants constants) {
+        final var builder = GlProgram.builder(new ResourceLocation("valkyrienskies", name))
+            .attachShader(vertex)
+            .attachShader(fragment)
+            .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR);
+        if (constants.getDefineStrings().stream().anyMatch(define -> define.startsWith("#define VERT_TEX_SCALE "))) {
+            try {
+                final Class<?> attributes = ChunkShaderBindingPoints.class;
+                return builder.bindAttribute("a_PosId", attributes.getField("ATTRIBUTE_POSITION_ID").getInt(null))
+                    .bindAttribute("a_Color", attributes.getField("ATTRIBUTE_COLOR").getInt(null))
+                    .bindAttribute("a_TexCoord", attributes.getField("ATTRIBUTE_BLOCK_TEXTURE").getInt(null))
+                    .bindAttribute("a_LightCoord", attributes.getField("ATTRIBUTE_LIGHT_TEXTURE").getInt(null));
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Missing compact chunk vertex attributes", e);
+            }
+        }
+        return builder.bindAttribute("a_Position", ChunkShaderBindingPoints.ATTRIBUTE_POSITION)
+            .bindAttribute("a_Color", ChunkShaderBindingPoints.ATTRIBUTE_COLOR)
+            .bindAttribute("a_TexCoord", ChunkShaderBindingPoints.ATTRIBUTE_TEXTURE)
+            .bindAttribute("a_LightAndData", ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX);
+    }
+
     private static GlProgram<WorldThing> createWorldShader(String path, ChunkShaderOptions options) {
         ShaderConstants constants = createWorldShaderConstants(options);
 
@@ -857,14 +897,7 @@ public class SodiumCompat {
                 new ResourceLocation("valkyrienskies", path + ".fsh"), constants);
 
         try {
-            return GlProgram.builder(new ResourceLocation("valkyrienskies", "world_chunk_shader"))
-                    .attachShader(vertShader)
-                    .attachShader(fragShader)
-                    .bindAttribute("a_Position", ChunkShaderBindingPoints.ATTRIBUTE_POSITION)
-                    .bindAttribute("a_Color", ChunkShaderBindingPoints.ATTRIBUTE_COLOR)
-                    .bindAttribute("a_TexCoord", ChunkShaderBindingPoints.ATTRIBUTE_TEXTURE)
-                    .bindAttribute("a_LightAndData", ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX)
-                    .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR)
+            return chunkProgram("world_chunk_shader", vertShader, fragShader, constants)
                     .link((shader) -> new WorldThing(shader, options));
         } finally {
             vertShader.delete();
@@ -900,7 +933,7 @@ public class SodiumCompat {
      * (LUT lookups return 0, emitter loop runs 0 times, no visible effect).
      */
     public static boolean shouldUseWorldFromShipShader() {
-        return VSGameConfig.CLIENT.isShipToWorldShaderEnabled();
+        return !LoadedMods.getNvidiumEnabled() && VSGameConfig.CLIENT.isShipToWorldShaderEnabled();
     }
 
     private static GlProgram<ShipThing> createShader(String path, ChunkShaderOptions options, int features) {
@@ -919,14 +952,7 @@ public class SodiumCompat {
             } else {
                 fragShader = ShaderLoader.loadShader(ShaderType.FRAGMENT, fragment, constants);
             }
-            return GlProgram.builder(new ResourceLocation("valkyrienskies", "chunk_shader"))
-                    .attachShader(vertShader)
-                    .attachShader(fragShader)
-                    .bindAttribute("a_Position", ChunkShaderBindingPoints.ATTRIBUTE_POSITION)
-                    .bindAttribute("a_Color", ChunkShaderBindingPoints.ATTRIBUTE_COLOR)
-                    .bindAttribute("a_TexCoord", ChunkShaderBindingPoints.ATTRIBUTE_TEXTURE)
-                    .bindAttribute("a_LightAndData", ChunkShaderBindingPoints.ATTRIBUTE_LIGHT_MATERIAL_INDEX)
-                    .bindFragmentData("fragColor", ChunkShaderBindingPoints.FRAG_COLOR)
+            return chunkProgram("chunk_shader", vertShader, fragShader, constants)
                     .link((shader) -> new ShipThing(shader, options, features));
         } finally {
             vertShader.delete();

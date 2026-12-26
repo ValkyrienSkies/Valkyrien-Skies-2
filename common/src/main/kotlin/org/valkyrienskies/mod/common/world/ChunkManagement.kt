@@ -16,7 +16,11 @@ import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.core.internal.world.chunks.VsiChunkUnwatchTask
 import org.valkyrienskies.core.internal.world.chunks.VsiChunkWatchTask
 import org.valkyrienskies.mod.common.VS2ChunkAllocator
+import org.valkyrienskies.mod.common.assembly.ShipModelOffset
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.getShipManagingPos
+import org.valkyrienskies.mod.common.networking.PacketShipModelOffset
+import org.valkyrienskies.mod.common.networking.VsMessages
 import org.valkyrienskies.mod.common.getLevelFromDimensionId
 import org.valkyrienskies.mod.common.mcPlayer
 import org.valkyrienskies.mod.common.config.VSGameConfig
@@ -74,8 +78,7 @@ object ChunkManagement {
             val level = server.getLevelFromDimensionId(chunkWatchTask.dimensionId)!!
 
             val shipAABB: AABBic? = chunkWatchTask.ship.shipAABB
-            val canContainShipBlocks =
-                shipAABB == null || columnOverlapsShipAABB(chunkPos.x, chunkPos.z, shipAABB)
+            val canContainShipBlocks = columnMayContainShipBlocks(chunkPos.x, chunkPos.z, shipAABB)
 
             if (canContainShipBlocks) {
                 level.chunkSource.updateChunkForced(chunkPos, true)
@@ -154,6 +157,7 @@ object ChunkManagement {
     private fun drainPendingChunkSends(server: MinecraftServer) {
         if (pendingChunkSends.isEmpty()) return
         val maxSends = VSGameConfig.SERVER.Performance.shipChunkSendsPerTick.coerceIn(1, 4096)
+        val sentOffsets = HashMap<Long, MutableSet<VsiPlayer>>()
         var sends = 0
         var toScan = pendingChunkSends.size
         while (toScan-- > 0 && sends < maxSends) {
@@ -181,7 +185,7 @@ object ChunkManagement {
                 }
                 sends++
                 val packetCache = MutableObject<ClientboundLevelChunkWithLightPacket>()
-                forEachResolvedPlayer(pending) { serverPlayer ->
+                forEachResolvedPlayer(pending, sentOffsets) { serverPlayer ->
                     // Vanilla's tracking update sends nothing until the chunk ticks, which waits on its neighbours
                     chunkMap.callPlayerLoadedChunk(serverPlayer, packetCache, chunk)
                 }
@@ -200,20 +204,28 @@ object ChunkManagement {
                 }
                 sends++
                 val packetCache = MutableObject<ClientboundLevelChunkWithLightPacket>()
-                forEachResolvedPlayer(pending) { serverPlayer ->
+                forEachResolvedPlayer(pending, sentOffsets) { serverPlayer ->
                     chunkMap.callPlayerLoadedChunk(serverPlayer, packetCache, chunk)
                 }
             }
         }
     }
 
-    private inline fun forEachResolvedPlayer(pending: PendingChunkSend, send: (ServerPlayer) -> Unit) {
+    private inline fun forEachResolvedPlayer(
+        pending: PendingChunkSend, sentOffsets: MutableMap<Long, MutableSet<VsiPlayer>>, send: (ServerPlayer) -> Unit
+    ) {
+        val ship = pending.level.getShipManagingPos(pending.chunkPos.x, pending.chunkPos.z)
+        val offset = ShipModelOffset.of(ship)
         for (player in pending.players) {
             val minecraftPlayer = player as MinecraftPlayer
             val serverPlayer = minecraftPlayer.playerEntityReference.get() as ServerPlayer? ?: continue
             if (serverPlayer.serverLevel() !== pending.level) {
                 logger.warn("Skipping ship chunk send for player in a different dimension than the chunk!")
                 continue
+            }
+            if (ship != null && offset != null && sentOffsets.getOrPut(ship.id) { HashSet() }.add(player) &&
+                VsMessages.SHIP_MODEL_OFFSET.canSend(player)) {
+                VsMessages.SHIP_MODEL_OFFSET.sendToClient(player, PacketShipModelOffset(ship.chunkClaim.toLong(), offset))
             }
             send(serverPlayer)
         }
@@ -238,7 +250,7 @@ object ChunkManagement {
                 val shipAABB = ship.shipAABB ?: continue
                 val chunkX = ChunkPos.getX(entry.longKey)
                 val chunkZ = ChunkPos.getZ(entry.longKey)
-                if (level == null || !columnOverlapsShipAABB(chunkX, chunkZ, shipAABB)) continue
+                if (level == null || !columnMayContainShipBlocks(chunkX, chunkZ, shipAABB)) continue
 
                 val chunkPos = ChunkPos(chunkX, chunkZ)
                 level.chunkSource.updateChunkForced(chunkPos, true)
@@ -262,7 +274,8 @@ object ChunkManagement {
         level.chunkSource.removeRegionTicket(VSTicketType.SHIP_CHUNK, chunkPos, 0, chunkPos)
     }
 
-    private fun columnOverlapsShipAABB(chunkX: Int, chunkZ: Int, shipAABB: AABBic): Boolean {
+    internal fun columnMayContainShipBlocks(chunkX: Int, chunkZ: Int, shipAABB: AABBic?): Boolean {
+        if (shipAABB == null) return true
         val minBlockX = chunkX shl 4
         val minBlockZ = chunkZ shl 4
         return minBlockX < shipAABB.maxX() && minBlockX + 15 >= shipAABB.minX() &&

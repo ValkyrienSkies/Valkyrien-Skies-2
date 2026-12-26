@@ -72,9 +72,11 @@ class ClientFluidTypesTest {
         every { (level as Level).shipObjectWorld } returns world
         every { level.shipWorldNullable } returns world
         every { level.dimensionId } returns "test"
+        every { level.hasChunkAt(any()) } returns true
         every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
         every { level.getFluidState(any()) } returns Fluids.EMPTY.defaultFluidState()
         every { level.getShipsIntersecting(any<org.joml.primitives.AABBdc>()) } returns listOf(ship)
+        every { world.allShips.isEmpty() } returns false
         every { world.allShips.getIntersecting(any(), any()) } returns listOf(ship)
         every { world.loadedShips.iterator() } answers { listOf(ship).iterator() }
         every { ship.id } returns 7

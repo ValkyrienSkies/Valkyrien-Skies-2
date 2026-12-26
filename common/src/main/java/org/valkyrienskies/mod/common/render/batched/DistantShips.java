@@ -19,11 +19,13 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.jetbrains.annotations.Nullable;
 import org.joml.primitives.AABBdc;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager;
 import org.valkyrienskies.mod.common.config.ConfigType;
 import org.valkyrienskies.mod.common.config.ShipRendererKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
@@ -163,6 +165,11 @@ public final class DistantShips {
             return;
         }
         onShip(current, current.registryAccess().registryOrThrow(Registries.BIOME), packet);
+        final LevelState state = stateFor(current, false);
+        if (state != null && state.ships.containsKey(packet.getShipId())) {
+            final SeamlessChunksManager chunks = SeamlessChunksManager.get();
+            if (chunks != null) chunks.trackDistantShip(packet.getShipId(), packet.getShipAABB());
+        }
     }
 
     static void onShip(final ClientLevel current, final Registry<Biome> biomes, final PacketDistantShip packet) {
@@ -302,6 +309,20 @@ public final class DistantShips {
                 ship.blendTo(transforms, offset, blendNanos);
             }
         }
+    }
+
+    public static void invalidateModel(final ClientLevel level, final long shipId) {
+        final LevelState state = stateFor(level, false);
+        final DistantShipRenderObject ship = state == null ? null : state.ships.get(shipId);
+        if (ship != null) ship.invalidateMesh();
+    }
+
+    public static @Nullable Vec3 worldPosition(final ClientLevel level, final long shipId, final Vec3 point) {
+        final LevelState state = stateFor(level, false);
+        final DistantShipRenderObject ship = state == null ? null : state.ships.get(shipId);
+        if (ship == null || ship.removeRequestedNanos >= 0) return null;
+        ship.updatePose(frame);
+        return VectorConversionsMCKt.toMinecraft(ship.renderShipToWorld().transformPosition(VectorConversionsMCKt.toJOML(point)));
     }
 
     public static void onRemove(final PacketRemoveDistantShips packet) {
@@ -678,6 +699,8 @@ public final class DistantShips {
             state.close();
         }
         LEVELS.clear();
+        final SeamlessChunksManager chunks = SeamlessChunksManager.get();
+        if (chunks != null) chunks.clearDistantShips();
         lastBudgetFrameToken = Integer.MIN_VALUE;
     }
 

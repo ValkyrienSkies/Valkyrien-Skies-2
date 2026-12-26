@@ -76,8 +76,13 @@ import static org.lwjgl.opengl.GL31.glTexBuffer;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.phys.Vec3;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
+import org.joml.Vector3d;
 import org.joml.primitives.AABBd;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -86,6 +91,7 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.system.MemoryUtil;
 import org.valkyrienskies.mod.common.render.light.ShipShadowMap;
@@ -217,6 +223,19 @@ class BatchedRendererOptimizationTest {
     }
 
     @Test
+    void blockEntityViewPreservesWorldDistanceOnScaledShips() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        final BlockPos pos = new BlockPos(-28_669_955, 128, 12_290_047);
+        final Vec3 local = pos.getCenter().add(6, -8, 12);
+        assertEquals(local, ShipBatchRenderer.blockEntityView(local, pos, new Vector3d(1.0)));
+        final Vec3 view = ShipBatchRenderer.blockEntityView(local, pos, new Vector3d(0.5, 0.5, 1.0));
+        assertEquals(13.0, view.distanceTo(pos.getCenter()), 1.0e-8);
+        assertFalse(view.closerThan(pos.getCenter(), 12.0));
+        assertTrue(view.closerThan(pos.getCenter(), 14.0));
+    }
+
+    @Test
     void shipSpaceFrustumCullingAndFrontToBackOrder() {
         final Matrix4f proj = new Matrix4f().perspective((float) Math.toRadians(70.0), 16f / 9f, 0.05f, 256.0f);
         final Matrix4f modelView = new Matrix4f().translate(0.0f, 0.0f, -20.0f).rotateY((float) Math.toRadians(45.0));
@@ -239,6 +258,49 @@ class BatchedRendererOptimizationTest {
                 assertTrue(distSq[indices[i - 1]] <= distSq[indices[i]]);
             }
         }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "vs.test.fluidGL", matches = "true")
+    void shaderPackFadeOnlyMovesForDistantShipDraws() {
+        withHiddenGlContext(() -> {
+            final LodCompat.ShipLodFade fade = new LodCompat.ShipLodFade();
+            for (final boolean dh : new boolean[] {true, false}) {
+                final int fragment = GL20.glCreateShader(GL20.GL_FRAGMENT_SHADER);
+                final int program = GL20.glCreateProgram();
+                try {
+                    GL20.glShaderSource(fragment, "#version 330 core\nuniform float far;\n"
+                        + (dh ? "uniform float dhNearPlane;\n" : "const float dhNearPlane = 0.0;\n")
+                        + "out vec4 color; void main() { color = vec4(far, dhNearPlane, 0.0, 1.0); }");
+                    GL20.glCompileShader(fragment);
+                    GL20.glAttachShader(program, fragment);
+                    GL20.glLinkProgram(program);
+                    assertEquals(GL_TRUE, glGetProgrami(program, GL20.GL_LINK_STATUS), glGetProgramInfoLog(program));
+                    glUseProgram(program);
+                    final int far = glGetUniformLocation(program, "far");
+                    final int near = glGetUniformLocation(program, "dhNearPlane");
+                    assertTrue(far >= 0);
+                    assertEquals(dh, near >= 0);
+                    glUniform1f(far, 80.0f);
+                    if (dh) glUniform1f(near, 32.0f);
+                    fade.apply(program, 24.0f);
+                    assertEquals(80.0f, GL20.glGetUniformf(program, far));
+                    fade.restore();
+                    fade.apply(program, 288.0f);
+                    fade.apply(program, 288.0f);
+                    if (dh) assertEquals(288.0f, GL20.glGetUniformf(program, near));
+                    assertEquals(dh ? 336.0f : 80.0f, GL20.glGetUniformf(program, far));
+                    fade.restore();
+                    if (dh) assertEquals(32.0f, GL20.glGetUniformf(program, near));
+                    assertEquals(80.0f, GL20.glGetUniformf(program, far));
+                    assertEquals(GL_NO_ERROR, glGetError());
+                } finally {
+                    glUseProgram(0);
+                    GL20.glDeleteProgram(program);
+                    GL20.glDeleteShader(fragment);
+                }
+            }
+        });
     }
 
     @Test

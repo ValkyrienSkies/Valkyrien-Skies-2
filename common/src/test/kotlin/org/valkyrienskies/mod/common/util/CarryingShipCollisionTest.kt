@@ -14,6 +14,7 @@ import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.joml.Vector4d
 import org.joml.primitives.AABBd
+import org.joml.primitives.AABBi
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.joml.Vector3dc
 import org.junit.jupiter.api.*
@@ -53,7 +54,7 @@ class CarryingShipCollisionTest {
         every { level.worldBorder } returns WorldBorder()
         every { level.getEntityCollisions(entity, any()) } returns emptyList()
         every { ship.id } returns 1L
-        every { ship.shipAABB } returns org.joml.primitives.AABBi(990, -10, -10, 1010, 10, 10)
+        every { ship.shipAABB } returns AABBi(990, -10, -10, 1010, 10, 10)
         every { ship.activeChunksSet.contains(any(), any()) } returns true
         every { ship.transform.shipToWorld } answers { Matrix4d(transform).translate(-1000.0, 0.0, 0.0) }
         every { ship.transform.worldToShip } answers { ship.transform.shipToWorld.invert(Matrix4d()) }
@@ -190,6 +191,21 @@ class CarryingShipCollisionTest {
         val info = dragTick()
         assertNull(info.lastShipStoodOn)
         verify { entity.setPos(0.5, match { kotlin.math.abs(it - 0.7) < 1e-7 }, 0.5) }
+    }
+
+    @Test fun `split pieces merge touching columns before clipping and preserve gaps`() {
+        val bounds = AABBd(0.0, 0.0, 0.0, 1.0, 4.0, 1.0)
+        val query = AABB(0.0, 0.0, 0.0, 1.0, 4.0, 1.0)
+        blocks += AABB(0.4, 0.0, 0.0, 0.6, 1.0, 1.0)
+        blocks += AABB(0.4, 1.0, 0.0, 0.6, 2.0, 1.0)
+        blocks += AABB(0.4, 3.0, 0.0, 0.6, 4.0, 1.0)
+        for (cut in listOf(-1.0, 0.5)) {
+            val piece = ShipPhysicalPiece(1L, "test", bounds, Matrix4d().translation(-1000.0, 0.0, 0.0),
+                listOf(Vector4d(0.0, 0.0, 1.0, -cut)))
+            every { world.allShips.getSplitPieces(1L) } returns listOf(piece)
+            val polygons = EntityShipCollisionUtils.getShipPolygonsCollidingWithEntity(entity, Vec3.ZERO, query, level)
+            assertEquals(2, polygons.size)
+        }
     }
 
     @Test fun `split hull collides at the exit and leaves the crossed half empty at the entrance`() {

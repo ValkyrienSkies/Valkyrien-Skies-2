@@ -7,8 +7,12 @@ import com.mojang.blaze3d.vertex.VertexFormat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
-import net.minecraft.world.level.Level
+import net.minecraft.SharedConstants
 import net.minecraft.core.BlockPos
+import net.minecraft.core.Direction
+import net.minecraft.server.Bootstrap
+import net.minecraft.world.level.Level
+import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.Vec3
 import net.minecraft.world.phys.shapes.Shapes
 import org.joml.Matrix4d
@@ -21,6 +25,7 @@ import org.valkyrienskies.core.internal.ships.VsiQueryableShipData
 import org.valkyrienskies.mod.common.allShips
 import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.squaredDistanceToPhysicalBlock
+import org.valkyrienskies.mod.common.squaredDistanceToUseHit
 import org.valkyrienskies.mod.common.toWorldCoordinates
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 
@@ -33,19 +38,26 @@ class SplitBlockOverlayTest {
         ShipPhysicalPiece(1, "test", AABBd(mouth, 0.0, 0.0, mouth + 1, 1.0, 1.0), matrix, listOf(plane))
     }
 
-    @Test fun `mining reach follows retained material and rejects the empty image`() {
+    @Test fun `reach follows retained material and rejects the empty image`() {
+        SharedConstants.tryDetectVersion()
+        Bootstrap.bootStrap()
         val level = mockk<Level>()
         val ship = mockk<Ship>()
         val ships = mockk<VsiQueryableShipData<Ship>>()
         val exit = Vec3(100.5, .5, .5)
-        mockkStatic("org.valkyrienskies.mod.common.VSGameUtilsKt") {
+        mockkStatic(Level::squaredDistanceToPhysicalBlock) {
             every { level.allShips } returns ships
             every { level.getShipManagingPos(any<BlockPos>()) } returns ship
-            every { level.toWorldCoordinates(exit) } returns exit
+            every { level.toWorldCoordinates(any<Vec3>()) } answers { secondArg() }
             every { ship.id } returns 1L
             every { ships.getSplitPieces(1L) } returns pieces
             assertEquals(0.0, level.squaredDistanceToPhysicalBlock(cell, exit))
-            assertEquals(101.0 * 101.0, level.squaredDistanceToPhysicalBlock(cell.west(), exit))
+            assertEquals(100.5 * 100.5, level.squaredDistanceToPhysicalBlock(cell.west(), exit))
+            val behindCut = Vec3(.9, .5, .5)
+            val hit = BlockHitResult(Vec3.atCenterOf(cell).add(-.5, .0, .0), Direction.WEST, cell, false)
+            assertEquals(.16, level.squaredDistanceToPhysicalBlock(cell, behindCut), 1e-8)
+            assertEquals(.16, level.squaredDistanceToUseHit(hit, behindCut), 1e-8)
+            assertEquals(0.0, level.squaredDistanceToPhysicalBlock(cell, Vec3(.2, .5, .5)), 1e-8)
         }
     }
 

@@ -399,6 +399,13 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
         meshEmpty = mesh == null;
     }
 
+    void invalidateMesh() {
+        cancelPendingBuild();
+        partialSections.clear();
+        meshDirty = true;
+        DistantShips.onShipMeshDirtied();
+    }
+
     private void releaseMesh() {
         cancelPendingBuild();
         partialSections.clear();
@@ -407,9 +414,8 @@ final class DistantShipRenderObject implements BatchedShipDrawable {
 
     /** Free the GPU mesh but keep the blocks, so it can be built again. */
     void freeMesh() {
-        releaseMesh();
-        meshDirty = true;
-        DistantShips.onShipMeshDirtied();
+        invalidateMesh();
+        swapMesh(null);
     }
 
     @Override

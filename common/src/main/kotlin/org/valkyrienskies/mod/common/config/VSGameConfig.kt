@@ -103,14 +103,14 @@ object VSGameConfig {
                 min = 1.0,
                 max = 300.0
             )
-            var shipChunkPacketBacklogBudgetMs = 20
+            var shipChunkPacketBacklogBudgetMs = 10
 
             @ConfigEntry(
                 description = "Per-frame time budget, in milliseconds, for applying deferred ship chunk packets when a large backlog is present.",
                 min = 1.0,
                 max = 500.0
             )
-            var shipChunkPacketLargeBacklogBudgetMs = 80
+            var shipChunkPacketLargeBacklogBudgetMs = 16
 
             @ConfigEntry(
                 description = "Maximum number of cached ship chunks to unload per client tick.",

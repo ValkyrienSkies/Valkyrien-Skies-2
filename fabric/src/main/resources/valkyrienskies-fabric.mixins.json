@@ -5,6 +5,7 @@
   "plugin": "org.valkyrienskies.mod.fabric.mixin.ValkyrienSkiesFabricMixinPlugin",
   "mixins": [
     "assembly.MixinStructureTemplate",
+    "compat.amethystgravity.MixinGravityEffect",
     "compat.connectiblechains.MixinChainable",
     "compat.connectiblechains.MixinChainCollisionEntity",
     "compat.create.MixinControlledContraptionEntity",
@@ -18,6 +19,7 @@
     "feature.mob_spawning.MixinNaturalSpawnerShipFinalize",
     "feature.mob_spawning.MixinPatrolSpawnerShipFinalize",
     "feature.mob_spawning.MixinPhantomSpawnerShipFinalize",
+    "feature.screen_distance_check.MixinContainer",
     "feature.shipyard_entities.MixinPersistentEntitySectionManager",
     "feature.water_in_ships_entity.MixinEntity",
     "server.network.MixinServerGamePacketListenerImpl",
@@ -27,6 +29,8 @@
   "client": [
     "client.render.MixinLevelRenderer",
     "client.render.MixinScreenEffectRenderer",
+    "client.render.MixinShipBlockView",
+    "compat.ae2.MixinCableBusBlock",
     "compat.connectiblechains.client.MixinChainKnotEntityRenderer",
     "compat.create.client.MixinBlockEntityRenderHelper",
     "compat.create.client.MixinChainConveyorBlockEntity",

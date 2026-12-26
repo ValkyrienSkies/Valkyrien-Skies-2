@@ -17,7 +17,8 @@ val ClientShip.shipRenderer: ShipRenderer
     get() = resolveShipRenderer(settings.renderer ?: VSGameConfig.CLIENT.defaultRenderer)
 
 fun resolveShipRenderer(renderer: ShipRenderer): ShipRenderer =
-    if (renderer == ShipRenderer.FLYWHEEL &&
+    if (LoadedMods.nvidiumEnabled) ShipRenderer.BATCHED
+    else if (renderer == ShipRenderer.FLYWHEEL &&
         (LoadedMods.flywheel != LoadedMods.FlywheelVersion.V1 || !FlywheelCompat.isBackendAvailable())) {
         ShipRenderer.VANILLA
     } else renderer

@@ -28,6 +28,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.LoadedShip;
@@ -267,19 +268,15 @@ public abstract class MixinEntity {
         }
     }
 
-    @Inject(
-        method = "move",
-        at = @At("HEAD")
-    )
-    void leaveShipyard(CallbackInfo ci) {
+    @ModifyVariable(method = "move", at = @At("HEAD"), argsOnly = true)
+    private Vec3 vs$leaveShipyard(final Vec3 movement) {
         Entity e = Entity.class.cast(this);
         Ship ship = VSGameUtilsKt.getShipManaging(e);
         if (ship != null) {
             AABBic shipAABBi = ship.getShipAABB();
             if (shipAABBi == null || !shipAABBi.isValid()) {
                 // Only happens after the ship was broken. Move entities to world unconditionally.
-                WorldEntityHandler.INSTANCE.moveEntityFromShipyardToWorld(Entity.class.cast(this), ship);
-                return;
+                return vs$moveToWorld(e, ship, movement);
             }
 
             // JANK: If the ship does not protrude vertically, entities like minecarts might end up on top of the ship,
@@ -297,9 +294,17 @@ public abstract class MixinEntity {
             ).inflate(-0.25, 1.5, -0.25);
 
             if (!shipAABB.intersects(eBB) && e.flyDist > 0.05) {
-                WorldEntityHandler.INSTANCE.moveEntityFromShipyardToWorld(Entity.class.cast(this), ship);
+                return vs$moveToWorld(e, ship, movement);
             }
         }
+        return movement;
+    }
+
+    @Unique
+    private static Vec3 vs$moveToWorld(final Entity entity, final Ship ship, final Vec3 movement) {
+        WorldEntityHandler.INSTANCE.moveEntityFromShipyardToWorld(entity, ship);
+        return VectorConversionsMCKt.toMinecraft(
+            ship.getTransform().getShipToWorldRotation().transform(VectorConversionsMCKt.toJOML(movement)));
     }
 
     @Shadow

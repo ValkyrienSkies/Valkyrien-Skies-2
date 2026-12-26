@@ -19,6 +19,7 @@ import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.valkyrienskies.core.api.newEnumCodec
 import org.valkyrienskies.mod.client.ClientBlockInfo
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
+import org.valkyrienskies.mod.common.assembly.ShipModelOffset
 import java.util.UUID
 
 /**
@@ -33,6 +34,7 @@ object VsMessages {
     const val CHANNEL_VERSION = 4
 
     lateinit var PLAYER_DRIVING: VsNetworkMessageType<PacketPlayerDriving>; private set
+    lateinit var SHIP_MODEL_OFFSET: VsNetworkMessageType<PacketShipModelOffset>; private set
     lateinit var STOP_CHUNK_UPDATES: VsNetworkMessageType<PacketStopChunkUpdates>; private set
     lateinit var RESTART_CHUNK_UPDATES: VsNetworkMessageType<PacketRestartChunkUpdates>; private set
     lateinit var SYNC_ENTITY_TYPES: VsNetworkMessageType<PacketSyncVSEntityTypes>; private set
@@ -69,6 +71,10 @@ object VsMessages {
             ),
             VsNetworkDirection.TO_SERVER, vsApi.latestDelivery, vsApi.gameHandlerThread, latestKey = { "driving" },
             boundClass = PacketPlayerDriving::class.java)
+
+        val render = vsApi.networkChannel("${ValkyrienSkiesMod.MOD_ID}_render", 1, required = false)
+        SHIP_MODEL_OFFSET = render.message("ship_model_offset", fields.SHIP_MODEL_OFFSET_CODEC,
+            VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread, flushImmediately = true)
 
         // Stop/Restart must reach the client before the chunk packets they guard: sent immediately, handled in
         // arrival order on the game thread (the same queue vanilla chunk packets use).
@@ -189,6 +195,16 @@ internal class VsMessageCodecs(vsApi: VsCoreApi) {
         { w, v -> w.writeZigZagInt(v.x); w.writeZigZagInt(v.y) },
         { r -> Vector2i(r.readZigZagInt(), r.readZigZagInt()) }
     )
+    val SHIP_MODEL_OFFSET_CODEC = vsApi.newCodec<PacketShipModelOffset>(
+        { w, v ->
+            w.writeLong(v.claim)
+            w.writeZigZagInt(v.offset.x)
+            w.writeZigZagInt(v.offset.y)
+            w.writeZigZagInt(v.offset.z)
+        },
+        { r -> PacketShipModelOffset(r.readLong(), ShipModelOffset(r.readZigZagInt(), r.readZigZagInt(), r.readZigZagInt())) }
+    )
+
     val CHUNKS = vsApi.newListCodec(VEC2I, 1_000_000)
 
     val UUID_CODEC: VsCodec<UUID> = vsApi.newCodec(

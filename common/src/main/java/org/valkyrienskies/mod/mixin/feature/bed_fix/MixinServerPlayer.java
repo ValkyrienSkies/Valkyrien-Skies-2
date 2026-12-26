@@ -26,15 +26,11 @@ public abstract class MixinServerPlayer extends Entity {
     )
     private void isReachableBedBlock(final BlockPos blockPos, final CallbackInfoReturnable<Boolean> cir) {
         if (!cir.getReturnValue()) {
-            final Vec3 vec3 = Vec3.atBottomCenterOf(blockPos);
-
-            final double origX = vec3.x;
-            final double origY = vec3.y;
-            final double origZ = vec3.z;
-
-            VSGameUtilsKt.transformToNearbyShipsAndWorld(this.level(), origX, origY, origZ, 1, (x, y, z) -> {
-                cir.setReturnValue(Math.abs(this.getX() - x) <= 3.0 && Math.abs(this.getY() - y) <= 2.0
-                    && Math.abs(this.getZ() - z) <= 3.0);
+            final Vec3 center = Vec3.atBottomCenterOf(blockPos);
+            VSGameUtilsKt.transformToNearbyShipsAndWorld(level(), center.x, center.y, center.z, 1, (x, y, z) -> {
+                if (Math.abs(getX() - x) <= 3.0 && Math.abs(getY() - y) <= 2.0 && Math.abs(getZ() - z) <= 3.0) {
+                    cir.setReturnValue(true);
+                }
             });
         }
     }

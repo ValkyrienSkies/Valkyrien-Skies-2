@@ -35,11 +35,13 @@ import org.valkyrienskies.mod.common.allShips
 import org.valkyrienskies.mod.common.getShipsIntersecting
 import org.valkyrienskies.mod.common.getRenderShipsIntersecting
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.fluid.ShipFluidInteraction
 import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
+import org.valkyrienskies.mod.compat.powergrid.PowerGridWire
 import org.valkyrienskies.mod.util.scale
 import java.util.Vector
 import java.util.function.BiFunction
@@ -48,7 +50,7 @@ import java.util.function.Predicate
 
 private val logger = LogManager.getLogger("RaycastUtilsKt")
 
-private class MappedShipHit(world: Vec3, val local: BlockHitResult) :
+class MappedShipHit internal constructor(world: Vec3, val local: BlockHitResult) :
     BlockHitResult(world, local.direction, local.blockPos, local.isInside)
 
 @JvmOverloads
@@ -78,14 +80,31 @@ fun Level.clipIncludeShips(
         return vanillaHit
     }
 
-    var closestHit = vanillaHit
-    var closestHitPos = vanillaHit.location
-    var closestHitDist = closestHitPos.distanceToSqr(ctx.from)
+    return clipShips(ctx.from, ctx.to, vanillaHit, shouldTransformHitPos, skipShip, 0.0) { start, end ->
+        clip(ctx, start, end)
+    } ?: vanillaHit
+}
 
-    val clipAABB = AABBd(ctx.from.toJOML(), ctx.to.toJOML()).correctBounds()
+fun Level.clipShipBlocks(context: ClipContext, current: BlockHitResult, skip: Predicate<BlockState>): BlockHitResult =
+    clipShips(context.from, context.to, current, true, null, 0.0) { start, end ->
+        clip(context, start, end, skip)
+    } ?: current
 
-    // Iterate every ship, find do the raycast in ship space,
-    // choose the raycast with the lowest distance to the start position.
+fun ClientLevel.clipShipOutlines(
+    from: Vec3, to: Vec3, current: HitResult?, trace: BiFunction<Vec3, Vec3, BlockHitResult?>
+): BlockHitResult? = clipShips(from, to, current, true, null, 1.0) { start, end -> trace.apply(start, end) }
+
+private inline fun Level.clipShips(
+    from: Vec3, to: Vec3, current: HitResult?, shouldTransformHitPos: Boolean, skipShip: ShipId?, padding: Double,
+    trace: (Vec3, Vec3) -> BlockHitResult?
+): BlockHitResult? {
+    var closestHit: BlockHitResult? = null
+    var closestHitPos = current?.location ?: to
+    var closestHitDist = closestHitPos.distanceToSqr(from)
+
+    val clipAABB = AABBd(from.toJOML(), to.toJOML()).correctBounds()
+
+    if (padding > 0.0) clipAABB.expand(padding)
     val render = RayQuery.frameTime() != null && isClientSide()
     val ships = if (render && this is ClientLevel) getRenderShipsIntersecting(clipAABB) else getShipsIntersecting(clipAABB)
     for (ship in ships) {
@@ -96,13 +115,13 @@ fun Level.clipIncludeShips(
                 if (ship is ClientShip && physical.dimensionId != dimensionId) continue
                 val piece = if (render && ship is ClientShip) ShipPieceRenderFrames.rendered(physical) else physical
                 if (!piece.worldBounds.intersectsAABB(clipAABB)) continue
-                val segment = clipToPiece(ctx.from, ctx.to, piece) ?: continue
+                val segment = clipToPiece(from, to, piece) ?: continue
                 val start = piece.worldToShip.transformPosition(segment.first.toJOML()).toMinecraft()
                 val end = piece.worldToShip.transformPosition(segment.second.toJOML()).toMinecraft()
-                val hit = clip(ctx, start, end)
+                val hit = trace(start, end) ?: continue
                 if (hit.type == HitResult.Type.MISS) continue
                 val pos = piece.shipToWorld.transformPosition(hit.location.toJOML()).toMinecraft()
-                val distance = ctx.from.distanceToSqr(pos)
+                val distance = from.distanceToSqr(pos)
                 if (distance < closestHitDist) {
                     closestHit = hit
                     closestHitPos = pos
@@ -115,7 +134,7 @@ fun Level.clipIncludeShips(
         // Pad AABB size to increase raycast tolerance
         val expandedAABB = AABBd(if (render && ship is ClientShip) ship.renderAABB else ship.worldAABB).expand(1.0)
         val intersectType = expandedAABB.intersectsLineSegment(
-            ctx.from.x, ctx.from.y, ctx.from.z, ctx.to.x, ctx.to.y, ctx.to.z, chopParam)
+            from.x, from.y, from.z, to.x, to.y, to.z, chopParam)
         if (intersectType == Intersectiond.OUTSIDE) {
             continue
         }
@@ -127,23 +146,23 @@ fun Level.clipIncludeShips(
         var choppedFrom: Vector3d
         var choppedTo : Vector3d
         if (intersectType == Intersectiond.TWO_INTERSECTION) {
-            choppedFrom = ctx.from.toJOML().add(ctx.to.toJOML().sub(ctx.from.toJOML()).mul(chopParam.x))
-            choppedTo = ctx.from.toJOML().add(ctx.to.toJOML().sub(ctx.from.toJOML()).mul(chopParam.y))
+            choppedFrom = from.toJOML().add(to.toJOML().sub(from.toJOML()).mul(chopParam.x))
+            choppedTo = from.toJOML().add(to.toJOML().sub(from.toJOML()).mul(chopParam.y))
 
         } else if (intersectType == Intersectiond.ONE_INTERSECTION) {
             // This intersection type will result in both calculations above returning the same point,
             // and thus we need to determine which point is inside the AABB to recover.
-            if (expandedAABB.containsPoint(ctx.from.toJOML())) {
-                choppedFrom = ctx.from.toJOML()
-                choppedTo = ctx.from.toJOML().add(ctx.to.toJOML().sub(ctx.from.toJOML()).mul(chopParam.y))
+            if (expandedAABB.containsPoint(from.toJOML())) {
+                choppedFrom = from.toJOML()
+                choppedTo = from.toJOML().add(to.toJOML().sub(from.toJOML()).mul(chopParam.y))
             } else {
-                choppedFrom = ctx.from.toJOML().add(ctx.to.toJOML().sub(ctx.from.toJOML()).mul(chopParam.x))
-                choppedTo = ctx.to.toJOML()
+                choppedFrom = from.toJOML().add(to.toJOML().sub(from.toJOML()).mul(chopParam.x))
+                choppedTo = to.toJOML()
             }
 
         } else {
-            choppedFrom = ctx.from.toJOML()
-            choppedTo = ctx.to.toJOML()
+            choppedFrom = from.toJOML()
+            choppedTo = to.toJOML()
         }
 
         val worldToShip = if (render && ship is ClientShip) ship.renderTransform.worldToShip else ship.worldToShip
@@ -151,9 +170,9 @@ fun Level.clipIncludeShips(
         val shipStart = worldToShip.transformPosition(choppedFrom).toMinecraft()
         val shipEnd = worldToShip.transformPosition(choppedTo).toMinecraft()
 
-        val shipHit = clip(ctx, shipStart, shipEnd)
+        val shipHit = trace(shipStart, shipEnd) ?: continue
         val shipHitPos = shipToWorld.transformPosition(shipHit.location.toJOML()).toMinecraft()
-        val shipHitDist = shipHitPos.distanceToSqr(ctx.from)
+        val shipHitDist = shipHitPos.distanceToSqr(from)
 
         if (shipHitDist < closestHitDist && shipHit.type != HitResult.Type.MISS) {
             closestHit = shipHit
@@ -162,7 +181,8 @@ fun Level.clipIncludeShips(
         }
     }
 
-    return if (shouldTransformHitPos && closestHit !== vanillaHit) MappedShipHit(closestHitPos, closestHit) else closestHit
+    val hit = closestHit ?: return null
+    return if (shouldTransformHitPos) MappedShipHit(closestHitPos, hit) else hit
 }
 
 internal data class RetainedRay(val from: Vec3, val to: Vec3, val enters: Boolean, val pointOnly: Boolean)
@@ -192,7 +212,9 @@ internal fun clipToPiece(from: Vec3, to: Vec3, piece: ShipPhysicalPiece): Pair<V
     retainedRay(from, to, piece)?.takeUnless { it.pointOnly }?.let { it.from to it.to }
 
 // copy paste of vanilla raycast with the option to specify a custom start/end
-private fun Level.clip(context: ClipContext, realStart: Vec3, realEnd: Vec3): BlockHitResult {
+private fun Level.clip(
+    context: ClipContext, realStart: Vec3, realEnd: Vec3, skip: Predicate<BlockState>? = null
+): BlockHitResult {
     return clip(
         realStart, realEnd, context,
         cell@ { raycastContext: ClipContext, blockPos: BlockPos? ->
@@ -200,6 +222,7 @@ private fun Level.clip(context: ClipContext, realStart: Vec3, realEnd: Vec3): Bl
             val chunk = chunkSource.getChunk(pos.x shr 4, pos.z shr 4, ChunkStatus.FULL, false)
                 ?: return@cell null
             val blockState: BlockState = chunk.getBlockState(pos)
+            if (skip?.test(blockState) == true) return@cell null
             val fluidState: FluidState = chunk.getFluidState(pos)
             val vec3d = realStart
             val vec3d2 = realEnd
@@ -308,13 +331,18 @@ private fun Level.traceShipActors(shooter: Entity, from: Vec3, to: Vec3, worldBo
     val ships = if (render && this is ClientLevel) getRenderShipsIntersecting(bounds) else getShipsIntersecting(bounds)
     var best: EntityHitResult? = null
     var distance = limit
+    val candidatesFilter = if (render) filter.or { it is PowerGridWire && !it.isSpectator } else filter
     for (ship in ships) forEachRayImage(ship, from, to, render) { image ->
         val localBounds = AABBd(bounds).transform(image.inverse).toMinecraft()
         ShipyardEntityQueryContext.pushShipSpaceQuery(localBounds, ship.id)
-        val candidates = try { getEntities(shooter, localBounds, filter) } finally { ShipyardEntityQueryContext.popShipSpaceQuery() }
+        val candidates = try { getEntities(shooter, localBounds, candidatesFilter) } finally { ShipyardEntityQueryContext.popShipSpaceQuery() }
         for (entity in candidates) {
             if (projectilePadding == null && shooter.rootVehicle === entity.rootVehicle) continue
-            val local = image.clip(entity.boundingBox, projectilePadding ?: entity.pickRadius.toDouble(), projectilePadding == null) ?: continue
+            val local = if (render && entity is PowerGridWire) {
+                entity.raycast(image.from, image.to)
+            } else {
+                image.clip(entity.boundingBox, projectilePadding ?: entity.pickRadius.toDouble(), projectilePadding == null)
+            } ?: continue
             val world = image.world(local)
             val d = from.distanceToSqr(world)
             if (d < distance) {
@@ -336,7 +364,9 @@ fun BlockGetter.vanillaClip(context: ClipContext): BlockHitResult =
             val voxelShape = clipContext.getBlockShape(blockState, this, blockPos)
             val blockHitResult = clipWithInteractionOverride(vec3, vec32, blockPos, voxelShape, blockState)
             val voxelShape2 = clipContext.getFluidShape(fluidState, this, blockPos)
-            val blockHitResult2 = voxelShape2.clip(vec3, vec32, blockPos)
+            val blockHitResult2 = voxelShape2.clip(vec3, vec32, blockPos)?.takeUnless {
+                this is Level && ShipFluidInteraction.masksWorldFluid(this, it.location, fluidState.type)
+            }
 
             val d = if (blockHitResult == null)
                 Double.MAX_VALUE

@@ -82,6 +82,15 @@ class ShipFluidStateQueriesTest {
         assertTrue(result.blockState(Blocks.LAVA.defaultBlockState()).isAir)
     }
 
+    @Test fun `dry domain keeps real ship fluids when blocking the ocean`() {
+        amount(0)
+        val frame = PathfindingFrame.InShip(ship, 7, toWorld)
+        every { level.getBlockState(BlockPos.ZERO) } returns Blocks.WATER.defaultBlockState()
+        every { level.getBlockState(local) } returns Blocks.LAVA.defaultBlockState()
+        assertEquals(Fluids.LAVA, query().resolve(BlockPos.ZERO)!!.fluid().type)
+        assertEquals(Fluids.LAVA, query(frame).resolve(local)!!.fluid().type)
+    }
+
     @Test fun `retained water is a nonair path block even when real terrain is air`() {
         val result = query().resolve(BlockPos.ZERO)!!
         val block = result.blockState(Blocks.AIR.defaultBlockState())

@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "org.valkyrienskies.mod.gametest.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": ["MixinGameTestRegistry"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

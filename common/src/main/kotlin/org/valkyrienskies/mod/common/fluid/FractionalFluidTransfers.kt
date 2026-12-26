@@ -5,6 +5,8 @@ import net.minecraft.nbt.CompoundTag
 import net.minecraft.nbt.ListTag
 import net.minecraft.nbt.Tag
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.material.FlowingFluid
 import org.joml.Vector3d
 import org.valkyrienskies.core.internal.physics.VsiFluidOutflowResult
@@ -29,7 +31,10 @@ internal class FractionalFluidTransfers(private val sources: FractionalFluidSour
         val destinationUnits = if (move.to == null) BigDecimal.ZERO else minOf(FULL,
             worldUnits.divide(move.destinationVolume, 325 - maxOf(0, move.destinationVolume.scale()), RoundingMode.DOWN))
                 .stripTrailingZeros()
-        val destination = move.to?.let { amount(it, original.fluid, destinationUnits) }
+        val destination = move.to?.let {
+            if (move.from.dimension == it.dimension && move.sourceVolume == move.destinationVolume) original
+            else amount(it, original.fluid, destinationUnits)
+        }
         val spill = checked(worldUnits - destinationUnits * move.destinationVolume)
         val combinedWorldUnits = checked(worldUnits + if (previousDestination?.fluid == original.fluid) previousWorldUnits else BigDecimal.ZERO)
         val combinedDestinationUnits = if (move.to == null) BigDecimal.ZERO else minOf(FULL,
@@ -50,10 +55,16 @@ internal class FractionalFluidTransfers(private val sources: FractionalFluidSour
         var destinationReleased = false
         var metadataBytes = 0L
 
-        fun resolve(sourcePresent: Boolean, sourceLoaded: Boolean, targetFluid: String?): Resolution {
+        fun resolve(sourcePresent: Boolean, sourceLoaded: Boolean, targetState: BlockState?): Resolution {
+            val targetFluid = targetState?.let(FractionalFluidSources::fluidName)
             val accepted = targetFluid == original.fluid && (previousDestination?.fluid != original.fluid || completed || !sourcePresent)
             val keepSource = (sourcePresent || !sourceLoaded && move.copy) && move.to != null && (!accepted || move.copy)
             val source = if (keepSource) original else if (sourcePresent || !sourceLoaded) sourceZero else null
+            if (completed && !move.copy && !sourcePresent && previousDestination == null && original.fluid == "minecraft:lava" &&
+                (targetState?.block === Blocks.COBBLESTONE || targetState?.block === Blocks.OBSIDIAN ||
+                    targetState?.block === Blocks.BASALT)) {
+                return Resolution(source, null, BigDecimal.ZERO, BigDecimal.ZERO)
+            }
             if (accepted) {
                 val combine = !destinationReleased && previousDestination?.fluid == original.fluid
                 return Resolution(source, if (combine) combinedDestination else destination,
@@ -147,13 +158,13 @@ internal class FractionalFluidTransfers(private val sources: FractionalFluidSour
             if (move.to != null && ((!sourceLoaded && !transfer.completed) || !requireNotNull(targetLevel).hasChunkAt(requireNotNull(targetPos)))) continue
             if (!transfer.committed) {
                 val sourcePresent = sourceLoaded && FractionalFluidSources.fluidName(sourceLevel.getBlockState(sourcePos)) == transfer.original.fluid
-                val targetFluid = targetLevel?.let { FractionalFluidSources.fluidName(it.getBlockState(targetPos!!)) }
-                var resolution = transfer.resolve(sourcePresent, sourceLoaded, targetFluid)
+                val targetState = targetLevel?.getBlockState(targetPos!!)
+                var resolution = transfer.resolve(sourcePresent, sourceLoaded, targetState)
                 if (resolution.destinationCredit.signum() > 0) {
                     if (parcels.enqueueExact(requireNotNull(move.to).dimension, requireNotNull(transfer.previousDestination).fluid,
                             move.destinationPosition, move.destinationVelocity, resolution.destinationCredit) != VsiFluidOutflowResult.APPLIED) continue
                     transfer.destinationReleased = true
-                    resolution = transfer.resolve(sourcePresent, sourceLoaded, targetFluid)
+                    resolution = transfer.resolve(sourcePresent, sourceLoaded, targetState)
                 }
                 if (resolution.sourceCredit.signum() > 0) {
                     val dimension = if (resolution.atDestination) requireNotNull(move.to).dimension else move.fallbackDimension

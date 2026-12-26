@@ -12,6 +12,7 @@ dependencies {
 
     modCompileOnly("maven.modrinth:sodium:${sodium_version}")
     modCompileOnly("maven.modrinth:iris:${iris_version}")
+    modCompileOnly("maven.modrinth:ae2:hRMIJ07u") { transitive = false }
 
     // Distant Horizons
     compileOnly("maven.modrinth:distanthorizons:${distant_horizons_version}") { transitive = false }
@@ -69,9 +70,6 @@ dependencies {
 
     modCompileOnly("curse.maven:vista-1368607:7929284")
 
-    // Swinging lanterns
-    modCompileOnly "curse.maven:swinging-lanterns-1477733:10187890"
-
     // Weather2 1.20.1
     modCompileOnly("curse.maven:weather-storms-tornadoes-237746:5244118")
 
@@ -113,7 +111,7 @@ dependencies {
     testImplementation "io.kotest:kotest-runner-junit5:${kotestVersion}"
     testImplementation "io.kotest:kotest-property:${kotestVersion}"
     testImplementation "io.kotest:kotest-assertions-core:${kotestVersion}"
-    testImplementation "io.mockk:mockk:1.12.5"
+    testImplementation "io.mockk:mockk-jvm:1.13.13"
 }
 
 architectury {
@@ -127,6 +125,7 @@ loom {
 test {
     useJUnitPlatform()
     maxHeapSize = '2g'
+    forkEvery = 40
     testLogging { exceptionFormat = 'full' }
     // Optional hidden-window shader checks; ordinary CI need not have a graphics context.
     def fluidGlTests = (project.findProperty("fluidGlTests") ?: "false").toString().toBoolean()

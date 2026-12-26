@@ -4,11 +4,16 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.packs.resources.ResourceManager
 import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener
 import net.minecraft.util.profiling.ProfilerFiller
 import org.joml.Vector3d
 import org.joml.Vector3dc
+import org.valkyrienskies.core.api.util.AerodynamicUtils
+import org.valkyrienskies.core.internal.world.VsiServerShipWorld
+import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.yRange
 import org.valkyrienskies.mod.util.DEFAULT_WORLD_GRAVITY
 import org.valkyrienskies.mod.util.logger
 
@@ -16,6 +21,17 @@ object DimensionParametersResolver: SimpleJsonResourceReloadListener(Gson(), "vs
 
     val logger = logger("(Valkyrien Skies) Bloon Factory").logger
     var dimensionMap: Map<String, Parameters> = hashMapOf()
+
+    @JvmStatic
+    fun registerDimension(world: VsiServerShipWorld, level: ServerLevel) {
+        val id = level.dimensionId
+        if (id in world.dimensionToGroundBodyIdImmutable) return
+        val params = dimensionMap[id]
+        world.addDimension(
+            id, level.yRange, params?.gravity ?: DEFAULT_WORLD_GRAVITY,
+            params?.seaLevel ?: AerodynamicUtils.DEFAULT_SEA_LEVEL, params?.maxY ?: AerodynamicUtils.DEFAULT_MAX
+        )
+    }
 
     override fun apply(
         objects: Map<ResourceLocation?, JsonElement?>,

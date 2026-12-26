@@ -3,22 +3,26 @@ package org.valkyrienskies.mod.common.util
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.piston.PistonMovingBlockEntity
 import net.minecraft.world.phys.AABB
+import net.minecraft.world.phys.shapes.VoxelShape
+import org.joml.Matrix4d
 import org.joml.Vector3d
 import org.joml.Vector3dc
-import org.joml.primitives.Intersectiond
 import org.valkyrienskies.core.api.ships.ServerShip
+import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.api.world.properties.DimensionId
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
+import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.getShipsIntersecting
 import org.valkyrienskies.mod.common.isBlockInShipyard
 import org.valkyrienskies.mod.common.shipObjectWorld
-import org.valkyrienskies.mod.common.transformAabbToWorldObb
+import org.valkyrienskies.mod.util.BugFixUtil
 
 object PistonShipPush {
     private const val PUSH_VELOCITY_PER_TICK = 0.51
@@ -35,11 +39,6 @@ object PistonShipPush {
     // Slime blocks hit harder than a regular pushed block; biasing their share of the per-target
     // Δv budget upward lets a slime-tipped piston exceed pistonPushSpeed slightly.
     private const val SLIME_PUNCH_MULT = 2.0
-
-    // Reused world-axis unit vectors passed as the AABB-target axes to Intersectiond.testObOb.
-    private val WORLD_X: Vector3d = Vector3d(1.0, 0.0, 0.0)
-    private val WORLD_Y: Vector3d = Vector3d(0.0, 1.0, 0.0)
-    private val WORLD_Z: Vector3d = Vector3d(0.0, 0.0, 1.0)
 
     private data class PistonIntent(
         val dimensionId: DimensionId,
@@ -103,37 +102,11 @@ object PistonShipPush {
 
         val sourceShipId: Long? = sourceShip?.id
 
-        // Narrow-phase: decompose our sweep AABB into a world-space OBB and SAT-test each broad-phase
-        // candidate against it. Rejects ships that intersect the loose AABB only because the source
-        // ship's rotation inflated it.
-        val obbCenter = Vector3d()
-        val obbAxisX = Vector3d()
-        val obbAxisY = Vector3d()
-        val obbAxisZ = Vector3d()
-        val obbHE = Vector3d()
-        level.transformAabbToWorldObb(sweptShipLocal.toJOML(), obbCenter, obbAxisX, obbAxisY, obbAxisZ, obbHE)
-        val targetCenter = Vector3d()
-        val targetHE = Vector3d()
-
         for (target in level.getShipsIntersecting(sweptWorld)) {
             if (target.id == sourceShipId) continue
             if (target !is ServerShip) continue
 
-            val tAabb = target.worldAABB
-            targetCenter.set(
-                (tAabb.minX() + tAabb.maxX()) * 0.5,
-                (tAabb.minY() + tAabb.maxY()) * 0.5,
-                (tAabb.minZ() + tAabb.maxZ()) * 0.5,
-            )
-            targetHE.set(
-                (tAabb.maxX() - tAabb.minX()) * 0.5,
-                (tAabb.maxY() - tAabb.minY()) * 0.5,
-                (tAabb.maxZ() - tAabb.minZ()) * 0.5,
-            )
-            if (!Intersectiond.testObOb(obbCenter, obbAxisX, obbAxisY, obbAxisZ, obbHE,
-                    targetCenter, WORLD_X, WORLD_Y, WORLD_Z, targetHE)) continue
-
-            val contactWorld = clampPointIntoAabb(contactCenterWorld, target.worldAABB)
+            val contactWorld = findContact(level, sourceShip, target, sweptShipLocal, contactCenterWorld) ?: continue
             pendingIntents.getOrPut(target.id) { mutableListOf() }.add(
                 PistonIntent(level.dimensionId, target.id, sourceShipId, Vector3d(forceDirWorld), contactWorld, contactCenterWorld, cycleScale, punchMult)
             )
@@ -218,11 +191,42 @@ object PistonShipPush {
         return velAtPoint.dot(axisWorld)
     }
 
-    private fun clampPointIntoAabb(point: Vector3dc, aabb: org.joml.primitives.AABBdc): Vector3d {
-        return Vector3d(
-            point.x().coerceIn(aabb.minX(), aabb.maxX()),
-            point.y().coerceIn(aabb.minY(), aabb.maxY()),
-            point.z().coerceIn(aabb.minZ(), aabb.maxZ())
-        )
+    internal fun findContact(
+        level: Level, source: Ship?, target: Ship, sweep: AABB, centerWorld: Vector3dc
+    ): Vector3d? {
+        val toTarget = if (source == null) target.worldToShip else target.worldToShip.mul(source.shipToWorld, Matrix4d())
+        val box = sweep.deflate(1e-6)
+        val bounds = BugFixUtil.shipCollisionBounds(
+            box.toJOML().transform(toTarget).toMinecraft(), target.shipAABB
+        ) ?: return null
+
+        val contact = PistonSweep(box, toTarget)
+        val local = target.worldToShip.transformPosition(centerWorld, Vector3d())
+        val closest = Vector3d()
+        var distance = Double.POSITIVE_INFINITY
+        fun consider(shape: VoxelShape) {
+            shape.forAllBoxes { x0, y0, z0, x1, y1, z1 ->
+                if (!contact.intersects(x0, y0, z0, x1, y1, z1)) return@forAllBoxes
+                val px = local.x.coerceIn(x0, x1)
+                val py = local.y.coerceIn(y0, y1)
+                val pz = local.z.coerceIn(z0, z1)
+                val candidate = local.distanceSquared(px, py, pz)
+                if (candidate < distance) {
+                    closest.set(px, py, pz)
+                    distance = candidate
+                }
+            }
+        }
+        for (shape in level.getBlockCollisions(null, bounds)) consider(shape)
+        if (!distance.isFinite()) {
+            val first = BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ)
+            val last = BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ)
+            for (pos in BlockPos.betweenClosed(first, last)) {
+                val chunk = level.getChunkForCollisions(pos.x shr 4, pos.z shr 4) ?: continue
+                val shape = MassDatapackResolver.physicsOnlyShape(chunk.getBlockState(pos), level, pos) ?: continue
+                consider(shape.move(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble()))
+            }
+        }
+        return if (distance.isFinite()) target.shipToWorld.transformPosition(closest) else null
     }
 }

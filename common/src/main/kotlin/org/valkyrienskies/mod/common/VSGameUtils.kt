@@ -1,6 +1,8 @@
 package org.valkyrienskies.mod.common
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation
+import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.util.ShipShadows
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
 import net.minecraft.client.Minecraft
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
@@ -26,11 +28,13 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.LevelAccessor
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.chunk.GlobalPalette
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.levelgen.Heightmap
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.Vec3
+import org.joml.Matrix4dc
 import org.joml.Vector3d
 import org.joml.Vector3dc
 import org.joml.Vector3ic
@@ -50,7 +54,6 @@ import org.valkyrienskies.core.api.world.properties.DimensionId
 import org.valkyrienskies.core.internal.world.VsiPlayer
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.core.internal.world.VsiShipWorld
-import org.valkyrienskies.core.internal.world.chunks.VsiBlockType
 import org.valkyrienskies.core.internal.world.chunks.VsiTerrainUpdate
 import org.valkyrienskies.core.util.expand
 import org.valkyrienskies.core.util.intersectsAABB
@@ -63,6 +66,7 @@ import org.valkyrienskies.mod.common.util.DimensionIdProvider
 import org.valkyrienskies.mod.common.util.EntityDragger.serversidePosition
 import org.valkyrienskies.mod.common.util.ClippedShipBox
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
+import org.valkyrienskies.mod.common.util.ShipCollisionQuery
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
 import org.valkyrienskies.mod.common.util.set
 import org.valkyrienskies.mod.common.util.toJOML
@@ -70,6 +74,7 @@ import org.valkyrienskies.mod.common.util.toJOMLD
 import org.valkyrienskies.mod.common.util.toMinecraft
 import org.valkyrienskies.mod.common.util.WorldMountOffset
 import org.valkyrienskies.mod.mixin.accessors.resource.ResourceKeyAccessor
+import org.valkyrienskies.mod.mixin.accessors.world.level.chunk.PalettedContainerAccessor
 import org.valkyrienskies.mod.mixinducks.world.entity.PlayerDuck
 import java.util.function.Consumer
 
@@ -96,6 +101,8 @@ val MinecraftServer.vsPipeline get() = (this as IShipObjectWorldServerProvider).
 
 val ServerLevel?.shipObjectWorld: VsiServerShipWorld
     get() = this?.server?.shipObjectWorld ?: vsCore.dummyShipWorldServer
+
+fun getServerShipObjectWorld(level: ServerLevel?): VsiServerShipWorld = level.shipObjectWorld
 
 val Level.dimensionId: DimensionId
     get() {
@@ -176,10 +183,12 @@ val Player.playerWrapper get() = (this as PlayerDuck).vs_getPlayer()
  * Like [Entity.squaredDistanceTo] except the destination is transformed into world coordinates if it is a ship
  */
 fun Entity.squaredDistanceToInclShips(x: Double, y: Double, z: Double): Double {
-    val pos = if (getShipMountedTo(this) != null) getShipMountedToData(
-        this, null
-    )!!.mountPosInShip.toMinecraft() else this.serversidePosition()
-    return level().squaredDistanceBetweenInclShips(x, y, z, pos.x, pos.y, pos.z)
+    val level = level()
+    if (vehicle == null && level.allShips.isEmpty()) {
+        return serversidePosition().distanceToSqr(x, y, z)
+    }
+    val pos = getShipMountedToData(this)?.mountPosInShip?.toMinecraft() ?: serversidePosition()
+    return level.squaredDistanceBetweenInclShips(x, y, z, pos.x, pos.y, pos.z)
 }
 
 /**
@@ -269,35 +278,57 @@ internal fun retainedUsePiece(pieces: List<ShipPhysicalPiece>, hit: Vec3, eye: V
 }
 
 fun Level.squaredDistanceToUseHit(hit: BlockHitResult, observer: Vec3): Double {
-    val center = hit.blockPos.center
-    val ship = getShipManagingPos(hit.blockPos) ?: return observer.distanceToSqr(center)
+    val ship = getShipManagingPos(hit.blockPos) ?: return observer.distanceToSqr(hit.blockPos.center)
     val eye = toWorldCoordinates(observer)
     val pieces = allShips.getSplitPieces(ship.id)
-    if (pieces.isEmpty()) return eye.distanceToSqr(ship.toWorldCoordinates(center))
+    if (pieces.isEmpty()) return squaredDistanceToCell(ship.shipToWorld, ship.worldToShip, hit.blockPos, eye)
     val piece = retainedUsePiece(pieces, hit.location, eye, hit.blockPos) ?: return Double.POSITIVE_INFINITY
-    return piece.shipToWorld.transformPosition(center.toJOML()).distanceSquared(eye.x, eye.y, eye.z)
+    return piece.squaredDistanceToCell(hit.blockPos, eye)
+}
+
+private fun squaredDistanceToCell(shipToWorld: Matrix4dc, worldToShip: Matrix4dc, pos: BlockPos, eye: Vec3): Double {
+    val point = worldToShip.transformPosition(eye.x, eye.y, eye.z, Vector3d())
+    point.x = point.x.coerceIn(pos.x.toDouble(), pos.x + 1.0)
+    point.y = point.y.coerceIn(pos.y.toDouble(), pos.y + 1.0)
+    point.z = point.z.coerceIn(pos.z.toDouble(), pos.z + 1.0)
+    return shipToWorld.transformPosition(point).distanceSquared(eye.x, eye.y, eye.z)
+}
+
+private fun ShipPhysicalPiece.squaredDistanceToCell(pos: BlockPos, eye: Vec3): Double {
+    val bounds = AABB(pos).toJOML()
+    return when (ClippedShipBox.classify(bounds, this)) {
+        ClippedShipBox.Location.REMOVED -> Double.POSITIVE_INFINITY
+        ClippedShipBox.Location.RETAINED -> squaredDistanceToCell(shipToWorld, worldToShip, pos, eye)
+        ClippedShipBox.Location.CUT -> ClippedShipBox.clip(bounds, this)?.squaredDistanceTo(eye.toJOML())
+            ?: Double.POSITIVE_INFINITY
+    }
 }
 
 fun Level.squaredDistanceToPhysicalBlock(pos: BlockPos, observer: Vec3): Double {
     val eye = toWorldCoordinates(observer)
-    val center = Vec3.atCenterOf(pos)
-    val ship = getShipManagingPos(pos) ?: return eye.distanceToSqr(center)
+    val ship = getShipManagingPos(pos) ?: return eye.distanceToSqr(pos.center)
     val pieces = allShips.getSplitPieces(ship.id)
-    if (pieces.isEmpty()) return eye.distanceToSqr(ship.toWorldCoordinates(center))
-    val cell = AABBd(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble(),
-        pos.x + 1.0, pos.y + 1.0, pos.z + 1.0)
-    val point = Vector3d()
-    var closest = Double.POSITIVE_INFINITY
-    for (piece in pieces) {
-        when (ClippedShipBox.classify(cell, piece)) {
-            ClippedShipBox.Location.REMOVED -> continue
-            ClippedShipBox.Location.CUT -> if (ClippedShipBox.clip(cell, piece) == null) continue
-            ClippedShipBox.Location.RETAINED -> Unit
-        }
-        piece.shipToWorld.transformPosition(center.x, center.y, center.z, point)
-        closest = minOf(closest, point.distanceSquared(eye.x, eye.y, eye.z))
-    }
-    return closest
+    if (pieces.isEmpty()) return squaredDistanceToCell(ship.shipToWorld, ship.worldToShip, pos, eye)
+    return pieces.minOf { it.squaredDistanceToCell(pos, eye) }
+}
+
+internal fun collisionBottomInBlockSpace(entity: Entity?, pos: BlockPos, bottom: Double): Double {
+    if (entity == null) return bottom
+    val level = entity.level()
+    val ship = level.getShipManagingPos(pos) ?: return bottom
+    if (level.isBlockInShipyard(entity.blockPosition())) return bottom
+    val piece = level.allShips.getSplitPieces(ship.id).minByOrNull { it.squaredDistanceToCell(pos, entity.position()) }
+    val bounds = entity.boundingBox.toJOML()
+    bounds.translate(0.0, bottom - bounds.minY, 0.0)
+    val info = (entity as? IEntityDraggingInformationProvider)?.draggingInformation
+    val previous = info?.dragStartTransform?.takeIf { info.lastShipStoodOn == ship.id && info.supportPiece === piece }
+    val transform = previous ?: piece?.worldToShip ?: ship.worldToShip
+    if (transform.m01() == 0.0 && transform.m21() == 0.0) return bounds.transform(transform).minY
+    val local = bounds.transform(transform, AABBd())
+    if (local.minX >= pos.x && local.maxX <= pos.x + 1.0 && local.minZ >= pos.z && local.maxZ <= pos.z + 1.0
+    ) return local.minY
+    val bottomOverBlock = ShipCollisionQuery.bottomOverBlock(transform, bounds, pos.x, pos.z)
+    return if (bottomOverBlock.isFinite()) bottomOverBlock else local.minY
 }
 
 private fun getShipObjectManagingPosImpl(world: Level?, chunkX: Int, chunkZ: Int): LoadedShip? {
@@ -368,12 +399,14 @@ inline fun Level.transformToNearbyShipsAndWorld(
     val temp0 = Vector3d()
 
     if (currentShip != null) {
-        currentShip.shipToWorld.transformPosition(posInWorld)
+        val shipToWorld = currentShip.shipToWorld
+        shipToWorld.transformPosition(posInWorld)
+        aabb.transform(shipToWorld)
 
         cb(posInWorld.x(), posInWorld.y(), posInWorld.z())
     }
 
-    for (nearbyShip in shipObjectWorld.allShips.getIntersecting(aabb, this!!.dimensionId)) {
+    for (nearbyShip in getShipsIntersecting(aabb)) {
         if (nearbyShip.id == currentShip?.id) continue
         val posInShip = nearbyShip.worldToShip.transformPosition(posInWorld, temp0)
         cb(posInShip.x(), posInShip.y(), posInShip.z())
@@ -464,6 +497,21 @@ fun ClientLevel?.getShipObjectManagingPos(chunkPos: ChunkPos) =
     getShipObjectManagingPos(chunkPos.x, chunkPos.z)
 
 // ServerWorld
+fun ServerLevel?.getLoadedServerShipManagingPos(chunkX: Int, chunkZ: Int) =
+    getLoadedShipManagingPos(chunkX, chunkZ)
+
+fun ServerLevel?.getLoadedServerShipManagingPos(blockPos: Vec3i) =
+    getLoadedShipManagingPos(blockPos)
+
+fun ServerLevel?.getLoadedServerShipManagingPos(chunkPos: ChunkPos) =
+    getLoadedShipManagingPos(chunkPos)
+
+fun ServerLevel?.getLoadedServerShipManagingPos(posX: Double, posY: Double, posZ: Double) =
+    getLoadedShipManagingPos(posX, posY, posZ)
+
+fun ServerLevel?.getLoadedServerShipManagingPos(pos: Vector3dc) =
+    getLoadedShipManagingPos(pos)
+
 fun ServerLevel?.getLoadedShipManagingPos(chunkX: Int, chunkZ: Int) =
     getShipObjectManagingPosImpl(this, chunkX, chunkZ) as LoadedServerShip?
 
@@ -628,25 +676,24 @@ fun shipProjectedWorldY(level: LevelAccessor, pos: BlockPos, original: Int): Int
  */
 @JvmStatic
 fun shipAwareCombinedBrightness(getter: BlockAndTintGetter, pos: BlockPos, skyDarken: Int, original: Int): Int {
-    if (getter !is ServerLevel) return original
+    if (getter !is ServerLevel || getter.allShips.isEmpty()) return original
     val ship = getter.getShipManagingPos(pos)
-    val shipSky = getter.getBrightness(LightLayer.SKY, pos)
-    val rendered = ship?.transform?.shipToWorld?.transformPosition(
-        pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, Vector3d()
-    ) ?: Vector3d(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5)
-    val worldSky = getter.getBrightness(LightLayer.SKY,
-        BlockPos.containing(rendered.x, rendered.y, rendered.z))
-    val shadowSky = org.valkyrienskies.mod.common.util.ShipShadows.skyBrightness(getter, pos, Math.min(shipSky, worldSky))
-    val adjustedSky = Math.max(0, shadowSky - skyDarken)
-    val shipBlock = getter.getBrightness(LightLayer.BLOCK, pos)
-    val worldBlock = getter.getBrightness(LightLayer.BLOCK, BlockPos.containing(rendered.x, rendered.y, rendered.z))
-    return Math.max(adjustedSky, Math.max(shipBlock, worldBlock))
+    if (ship == null && !VSGameConfig.SERVER.ShipInteractions.shipShadows) return original
+    var sky = getter.getBrightness(LightLayer.SKY, pos)
+    var block = getter.getBrightness(LightLayer.BLOCK, pos)
+    if (ship != null) {
+        val rendered = ship.shipToWorld.transformPosition(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, Vector3d())
+        val worldPos = BlockPos.containing(rendered.x, rendered.y, rendered.z)
+        sky = minOf(sky, getter.getBrightness(LightLayer.SKY, worldPos))
+        block = maxOf(block, getter.getBrightness(LightLayer.BLOCK, worldPos))
+    }
+    return maxOf(block, ShipShadows.skyBrightness(getter, pos, sky) - skyDarken)
 }
 
 /** Include world block light at a ship's position. */
 @JvmStatic
 fun shipAwareBlockBrightness(getter: BlockAndTintGetter, pos: BlockPos, original: Int): Int {
-    if (getter !is ServerLevel) return original
+    if (getter !is ServerLevel || getter.allShips.isEmpty()) return original
     val ship = getter.getShipManagingPos(pos) ?: return original
     val world = ship.shipToWorld.transformPosition(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, Vector3d())
     return Math.max(original, getter.getBrightness(LightLayer.BLOCK, BlockPos.containing(world.x, world.y, world.z)))
@@ -655,15 +702,15 @@ fun shipAwareBlockBrightness(getter: BlockAndTintGetter, pos: BlockPos, original
 /** Sky-only counterpart to [shipAwareCombinedBrightness] — returns `min(original, worldSky)`. */
 @JvmStatic
 fun shipAwareSkyBrightness(getter: BlockAndTintGetter, pos: BlockPos, original: Int): Int {
-    if (getter !is ServerLevel) return original
+    if (getter !is ServerLevel || getter.allShips.isEmpty()) return original
     val ship = getter.getShipManagingPos(pos)
-    if (ship == null) return org.valkyrienskies.mod.common.util.ShipShadows.skyBrightness(getter, pos, original)
+    if (ship == null) return ShipShadows.skyBrightness(getter, pos, original)
     val rendered = ship.transform.shipToWorld.transformPosition(
         pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, Vector3d()
     )
     val worldSky = getter.getBrightness(LightLayer.SKY,
         BlockPos.containing(rendered.x, rendered.y, rendered.z))
-    return org.valkyrienskies.mod.common.util.ShipShadows.skyBrightness(getter, pos, Math.min(original, worldSky))
+    return ShipShadows.skyBrightness(getter, pos, Math.min(original, worldSky))
 }
 
 /** Vanilla `canSeeSky` projected to the ship's world pos, plus a heightmap-including-ships
@@ -700,7 +747,7 @@ fun shipAwareEntityLightLevelDependentMagicValue(entity: Entity): Float? {
     )
     val shipyardPos = BlockPos.containing(shipyard.x, shipyard.y, shipyard.z)
     val shipSky = level.getBrightness(LightLayer.SKY, shipyardPos)
-    val worldSky = org.valkyrienskies.mod.common.util.ShipShadows.skyBrightness(level, shipyardPos,
+    val worldSky = ShipShadows.skyBrightness(level, shipyardPos,
         level.getBrightness(LightLayer.SKY, worldPos))
     val effectiveSky = Math.max(0, Math.min(shipSky, worldSky) - level.skyDarken)
     val shipBlock = level.getBrightness(LightLayer.BLOCK, shipyardPos)
@@ -825,15 +872,34 @@ fun LevelChunkSection.toDenseVoxelUpdate(chunkPos: Vector3ic, level: Level? = nu
     return update.build()
 }
 
+private val sectionPaletteIndices = ThreadLocal.withInitial { IntArray(4096) }
+
 private fun LevelChunkSection.toDenseVoxelUpdateWithoutSourceAmounts(chunkPos: Vector3ic): VsiTerrainUpdate {
-    val update = vsCore.newDenseTerrainUpdateBuilder(chunkPos.x(), chunkPos.y(), chunkPos.z())
     val info = BlockStateInfo.cache
-    for (x in 0..15) {
-        for (y in 0..15) {
-            for (z in 0..15) {
-                val blockState = getBlockState(x, y, z)
-                update.addBlock(x, y, z, info.get(blockState)?.second ?: vsCore.blockTypes.air)
-            }
+    @Suppress("UNCHECKED_CAST")
+    val data = (states as? PalettedContainerAccessor<BlockState>)?.`vs$getData`()
+    val palette = data?.palette()
+    if (palette != null && palette.size in 1..256) {
+        val types = Array(palette.size) { info.get(palette.valueFor(it))?.second ?: vsCore.blockTypes.air }
+        if (types.all { it == types[0] }) {
+            val uniform = if (types.size == 1) types else arrayOf(types[0])
+            return vsCore.newDenseTerrainUpdate(chunkPos.x(), chunkPos.y(), chunkPos.z(), uniform, null)
+        }
+        val indices = sectionPaletteIndices.get()
+        data.storage().unpack(indices)
+        return vsCore.newDenseTerrainUpdate(chunkPos.x(), chunkPos.y(), chunkPos.z(), types, indices)
+    }
+    val update = vsCore.newDenseTerrainUpdateBuilder(chunkPos.x(), chunkPos.y(), chunkPos.z())
+    if (palette is GlobalPalette<*>) {
+        val indices = sectionPaletteIndices.get()
+        data.storage().unpack(indices)
+        for (i in indices.indices) {
+            val type = info.getById(indices[i])?.second ?: vsCore.blockTypes.air
+            update.addBlock(i and 15, i shr 8, (i shr 4) and 15, type)
+        }
+    } else {
+        for (y in 0..15) for (z in 0..15) for (x in 0..15) {
+            update.addBlock(x, y, z, info.get(getBlockState(x, y, z))?.second ?: vsCore.blockTypes.air)
         }
     }
     return update.build()
@@ -854,17 +920,13 @@ fun Level.getShipsIntersecting(aabb: AABBdc): Iterable<Ship> = allShips.getInter
 fun Level?.transformAabbToWorld(aabb: AABB): AABB = transformAabbToWorld(aabb.toJOML()).toMinecraft()
 fun Level?.transformAabbToWorld(aabb: AABBd) = this?.transformAabbToWorld(aabb, aabb) ?: aabb
 fun Level?.transformAabbToWorld(aabb: AABBdc, dest: AABBd): AABBd {
-    val ship1 = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ())
-        ?: return dest.set(aabb)
-    val ship2 = getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())
-        ?: return dest.set(aabb)
+    val ship = getShipManagingBounds(aabb) ?: return dest.set(aabb)
+    return aabb.transform(ship.shipToWorld, dest)
+}
 
-    // if both endpoints of the aabb are in the same ship, do the transform
-    if (ship1.id == ship2.id) {
-        return aabb.transform(ship1.shipToWorld, dest)
-    }
-
-    return dest.set(aabb)
+internal fun Level?.getShipManagingBounds(aabb: AABBdc): Ship? {
+    val ship = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ()) ?: return null
+    return ship.takeIf { it.id == getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())?.id }
 }
 
 /**
@@ -879,6 +941,18 @@ fun Level?.transformAabbToWorldObb(
     axisZOut: Vector3d,
     halfExtentsOut: Vector3d,
 ) {
+    transformAabbToObb(aabb, getShipManagingBounds(aabb)?.shipToWorld, centerOut, axisXOut, axisYOut, axisZOut, halfExtentsOut)
+}
+
+internal fun transformAabbToObb(
+    aabb: AABBdc,
+    transform: Matrix4dc?,
+    centerOut: Vector3d,
+    axisXOut: Vector3d,
+    axisYOut: Vector3d,
+    axisZOut: Vector3d,
+    halfExtentsOut: Vector3d,
+) {
     val cx = (aabb.minX() + aabb.maxX()) * 0.5
     val cy = (aabb.minY() + aabb.maxY()) * 0.5
     val cz = (aabb.minZ() + aabb.maxZ()) * 0.5
@@ -886,11 +960,7 @@ fun Level?.transformAabbToWorldObb(
     val hy = (aabb.maxY() - aabb.minY()) * 0.5
     val hz = (aabb.maxZ() - aabb.minZ()) * 0.5
 
-    val ship1 = getShipManagingPos(aabb.minX(), aabb.minY(), aabb.minZ())
-    val ship2 = getShipManagingPos(aabb.maxX(), aabb.maxY(), aabb.maxZ())
-    val ship = if (ship1 != null && ship2 != null && ship1.id == ship2.id) ship1 else null
-
-    if (ship == null) {
+    if (transform == null) {
         centerOut.set(cx, cy, cz)
         axisXOut.set(1.0, 0.0, 0.0)
         axisYOut.set(0.0, 1.0, 0.0)
@@ -899,11 +969,10 @@ fun Level?.transformAabbToWorldObb(
         return
     }
 
-    val m = ship.shipToWorld
-    m.transformPosition(centerOut.set(cx, cy, cz))
-    m.transformDirection(axisXOut.set(hx, 0.0, 0.0))
-    m.transformDirection(axisYOut.set(0.0, hy, 0.0))
-    m.transformDirection(axisZOut.set(0.0, 0.0, hz))
+    transform.transformPosition(centerOut.set(cx, cy, cz))
+    transform.transformDirection(axisXOut.set(hx, 0.0, 0.0))
+    transform.transformDirection(axisYOut.set(0.0, hy, 0.0))
+    transform.transformDirection(axisZOut.set(0.0, 0.0, hz))
     val lx = axisXOut.length()
     val ly = axisYOut.length()
     val lz = axisZOut.length()
