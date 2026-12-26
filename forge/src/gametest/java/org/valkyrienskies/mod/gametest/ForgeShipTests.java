@@ -16,6 +16,11 @@ public final class ForgeShipTests {
     }
 
     @GameTest(template = "empty")
+    public static void removingReweightedBlockPreservesMass(final GameTestHelper helper) {
+        ShipChecks.removingReweightedBlockPreservesMass(helper);
+    }
+
+    @GameTest(template = "empty")
     public static void dismountReturnsToWorld(final GameTestHelper helper) {
         ShipChecks.dismountReturnsToWorld(helper);
     }

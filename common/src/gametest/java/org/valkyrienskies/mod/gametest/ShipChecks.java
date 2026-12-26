@@ -65,6 +65,31 @@ final class ShipChecks {
         helper.succeed();
     }
 
+    static void removingReweightedBlockPreservesMass(final GameTestHelper helper) {
+        final Deck deck = assemble(helper);
+        helper.runAfterDelay(12, () -> {
+            try {
+                final var world = VSGameUtilsKt.getShipObjectWorld(deck.level);
+                final var ship = world.getLoadedShips().getById(deck.ship.getId());
+                helper.assertTrue(ship != null, "Ship was not loaded before reweighting");
+                final BlockPos pos = deck.local.east();
+                final var info = BlockStateInfo.INSTANCE.get(deck.level.getBlockState(pos));
+                final double remaining = ship.getInertiaData().getMass() - info.getFirst();
+                final double adjusted = info.getFirst() * 0.1;
+                world.onSetBlock(pos.getX(), pos.getY(), pos.getZ(), VSGameUtilsKt.getDimensionId(deck.level),
+                    info.getSecond(), info.getSecond(), info.getFirst(), adjusted);
+                helper.assertTrue(Math.abs(ship.getInertiaData().getMass() - remaining - adjusted) < 1e-6,
+                    "Reweighting did not update the ship mass");
+                helper.assertTrue(deck.level.removeBlock(pos, false), "Reweighted block was not removed");
+                helper.assertTrue(Math.abs(ship.getInertiaData().getMass() - remaining) < 1e-6,
+                    "Removing a reweighted block changed the mass of its neighbours");
+            } finally {
+                deck.delete();
+            }
+            helper.succeed();
+        });
+    }
+
     static void dismountReturnsToWorld(final GameTestHelper helper) {
         final Deck deck = assemble(helper);
         try {

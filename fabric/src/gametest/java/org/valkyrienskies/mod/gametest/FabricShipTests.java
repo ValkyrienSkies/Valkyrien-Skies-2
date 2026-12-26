@@ -13,6 +13,11 @@ public final class FabricShipTests implements FabricGameTest {
     }
 
     @GameTest(batch = BATCH, template = EMPTY_STRUCTURE)
+    public void removingReweightedBlockPreservesMass(final GameTestHelper helper) {
+        ShipChecks.removingReweightedBlockPreservesMass(helper);
+    }
+
+    @GameTest(batch = BATCH, template = EMPTY_STRUCTURE)
     public void dismountReturnsToWorld(final GameTestHelper helper) {
         ShipChecks.dismountReturnsToWorld(helper);
     }
