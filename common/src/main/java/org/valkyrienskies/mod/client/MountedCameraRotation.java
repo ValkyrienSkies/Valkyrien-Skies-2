@@ -49,6 +49,20 @@ public final class MountedCameraRotation {
         this.updateWorldAngles();
     }
 
+    public float getLocalYaw() {
+        return (float) this.localYaw;
+    }
+
+    public float getLocalPitch() {
+        return (float) this.localPitch;
+    }
+
+    public void setLocalAngles(final float yaw, final float pitch) {
+        this.localYaw = wrapDegrees(yaw);
+        this.localPitch = pitch;
+        this.updateWorldAngles();
+    }
+
     public void clear() {
         this.mount = null;
     }

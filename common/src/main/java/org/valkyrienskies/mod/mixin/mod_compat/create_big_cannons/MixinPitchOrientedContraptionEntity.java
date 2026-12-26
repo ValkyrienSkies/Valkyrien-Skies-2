@@ -16,10 +16,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
+import org.valkyrienskies.mod.mixinducks.world.entity.ShipLocalPassengerTurn;
 
 @Pseudo
 @Mixin(targets = "rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity")
-public abstract class MixinPitchOrientedContraptionEntity extends OrientedContraptionEntity {
+public abstract class MixinPitchOrientedContraptionEntity extends OrientedContraptionEntity
+    implements ShipLocalPassengerTurn {
 
     public MixinPitchOrientedContraptionEntity(final EntityType<?> type, final Level world) {
         super(type, world);

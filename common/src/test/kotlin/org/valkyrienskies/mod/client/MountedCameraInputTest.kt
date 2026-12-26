@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.mod.common.getShipMountedTo
 import org.valkyrienskies.mod.mixin.client.player.MixinLocalPlayer
+import org.valkyrienskies.mod.mixinducks.world.entity.ShipLocalPassengerTurn
 import sun.misc.Unsafe
 
 class MountedCameraInputTest {
@@ -69,6 +70,29 @@ class MountedCameraInputTest {
             assertTrue(cameraForward.distance(Vector3d(aim.x, aim.y, aim.z)) < 1e-4)
         }
         verify(exactly = 1) { vehicle.onPassengerTurned(player) }
+    }
+
+    @Test
+    fun `a mount can limit a turn in ship space before the camera returns to world space`() {
+        val mount = mockk<Entity>(relaxed = true, moreInterfaces = arrayOf(ShipLocalPassengerTurn::class))
+        player.mount = mount
+        Entity::class.java.getDeclaredField("vehicle").apply { isAccessible = true }.set(player, mount)
+        every { mount.onPassengerTurned(player) } answers {
+            assertEquals(15.0f, player.yRot, 1e-4f)
+            assertEquals(12.0f, player.xRot, 1e-4f)
+            player.yRot = 6.0f
+            player.xRot = 4.0f
+        }
+        player.turn(100.0, 80.0)
+        verify(exactly = 1) { mount.onPassengerTurned(player) }
+        assertEquals(-6.0f, player.yRot, 1e-4f)
+        assertEquals(-4.0f, player.xRot, 1e-4f)
+        assertEquals(player.yRot, player.yRotO)
+        assertEquals(player.xRot, player.xRotO)
+        rotation.identity()
+        player.`vs$updateMountedCameraRotation`(false)
+        assertEquals(6.0f, player.yRot, 1e-4f)
+        assertEquals(4.0f, player.xRot, 1e-4f)
     }
 
     @Test
