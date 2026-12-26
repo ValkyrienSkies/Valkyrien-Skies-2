@@ -51,6 +51,7 @@ class ServerShipMovementTest {
         every { (level as Level).shipObjectWorld } returns world
         every { (level as Level).isBlockInShipyard(any<BlockPos>()) } returns false
         every { level.dimensionId } returns "test"
+        every { level.gameTime } returns 100L
         every { level.getEntityCollisions(any(), any()) } returns emptyList()
         every { level.getBlockCollisions(any(), any()) } returns emptyList()
         every { level.worldBorder } returns WorldBorder()
