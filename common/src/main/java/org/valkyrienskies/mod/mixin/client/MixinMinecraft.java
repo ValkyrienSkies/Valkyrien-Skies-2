@@ -51,6 +51,7 @@ import org.valkyrienskies.mod.common.networking.ClientShipMovement;
 import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
+import org.valkyrienskies.mod.compat.flywheel.ShipEmbeddingManager;
 import org.valkyrienskies.mod.mixinducks.client.MinecraftDuck;
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck;
 
@@ -232,6 +233,9 @@ public abstract class MixinMinecraft
         ClientFluidTypes.clear();
         ShipDebugRenderer.clear();
         DistantShips.onDisconnect();
+        if (LoadedMods.getFlywheel() == FlywheelVersion.V1) {
+            ShipEmbeddingManager.INSTANCE.unloadAllShip();
+        }
         if (shipObjectWorld != null) {
             deleteShipObjectWorldClient();
         } else {

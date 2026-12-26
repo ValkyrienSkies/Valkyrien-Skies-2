@@ -388,6 +388,16 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     @Inject(method = "allChanged", at = @At("HEAD"))
     private void vs$freeBatchedBuffersOnAllChanged(final CallbackInfo ci) {
         ShipBatchRenderer.INSTANCE.freeAll();
+        vs$clearShipRenderState();
+    }
+
+    @Inject(method = "setLevel", at = @At("HEAD"))
+    private void vs$detachShipChunks(final ClientLevel next, final CallbackInfo ci) {
+        if (next == null) vs$clearShipRenderState();
+    }
+
+    @Unique
+    private void vs$clearShipRenderState() {
         shipRenderChunks.clear();
         vs$shipSectionCaches.clear();
         vs$clearRenderableChunkCaches();
