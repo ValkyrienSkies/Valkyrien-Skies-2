@@ -1040,6 +1040,12 @@ fun getShipMountedTo(entity: Entity): LoadedShip? {
     return getShipMountedToData(entity)?.shipMountedTo
 }
 
+// The ship may have moved since the teleport position was taken
+fun reseatAfterTeleport(rider: Entity) {
+    val vehicle = rider.vehicle ?: return
+    if (getShipMountedTo(rider) != null) vehicle.positionRider(rider)
+}
+
 fun Level.isPositionSealed(pos: BlockPos): Boolean {
     val result = this.shipObjectWorld.isIsolatedAir(pos.x, pos.y, pos.z, this.dimensionId)
     return result == ConnectionStatus.DISCONNECTED || result == ConnectionStatus.UNKNOWN
