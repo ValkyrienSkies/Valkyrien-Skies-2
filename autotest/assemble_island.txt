@@ -1,0 +1,49 @@
+# How long the server is held up to make the main End island a ship, as the assembler items do: "took" in the log, and what it
+# spends that on in autotest-assemble.jfr. Pictures before and after, which have to look the same.
+world assemble_island
+wait-level
+run window 1920 1080
+wait 20
+hud off
+fov 70
+cmd gamemode spectator
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd execute in minecraft:the_end run forceload add -128 -128 127 127
+cmd execute in minecraft:the_end run tp @s 0.5 110 -150.5 0 25
+wait-level
+wait 200
+cmd kill @e[type=!player]
+cmd tp @s 0.5 110 -150.5 0 25
+look 0 25
+wait 200
+screenshot a_out_world
+cmd tp @s 40.5 72 -40.5 45 15
+look 45 15
+wait 60
+screenshot a_top_world
+# The first assembly loads classes, which takes seconds in a development client and none of them in a packaged game. It has to
+# be large enough to be moved section by section, and near enough to be drawn.
+cmd fill 40 115 -80 71 146 -49 minecraft:grass_block
+cmd fill 72 115 -80 103 146 -49 minecraft:end_stone
+wait-server 10
+run assemble_box 40 115 -80 103 146 -49
+wait-ships 1
+wait-server 200
+run assemble_box -128 0 -128 127 110 127
+wait-ships 2
+log LOADED
+wait-server 100
+# Not before the client has let go of the old blocks: a chunk it drops with them leaves their glow in the next one
+wait 100
+screenshot a_top_ship
+cmd tp @s 0.5 110 -150.5 0 25
+look 0 25
+wait 60
+run stop_recording
+screenshot a_out_ship
+# Once the light has settled
+wait-server 300
+run client_same -128 0 -128 127 110 127
+run ships
+quit

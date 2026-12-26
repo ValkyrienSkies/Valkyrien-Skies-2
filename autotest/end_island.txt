@@ -1,0 +1,63 @@
+# The whole main End island made a ship, pillars and all: how long that takes, what it looks like next to the island it was, and what a
+# frame costs before, at rest, as it turns, and as it falls. At 1920x1080 (AUTOTEST_W, AUTOTEST_H).
+#   i_<view>_world, i_<view>_ship     "compare <view>_<mode>_t" in the log; autotest-island_<rest|turn>.jfr
+world end_island
+wait-level
+run window 1920 1080
+wait 20
+hud off
+fov 70
+cmd gamemode spectator
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd execute in minecraft:the_end run forceload add -128 -128 127 127
+cmd execute in minecraft:the_end run tp @s 0.5 110 -150.5 0 25
+wait-level
+wait 400
+cmd kill @e[type=!player]
+cmd tp @s 0.5 110 -150.5 0 25
+look 0 25
+wait 200
+screenshot i_out_world
+run compare out_world 1 800 t
+cmd tp @s 40.5 72 -40.5 45 15
+look 45 15
+wait 100
+screenshot i_top_world
+run compare top_world 1 800 t
+run ships
+log SHIPIFY
+run shipify_box -128 0 -128 127 110 127
+wait-ships 1
+log LOADED
+cmd tp @s 0.5 110 -150.5 0 25
+look 0 25
+wait 400
+run ships
+run voxel_info
+run occluders
+screenshot i_out_ship
+run compare out_ship 1 800 t
+cmd tp @s 40.5 72 -40.5 45 15
+look 45 15
+wait 100
+screenshot i_top_ship
+run compare top_ship 1 800 t
+run frames island_rest 800 jfr
+run use_shipified 0
+cmd tp @s 0.5 110 -150.5 0 25
+look 0 25
+wait 40
+run drag_ship 0 0 0 0.2 0.1 0
+wait 20
+run compare out_turn 1 800 t
+run frames island_turn 800 jfr
+screenshot i_out_turn
+run drag_stop
+wait 20
+cmd vs set-static @v false
+wait 20
+run compare out_fall 1 600 t
+screenshot i_out_fall
+run ships
+quit

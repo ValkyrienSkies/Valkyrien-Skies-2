@@ -94,6 +94,7 @@ public final class VsAutoTestHarness {
     private Path scriptPath;
     private int pc;
     private int waitTicks;
+    private int waitServerTick;
     private org.joml.Vector3d walkStep;
     private int burstRemaining;
     private int burstIndex;
@@ -142,6 +143,10 @@ public final class VsAutoTestHarness {
             throw new IllegalStateException("autotest script unreadable: " + script, e);
         }
         MinecraftForge.EVENT_BUS.addListener(harness::onClientTick);
+        MinecraftForge.EVENT_BUS.addListener(Stalls::onServerTick);
+        MinecraftForge.EVENT_BUS.addListener(Stalls::onClientTick);
+        MinecraftForge.EVENT_BUS.addListener(TickCost::onServerTick);
+        MinecraftForge.EVENT_BUS.addListener(TickCost::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(harness::onRenderLevelStage);
         MinecraftForge.EVENT_BUS.addListener(FrameTimer::onRenderTick);
         MinecraftForge.EVENT_BUS.addListener(Film::onCamera);
@@ -395,7 +400,11 @@ public final class VsAutoTestHarness {
             this.waitTicks--;
             return;
         }
-        if (FrameTimer.running()) {
+        if (minecraft.getSingleplayerServer() != null
+            && minecraft.getSingleplayerServer().getTickCount() < this.waitServerTick) {
+            return;
+        }
+        if (FrameTimer.running() || TickCost.running()) {
             return;
         }
         // A portrait is drawn in the next frame's level render; hold the script until it has been.
@@ -460,6 +469,9 @@ public final class VsAutoTestHarness {
                 this.waitedForLevel = 0;
             }
             case "wait" -> this.waitTicks = Integer.parseInt(inst[1]);
+            // wait-server <ticks>: until the server has done that many more, however long it is held up
+            case "wait-server" ->
+                this.waitServerTick = minecraft.getSingleplayerServer().getTickCount() + Integer.parseInt(inst[1]);
             case "wait-ships" -> {
                 this.waitShips = Integer.parseInt(inst[1]);
                 this.waitedShips = 0;
@@ -594,6 +606,35 @@ public final class VsAutoTestHarness {
                 Integer.parseInt(inst[4]), Integer.parseInt(inst[2]), Integer.parseInt(inst[3]), Integer.parseInt(inst[4]));
             case "shipify_box" -> shipifyBox(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
                 Integer.parseInt(inst[4]), Integer.parseInt(inst[5]), Integer.parseInt(inst[6]), Integer.parseInt(inst[7]));
+            // assemble_box <the same>: as the assembler items do it (ShipAssembler), where shipify_box is the classic one's way.
+            case "assemble_box" -> assembleBox(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
+                Integer.parseInt(inst[4]), Integer.parseInt(inst[5]), Integer.parseInt(inst[6]), Integer.parseInt(inst[7]));
+            // fuzz_blocks <seed> <percent odd> <x0> <y0> <z0> <x1> <y1> <z1>: fills a box with plain blocks and, among them, any
+            // blocks of the game in any state. The same seed gives the same box.
+            case "fuzz_blocks" -> fuzzBlocks(minecraft, Long.parseLong(inst[2]), Integer.parseInt(inst[3]), boxOf(inst, 4));
+            // assemble_some <name> <seed> <percent> <box>: makes that share of the box's blocks a ship, then dump_state's it at once
+            case "assemble_some" -> assembleSome(minecraft, inst[2], Long.parseLong(inst[3]), Integer.parseInt(inst[4]),
+                boxOf(inst, 5));
+            // bulk_from <n>: from how many buried blocks on they are moved section by section
+            case "stop_recording" -> stopRecording();
+            case "bulk_from" -> bulkFrom(Integer.parseInt(inst[2]));
+            // client_same <box>: how far the client's world is from the server's there: blocks, heights, light
+            case "client_same" -> clientSame(minecraft, boxOf(inst, 2));
+            // scale_ships <first> <last> <scale> <x> <y> <z> <spacing>: scales those of the ships made so far, and stands them in a
+            // square around the point, resting on its height
+            case "scale_ships" -> scaleShips(minecraft, Integer.parseInt(inst[2]), Integer.parseInt(inst[3]),
+                Double.parseDouble(inst[4]), Double.parseDouble(inst[5]), Double.parseDouble(inst[6]),
+                Double.parseDouble(inst[7]), Double.parseDouble(inst[8]));
+            // tick_cost <label> <ticks>: how long the client's and the server's ticks take, and what in, to autotest-tick-<label>.jfr
+            case "tick_cost" -> TickCost.start(inst[2], Integer.parseInt(inst[3]));
+            // dump_state <name> <box>: every block of the box and of every ship made so far, with its data, light and ticks,
+            // to autotest-state-<name>.txt, for comparing two versions of the assembly
+            case "dump_state" -> {
+                final var box = boxOf(inst, 3);
+                final ResourceKey<Level> dimension = minecraft.level.dimension();
+                minecraft.getSingleplayerServer().execute(() ->
+                    dumpState(minecraft.getSingleplayerServer().getLevel(dimension), inst[2], box, true));
+            }
             case "use_shipified" -> useShipified(Integer.parseInt(inst[2]));
             case "steady_light" -> steadyLight = true;
             case "flat_textures" -> flatTextures(minecraft, inst);
@@ -1584,11 +1625,366 @@ public final class VsAutoTestHarness {
                     }
                 }
             }
-            final ServerShip ship = ShipAssemblyKt.createNewShipWithBlocks(
-                new BlockPos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), blocks, level);
+            timedAssembly("shipify", () -> ShipAssemblyKt.createNewShipWithBlocks(
+                new BlockPos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), blocks, level));
+        });
+    }
+
+    /** By name, as it is not on every branch these tests are for. */
+    private static void bulkFrom(final int blocks) {
+        try {
+            Class.forName("org.valkyrienskies.mod.common.assembly.BuriedBlocks").getField("bulkFrom").setInt(null, blocks);
+        } catch (final ReflectiveOperationException e) {
+            throw new IllegalStateException("bulk_from: this build does not move blocks in bulk (branch assembly-collision)", e);
+        }
+    }
+
+    private static void assembleBox(final Minecraft minecraft, final int x0, final int y0, final int z0, final int x1,
+        final int y1, final int z1) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        if (server == null) {
+            throw new IllegalStateException("assemble: no integrated server");
+        }
+        final ResourceKey<Level> dimension = minecraft.level.dimension();
+        server.execute(() -> {
+            final ServerLevel level = server.getLevel(dimension);
+            // Collected as by the area assembler, which is part of how long it takes
+            timedAssembly("assemble", () -> {
+                final java.util.Set<BlockPos> blocks = new java.util.LinkedHashSet<>();
+                for (final BlockPos pos : BlockPos.betweenClosed(x0, y0, z0, x1, y1, z1)) blocks.add(pos.immutable());
+                return org.valkyrienskies.mod.common.assembly.ShipAssembler.assembleToShip(level, blocks, 1.0, true);
+            });
+        });
+    }
+
+    private static net.minecraft.world.level.levelgen.structure.BoundingBox boxOf(final String[] inst, final int from) {
+        return new net.minecraft.world.level.levelgen.structure.BoundingBox(Integer.parseInt(inst[from]),
+            Integer.parseInt(inst[from + 1]), Integer.parseInt(inst[from + 2]), Integer.parseInt(inst[from + 3]),
+            Integer.parseInt(inst[from + 4]), Integer.parseInt(inst[from + 5]));
+    }
+
+    private static Iterable<BlockPos> positions(final net.minecraft.world.level.levelgen.structure.BoundingBox box) {
+        return BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
+    }
+
+    private static void fuzzBlocks(final Minecraft minecraft, final long seed, final int percentOdd,
+        final net.minecraft.world.level.levelgen.structure.BoundingBox box) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        final ResourceKey<Level> dimension = minecraft.level.dimension();
+        // Blocks that go off by themselves would make two runs differ whatever the assembly does
+        final List<Block> odd = BuiltInRegistries.BLOCK.stream()
+            .filter(b -> BuiltInRegistries.BLOCK.getKey(b).getNamespace().equals("minecraft"))
+            .filter(b -> !b.defaultBlockState().isAir())
+            .filter(b -> !BuiltInRegistries.BLOCK.getKey(b).getPath().matches(
+                ".*(tnt|fire|lava|command_block|spawner|portal|gateway|sculk|structure|jigsaw|dragon_egg|observer|moving_piston).*"))
+            .toList();
+        final Block[] plain = {Blocks.STONE, Blocks.END_STONE, Blocks.DIRT, Blocks.OAK_PLANKS, Blocks.IRON_BLOCK};
+        server.execute(() -> {
+            final ServerLevel level = server.getLevel(dimension);
+            final java.util.Random random = new java.util.Random(seed);
+            for (final BlockPos pos : positions(box)) {
+                final int roll = random.nextInt(100);
+                final var states = (roll < percentOdd ? odd.get(random.nextInt(odd.size()))
+                    : plain[random.nextInt(plain.length)]).getStateDefinition().getPossibleStates();
+                level.setBlock(pos, states.get(random.nextInt(states.size())), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                if (level.getBlockEntity(pos) instanceof final net.minecraft.world.Container container
+                    && container.getContainerSize() > 0) {
+                    container.setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND,
+                        1 + random.nextInt(60)));
+                }
+            }
+        });
+    }
+
+    private static void assembleSome(final Minecraft minecraft, final String name, final long seed, final int percent,
+        final net.minecraft.world.level.levelgen.structure.BoundingBox box) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        final ResourceKey<Level> dimension = minecraft.level.dimension();
+        server.execute(() -> {
+            final ServerLevel level = server.getLevel(dimension);
+            final java.util.Random random = new java.util.Random(seed);
+            final java.util.Set<BlockPos> blocks = new java.util.HashSet<>();
+            for (final BlockPos pos : positions(box)) {
+                if (random.nextInt(100) < percent) blocks.add(pos.immutable());
+            }
+            dumpState(level, name + "-before", box.inflatedBy(4), false);
+            timedAssembly("assemble", () ->
+                org.valkyrienskies.mod.common.assembly.ShipAssembler.assembleToShip(level, blocks, 1.0, true));
+            dumpState(level, name + "-after", box.inflatedBy(4), false);
+        });
+    }
+
+    private static void dumpState(final ServerLevel level, final String name,
+        final net.minecraft.world.level.levelgen.structure.BoundingBox box, final boolean light) {
+        try (java.io.PrintWriter out = new java.io.PrintWriter(Files.newBufferedWriter(Path.of("autotest-state-" + name + ".txt")))) {
+            dumpBox(level, "world", box, light, out);
+            for (int i = 0; i < SHIPIFIED.size(); i++) {
+                final ServerShip ship = SHIPIFIED.get(i).ship();
+                final var inertia = ship.getInertiaData();
+                final var aabb = ship.getShipAABB();
+                out.printf(Locale.ROOT, "ship%d mass %.3f com %.6f %.6f %.6f tensor %.6e %.6e %.6e box %s chunks %d%n", i, inertia.getMass(),
+                    inertia.getCenterOfMass().x(), inertia.getCenterOfMass().y(), inertia.getCenterOfMass().z(),
+                    inertia.getInertiaTensor().m00(), inertia.getInertiaTensor().m11(), inertia.getInertiaTensor().m01(), aabb,
+                    ship.getActiveChunksSet().getSize());
+                if (aabb != null) {
+                    dumpBox(level, "ship" + i, new net.minecraft.world.level.levelgen.structure.BoundingBox(aabb.minX() - 2, aabb.minY() - 2,
+                        aabb.minZ() - 2, aabb.maxX() + 1, aabb.maxY() + 1, aabb.maxZ() + 1), light, out);
+                }
+            }
+        } catch (final IOException e) {
+            throw new IllegalStateException(name, e);
+        }
+        LOGGER.info("[autotest] dump_state {} written", name);
+    }
+
+    private static void clientSame(final Minecraft minecraft, final net.minecraft.world.level.levelgen.structure.BoundingBox box) {
+        final ClientLevel client = minecraft.level;
+        final ServerLevel server = minecraft.getSingleplayerServer().getLevel(client.dimension());
+        minecraft.getSingleplayerServer().executeBlocking(() -> {
+            int blocks = 0;
+            int heights = 0;
+            int sky = 0;
+            int block = 0;
+            int solid = 0;
+            int brightest = 0;
+            for (final BlockPos pos : positions(box)) {
+                if (!client.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+                if (!server.getBlockState(pos).isAir()) solid++;
+                if (client.getBlockState(pos) != server.getBlockState(pos)) blocks++;
+                if (client.getBrightness(LightLayer.SKY, pos) != server.getBrightness(LightLayer.SKY, pos)) sky++;
+                final int clientLight = client.getBrightness(LightLayer.BLOCK, pos);
+                final int serverLight = server.getBrightness(LightLayer.BLOCK, pos);
+                if (clientLight != serverLight) {
+                    block++;
+                    if (Math.max(clientLight, serverLight) > brightest) {
+                        brightest = Math.max(clientLight, serverLight);
+                        LOGGER.info("[autotest] client_same: block light at {} is {} for the client, {} for the server, {} there",
+                            pos.toShortString(), clientLight, serverLight, server.getBlockState(pos));
+                    }
+                }
+            }
+            for (int x = box.minX(); x <= box.maxX(); x++) {
+                for (int z = box.minZ(); z <= box.maxZ(); z++) {
+                    if (!client.getChunkSource().hasChunk(x >> 4, z >> 4)) continue;
+                    for (final var type : List.of(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,
+                        net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE)) {
+                        if (client.getHeight(type, x, z) != server.getHeight(type, x, z)) heights++;
+                    }
+                }
+            }
+            LOGGER.info("[autotest] client_same {}: {} blocks left there, different: {} blocks, {} heights, {} sky light, {} block light",
+                box, solid, blocks, heights, sky, block);
+        });
+    }
+
+    /** The pending ticks of a box in the order they will run in, which decides which water flows first, for example. */
+    private static void dumpTicks(final ServerLevel level, final String of,
+        final net.minecraft.world.level.levelgen.structure.BoundingBox box, final java.io.PrintWriter out) {
+        final List<net.minecraft.world.ticks.ScheduledTick<?>> ticks = new ArrayList<>();
+        for (int x = box.minX() >> 4; x <= box.maxX() >> 4; x++) {
+            for (int z = box.minZ() >> 4; z <= box.maxZ() >> 4; z++) {
+                final var chunk = level.getChunk(x, z);
+                ((net.minecraft.world.ticks.LevelChunkTicks<?>) chunk.getBlockTicks()).getAll().forEach(ticks::add);
+                ((net.minecraft.world.ticks.LevelChunkTicks<?>) chunk.getFluidTicks()).getAll().forEach(ticks::add);
+            }
+        }
+        ticks.removeIf(tick -> !box.isInside(tick.pos()));
+        ticks.sort(java.util.Comparator.<net.minecraft.world.ticks.ScheduledTick<?>>comparingLong(tick -> tick.triggerTick())
+            .thenComparing(tick -> tick.priority()).thenComparingLong(tick -> tick.subTickOrder()));
+        final long now = level.getGameTime();
+        for (int i = 0; i < ticks.size(); i++) {
+            final var tick = ticks.get(i);
+            out.println(of + " order " + i + " in " + (tick.triggerTick() - now) + ' ' + tick.type() + " at " + tick.pos().toShortString());
+        }
+    }
+
+    private static void dumpBox(final ServerLevel level, final String of,
+        final net.minecraft.world.level.levelgen.structure.BoundingBox box, final boolean light, final java.io.PrintWriter out) {
+        for (final BlockPos pos : positions(box)) {
+            final var state = level.getBlockState(pos);
+            final var blockEntity = level.getBlockEntity(pos);
+            final StringBuilder line = new StringBuilder(of).append(' ').append(pos.toShortString()).append(' ').append(state);
+            if (blockEntity != null) line.append(' ').append(blockEntity.saveWithFullMetadata());
+            if (level.getBlockTicks().hasScheduledTick(pos, state.getBlock())) line.append(" tick");
+            if (level.getFluidTicks().hasScheduledTick(pos, state.getFluidState().getType())) line.append(" fluidtick");
+            level.getPoiManager().getType(pos).ifPresent(poi -> line.append(" poi ").append(poi.unwrapKey()));
+            if (light) {
+                line.append(" sky ").append(level.getBrightness(LightLayer.SKY, pos))
+                    .append(" block ").append(level.getBrightness(LightLayer.BLOCK, pos));
+            } else if (state.isAir() && blockEntity == null) {
+                continue;
+            }
+            out.println(line);
+        }
+        for (int x = box.minX(); x <= box.maxX(); x++) {
+            for (int z = box.minZ(); z <= box.maxZ(); z++) {
+                out.println(of + " heights " + x + ' ' + z + ' '
+                    + level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z) + ' '
+                    + level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z));
+            }
+        }
+        dumpTicks(level, of, box, out);
+        // What was dropped, without where it bounced to
+        final java.util.Map<String, Integer> entities = new java.util.TreeMap<>();
+        for (final var entity : level.getEntities((net.minecraft.world.entity.Entity) null,
+            net.minecraft.world.phys.AABB.of(box).inflate(3.0), e -> !(e instanceof net.minecraft.world.entity.player.Player))) {
+            final String what = entity instanceof final net.minecraft.world.entity.item.ItemEntity item
+                ? item.getItem().getItem().toString() : entity.getType().toString();
+            entities.merge(what, entity instanceof final net.minecraft.world.entity.item.ItemEntity item
+                ? item.getItem().getCount() : 1, Integer::sum);
+        }
+        entities.forEach((what, count) -> out.println(of + " entity " + what + " x" + count));
+    }
+
+    private static void scaleShips(final Minecraft minecraft, final int first, final int last, final double scale,
+        final double x, final double y, final double z, final double spacing) {
+        final MinecraftServer server = minecraft.getSingleplayerServer();
+        final ServerLevel level = server.getLevel(minecraft.level.dimension());
+        final int side = (int) Math.ceil(Math.sqrt(last - first + 1));
+        server.execute(() -> {
+            final var core = org.valkyrienskies.mod.common.VSGameUtilsKt.getVsCore();
+            final var world = (org.valkyrienskies.core.api.world.ServerShipWorld)
+                org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(server);
+            for (int i = first; i <= last; i++) {
+                final ServerShip ship = SHIPIFIED.get(i).ship();
+                core.scaleShip(world, ship, scale);
+                final var box = ship.getShipAABB();
+                final double aboveBottom = (ship.getInertiaData().getCenterOfMass().y() - box.minY()) * scale;
+                core.teleportShip(world, ship, core.newShipTeleportData(
+                    new org.joml.Vector3d(x + ((i - first) % side - (side - 1) / 2.0) * spacing, y + aboveBottom,
+                        z + ((i - first) / side - (side - 1) / 2.0) * spacing),
+                    new org.joml.Quaterniond(), new org.joml.Vector3d(), new org.joml.Vector3d(),
+                    org.valkyrienskies.mod.common.VSGameUtilsKt.getDimensionId(level), scale, null));
+                ship.setStatic(true);
+            }
+            LOGGER.info("[autotest] scale_ships {}..{} to {}", first, last, scale);
+        });
+    }
+
+    /** Times whole ticks, as what entities do near ships is no part of drawing a frame. */
+    private static final class TickCost {
+        private static final int WARMUP = 20;
+        private static volatile String label;
+        private static int left;
+        private static long serverStart;
+        private static long clientStart;
+        private static final List<Double> server = java.util.Collections.synchronizedList(new ArrayList<>());
+        private static final List<Double> client = new ArrayList<>();
+        private static jdk.jfr.Recording recording;
+
+        static void start(final String name, final int ticks) {
+            server.clear();
+            client.clear();
+            left = ticks + WARMUP;
+            try {
+                recording = new jdk.jfr.Recording(jdk.jfr.Configuration.getConfiguration("profile"));
+                recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(10));
+                recording.start();
+            } catch (final IOException | java.text.ParseException e) {
+                throw new IllegalStateException("tick_cost", e);
+            }
+            label = name;
+        }
+
+        static boolean running() {
+            return label != null;
+        }
+
+        static void onServerTick(final TickEvent.ServerTickEvent event) {
+            if (label == null) return;
+            if (event.phase == TickEvent.Phase.START) serverStart = System.nanoTime();
+            else if (serverStart != 0) server.add((System.nanoTime() - serverStart) / 1e6);
+        }
+
+        static void onClientTick(final TickEvent.ClientTickEvent event) {
+            if (label == null) return;
+            if (event.phase == TickEvent.Phase.START) {
+                clientStart = System.nanoTime();
+                return;
+            }
+            if (clientStart == 0) return;
+            client.add((System.nanoTime() - clientStart) / 1e6);
+            if (--left > 0) return;
+            LOGGER.info("[autotest] tick_cost {}: client {} server {} fps {}", label, summary(client),
+                summary(List.copyOf(server)), Minecraft.getInstance().getFps());
+            try {
+                recording.stop();
+                recording.dump(Path.of("autotest-tick-" + label + ".jfr"));
+                recording.close();
+            } catch (final IOException e) {
+                throw new IllegalStateException("tick_cost", e);
+            }
+            clientStart = 0;
+            serverStart = 0;
+            label = null;
+        }
+
+        private static String summary(final List<Double> times) {
+            final double[] sorted = times.stream().skip(WARMUP).mapToDouble(Double::doubleValue).sorted().toArray();
+            if (sorted.length == 0) return "none";
+            return String.format(Locale.ROOT, "%.2f ms (worst %.1f, %d ticks)", sorted[sorted.length / 2], sorted[sorted.length - 1],
+                sorted.length);
+        }
+    }
+
+    /** Says when the server or the client stood still, once an assembly has begun. */
+    private static final class Stalls {
+        private static final long WORTH_A_LINE = 150_000_000L;
+        private static volatile boolean on;
+        private static long server;
+        private static long client;
+
+        static void onServerTick(final TickEvent.ServerTickEvent event) {
+            if (event.phase == TickEvent.Phase.END) server = since("server", server);
+        }
+
+        static void onClientTick(final TickEvent.ClientTickEvent event) {
+            if (event.phase == TickEvent.Phase.END) client = since("client", client);
+        }
+
+        private static long since(final String side, final long last) {
+            final long now = System.nanoTime();
+            if (on && last != 0 && now - last > WORTH_A_LINE) {
+                LOGGER.info("[autotest] {} stood still for {} ms", side, (now - last) / 1_000_000L);
+            }
+            return now;
+        }
+    }
+
+    private static jdk.jfr.Recording afterwards;
+
+    /** Ends the recording of what followed the last assembly, to autotest-after.jfr. */
+    private static void stopRecording() {
+        try {
+            afterwards.stop();
+            afterwards.dump(Path.of("autotest-after.jfr"));
+            afterwards.close();
+            afterwards = null;
+        } catch (final IOException e) {
+            throw new IllegalStateException("stop_recording", e);
+        }
+    }
+
+    /** Says how long the server is held up by an assembly, and records what it does, to autotest-<name>.jfr. */
+    private static void timedAssembly(final String name, final java.util.function.Supplier<ServerShip> assembly) {
+        try (jdk.jfr.Recording recording = new jdk.jfr.Recording(jdk.jfr.Configuration.getConfiguration("profile"))) {
+            recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(10));
+            recording.start();
+            Stalls.on = true;
+            final long start = System.nanoTime();
+            final ServerShip ship = assembly.get();
+            LOGGER.info("[autotest] {} took {} ms: ship {}", name, (System.nanoTime() - start) / 1_000_000L, ship.getId());
+            recording.stop();
+            recording.dump(Path.of("autotest-" + name + ".jfr"));
+            if (afterwards != null) afterwards.close();
+            afterwards = new jdk.jfr.Recording(jdk.jfr.Configuration.getConfiguration("profile"));
+            afterwards.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(10));
+            afterwards.start();
             ship.setStatic(true);
             SHIPIFIED.add(new Shipified(ship, new org.joml.Vector3d(ship.getTransform().getPositionInWorld())));
-        });
+        } catch (final IOException | java.text.ParseException e) {
+            throw new IllegalStateException(name, e);
+        }
     }
 
     private record Shipified(ServerShip ship, org.joml.Vector3dc spawnPos) {
