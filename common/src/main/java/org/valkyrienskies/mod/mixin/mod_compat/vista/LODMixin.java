@@ -36,7 +36,7 @@ public class LODMixin {
         Vector3f dir = original.call(camera);
         var ship = VSGameUtilsKt.getLoadedShipManagingPos(level, objCenter);
         if (ship != null) {
-            dir = ship.getRenderTransform().getWorldToShip().transformDirection(dir, new Vector3f());
+            dir = ship.getRenderTransform().getWorldToShip().transformDirection(dir, new Vector3f()).normalize();
         }
         return dir;
     }

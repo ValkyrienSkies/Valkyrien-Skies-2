@@ -96,6 +96,21 @@ class ShipFluidVolumeTest {
         assertEquals(.08, depth(.5, .7, .5), 1e-7)
     }
 
+    @Test fun `shallow ship streams average block flows and move stationary mobs and players`() {
+        val flow = ShipFluidInteraction.BlockFlow()
+        flow.add(0.2, 0.02, Vec3(0.0, 0.0, 1.0))
+        flow.add(0.2, 0.0, Vec3.ZERO)
+        val moving = Vec3(0.1, 0.0, 0.0)
+        assertEquals(0.014, flow.push(Vec3.ZERO, 0.014, false).z, 1e-12)
+        assertEquals(0.0045, flow.push(Vec3.ZERO, 0.014, true).z, 1e-12)
+        assertEquals(0.0045, flow.push(Vec3.ZERO, 0.002333, false).z, 1e-12)
+        assertEquals(0.0014, flow.push(moving, 0.014, true).z, 1e-12)
+        assertEquals(0.002333, flow.push(moving, 0.002333, false).z, 1e-12)
+        assertEquals(Vec3.ZERO, flow.push(Vec3.ZERO, 0.0, true))
+        flow.add(0.2, 0.02, Vec3(0.0, 0.0, -1.0))
+        assertEquals(Vec3.ZERO, flow.push(Vec3.ZERO, 0.014, false))
+    }
+
     @Test fun `retained current uses submerged volume and replaces its share of vanilla flow`() {
         flowing(VsiFluidCurrent(1.0, 0.0, 0.0, 0.0, 0.0, 0.0), .5)
         val q = query(AABB(.1, 0.0, .1, .9, 1.0, .9))

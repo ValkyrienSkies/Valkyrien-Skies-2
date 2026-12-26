@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.compat.flooding.shaders;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.Map;
 import net.irisshaders.iris.vertices.IrisExtendedBufferBuilder;
@@ -8,11 +9,13 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.pipeline.programs.ShaderKey;
+import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings;
 import net.irisshaders.iris.vertices.BlockSensitiveBufferBuilder;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.level.material.FluidState;
 import org.valkyrienskies.mod.compat.LoadedMods;
+import org.valkyrienskies.mod.compat.flooding.shaders.iterationrp.IterationRpFluidCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 
 public final class NativeFluidCompat {
@@ -20,38 +23,49 @@ public final class NativeFluidCompat {
     private static final Map<Integer, Integer> SIM_UNIFORMS = new HashMap<>();
     private NativeFluidCompat() { }
 
+    private static WeakReference<ShaderPack> lastPack = new WeakReference<>(null);
+    private static FluidShaderPack lastSelection = FluidShaderPack.NONE;
+
+    private static FluidShaderPack selected() {
+        final ShaderPack pack = Iris.getCurrentPack().orElse(null);
+        if (pack == null) return FluidShaderPack.identify(Iris.getCurrentPackName(), null);
+        if (lastPack.get() != pack) {
+            lastSelection = FluidShaderPack.identify(Iris.getCurrentPackName(),
+                pack.getLanguageMap().getTranslations("en_us"));
+            lastPack = new WeakReference<>(pack);
+        }
+        if (lastSelection == FluidShaderPack.NONE && IterationRpFluidCompat.matchesPack(pack)) {
+            return FluidShaderPack.ITERATION_RP;
+        }
+        return lastSelection;
+    }
+
     public static boolean active() {
-        if (!LoadedMods.getIris() || !IrisCompat.isIrisShaderActive()) return false;
-        return complementarySelected() || photonSelected() || blissSelected() || derivativeSelected()
-            || iterationRpSelected() || bslSelected();
+        return LoadedMods.getIris() && IrisCompat.isIrisShaderActive() && selected() != FluidShaderPack.NONE;
     }
 
     public static boolean complementarySelected() {
-        final String name = Iris.getCurrentPackName();
-        return "ComplementaryReimagined_r5.9.3.zip".equals(name) || "ComplementaryUnbound_r5.9.3.zip".equals(name)
-            || "ComplementaryReimagined_r5.10.zip".equals(name) || "ComplementaryUnbound_r5.10.zip".equals(name)
-            || "ComplementaryReimagined_r5.10.1.zip".equals(name) || "ComplementaryUnbound_r5.10.1.zip".equals(name);
+        return selected() == FluidShaderPack.COMPLEMENTARY;
     }
 
     public static boolean photonSelected() {
-        return "photon_v1.4.zip".equals(Iris.getCurrentPackName());
+        return selected() == FluidShaderPack.PHOTON;
     }
 
     public static boolean blissSelected() {
-        return "Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip".equals(Iris.getCurrentPackName());
+        return selected() == FluidShaderPack.BLISS;
     }
 
     public static boolean derivativeSelected() {
-        return "Derivative-Shaders-All-Versions.zip".equals(Iris.getCurrentPackName());
+        return selected() == FluidShaderPack.DERIVATIVE;
     }
 
     public static boolean iterationRpSelected() {
-        return "IterationRP-Shaders-v0.8.7.zip".equals(Iris.getCurrentPackName());
+        return selected() == FluidShaderPack.ITERATION_RP;
     }
 
     public static boolean bslSelected() {
-        final String name = Iris.getCurrentPackName();
-        return "BSL_v10.1.3.zip".equals(name) || "BSL_v10.1.10.zip".equals(name);
+        return selected() == FluidShaderPack.BSL;
     }
 
     public static ShaderInstance shader(final boolean opaque) {
@@ -85,6 +99,7 @@ public final class NativeFluidCompat {
 
     public static void clear() {
         SIM_UNIFORMS.clear();
+        lastPack.clear();
         drawing = false;
     }
 }

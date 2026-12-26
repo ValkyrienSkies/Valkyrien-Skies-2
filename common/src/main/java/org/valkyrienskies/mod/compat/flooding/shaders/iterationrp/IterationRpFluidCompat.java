@@ -1,7 +1,9 @@
 package org.valkyrienskies.mod.compat.flooding.shaders.iterationrp;
 
+import java.lang.ref.WeakReference;
 import java.util.regex.Pattern;
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.shaderpack.ShaderPack;
 import org.valkyrienskies.mod.compat.flooding.shaders.NativeFluidCompat;
 import org.valkyrienskies.mod.compat.flooding.shaders.ShaderWaterVolume;
 
@@ -10,6 +12,8 @@ public final class IterationRpFluidCompat {
     private static final String AIR_MARCH = "void VolumetricFog(";
     private static final String AIR_ABSORPTION = "float absorption = exp2(-density * stepDensity);";
     private static final String WATER_MARCH = "vec3 UnderwaterVolumetricFog(";
+    private static final String WATER_RESULT = "vec3 result = vec3(0.0);";
+    private static final String WATER_STEP = "vec3 shadowPos = shadowRayPosition;";
     private static final String GLASS_TINT = "vec3 glassTint = vec3(1.0);";
     private static final String PARTICLE_LIGHTING = "if (materialMask.particle > 0.5){\n\t\tParticleLighting(";
     private static final String WET_ENABLED = """
@@ -19,7 +23,34 @@ public final class IterationRpFluidCompat {
         }
         """;
 
+    private static WeakReference<ShaderPack> detectedPack = new WeakReference<>(null);
+
     private IterationRpFluidCompat() { }
+
+    public static void inspectFog(final ShaderPack pack, final String source) {
+        if (pack != null && !matchesPack(pack) && hasFogOption(pack) && matchesFog(source)) {
+            detectedPack = new WeakReference<>(pack);
+        }
+    }
+
+    public static boolean matchesPack(final ShaderPack pack) {
+        return pack != null && detectedPack.get() == pack;
+    }
+
+    private static boolean hasFogOption(final ShaderPack pack) {
+        return pack.getShaderPackOptions().getOptionSet().getBooleanOptions().containsKey("UNDERWATER_VFOG");
+    }
+
+    public static boolean matchesFog(final String source) {
+        if (source == null) return false;
+        final int start = source.indexOf(WATER_MARCH);
+        if (start < 0) return false;
+        final int result = source.indexOf(WATER_RESULT, start);
+        final int step = source.indexOf(WATER_STEP, start);
+        return result > start && step > result && source.indexOf("return result;", start) > step
+            && source.contains(GLASS_TINT) && source.contains(PARTICLE_LIGHTING)
+            && source.contains("worldShadowVector") && source.contains("ViewPos_From_ScreenPos(");
+    }
 
     public static String vertex(final String name, final String source) {
         if (!NativeFluidCompat.iterationRpSelected() || !surface(name)) return source;
@@ -62,19 +93,20 @@ public final class IterationRpFluidCompat {
     }
 
     private static String exteriorFog(final String source) {
+        if (!matchesFog(source)) return source;
         final int waterStart = source.indexOf(WATER_MARCH);
         final int waterEnd = source.indexOf("return result;", waterStart);
-        if (waterStart < 0 || waterEnd < 0 || !source.contains(GLASS_TINT) || !source.contains(PARTICLE_LIGHTING)) return source;
         final boolean extinction = source.contains("WaterFog(color, worldDir, waterDeep,");
-        final boolean shafts = Iris.getCurrentPack().map(pack -> pack.getShaderPackOptions().getOptionValues()
-            .getBooleanValueOrDefault("UNDERWATER_VFOG")).orElse(true);
+        final boolean shafts = Iris.getCurrentPack().filter(IterationRpFluidCompat::hasFogOption)
+            .map(pack -> pack.getShaderPackOptions().getOptionValues().getBooleanValueOrDefault("UNDERWATER_VFOG"))
+            .orElse(false);
         if (!extinction && !shafts) return source;
 
         final String trace = source.substring(waterStart, waterEnd)
             .replace(WATER_MARCH, "vec4 vs_TraceWetVolume(")
             .replace("const float range = 20.0;", "const float range = 48.0;")
-            .replace("vec3 result = vec3(0.0);", "vec3 result = vec3(0.0);\nfloat vs_WetDistance = 0.0;")
-            .replace("vec3 shadowPos = shadowRayPosition;", """
+            .replace(WATER_RESULT, WATER_RESULT + "\nfloat vs_WetDistance = 0.0;")
+            .replace(WATER_STEP, """
                 float vs_Start = length(startPos) + float(i) * rayIncrement;
                 float vs_WetStep = rayIncrement * vs_wetSlice(worldDir, vs_Start, vs_Start + rayIncrement);
                 if (vs_WetStep <= 0.0) continue;

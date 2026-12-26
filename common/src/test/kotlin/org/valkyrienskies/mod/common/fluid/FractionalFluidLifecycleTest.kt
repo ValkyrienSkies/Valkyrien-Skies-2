@@ -10,6 +10,7 @@ import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunk
 import org.joml.Matrix4d
@@ -106,6 +107,54 @@ class FractionalFluidLifecycleTest {
                 else tag.getString("volume").toBigDecimal() * BigDecimal(255)
         }
     private fun recover() = sources.recoverTransfers(levels, manager)
+
+    @Test fun `a new vanilla source takes over a puddle but cannot interrupt a parcel deposit`() {
+        seed()
+        sources.reconcileFluid(DIM, from.x, from.y, from.z, WATER, sourcePlaced = true)
+        assertAmount(null)
+        assertEquals(0L, sources.retainedBytes)
+        seed()
+        val deposit = requireNotNull(sources.prepareChange(DIM, from.x, from.y, from.z, WATER, BigDecimal(29), BigDecimal(255)))
+        sources.reconcileFluid(DIM, from.x, from.y, from.z, WATER, sourcePlaced = true)
+        assertTrue(deposit.commit())
+        reload()
+        assertAmount("255")
+    }
+
+    @Test fun `only a vanilla stream releases a settled puddle`() {
+        val upstream = from.copy(y = from.y + 1)
+        val pos = BlockPos(from.x, from.y, from.z)
+        seed()
+        seed(upstream)
+        blocks[from] = Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 5)
+        blocks[from.copy(y = from.y - 1)] = Blocks.STONE.defaultBlockState()
+        FractionalFluidLifecycle.tickSettled(level, pos)
+        assertAmount("29")
+        sources.reconcileFluid(DIM, upstream.x, upstream.y, upstream.z, null)
+        FractionalFluidLifecycle.tickSettled(level, pos)
+        reload()
+        assertAmount(null)
+        assertEquals(0, manager.activeParcelCount())
+    }
+
+    @Test fun `completed lava cooling cannot be recovered as a second parcel`() {
+        for (product in listOf(Blocks.COBBLESTONE, Blocks.OBSIDIAN, Blocks.BASALT, Blocks.STONE)) {
+            sources = FractionalFluidSources()
+            manager = WorldFluidOutflowManager(8, 8)
+            blocks.clear()
+            val lava = "minecraft:lava"
+            blocks[from] = Blocks.LAVA.defaultBlockState()
+            assertTrue(sources.setAmount(DIM, from.x, from.y, from.z, lava, BigDecimal("96.2")))
+            val transfer = begin()
+            remove(from)
+            blocks[to] = product.defaultBlockState()
+            transfer.complete()
+            reload()
+            repeat(2) { recover() }
+            assertEquals(0, sources.size)
+            assertEquals(if (product == Blocks.STONE) 1 else 0, manager.activeParcelCount())
+        }
+    }
 
     @Test fun `finite carriers move without a transient whole-source owner`() {
         for (units in listOf("0", "29", "127.000000000000000001", "255")) {

@@ -6,6 +6,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FluidState;
@@ -57,13 +58,16 @@ public abstract class MixinEntity {
     @WrapMethod(method = "updateFluidHeightAndDoFluidPushing(Lnet/minecraft/tags/TagKey;D)Z")
     private boolean vs$mergeRetainedFluid(final TagKey<Fluid> tag, final double motionScale,
         final Operation<Boolean> original) {
-        if (touchingUnloadedChunk()) return original.call(tag, motionScale);
+        if (!ShipFluidInteraction.hasShips(level) || touchingUnloadedChunk()) return original.call(tag, motionScale);
         final ShipFluidInteraction.VolumeQuery previous = vs$fluidQuery;
         vs$fluidQuery = ShipFluidInteraction.prepareVolume(level, bb.deflate(0.001));
         try {
             final Vec3 before = getDeltaMovement();
             final boolean worldFluid = original.call(tag, motionScale);
-            if (isPushedByFluid()) setDeltaMovement(vs$fluidQuery.currentMovement(before, getDeltaMovement(), fluid -> fluid.is(tag), fluid -> motionScale));
+            if (isPushedByFluid()) {
+                setDeltaMovement(vs$fluidQuery.currentMovement(before, getDeltaMovement(), fluid -> fluid.is(tag),
+                    fluid -> motionScale, (Object) this instanceof Player));
+            }
             final double retainedDepth = vs$fluidQuery.retainedDepth(tag);
             if (retainedDepth > 0) fluidHeight.put(tag, Math.max(fluidHeight.getDouble(tag), retainedDepth));
             return worldFluid || retainedDepth > 0;

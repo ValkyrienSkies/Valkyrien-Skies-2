@@ -88,10 +88,11 @@ object DebugGravitron {
             val player = level.server.playerList.getPlayer(hold.player)
             val ship = level.shipObjectWorld.loadedShips.getById(hold.shipId)
             if (player == null || player.level() !== level || !canUse(player) || ship == null ||
-                player.getItemInHand(hold.hand).item !is DebugGravitronItem || isBusy(level, ship)) {
+                player.getItemInHand(hold.hand).item !is DebugGravitronItem || hasOtherController(level, ship)) {
                 release(hold, hold.wasStatic)
                 continue
             }
+            if (ship.splitSettings().isBusy) continue
             val position = GravitronPlacement.position(player.eyePosition.toJOML(), player.lookAngle.toJOML(),
                 hold.distance, hold.anchor, ship.kinematics.positionInModel, ship.transform.scaling, hold.rotation)
             ship.isStatic = true
@@ -128,9 +129,11 @@ object DebugGravitron {
     private fun canUse(player: ServerPlayer) = player.isAlive && !player.isSpectator && player.mayBuild() &&
         player.server.playerList.getPlayer(player.uuid) === player
 
-    private fun isBusy(level: ServerLevel, ship: LoadedServerShip) = ShipWelder.isBusy(level, ship.id) ||
-        ship.transformProvider != null || (ship as VsiServerShip).kinematicTarget != null ||
-        ship.splitSettings().isBusy
+    private fun hasOtherController(level: ServerLevel, ship: LoadedServerShip) = ShipWelder.isBusy(level, ship.id) ||
+        ship.transformProvider != null || (ship as VsiServerShip).kinematicTarget != null
+
+    private fun isBusy(level: ServerLevel, ship: LoadedServerShip) =
+        hasOtherController(level, ship) || ship.splitSettings().isBusy
 
     private fun message(player: ServerPlayer, suffix: String) {
         player.sendSystemMessage(Component.translatable("item.valkyrienskies.debug_gravitron.$suffix"))

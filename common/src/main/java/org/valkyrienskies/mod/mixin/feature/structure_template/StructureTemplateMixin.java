@@ -49,6 +49,9 @@ import org.valkyrienskies.mod.common.entity.handling.VSEntityManager;
 import org.valkyrienskies.mod.common.entity.handling.WorldEntityHandler;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.create.CreateContraptionCapture;
+import org.valkyrienskies.mod.compat.immersive_paintings.ImmersiveDecoration;
+import org.valkyrienskies.mod.compat.powergrid.PowerGridCompat;
+import org.valkyrienskies.mod.compat.powergrid.PowerGridWire;
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet;
 
 @Mixin(value = StructureTemplate.class)
@@ -86,7 +89,7 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     private static final String VS_RELOCATE_TILE = "valkyrienskies$relocateHangingTile";
 
     @Unique
-    private static final String VS_VEHICLE_UUID = "valkyrienskies$vehicleUUID";
+    private static final String VS_MOVED_UUID = "valkyrienskies$movedUUID";
 
     @Unique
     private static final double VS_TOUCH_MARGIN = 1.0E-5;
@@ -123,9 +126,9 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
             }
         }
         List<Entity> vehicles = vs$activeVehicles.get();
-        if (vehicles == null || !tag.hasUUID(VS_VEHICLE_UUID)) return original.call(tag, level);
-        tag.putUUID(Entity.UUID_TAG, tag.getUUID(VS_VEHICLE_UUID));
-        tag.remove(VS_VEHICLE_UUID);
+        if (vehicles == null || !tag.hasUUID(VS_MOVED_UUID)) return original.call(tag, level);
+        tag.putUUID(Entity.UUID_TAG, tag.getUUID(VS_MOVED_UUID));
+        tag.remove(VS_MOVED_UUID);
         ListTag pos = tag.getList("Pos", Tag.TAG_DOUBLE);
         if (tag.contains(Entity.PASSENGERS_TAG, Tag.TAG_LIST)) vs$preparePassengers(tag, pos);
         Optional<Entity> vehicle = Optional.ofNullable(EntityType.loadEntityRecursive(tag, level, e -> e));
@@ -251,9 +254,8 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
 
         for (Entity entity : entities) {
             // Even-sized paintings are centred on a block edge, which would floor to the wrong block
-            Vec3 worldPos = entity instanceof HangingEntity hanging
-                ? Vec3.atCenterOf(hanging.getPos())
-                : entity.position();
+            BlockPos attachment = vs$attachment(entity);
+            Vec3 worldPos = attachment != null ? Vec3.atCenterOf(attachment) : entity.position();
             Vec3 relativePos = worldPos.subtract(
                 min.getX(),
                 min.getY(),
@@ -268,13 +270,15 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
 
             CompoundTag entityNbt = new CompoundTag();
             entity.saveWithoutId(entityNbt);
-            if (entity instanceof HangingEntity) entityNbt.putBoolean(VS_RELOCATE_TILE, true);
-            // Only when the originals are discarded, as vehicles and passengers keep their UUIDs
-            if (ownedVoxels != null && entity.isVehicle()) entityNbt.putUUID(VS_VEHICLE_UUID, entity.getUUID());
-            entityNbt.putString(
-                "id",
-                BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()
-            );
+            if (ownedVoxels != null && entity instanceof PowerGridWire && !PowerGridCompat.movesWith(entityNbt, ownedVoxels)) {
+                continue;
+            }
+            if (attachment != null) entityNbt.putBoolean(VS_RELOCATE_TILE, true);
+            String type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
+            if (ownedVoxels != null && (entity.isVehicle() || type.equals("fairylights:fastener"))) {
+                entityNbt.putUUID(VS_MOVED_UUID, entity.getUUID());
+            }
+            entityNbt.putString("id", type);
 
             CompoundTag customTag = null;
             if (entity instanceof ICopyableEntity copyable) {
@@ -297,14 +301,21 @@ public abstract class StructureTemplateMixin implements StructureTemplateFillFro
     }
 
     @Unique
+    private static @Nullable BlockPos vs$attachment(Entity entity) {
+        if (entity instanceof HangingEntity hanging) return hanging.getPos();
+        if (entity instanceof ImmersiveDecoration decoration) return decoration.getAttachmentPos();
+        return null;
+    }
+
+    @Unique
     private static boolean vs$isOwnedBy(Entity entity, Set<BlockPos> voxels) {
         if (LoadedMods.getCreate()) {
             Boolean owned = CreateContraptionCapture.isOwnedBy(entity, voxels);
             if (owned != null) return owned;
         }
-        if (entity instanceof HangingEntity hanging) {
-            BlockPos pos = hanging.getPos();
-            return voxels.contains(pos) || voxels.contains(pos.relative(hanging.getDirection().getOpposite()));
+        BlockPos pos = vs$attachment(entity);
+        if (pos != null) {
+            return voxels.contains(pos) || voxels.contains(pos.relative(entity.getDirection().getOpposite()));
         }
         Stream<BlockPos> touchedBlocks = BlockPos.betweenClosedStream(entity.getBoundingBox().inflate(VS_TOUCH_MARGIN));
         return touchedBlocks.anyMatch(voxels::contains);

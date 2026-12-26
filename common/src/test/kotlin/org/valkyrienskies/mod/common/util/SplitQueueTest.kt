@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.valkyrienskies.core.api.ships.ServerShip
+import java.util.function.Consumer
 
 class SplitQueueTest {
     private val queue = SplitQueue()
@@ -43,6 +45,16 @@ class SplitQueueTest {
     }
 
     @Test
+    fun editsDoNotDelayOrDiscardADeferredExplosion() {
+        val impulse = Consumer<ServerShip> {}
+        queue.queue("overworld", 1, 0, after = impulse)
+        queue.queue("overworld", 1, 5)
+        queue.queue("overworld", 1, 0, after = Consumer { error("duplicate impulse") })
+        assertEquals(impulse, queue.tick("overworld").getValue(1).after)
+        assertTrue(queue.tick("overworld").isEmpty())
+    }
+
+    @Test
     fun dimensionsCountDownSeparately() {
         queue.queue("overworld", 1, 0)
         queue.queue("nether", 1, 1)
@@ -59,7 +71,7 @@ class SplitQueueTest {
         bounds.maxX = 9
         queue.queue("overworld", 1, 0)
         val ready = queue.tick("overworld")
-        assertNull(ready.getValue(1))
-        assertEquals(AABBi(-2, 128, 15, 3, 129, 16), ready.getValue(2))
+        assertNull(ready.getValue(1).assemblyBounds)
+        assertEquals(AABBi(-2, 128, 15, 3, 129, 16), ready.getValue(2).assemblyBounds)
     }
 }

@@ -46,11 +46,15 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
     internal fun queueSplit(level: Level, shipId: ShipId?, assemblyBounds: AABBic?) {
         if (shipId == null || shipsWithSuppressedSplitRequests[level]?.contains(shipId) == true) return
         SPLITLOGGER.logger.debug("[split-debug] queueSplit requested: ship=$shipId dim=${level.dimensionId}")
-        splitQueue.queue(level.dimensionId, shipId, VSGameConfig.SERVER.defaultSplitGraceTimer, assemblyBounds)
+        val grace = VSGameConfig.SERVER.defaultSplitGraceTimer
+        val awaitingLoad = grace <= 0 && level is ServerLevel && level.shipObjectWorld.loadedShips.getById(shipId) == null
+        splitQueue.queue(level.dimensionId, shipId, if (awaitingLoad) 1 else grace, assemblyBounds)
     }
 
     fun tick(level: ServerLevel) {
-        for ((shipId, bounds) in splitQueue.tick(level.dimensionId)) split(level, shipId, null, bounds)
+        for ((shipId, request) in splitQueue.tick(level.dimensionId)) {
+            split(level, shipId, request.after, request.assemblyBounds)
+        }
     }
 
     fun split(level: Level, shipId: ShipId, after: Consumer<ServerShip>? = null) {
@@ -61,16 +65,18 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
         val loadedShip: LoadedServerShip = level.shipObjectWorld.loadedShips.getById(shipId) ?: return
         val settings = loadedShip.splitSettings()
         if (!settings.canSplit()) {
-            if (settings.isBusy && after == null) splitQueue.queue(level.dimensionId, shipId, 0)
+            if (settings.isBusy) splitQueue.queue(level.dimensionId, shipId, 0, assemblyBounds, after)
             return
         }
 
         val bounds = assemblyBounds?.takeIf { it == loadedShip.shipAABB }
-        val allBlocks = collectShipBlocks(level, loadedShip, bounds) ?: run {
+        val sections = collectShipSections(level, loadedShip, bounds) ?: run {
             // Give missing chunks time to load before the next scan.
             splitQueue.queue(level.dimensionId, shipId, maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer), bounds)
             return
         }
+        if (sections.areFaceConnected()) return
+        val allBlocks = sections.collectBlocks(includeLight = false)
         if (allBlocks.size <= 1) return
 
         val links = if (LoadedMods.create) steamEngineConnections(level, loadedShip, allBlocks) else emptyMap()

@@ -11,6 +11,18 @@ object LoadedMods {
     @JvmStatic
     val iris by CompatInfo("net.irisshaders.iris.Iris")
 
+    private val nvidiumEnabledField by lazy {
+        try {
+            Class.forName("me.cortex.nvidium.Nvidium", false, LoadedMods::class.java.classLoader).getField("IS_ENABLED")
+        } catch (_: ReflectiveOperationException) {
+            null
+        }
+    }
+
+    @JvmStatic
+    val nvidiumEnabled: Boolean
+        get() = nvidiumEnabledField?.getBoolean(null) ?: false
+
     @JvmStatic
     val weather2 by CompatInfo("weather2.Weather")
 

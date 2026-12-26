@@ -27,6 +27,9 @@ public abstract class MixinShaderFluidSource {
     @Inject(method = "getFragmentSource", at = @At("RETURN"), cancellable = true)
     private void vs$patchFluidFragment(final CallbackInfoReturnable<Optional<String>> cir) {
         cir.setReturnValue(cir.getReturnValue().map(source -> {
+            if ("composite8".equals(name) && getParent() != null) {
+                IterationRpFluidCompat.inspectFog(getParent().getPack(), source);
+            }
             final String complementary = ComplementaryFluidCompat.fragment(name,
                 ComplementaryVolumetrics.fragment(name, ComplementaryFog.fragment(name, source)));
             final String patched = IterationRpFluidCompat.fragment(name, DerivativeFluidCompat.fragment(name,

@@ -41,7 +41,10 @@ object VSGamePackets {
         VsMessages.DISTANT_SHIP.onReceiveFromServer(DistantShips::onShip)
         VsMessages.DISTANT_SHIP_SECTIONS.onReceiveFromServer(DistantShips::onSections)
         VsMessages.DISTANT_SHIP_TRANSFORMS.onReceiveFromServer(DistantShips::onTransforms)
-        VsMessages.REMOVE_DISTANT_SHIPS.onReceiveFromServer(DistantShips::onRemove)
+        VsMessages.REMOVE_DISTANT_SHIPS.onReceiveFromServer {
+            SeamlessChunksManager.get()?.forgetDistantShips(it.shipIds)
+            DistantShips.onRemove(it)
+        }
         VsMessages.FLUID_PARCEL.onReceiveFromServer { packet ->
             Minecraft.getInstance().connection?.let { FluidParcelRenderer.enqueue(packet, it) }
         }
@@ -113,6 +116,7 @@ object VSGamePackets {
         }
 
         // Seamless chunk copying: one handler for the whole game, forwarding to the current connection's manager.
+        VsMessages.SHIP_MODEL_OFFSET.onReceiveFromServer { SeamlessChunksManager.get()?.setModelOffset(it.claim, it.offset) }
         VsMessages.STOP_CHUNK_UPDATES.onReceiveFromServer { SeamlessChunksManager.get()?.onStopUpdates(it) }
         VsMessages.RESTART_CHUNK_UPDATES.onReceiveFromServer { SeamlessChunksManager.get()?.onRestartUpdates(it) }
     }

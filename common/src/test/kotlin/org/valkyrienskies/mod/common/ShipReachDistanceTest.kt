@@ -4,14 +4,18 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import io.mockk.verify
 import net.minecraft.SharedConstants
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.server.Bootstrap
+import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.Vec3
 import org.joml.Matrix4d
+import org.joml.Vector3d
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeAll
@@ -19,6 +23,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.internal.ships.VsiQueryableShipData
+import org.valkyrienskies.mod.common.entity.ShipMountedToData
+import org.valkyrienskies.mod.common.entity.ShipMountedToDataProvider
 
 class ShipReachDistanceTest {
     companion object {
@@ -51,6 +57,31 @@ class ShipReachDistanceTest {
 
     @AfterEach
     fun tearDown() = unmockkStatic(Level::squaredDistanceToPhysicalBlock)
+
+    @Test
+    fun `empty levels need no bed lookup for an unmounted player`() {
+        val player = mockk<LivingEntity>()
+        every { player.level() } returns level
+        every { player.vehicle } returns null
+        every { player.position() } returns Vec3(-1.0, 2.0, 3.0)
+        every { level.allShips.isEmpty() } returns true
+        assertEquals(25.0, player.squaredDistanceToInclShips(2.0, 6.0, 3.0))
+        verify(exactly = 0) { player.isSleeping }
+    }
+
+    @Test
+    fun `distance uses a single mount snapshot`() {
+        val rider = mockk<Entity>()
+        val vehicle = mockk<Entity>(moreInterfaces = arrayOf(ShipMountedToDataProvider::class))
+        val provider = vehicle as ShipMountedToDataProvider
+        every { rider.level() } returns level
+        every { rider.vehicle } returns vehicle
+        every { provider.provideShipMountedToData(rider, null) } returns
+            ShipMountedToData(mockk(), Vector3d(1.0, 2.0, 3.0))
+        every { level.getShipManagingPos(any<Int>(), any<Int>()) } returns null
+        assertEquals(25.0, rider.squaredDistanceToInclShips(4.0, 6.0, 3.0))
+        verify(exactly = 1) { provider.provideShipMountedToData(rider, null) }
+    }
 
     @Test
     fun `reach on a 10x ship is measured to the block face`() {

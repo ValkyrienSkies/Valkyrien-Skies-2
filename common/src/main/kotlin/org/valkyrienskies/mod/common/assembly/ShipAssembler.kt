@@ -31,6 +31,7 @@ import net.minecraft.world.ticks.ScheduledTick
 import org.joml.Matrix4dc
 import org.joml.Quaterniond
 import org.joml.RoundingMode
+import org.joml.Vector2i
 import org.joml.Vector3d
 import org.joml.Vector3i
 import org.valkyrienskies.core.api.ships.LoadedServerShip
@@ -233,6 +234,17 @@ object ShipAssembler {
         }
     }
 
+    private fun restartChunkUpdates(level: ServerLevel, chunks: List<Vector2i>, discarded: Set<ChunkPos>) {
+        val (empty, remaining) = if (discarded.isEmpty()) emptyList<Vector2i>() to chunks
+            else chunks.partition { ChunkPos(it.x, it.y) in discarded }
+        level.players().forEach { player ->
+            with(vsCore.simplePacketNetworking) {
+                if (empty.isNotEmpty()) sendRestartChunkUpdates(empty, player.playerWrapper)
+                if (remaining.isNotEmpty()) sendRestartChunkUpdates(remaining, player.playerWrapper)
+            }
+        }
+    }
+
     private fun discardShip(level: ServerLevel, ship: ServerShip, chunks: Set<ChunkPos>) {
         level.shipObjectWorld.deleteShip(ship)
         for (cp in chunks) level.chunkSource.removeRegionTicket(VSTicketType.SHIP_CHUNK, cp, 0, cp)
@@ -338,12 +350,14 @@ object ShipAssembler {
         )
 
         val claimCenter = toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
+        val destination = destinationCorner(claimCenter, offset)
+        (toShip as VsiServerShip).setAttachmentBeforeLoad(ShipModelOffset.forMove(fromShip, minB, destination))
         val rotation = fromShip?.transform?.shipToWorldRotation?.let { Quaterniond(image).mul(it) } ?: Quaterniond()
         val scaling = Vector3d(scale * oldScale, scale * oldScale, scale * oldScale)
         // Sets the new ship's pose to where the blocks stand now, before they are moved into the shipyard.
         // Items dropped in the new ship's shipyard during the move, like from blocks losing support, then appear in the world where their blocks stood.
-        (toShip as VsiServerShip).unsafeSetKinematics(vsCore.newBodyKinematics(Vector3d(), Vector3d(), vsCore.newBodyTransform(
-            worldOldCenter, rotation, scaling, destinationCorner(claimCenter, offset).toJOMLD().add(offset)
+        toShip.unsafeSetKinematics(vsCore.newBodyKinematics(Vector3d(), Vector3d(), vsCore.newBodyTransform(
+            worldOldCenter, rotation, scaling, destination.toJOMLD().add(offset)
         )))
 
         val (wasSuccessful, _, toCenter) = ValkyrienSkiesMod.platformUtils.withoutBlockSnapshots(level) {
@@ -592,13 +606,9 @@ object ShipAssembler {
                 // ========== Resume Chunk Updates
                 val timeAtExecution = level.server.tickCount
                 // Clients hold the old blocks until the ship is drawn, so resuming only has to follow a tick's block broadcast
+                val discard = toShipWasEmpty && !anyBlockLeft
                 level.server.executeIf({ level.server.tickCount > timeAtExecution }) {
-                    level.players().forEach { player ->
-                        ASSEMBLY_LOGGER.debug("Resuming chunk updates for ${player.name}")
-                        with (vsCore.simplePacketNetworking) {
-                            sendRestartChunkUpdates(chunkPosesJOML, player.playerWrapper)
-                        }
-                    }
+                    restartChunkUpdates(level, chunkPosesJOML, if (discard) destChunks else emptySet())
                 }
                 level.server.executeIf(
                     // This condition will return true if all modified chunks have been both loaded
@@ -633,7 +643,7 @@ object ShipAssembler {
                         }
                     }
 
-                    if (toShipWasEmpty && !anyBlockLeft && level.shipObjectWorld.allShips.getById(toShip!!.id) != null) {
+                    if (discard && level.shipObjectWorld.allShips.getById(toShip!!.id) != null) {
                         level.shipObjectWorld.deleteShip(toShip)
                     }
                 }
@@ -732,6 +742,7 @@ object ShipAssembler {
 
             val toCenter = toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
             val destinationCorner = destinationCorner(toCenter, offset)
+            (toShip as VsiServerShip).setAttachmentBeforeLoad(ShipModelOffset.forMove(fromShip, minB, destinationCorner))
             val (sourceChunks, destChunks) = chunksForMove(blockSet, minB, destinationCorner)
 
             allSourceChunkPoses.addAll(sourceChunks)
@@ -827,6 +838,7 @@ object ShipAssembler {
 
         // Phase 3: Execute all block moves
         val phase3Start = System.currentTimeMillis()
+        val discarded = mutableSetOf<ChunkPos>()
         for (pending in pendingAssemblies) {
             // Cache block states during filtering to avoid double getBlockState calls
             val filteredBlocksWithState = mutableListOf<Pair<BlockPos, BlockState>>()
@@ -838,6 +850,7 @@ object ShipAssembler {
             }
 
             if (filteredBlocksWithState.isEmpty()) {
+                discarded.addAll(pending.destChunks)
                 discardShip(level, pending.toShip, pending.destChunks)
                 continue
             }
@@ -966,6 +979,7 @@ object ShipAssembler {
                 }
 
                 if (filteredBlocks.all { level.getBlockState(it.offset(blockOffset)).isAir }) {
+                    discarded.addAll(pending.destChunks)
                     discardShip(level, pending.toShip, pending.destChunks)
                     continue
                 }
@@ -1003,7 +1017,7 @@ object ShipAssembler {
         }
 
         // Phase 4: ONE batch executeIf callback for ALL ships
-        val destChunkPoses = allDestChunkPoses
+        val destChunkPoses = allDestChunkPoses - discarded
         val timeAtExecution = level.server.tickCount
         level.server.executeIf(
             { level.server.tickCount > timeAtExecution && (destChunkPoses.all(level::isChunkLoadedForVS) || level.server.tickCount - timeAtExecution > 60) }
@@ -1012,11 +1026,7 @@ object ShipAssembler {
                 ASSEMBLY_LOGGER.warn("Batch assembly: timed out waiting for ${destChunkPoses.size} chunks")
             }
             // Resume chunk updates for ALL ships at once
-            level.players().forEach { player ->
-                with(vsCore.simplePacketNetworking) {
-                    sendRestartChunkUpdates(allChunkPosesJOML, player.playerWrapper)
-                }
-            }
+            restartChunkUpdates(level, allChunkPosesJOML, discarded)
             // Batch connectivity updates for all destination chunks
             if (VSCoreConfig.SERVER.sp.enableConnectivity) {
                 for (pos in destChunkPoses) {
@@ -1048,6 +1058,7 @@ object ShipAssembler {
 
     @OptIn(GameTickOnly::class)
     fun deleteShip(level: ServerLevel, ship: ServerShip, deleteBlocks: Boolean, dropBlocks: Boolean): Int {
+        if (level.shipObjectWorld.allShips.getById(ship.id) == null) return 0
         FractionalFluidLifecycle.releaseShip(level, ship)
         (ship as? LoadedServerShip)?.splitSettings()?.hold().use {
             if (deleteBlocks) {

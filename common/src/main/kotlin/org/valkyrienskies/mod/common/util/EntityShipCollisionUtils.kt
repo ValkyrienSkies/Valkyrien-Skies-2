@@ -145,7 +145,8 @@ object EntityShipCollisionUtils {
         if (level is ServerLevel || (level.isClientSide && level is ClientLevel)) {
             // The player's own tick count: a new client level's game time jumps when the server's time arrives
             val currentTick = entity.tickCount.toLong()
-            if (level.isClientSide && level is ClientLevel && !level.shipObjectWorld.isSyncedWithServer) {
+            if (level.isClientSide && level is ClientLevel && vsCore.networkHost.clientSessionActive &&
+                !level.shipObjectWorld.isSyncedWithServer) {
                 return shouldBlockPlayerForClientShipSync(entity, currentTick)
             }
 
@@ -219,7 +220,9 @@ object EntityShipCollisionUtils {
         for (ship in level.shipObjectWorld.loadedShips.getIntersecting(worldBox, level.dimensionId)) {
             val pieces = level.allShips.getSplitPieces(ship.id)
             fun overlaps(toShip: Matrix4dc, piece: ShipPhysicalPiece?): Boolean {
-                val local = worldBox.transform(toShip, AABBd()).toMinecraft()
+                val local = BugFixUtil.shipCollisionBounds(
+                    worldBox.transform(toShip, AABBd()).toMinecraft(), ship.shipAABB
+                ) ?: return false
                 var query: ShipCollisionQuery? = null
                 var shapes: ShipCollisionQuery.ShipShapes? = null
                 for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
@@ -365,8 +368,9 @@ object EntityShipCollisionUtils {
                 }
                 continue
             }
-            val local = feet.transform(ship.worldToShip, AABBd()).toMinecraft()
-            if (BugFixUtil.isCollisionBoxTooBig(local)) continue
+            val local = BugFixUtil.shipCollisionBounds(
+                feet.transform(ship.worldToShip, AABBd()).toMinecraft(), ship.shipAABB
+            ) ?: continue
             val query = ShipCollisionQuery()
             val shapes = query.addShip(ship.shipToWorld)
             for (shape in level.getBlockCollisions(entity, local)) shape.forAllBoxes(shapes::addBox)
@@ -521,6 +525,7 @@ object EntityShipCollisionUtils {
         entityBoundingBox: AABB,
         world: Level
     ): Vec3 {
+        if (world.shipObjectWorld.loadedShips.isEmpty()) return movement
         val sweptBox = entityBoundingBox.expandTowards(movement).inflate(1.0e-7)
         val candidates = world.getEntities(entity, sweptBox) { other ->
             if (entity != null && !entity.canCollideWith(other)) return@getEntities false
@@ -598,8 +603,8 @@ object EntityShipCollisionUtils {
             }
             val transform = ship.transform
             worldBox.transform(transform.worldToShip, localBox)
-            val localBounds = localBox.toMinecraft()
-            if (BugFixUtil.isCollisionBoxTooBig(localBounds) || !mayShipIntersectLocalAabb(ship, localBox)) {
+            val localBounds = BugFixUtil.shipCollisionBounds(localBox.toMinecraft(), ship.shipAABB) ?: continue
+            if (!mayShipIntersectLocalAabb(ship, localBox)) {
                 continue
             }
             val shapes = query.addShip(transform.shipToWorld)
@@ -648,15 +653,14 @@ object EntityShipCollisionUtils {
             }
             val shipTransform = shipObject.transform
             entityBoxWithMovementJoml.transform(shipTransform.worldToShip, entityBoundingBoxInShipCoordinates)
-            if (BugFixUtil.isCollisionBoxTooBig(entityBoundingBoxInShipCoordinates.toMinecraft())) {
-                // Box too large, skip it
-                continue
-            }
+            val localBounds = BugFixUtil.shipCollisionBounds(
+                entityBoundingBoxInShipCoordinates.toMinecraft(), shipObject.shipAABB
+            ) ?: continue
             if (!mayShipIntersectLocalAabb(shipObject, entityBoundingBoxInShipCoordinates)) {
                 continue
             }
             val columns = ShipCollisionColumns()
-            for (shape in world.getBlockCollisions(entity, entityBoundingBoxInShipCoordinates.toMinecraft())) {
+            for (shape in world.getBlockCollisions(entity, localBounds)) {
                 shape.forAllBoxes(columns)
             }
             for (box in columns.boxes) {
@@ -679,14 +683,15 @@ object EntityShipCollisionUtils {
         if (!piece.worldBounds.intersectsAABB(bounds)) return
         val local = AABBd(bounds).intersection(piece.worldBounds).transform(piece.worldToShip).toMinecraft()
         if (BugFixUtil.isCollisionBoxTooBig(local)) return
+        val columns = ShipCollisionColumns()
         for (shape in level.getBlockCollisions(entity, local.inflate(1e-7))) {
-            shape.forAllBoxes { x0,y0,z0,x1,y1,z1 ->
-                val box = AABBd(x0,y0,z0,x1,y1,z1)
-                when (ClippedShipBox.classify(box, piece)) {
-                    ClippedShipBox.Location.RETAINED -> whole(box)
-                    ClippedShipBox.Location.CUT -> ClippedShipBox.clip(box, piece)?.takeIf { it.intersects(bounds) }?.let(accept)
-                    ClippedShipBox.Location.REMOVED -> Unit
-                }
+            shape.forAllBoxes(columns)
+        }
+        for (box in columns.boxes) {
+            when (ClippedShipBox.classify(box, piece)) {
+                ClippedShipBox.Location.RETAINED -> whole(box)
+                ClippedShipBox.Location.CUT -> ClippedShipBox.clip(box, piece)?.takeIf { it.intersects(bounds) }?.let(accept)
+                ClippedShipBox.Location.REMOVED -> Unit
             }
         }
     }

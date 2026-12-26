@@ -7,7 +7,6 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.block.entity.SculkCatalystBlockEntity.CatalystListener;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.gameevent.GameEventDispatcher;
@@ -20,7 +19,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
-import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 
 @Mixin(GameEventDispatcher.class)
 public abstract class MixinGameEventDispatcher {
@@ -54,18 +52,9 @@ public abstract class MixinGameEventDispatcher {
             final boolean sameShip = sourceShip != null && sourceShip.getId() == ship.getId();
             final List<GameEvent.ListenerInfo> queue = new ArrayList<>();
             final GameEventListenerRegistry.ListenerVisitor visitor = (listener, listenerPos) -> {
-                final boolean catalyst = gameEvent == GameEvent.ENTITY_DIE && listener instanceof CatalystListener;
-                final Vec3 source;
-                if (sameShip) {
-                    source = position;
-                } else if (catalyst) {
-                    source = VectorConversionsMCKt.toMinecraft(
-                        ship.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(worldPos)));
-                } else {
-                    source = worldPos;
-                }
+                final Vec3 source = sameShip ? position : worldPos;
                 if (listener.getDeliveryMode() == GameEventListener.DeliveryMode.BY_DISTANCE) {
-                    final Vec3 receiver = sameShip || catalyst ? listenerPos : VSGameUtilsKt.toWorldCoordinates(ship, listenerPos);
+                    final Vec3 receiver = sameShip ? listenerPos : VSGameUtilsKt.toWorldCoordinates(ship, listenerPos);
                     queue.add(new GameEvent.ListenerInfo(gameEvent, source, context, listener, receiver));
                 } else {
                     listener.handleGameEvent(level, gameEvent, context, source);

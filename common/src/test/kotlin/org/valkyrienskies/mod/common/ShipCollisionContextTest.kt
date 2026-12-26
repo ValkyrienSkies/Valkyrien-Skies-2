@@ -21,6 +21,9 @@ import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.core.internal.ships.VsiQueryableShipData
+import org.valkyrienskies.mod.common.util.EntityDraggingInformation
+import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
+import kotlin.math.sin
 
 class ShipCollisionContextTest {
     companion object {
@@ -36,12 +39,14 @@ class ShipCollisionContextTest {
     private val level = mockk<Level>()
     private val ship = mockk<Ship>()
     private val ships = mockk<VsiQueryableShipData<Ship>>()
-    private val entity = mockk<Entity>()
+    private val entity = mockk<Entity>(moreInterfaces = arrayOf(IEntityDraggingInformationProvider::class))
+    private val drag = EntityDraggingInformation()
     private val bounds = AABB(-.3, 84.0, -.3, .3, 85.8, .3)
 
     @BeforeEach
     fun setUp() {
         mockkStatic(::collisionBottomInBlockSpace)
+        every { (entity as IEntityDraggingInformationProvider).draggingInformation } returns drag
         every { entity.level() } returns level
         every { entity.position() } returns Vec3(0.0, 84.0, 0.0)
         every { entity.blockPosition() } returns BlockPos(0, 84, 0)
@@ -73,6 +78,30 @@ class ShipCollisionContextTest {
         assertEquals(129.0, collisionBottomInBlockSpace(entity, cell, 84.0), 1e-6)
         every { ship.worldToShip } returns localFrame(85.8, Math.PI).invert()
         assertEquals(129.0, collisionBottomInBlockSpace(entity, cell, 84.0), 1e-6)
+    }
+
+    @Test
+    fun `overhang beyond the uphill edge does not put the feet inside the block`() {
+        val tilt = Math.toRadians(1.0)
+        val frame = localFrame(84.0 - .5 * sin(tilt), tilt).translateLocal(-.25, 0.0, 0.0)
+        every { ship.worldToShip } returns frame.invert()
+        assertEquals(129.0, collisionBottomInBlockSpace(entity, cell, 84.0), 1e-6)
+        assertEquals(129.0 - .08 / Math.cos(tilt), collisionBottomInBlockSpace(entity, cell, 83.92), 1e-6)
+    }
+
+    @Test
+    fun `drag uses the starting pose only for the carrying ship`() {
+        val tilted = localFrame(84.0, Math.toRadians(2.0)).invert()
+        every { ship.worldToShip } returns tilted
+        drag.lastShipStoodOn = 1L
+        drag.dragStartTransform = localFrame(84.0).invert()
+        assertEquals(129.0, collisionBottomInBlockSpace(entity, cell, 84.0), 1e-6)
+        val after = 129.0 - .3 * sin(Math.toRadians(2.0))
+        drag.lastShipStoodOn = 2L
+        assertEquals(after, collisionBottomInBlockSpace(entity, cell, 84.0), 1e-6)
+        drag.lastShipStoodOn = 1L
+        drag.dragStartTransform = null
+        assertEquals(after, collisionBottomInBlockSpace(entity, cell, 84.0), 1e-6)
     }
 
     @Test

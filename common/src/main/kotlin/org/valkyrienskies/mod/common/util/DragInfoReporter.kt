@@ -7,8 +7,19 @@ import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.vsCore
 
 object DragInfoReporter {
-    val shipDragValues = Long2ObjectOpenHashMap<Vector3dc>()
-    val shipLiftValues = Long2ObjectOpenHashMap<Vector3dc>()
+    class Snapshot(size: Int) {
+        val drag = Long2ObjectOpenHashMap<Vector3dc>(size)
+        val lift = Long2ObjectOpenHashMap<Vector3dc>(size)
+    }
+
+    private val empty = Snapshot(0)
+
+    @Volatile
+    var snapshot = empty
+        private set
+
+    val shipDragValues get() = snapshot.drag
+    val shipLiftValues get() = snapshot.lift
 
     fun tick(level: ServerLevel) {
         // We don't sync this data on servers, so don't bother calculating it
@@ -16,20 +27,19 @@ object DragInfoReporter {
 
         // We use another class to guard the loading of Minecraft to singleplayer only
         if (!DragInfoReporterClient.isHitboxesEnabled()) {
-            if (!shipDragValues.isEmpty()) {
-                shipDragValues.clear()
-                shipLiftValues.clear()
-            }
+            snapshot = empty
             return
         }
         if (level !== level.server.overworld()) {
             return
         }
-        shipDragValues.clear()
-        shipLiftValues.clear()
-        level.shipObjectWorld.loadedShips.forEach { ship ->
-            shipDragValues.put(ship.id, ship.dragController!!.getDragForce())
-            shipLiftValues.put(ship.id, ship.dragController!!.getLiftForce())
+        val ships = level.shipObjectWorld.loadedShips
+        val next = Snapshot(ships.size)
+        ships.forEach { ship ->
+            val controller = ship.dragController ?: return@forEach
+            next.drag.put(ship.id, controller.getDragForce())
+            next.lift.put(ship.id, controller.getLiftForce())
         }
+        snapshot = next
     }
 }

@@ -32,6 +32,14 @@ public final class ContraptionColliderTransform {
         return new Vec3(0.0, correction.lengthSqr() / correction.y, 0.0);
     }
 
+    public static Vec3 playerPlatformMotion(final Vec3 motion, final Ship ship) {
+        if (motion.y == 0.0) return motion;
+        final Vector3d up = ship.getWorldToShip().transformDirection(new Vector3d(0.0, 1.0, 0.0));
+        if (up.y < up.length() * MIN_WALKABLE_NORMAL_Y) return motion;
+        final double rise = motion.y / up.y;
+        return new Vec3(motion.x - rise * up.x, 0.0, motion.z - rise * up.z);
+    }
+
     private static Vec3 transformMotion(final Vec3 motion, @Nullable final Ship from, @Nullable final Ship to) {
         if (from == to) return motion;
         final Vector3d direction = toJOML(motion);

@@ -51,6 +51,7 @@ import org.valkyrienskies.mod.common.util.ShipBoxOverlap;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
 import org.valkyrienskies.mod.mixinducks.world.level.block.ShipTouchableBlock;
+import org.valkyrienskies.mod.util.BugFixUtil;
 
 @Mixin(Entity.class)
 public abstract class MixinEntity implements IEntityDraggingInformationProvider {
@@ -101,11 +102,12 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
         for (final Ship ship : VSGameUtilsKt.getShipsIntersecting(level, touchingBox)) {
             final AABBd inShipBB = boundingBox.transform(ship.getShipTransform().getWorldToShipMatrix(), temp);
             vs$checkTouching(ship, inShipBB);
-            if (!ship.getWorldAABB().intersectsAABB(boundingBox)
+            final AABB clipped = BugFixUtil.shipCollisionBounds(inShipBB, ship.getShipAABB());
+            if (clipped == null || !ship.getWorldAABB().intersectsAABB(boundingBox)
                 || !EntityShipCollisionUtils.mayShipIntersectLocalAabb(ship, inShipBB)) {
                 continue;
             }
-            vs$checkInside(ship, inShipBB);
+            vs$checkInside(ship, clipped);
         }
     }
 
@@ -141,7 +143,7 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
     }
 
     @Unique
-    private void vs$checkInside(final Ship ship, final AABBd aABB) {
+    private void vs$checkInside(final Ship ship, final AABB aABB) {
         final Entity self = Entity.class.cast(this);
         final BlockPos blockPos = BlockPos.containing(aABB.minX + 0.001, aABB.minY + 0.001, aABB.minZ + 0.001);
         final BlockPos blockPos2 = BlockPos.containing(aABB.maxX - 0.001, aABB.maxY - 0.001, aABB.maxZ - 0.001);

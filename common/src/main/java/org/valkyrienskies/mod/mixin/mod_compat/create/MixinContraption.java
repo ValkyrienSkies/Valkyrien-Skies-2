@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
 import com.simibubi.create.content.contraptions.Contraption;
 import com.simibubi.create.content.contraptions.bearing.BearingContraption;
+import com.simibubi.create.content.contraptions.bearing.ClockworkContraption;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -57,7 +58,7 @@ public class MixinContraption {
 
         var splitHandler = ValkyrienSkiesMod.getSplitHandler();
         splitHandler.withoutQueuingSplits(serverLevel, shipIds, () -> original.call(level, offset));
-        if ((Object) this instanceof BearingContraption) {
+        if ((Object) this instanceof BearingContraption || (Object) this instanceof ClockworkContraption) {
             for (long shipId : shipIds) splitHandler.queueSplit(serverLevel, shipId);
         }
     }

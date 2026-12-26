@@ -19,7 +19,6 @@ import org.valkyrienskies.mod.common.render.batched.ShipPieceRenderFrames;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.BlockHitResult;
@@ -35,11 +34,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.internal.world.VsiClientShipWorld;
-import org.valkyrienskies.core.internal.world.VsiPipeline;
+import org.valkyrienskies.mod.client.debug.ShipDebugRenderer;
 import org.valkyrienskies.mod.client.network.VsNetworkClient;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientCreator;
 import org.valkyrienskies.mod.common.IShipObjectWorldClientProvider;
-import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager;
 import org.valkyrienskies.mod.common.fluid.FloodedFluidClientCache;
@@ -53,6 +51,7 @@ import org.valkyrienskies.mod.common.networking.ClientShipMovement;
 import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
+import org.valkyrienskies.mod.compat.flywheel.ShipEmbeddingManager;
 import org.valkyrienskies.mod.mixinducks.client.MinecraftDuck;
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck;
 
@@ -67,10 +66,6 @@ public abstract class MixinMinecraft
 
     @Shadow
     private boolean pause;
-
-    @Shadow
-    @Nullable
-    public abstract IntegratedServer getSingleplayerServer();
 
     @Shadow
     public ClientLevel level;
@@ -129,7 +124,7 @@ public abstract class MixinMinecraft
         final VsiClientShipWorld shipObjectWorldCopy = shipObjectWorld;
 
         if (shipObjectWorldCopy == null) {
-            if (lastLog + 5000 < System.currentTimeMillis()) {
+            if (level != null && lastLog + 5000 < System.currentTimeMillis()) {
                 lastLog = System.currentTimeMillis();
                 log.warn("Requested getShipObjectWorld() but failed returning dummy world",
                     new IllegalStateException("shipObjectWorld is null"));
@@ -195,24 +190,10 @@ public abstract class MixinMinecraft
         VsNetworkClient.flush();
     }
 
-    @Inject(
-        method = "runTick",
-        at = @At(value = "TAIL")
-    )
-    public void setGamePause(final boolean pauseOnly, final CallbackInfo ci) {
-        final IShipObjectWorldServerProvider provider = (IShipObjectWorldServerProvider) getSingleplayerServer();
-        if (provider != null) {
-            final VsiPipeline pipeline = provider.getVsPipeline();
-            if (pipeline != null) {
-                pipeline.setArePhysicsRunning(!this.pause);
-            }
-        }
-    }
-
     @Override
     public void createShipObjectWorldClient() {
         if (shipObjectWorld != null) {
-            throw new IllegalStateException("shipObjectWorld was not null when it should be null?");
+            vs$clearShipWorld();
         }
         shipObjectWorld = ValkyrienSkiesMod
             .getVsCoreClient()
@@ -241,12 +222,20 @@ public abstract class MixinMinecraft
     )
     private void postClearLevel(final CallbackInfo ci) {
         VsNetworkClient.detach();
+        vs$clearShipWorld();
+    }
+
+    @Unique
+    private void vs$clearShipWorld() {
         ClientShipMovement.INSTANCE.clear();
         ShipPieceRenderFrames.clear();
         FluidParcelRenderer.clear();
         ClientFluidTypes.clear();
-        org.valkyrienskies.mod.client.debug.ShipDebugRenderer.clear();
+        ShipDebugRenderer.clear();
         DistantShips.onDisconnect();
+        if (LoadedMods.getFlywheel() == FlywheelVersion.V1) {
+            ShipEmbeddingManager.INSTANCE.unloadAllShip();
+        }
         if (shipObjectWorld != null) {
             deleteShipObjectWorldClient();
         } else {

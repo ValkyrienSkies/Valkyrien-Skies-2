@@ -23,7 +23,9 @@ import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
 import org.valkyrienskies.core.api.util.GameTickOnly
 import org.valkyrienskies.core.api.util.PhysTickOnly
+import org.valkyrienskies.core.api.world.PhysLevel
 import org.valkyrienskies.core.api.world.properties.DimensionId
+import org.valkyrienskies.core.internal.world.VsiPhysicsTicks
 import org.valkyrienskies.core.internal.VsiCore
 import org.valkyrienskies.core.internal.VsiCoreClient
 import org.valkyrienskies.mod.api.BlockEntityPhysicsListener
@@ -40,6 +42,7 @@ import org.valkyrienskies.mod.common.debug.ShipDebugMetadata
 import org.valkyrienskies.mod.common.entity.ShipMountingEntity
 import org.valkyrienskies.mod.common.entity.VSPhysicsEntity
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
+import org.valkyrienskies.mod.common.assembly.ShipModelOffset
 import org.valkyrienskies.mod.common.assembly.ShipWelder
 import org.valkyrienskies.mod.common.jackson.BlockPosDeserializer
 import org.valkyrienskies.mod.common.jackson.BlockPosKeyDeserializer
@@ -66,6 +69,7 @@ import org.valkyrienskies.mod.compat.LoadedMods
 import org.valkyrienskies.mod.compat.immersiveportals.ImmersiveShipPortals
 import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
+import org.valkyrienskies.mod.util.MixedDistanceTracker
 import org.valkyrienskies.mod.util.PlatformUtils
 import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
@@ -96,7 +100,7 @@ object ValkyrienSkiesMod {
     lateinit var TEST_THRUSTER_BLOCK_ENTITY_TYPE: BlockEntityType<TestThrusterBlockEntity>
     lateinit var TEST_ANTIGRAV_BLOCK_ENTITY_TYPE: BlockEntityType<TestAntigravBlockEntity>
 
-    private val dimensionalGTPAs: HashMap<DimensionId, GameToPhysicsAdapter> = HashMap()
+    private val dimensionalGTPAs = ConcurrentHashMap<DimensionId, GameToPhysicsAdapter>()
 
     val VS_CREATIVE_TAB = ResourceKey.create(Registries.CREATIVE_MODE_TAB, ResourceLocation("valkyrienskies"))
 
@@ -154,6 +158,7 @@ object ValkyrienSkiesMod {
     @OptIn(PhysTickOnly::class, GameTickOnly::class)
     fun init() {
         val core = this.vsCore
+        if (System.getProperty("vs.traceMixedDistances").toBoolean()) MixedDistanceTracker.enable()
 
         ShipPortalRegistry.init()
         if (LoadedMods.immersivePortals) ImmersiveShipPortals.init()
@@ -175,6 +180,7 @@ object ValkyrienSkiesMod {
 
         core.registerAttachment(ShipSettings::class.java)
         core.registerAttachment(ShipDebugMetadata::class.java)
+        core.registerAttachment(ShipModelOffset::class.java)
         core.registerAttachment(SeatedControllingPlayer::class.java) {
             useLegacySerializer()
         }
@@ -194,8 +200,8 @@ object ValkyrienSkiesMod {
             event.ship.setAttachment(BuoyancyHandlerAttachment())
             event.ship.setAttachment(WorldBorderAttachment())
             event.ship.setAttachment(VoidAttachment())
-            event.ship.getAttachment(CollisionDisablerAttachment::class.java)?.markDirty(event.ship.id)
-            val level = currentServer?.getLevelFromDimensionId(event.ship.chunkClaimDimension)
+            event.ship.getAttachment(CollisionDisablerAttachment::class.java)?.markDirty()
+            val level = currentServer?.allLevels?.firstOrNull { it.dimensionId == event.ship.chunkClaimDimension }
             // Maybe we should perf test this?
             level?.let {
                 CollisionDisablerAttachment.GroundBodyIdHolder.dimensionToGroundBodyIdImmutable = level.shipObjectWorld.dimensionToGroundBodyIdImmutable
@@ -229,16 +235,14 @@ object ValkyrienSkiesMod {
             }
         }
         VSGameEvents.serverStopped.on {
+            dimensionalGTPAs.clear()
+            entityPhysListeners.clear()
             blockEntityPhysListeners.clear()
         }
 
         core.physTickEvent.on { event ->
             ShipWelder.physTick(event.world)
-            dimensionalGTPAs.forEach { dimensionId, gameTickForceApplier ->
-                if (event.world.dimension == dimensionId) {
-                    gameTickForceApplier.physTick(event.world, event.delta)
-                }
-            }
+            dimensionalGTPAs[event.world.dimension]?.physTick(event.world, event.delta)
             blockEntityPhysListeners.getOrPut(event.world.dimension, { ConcurrentHashMap() }).forEach { pos, infoPair ->
                 val shipId = infoPair.first
                 val listener = infoPair.second
@@ -265,6 +269,16 @@ object ValkyrienSkiesMod {
         }
 
 
+    }
+
+    @JvmStatic
+    fun finishGameTick(ticks: VsiPhysicsTicks) {
+        val coalesce = ticks.frozen || ticks.targetRate < 20
+        dimensionalGTPAs.values.forEach { it.finishGameTick(coalesce) }
+    }
+
+    internal fun onFrozenPhysicsTick(level: PhysLevel) {
+        dimensionalGTPAs[level.dimension]?.applyChanges(level, frozen = true)
     }
 
     @JvmStatic

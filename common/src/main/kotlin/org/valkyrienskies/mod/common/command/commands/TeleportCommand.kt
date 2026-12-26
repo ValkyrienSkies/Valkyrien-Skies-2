@@ -10,6 +10,7 @@ import net.minecraft.network.chat.Component.translatable
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.ShipTeleportData
 import org.valkyrienskies.core.api.world.ServerShipWorld
+import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.mod.common.command.arguments.RelativeVector3Argument
 import org.valkyrienskies.mod.common.command.arguments.ShipArgument
 import org.valkyrienskies.mod.common.command.getMessage
@@ -29,7 +30,7 @@ object TeleportCommand {
     internal fun teleportShips(world: ServerShipWorld, ships: Collection<ServerShip>, data: ShipTeleportData) {
         for (ship in ships) {
             try {
-                vsCore.teleportShip(world, ship, data)
+                (world as VsiServerShipWorld).teleportShipOrThrow(ship, data)
             } catch (ex: IllegalArgumentException) {
                 throw SimpleCommandExceptionType(
                     translatable(TELEPORT_FAILED, ship.slug ?: ship.id.toString(), ex.message.orEmpty())

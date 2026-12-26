@@ -6,7 +6,7 @@ in vec3 Position;
 in vec4 Color;
 in vec2 UV0;
 in ivec2 UV2;
-#if defined(VS_BATCHED_SPECIALIZED) && (defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING))
+#if !defined(VS_BATCHED_SPECIALIZED) || defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING)
 in vec3 Normal;
 #endif
 
@@ -48,7 +48,7 @@ flat out float v_Fullbright;   // 1.0 if the quad was baked emissive (UV2 == FUL
 #if !defined(VS_BATCHED_SPECIALIZED) || defined(VS_BETTER_SHADING)
 flat out float v_IsShaded;     // 1 for shaded faces.
 #endif
-#if defined(VS_BATCHED_SPECIALIZED) && (defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING))
+#if !defined(VS_BATCHED_SPECIALIZED) || defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_SHADOWS) || defined(VS_BETTER_SHADING)
 out vec3 v_InWorldNormal;
 #endif
 
@@ -95,7 +95,9 @@ void main() {
 #endif
 
 #if !defined(VS_BATCHED_SPECIALIZED)
-    v_CameraRelWorldPos = (vs_shipLocalToCameraRel() * vec4(pos, 1.0)).xyz;
+    mat4 localToCameraRel = vs_shipLocalToCameraRel();
+    v_InWorldNormal = mat3(localToCameraRel) * Normal;
+    v_CameraRelWorldPos = (localToCameraRel * vec4(pos, 1.0)).xyz;
     v_BakedLightCoord = clamp(vec2(UV2) / 256.0, vec2(1.0 / 32.0), vec2(31.0 / 32.0));
     v_Fullbright = (UV2.x >= 240 && UV2.y >= 240) ? 1.0 : 0.0;
     vertexColor = vec4(Color.rgb, Color.a == 0.0 ? 1.0 : Color.a);

@@ -52,6 +52,8 @@ object ShipNaturalSpawner {
         spawnPassive: Boolean
     ) {
         if (!VSGameConfig.SERVER.allowMobSpawns) return
+        val ships = level.shipObjectWorld.loadedShips
+        if (ships.isEmpty()) return
 
         val invoker = spawnState as NaturalSpawnerSpawnStateInvoker
         val chunkPos = chunk.pos
@@ -93,7 +95,7 @@ object ShipNaturalSpawner {
         val spawnInterval = VSGameConfig.SERVER.Performance.shipMobSpawnIntervalTicks
         val gameTime = level.gameTime
 
-        for (ship in level.shipObjectWorld.loadedShips.getIntersecting(column, level.dimensionId)) {
+        for (ship in ships.getIntersecting(column, level.dimensionId)) {
             if (spawnInterval > 1 &&
                 Math.floorMod(gameTime + ship.id, spawnInterval.toLong()) != 0L
             ) continue

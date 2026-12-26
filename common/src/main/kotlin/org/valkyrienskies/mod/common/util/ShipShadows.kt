@@ -3,6 +3,7 @@ package org.valkyrienskies.mod.common.util
 import net.minecraft.core.BlockPos
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.BlockGetter
+import net.minecraft.world.level.Level
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.phys.Vec3
 import org.joml.Vector3d
@@ -14,11 +15,36 @@ import org.valkyrienskies.mod.common.shipObjectWorld
 import java.util.WeakHashMap
 
 object ShipShadows {
-    private data class Cache(var tick: Long, val values: MutableMap<BlockPos, Int> = HashMap())
-    private val caches = WeakHashMap<ServerLevel, Cache>()
+    private class Cache {
+        var tick = Long.MIN_VALUE
+        var shipCount = -1
+        var top = 0.0
+        val values = HashMap<BlockPos, Int>()
+    }
+
+    private val caches = WeakHashMap<Level, Cache>()
 
     @JvmStatic
+    @Synchronized
     fun clear() = caches.clear()
+
+    @Synchronized
+    private fun cacheFor(level: Level): Cache {
+        val cache = caches.getOrPut(level) { Cache() }
+        val ships = level.shipObjectWorld.loadedShips
+        if (cache.tick != level.gameTime || cache.shipCount != ships.size) {
+            cache.values.clear()
+            cache.tick = level.gameTime
+            cache.shipCount = ships.size
+            cache.top = level.maxBuildHeight.toDouble()
+            for (ship in ships) if (ship.chunkClaimDimension == level.dimensionId) {
+                cache.top = maxOf(cache.top, ship.worldAABB.maxY() + 1.0)
+            }
+        }
+        return cache
+    }
+
+    fun skyTraceTop(level: Level) = cacheFor(level).top
 
     fun traceOpaque(getter: BlockGetter, start: Vec3, end: Vec3, loaded: (BlockPos) -> Boolean): Boolean {
         return BlockGetter.traverseBlocks(start, end, getter, { world, cell ->
@@ -33,23 +59,18 @@ object ShipShadows {
     fun skyBrightness(level: ServerLevel, pos: BlockPos, original: Int): Int {
         if (!VSGameConfig.SERVER.ShipInteractions.shipShadows || original <= 0 ||
             !level.dimensionType().hasSkyLight()) return original
-        val cache = caches.getOrPut(level) { Cache(level.gameTime) }
-        if (cache.tick != level.gameTime || cache.values.size > 16384) {
-            cache.values.clear()
-            cache.tick = level.gameTime
-        }
-        return cache.values.getOrPut(pos.immutable()) { calculate(level, pos) }.coerceAtMost(original)
+        val cache = cacheFor(level)
+        if (cache.values.size > 16384) cache.values.clear()
+        return cache.values.getOrPut(pos.immutable()) { calculate(level, pos, cache.top) }.coerceAtMost(original)
     }
 
-    private fun calculate(level: ServerLevel, pos: BlockPos): Int {
+    private fun calculate(level: ServerLevel, pos: BlockPos, top: Double): Int {
         val owner = level.getShipManagingPos(pos)
         val world = Vector3d(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5)
         owner?.shipToWorld?.transformPosition(world)
         val worldPos = BlockPos.containing(world.x, world.y, world.z)
         var sky = level.lightEngine.getLayerListener(LightLayer.SKY).getLightValue(worldPos)
         val ships = level.shipObjectWorld.loadedShips
-        var top = level.maxBuildHeight.toDouble()
-        for (ship in ships) if (ship.chunkClaimDimension == level.dimensionId) top = maxOf(top, ship.worldAABB.maxY() + 1.0)
         if (world.y >= top || sky <= 0) return sky
         val column = AABBd(world.x - 0.001, world.y + 0.01, world.z - 0.001,
             world.x + 0.001, top, world.z + 0.001)

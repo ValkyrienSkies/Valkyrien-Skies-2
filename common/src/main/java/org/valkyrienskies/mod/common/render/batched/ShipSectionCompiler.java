@@ -19,10 +19,13 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.SimpleBakedModel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -35,6 +38,7 @@ import org.valkyrienskies.mod.compat.iris.IrisCompat;
 
 public final class ShipSectionCompiler implements AutoCloseable {
 
+    private static final Direction[] FACES = Direction.values();
     static final int LAYER_COUNT = ShipSectionMesh.CHUNK_LAYERS.length;
 
     static final class SectionUpload {
@@ -74,8 +78,8 @@ public final class ShipSectionCompiler implements AutoCloseable {
 
     private final ChunkBufferBuilderPack buffers = new ChunkBufferBuilderPack();
     private final RandomSource random = RandomSource.create();
+    private final BlockPos.MutableBlockPos adjacent = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos scratchPos = new BlockPos.MutableBlockPos();
-    private final ShipShadeRemovingGetter shadeRemovingView = new ShipShadeRemovingGetter();
     private final OffsetVertexConsumer offsetConsumer = new OffsetVertexConsumer();
     private final PoseStack poseStack = new PoseStack();
     private final boolean[] startedMerged = new boolean[LAYER_COUNT];
@@ -94,7 +98,8 @@ public final class ShipSectionCompiler implements AutoCloseable {
     void compileSectionsIntoMesh(final ClientLevel level, final BlockRenderDispatcher dispatcher,
         final ClientShip ship, final ShipBiomeTintCache biomeTints, final LongIterable sectionPositions,
         final ShipMesh mesh, final AnimatedSpriteIndex spriteIndex) {
-        compileSectionsIntoMesh(level, dispatcher, shadeRemovingView.forShip(level, ship, biomeTints),
+        final var view = new ShipShadeRemovingGetter().forShip(level, ship, biomeTints);
+        compileSectionsIntoMesh(level, dispatcher, view,
             biomeTints, secPos -> loadedSection(level, secPos), sectionPositions, mesh, spriteIndex);
     }
 
@@ -146,7 +151,7 @@ public final class ShipSectionCompiler implements AutoCloseable {
         return compiled;
     }
 
-    private static LevelChunkSection loadedSection(final ClientLevel level, final long secPos) {
+    static LevelChunkSection loadedSection(final ClientLevel level, final long secPos) {
         final LevelChunk chunk = level.getChunk(SectionPos.x(secPos), SectionPos.z(secPos));
         final int sectionIndex = level.getSectionIndexFromSectionY(SectionPos.y(secPos));
         final LevelChunkSection[] allSections = chunk.getSections();
@@ -154,6 +159,27 @@ public final class ShipSectionCompiler implements AutoCloseable {
             return null;
         }
         return allSections[sectionIndex];
+    }
+
+    private boolean hasOnlyCulledFaces(final BlockRenderDispatcher dispatcher, final BlockAndTintGetter view,
+        final BlockState state, final BlockPos pos) {
+        if (state.getBlock().getClass() != Block.class || !state.isSolidRender(view, pos)) return false;
+        final var model = dispatcher.getBlockModel(state);
+        return model.getClass() == SimpleBakedModel.class && model.getQuads(state, null, random).isEmpty();
+    }
+
+    private boolean isInterior(final BlockAndTintGetter view, final LevelChunkSection section,
+        final BlockState state, final int x, final int y, final int z) {
+        for (final Direction face : FACES) {
+            final int nx = x + face.getStepX();
+            final int ny = y + face.getStepY();
+            final int nz = z + face.getStepZ();
+            final BlockState neighbor = ((nx | ny | nz) & ~15) == 0
+                ? section.getBlockState(nx, ny, nz)
+                : view.getBlockState(adjacent.setWithOffset(scratchPos, face));
+            if (neighbor != state) return false;
+        }
+        return true;
     }
 
     private void compileAndUploadSection(final ClientLevel level, final BlockRenderDispatcher dispatcher,
@@ -179,6 +205,8 @@ public final class ShipSectionCompiler implements AutoCloseable {
         Arrays.fill(startedMerged, false);
         Arrays.fill(startedSorted, false);
 
+        BlockState lastState = null;
+        boolean cullInterior = false;
         for (int ly = 0; ly < 16; ly++) {
             for (int lz = 0; lz < 16; lz++) {
                 for (int lx = 0; lx < 16; lx++) {
@@ -203,6 +231,11 @@ public final class ShipSectionCompiler implements AutoCloseable {
                     }
 
                     if (hasModel) {
+                        if (state != lastState) {
+                            lastState = state;
+                            cullInterior = !hasFluid && hasOnlyCulledFaces(dispatcher, renderView, state, scratchPos);
+                        }
+                        if (cullInterior && isInterior(renderView, section, state, lx, ly, lz)) continue;
                         final Object modelData = BatchedModelRenderer.INSTANCE
                             .getModelData(renderView, level, scratchPos, state);
                         random.setSeed(state.getSeed(scratchPos));

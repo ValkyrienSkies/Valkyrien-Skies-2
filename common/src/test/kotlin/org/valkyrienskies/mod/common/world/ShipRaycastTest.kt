@@ -39,6 +39,7 @@ import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.mod.common.getShipsIntersecting
 import org.valkyrienskies.mod.common.getRenderShipsIntersecting
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.compat.powergrid.PowerGridWire
 
 class ShipRaycastTest {
     companion object {
@@ -246,7 +247,9 @@ class ShipRaycastTest {
         val ship = mockk<ClientShip>()
         val shooter = mockk<Entity>(relaxed = true)
         val target = mockk<Entity>(relaxed = true)
-        val filter = Predicate<Entity> { true }
+        val wire = mockk<Entity>(moreInterfaces = arrayOf(PowerGridWire::class))
+        every { wire.isSpectator } returns false
+        val filter = Predicate<Entity> { it === target }
         every { client.isClientSide() } returns true
         every { client.getRenderShipsIntersecting(any()) } returns listOf(ship)
         every { (client as Level).allShips.getSplitPieces(1L) } returns emptyList()
@@ -258,8 +261,11 @@ class ShipRaycastTest {
         every { target.pickRadius } returns 0f
         every { target.rootVehicle } returns target
         every { shooter.rootVehicle } returns shooter
-        every { client.getEntities(shooter, any(), filter) } answers {
-            if (secondArg<AABB>().contains(15.5, 0.5, 0.5)) listOf(target) else emptyList()
+        every { client.getEntities(shooter, any(), any<Predicate<Entity>>()) } answers {
+            val query = thirdArg<Predicate<Entity>>()
+            assertTrue(query.test(wire))
+            assertFalse(query.test(shooter))
+            if (secondArg<AABB>().contains(15.5, 0.5, 0.5) && query.test(target)) listOf(target) else emptyList()
         }
         val from = Vec3(125.0, 0.5, 0.5)
         val to = Vec3(116.0, 0.5, 0.5)

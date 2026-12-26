@@ -17,6 +17,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeSupplier
 import net.minecraft.world.entity.ai.attributes.Attributes
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.entity.EntityInLevelCallback
+import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import org.joml.Matrix3d
 import org.joml.Vector3d
@@ -64,6 +65,8 @@ open class VSPhysicsEntity(type: EntityType<VSPhysicsEntity>, level: Level) : Mo
             this.entityData.set(SHIP_ID_DATA, physicsEntityData.shipId.toString())
         }
     }
+
+    override fun makeBoundingBox(): AABB = super.makeBoundingBox().move(0.0, -bbHeight * 0.5, 0.0)
 
     override fun tick() {
         if (lerpPos == null) {

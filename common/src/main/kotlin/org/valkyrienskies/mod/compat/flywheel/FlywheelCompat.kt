@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.entity.BlockEntity
 import org.joml.Matrix4f
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.mod.common.getShipManagingPos
+import org.valkyrienskies.mod.common.render.batched.ShipRenderObject
 import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.compat.LoadedMods
 import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion
@@ -59,6 +60,8 @@ object FlywheelCompat {
         val ship = blockEntity.level!!.getShipManagingPos(blockEntity.blockPos) ?: return null
         return ShipEffect.getShipEffect(ship as ClientShip)
     }
+
+    fun blockEntityRenderer(ship: ClientShip): ShipRenderObject = ShipEffect.getShipEffect(ship).blockEntityRenderer
 
     fun setShipEffectDirty(ship: ClientShip, x: Int, y: Int, z: Int, important: Boolean = false) {
         ShipEffect.Companion.getShipEffect(ship).setDirty(x, y, z, important)

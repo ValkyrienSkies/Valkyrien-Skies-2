@@ -3,12 +3,16 @@ package org.valkyrienskies.mod.common.config
 import com.electronwill.nightconfig.core.UnmodifiableConfig
 import net.minecraftforge.common.ForgeConfigSpec
 import net.minecraftforge.fml.config.ModConfig
+import org.apache.logging.log4j.LogManager
 import org.jetbrains.annotations.ApiStatus
+import org.valkyrienskies.core.impl.api_impl.config.ConfigPhysicsBackendType
+import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.core.internal.config.VsiConfigModel
 import org.valkyrienskies.core.internal.config.VsiConfigModelEntry
 import org.valkyrienskies.mod.api.config.VSConfigApi
 import org.valkyrienskies.mod.api.config.VSConfigApi.buildForgeConfigSpec
 import org.valkyrienskies.mod.api.config.VSConfigApi.updateFrom
+import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
 import org.valkyrienskies.mod.common.hooks.VSGameEvents.ConfigUpdateEntry
@@ -103,6 +107,28 @@ object VSConfigUpdater {
      **/
     @ApiStatus.Internal
     fun update(config: ModConfig) {
+        if (config.getSpec<ForgeConfigSpec>() === CORE_SERVER_SPEC) {
+            val server = ValkyrienSkiesMod.currentServer
+            val pipeline = (server as? IShipObjectWorldServerProvider)?.vsPipeline
+            if (server != null && pipeline != null) {
+                if (!server.isSameThread) {
+                    server.execute { if (server === ValkyrienSkiesMod.currentServer) update(config) }
+                    return
+                }
+                @Suppress("UNCHECKED_CAST")
+                val entry = forgeConfigValuesMap["physicsBackend"] as ForgeConfigSpec.ConfigValue<ConfigPhysicsBackendType>
+                val current = VSCoreConfig.SERVER.physics.physicsBackend
+                val raw = config.configData.get<Any>(entry.path)
+                val requested = ConfigPhysicsBackendType.values().firstOrNull { it.name.equals(raw?.toString(), true) }
+                if (requested != null && requested != current) {
+                    pipeline.backendSwitchBlocker(requested)?.let { blocker ->
+                        entry.set(current)
+                        LogManager.getLogger().warn("Keeping physics backend {} because {} blocks switching to {}", current, blocker, requested)
+                    }
+                }
+            }
+        }
+
         val updatedEntries = mutableSetOf<ConfigUpdateEntry>()
 
         updateModelOf(config.getSpec(), config.configData, models, updatedEntries)

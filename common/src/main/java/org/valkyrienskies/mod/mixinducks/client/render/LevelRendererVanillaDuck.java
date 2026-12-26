@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.LevelRenderer.RenderChunkInfo;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.culling.Frustum;
 import org.joml.Matrix4f;
+import org.jetbrains.annotations.Nullable;
 import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.core.util.datastructures.BlockPos2ByteOpenHashMap;
 
@@ -20,6 +21,12 @@ public interface LevelRendererVanillaDuck {
     public record VisibleChunkData(WeakHashMap<ClientShip, ObjectList<RenderChunkInfo>> shipRenderChunks, BlockPos2ByteOpenHashMap visibleShipChunks) {
 
     }
+    @Nullable Object vs$worldGeometry(int x, int y, int z);
+
+    default boolean vs$hasWorldGeometry(int x, int y, int z) {
+        return vs$worldGeometry(x, y, z) != null;
+    }
+
     boolean vs$isShipChunkVisible(int chunkX, int sectionY, int chunkZ);
 
     boolean vs$hasCompiledShipGeometry(ClientShip ship);

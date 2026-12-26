@@ -16,6 +16,23 @@ class ServerPhysicsPauseTest {
     }
     private val pause = ServerPhysicsPause()
 
+    @Test fun `an integrated server resumes before the first world tick even during loading`() {
+        running = false
+        val integrated = ServerPhysicsPause(true)
+        integrated.afterServerTick(pipeline)
+        assertEquals(false, running)
+        repeat(80) {
+            integrated.beforeWorldTick(pipeline)
+            assertEquals(true, running)
+            integrated.afterServerTick(pipeline)
+        }
+        integrated.afterServerTick(pipeline)
+        assertEquals(false, running)
+        integrated.beforeWorldTick(pipeline)
+        assertEquals(true, running)
+        verify(exactly = 2) { pipeline.arePhysicsRunning = true }
+    }
+
     @Test fun `cancelled server ticks pause once and resume before the next world tick`() {
         pause.beforeWorldTick(pipeline)
         pause.afterServerTick(pipeline)

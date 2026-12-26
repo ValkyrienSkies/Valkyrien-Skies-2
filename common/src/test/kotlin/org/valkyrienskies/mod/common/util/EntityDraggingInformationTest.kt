@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.common.util
 
+import io.mockk.mockk
 import org.joml.Vector3d
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -27,11 +28,13 @@ class EntityDraggingInformationTest {
         info.relativeYawOnShip = 1.0
         info.relativeHeadYawOnShip = 1.0
         info.serverRelativePlayerYaw = 1.0
+        info.sneakingSupport = mockk()
         info.lerpSteps = 3
         info.headLerpSteps = 3
         info.lastShipStoodOn = 2L
         assertNull(info.bestRelativeEntityPosition())
         assertNull(info.lerpPositionOnShip)
+        assertNull(info.sneakingSupport)
         assertNull(info.relativeYawOnShip)
         assertNull(info.relativeHeadYawOnShip)
         assertNull(info.serverRelativePlayerYaw)

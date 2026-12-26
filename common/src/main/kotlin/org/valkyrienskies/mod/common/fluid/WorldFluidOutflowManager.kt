@@ -77,7 +77,7 @@ internal fun chooseFluidParcelAction(
 internal fun worldVolumeToVisualLevel(worldVolume: Double): Int =
     ceil(worldVolume.coerceIn(0.0, 1.0) * 8).toInt().coerceIn(1, 8)
 
-private val MIN_SETTLED_UNITS = BigDecimal("31.875")
+internal val MIN_SETTLED_UNITS = BigDecimal("31.875")
 private val SPLASH_SPLIT_DIVISOR = BigDecimal.valueOf(2L)
 private val MIN_SPLIT_SPLASH_UNITS = MIN_SETTLED_UNITS * SPLASH_SPLIT_DIVISOR
 private val MAX_MERGED_PARCEL_UNITS = BigDecimal("63.75")

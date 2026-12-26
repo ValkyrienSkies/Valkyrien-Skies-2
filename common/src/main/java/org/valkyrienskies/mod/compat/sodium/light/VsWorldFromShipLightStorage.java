@@ -29,6 +29,7 @@ import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
 import org.joml.Matrix4dc;
@@ -125,8 +126,10 @@ public class VsWorldFromShipLightStorage {
 
     // Process the strongest queued light first. Each cell then needs at most one world read.
     private static final int MAX_FLOOD_CELLS = 1 << 20;
-    private final IntArrayList[] lightQueues = new IntArrayList[MAX_LIGHT_DILATION + 1];
-    private byte[] queuedLight = new byte[0];
+    private static final int MAX_FLOOD_WORDS = 1 << 16;
+    private final IntArrayList[] sourcesByLight = new IntArrayList[MAX_LIGHT_DILATION + 1];
+    private long[] visitedLight = new long[0];
+    private long[][] lightFrontiers = new long[2][0];
     private int[] floodSections = new int[0];
     private LevelChunkSection[] worldSections = new LevelChunkSection[0];
 
@@ -137,7 +140,7 @@ public class VsWorldFromShipLightStorage {
         for (int i = 0; i < capacity; i++) {
             free.set(i);
         }
-        for (int i = 1; i < lightQueues.length; i++) lightQueues[i] = new IntArrayList();
+        for (int i = 1; i < sourcesByLight.length; i++) sourcesByLight[i] = new IntArrayList();
     }
 
     public void delete() {
@@ -348,16 +351,23 @@ public class VsWorldFromShipLightStorage {
         final long width = maxX - minX + 1, height = maxY - minY + 1, depth = maxZ - minZ + 1;
         if (width > MAX_FLOOD_CELLS || height > MAX_FLOOD_CELLS || depth > MAX_FLOOD_CELLS
             || width * depth > MAX_FLOOD_CELLS || width * depth * height > MAX_FLOOD_CELLS) return false;
-        final int cells = (int) (width * height * depth);
-        if (queuedLight.length < cells) queuedLight = new byte[cells];
-        else Arrays.fill(queuedLight, 0, cells, (byte) 0);
-        for (int light = 1; light < lightQueues.length; light++) lightQueues[light].clear();
-        final int row = (int) width, layer = (int) (width * depth);
+        final int row = ((int) width + Long.SIZE - 1) / Long.SIZE;
+        final int layer = row * (int) depth;
+        final int words = layer * (int) height;
+        if (words > MAX_FLOOD_WORDS) return false;
+        if (visitedLight.length < words) {
+            visitedLight = new long[words];
+            lightFrontiers = new long[2][words];
+        } else {
+            Arrays.fill(visitedLight, 0, words, 0L);
+            Arrays.fill(lightFrontiers[0], 0, words, 0L);
+            Arrays.fill(lightFrontiers[1], 0, words, 0L);
+        }
+        for (int light = 1; light < sourcesByLight.length; light++) sourcesByLight[light].clear();
         final int sectionX = (int) minX >> 4, sectionY = (int) minY >> 4, sectionZ = (int) minZ >> 4;
         final int sectionRow = ((int) maxX >> 4) - sectionX + 1;
         final int sectionLayer = sectionRow * (((int) maxZ >> 4) - sectionZ + 1);
         final int sections = sectionLayer * (((int) maxY >> 4) - sectionY + 1);
-        final boolean clientWorld = level instanceof ClientLevel;
         if (floodSections.length < sections) {
             floodSections = new int[sections];
             worldSections = new LevelChunkSection[sections];
@@ -368,71 +378,85 @@ public class VsWorldFromShipLightStorage {
             final int light = Math.min(pendingEmitterL.getInt(i), MAX_LIGHT_DILATION);
             if (light <= 0) continue;
             final int cell = (int) ((pendingEmitterX.getInt(i) - minX)
-                + (pendingEmitterZ.getInt(i) - minZ) * row + (pendingEmitterY.getInt(i) - minY) * layer);
-            queueLight(cell, light);
+                + ((pendingEmitterZ.getInt(i) - minZ) * row + (pendingEmitterY.getInt(i) - minY) * layer) * Long.SIZE);
+            sourcesByLight[light].add(cell);
         }
         for (int light = MAX_LIGHT_DILATION; light > 0; light--) {
-            final IntArrayList queue = lightQueues[light];
-            for (int head = 0; head < queue.size(); head++) {
-                final int cell = queue.getInt(head);
-                if (queuedLight[cell] != light) continue;
-                final int plane = cell / layer;
-                final int inPlane = cell - plane * layer;
-                final int localZ = inPlane / row;
-                final int x = (int) minX + inPlane - localZ * row;
+            final long[] active = lightFrontiers[light & 1];
+            final long[] next = lightFrontiers[(light - 1) & 1];
+            final IntArrayList sources = sourcesByLight[light];
+            for (int i = 0; i < sources.size(); i++) {
+                final int cell = sources.getInt(i);
+                active[cell >>> 6] |= 1L << (cell & 63);
+            }
+            for (int word = 0; word < words; word++) {
+                if (active[word] == 0) continue;
+                final long candidates = active[word] & ~visitedLight[word];
+                active[word] = 0;
+                if (candidates == 0) continue;
+                visitedLight[word] |= candidates;
+                final int plane = word / layer;
+                final int inPlane = word - plane * layer;
+                final int localZ = row == 1 ? inPlane : inPlane / row;
+                final int baseX = (int) minX + (inPlane - localZ * row) * Long.SIZE;
                 final int y = (int) minY + plane;
                 final int z = (int) minZ + localZ;
-                final int localSection = ((x >> 4) - sectionX) + ((z >> 4) - sectionZ) * sectionRow
-                    + ((y >> 4) - sectionY) * sectionLayer;
-                final int voxel = (x & 15) + 1 + ((z & 15) + 1) * 18 + ((y & 15) + 1) * 18 * 18;
-                int index = floodSections[localSection];
-                if (index == -2) {
-                    final long sectionPos = SectionPos.asLong(x >> 4, y >> 4, z >> 4);
-                    index = requestedThisFrame.contains(sectionPos) ? section2Index.get(sectionPos) : INVALID;
-                    floodSections[localSection] = index;
-                    // Check again for each flood. Block and chunk changes must take effect at once.
-                    if (clientWorld) worldSections[localSection] = worldSection((ClientLevel) level, x, y, z);
+                final int baseSection = ((z >> 4) - sectionZ) * sectionRow
+                    + ((y >> 4) - sectionY) * sectionLayer - sectionX;
+                final int baseVoxel = 1 + ((z & 15) + 1) * 18 + ((y & 15) + 1) * 18 * 18;
+                long spread = 0;
+                for (long bits = candidates; bits != 0; bits &= bits - 1) {
+                    final int bit = Long.numberOfTrailingZeros(bits);
+                    final int x = baseX + bit;
+                    final int localSection = (x >> 4) + baseSection;
+                    final int voxel = (x & 15) + baseVoxel;
+                    if (lightVoxel(level, x, y, z, localSection, voxel, light)) spread |= 1L << bit;
                 }
-                if (index != INVALID) {
-                    final long ptr = arenaPtr + (long) index * SECTION_SIZE_BYTES + LIGHT_START_BYTES + voxel;
-                    if ((MemoryUtil.memGetByte(ptr) & 15) >= light) continue;
-                }
-                final LevelChunkSection worldSection = worldSections[localSection];
-                if (clientWorld ? worldSection != null && worldSection.getBlockState(x & 15, y & 15, z & 15).canOcclude()
-                    : isWorldOccluder(level, x, y, z)) continue;
-                if (index == INVALID) {
-                    index = ensureSection(SectionPos.asLong(x >> 4, y >> 4, z >> 4));
-                    floodSections[localSection] = index;
-                }
-                final long section = arenaPtr + (long) index * SECTION_SIZE_BYTES;
-                final long ptr = section + LIGHT_START_BYTES + voxel;
-                final byte previous = MemoryUtil.memGetByte(ptr);
-                MemoryUtil.memPutByte(ptr, (byte) ((previous & 0xf0) | light));
-                if (light == 1 || (MemoryUtil.memGetInt(section + (long) (voxel >>> 5) * 4)
-                    & (1 << (voxel & 31))) != 0) continue;
-                // The bounds include each source's full range. These neighbors remain inside them.
-                queueLight(cell + 1, light - 1);
-                queueLight(cell - 1, light - 1);
-                queueLight(cell + layer, light - 1);
-                queueLight(cell - layer, light - 1);
-                queueLight(cell + row, light - 1);
-                queueLight(cell - row, light - 1);
+                if (spread == 0) continue;
+                next[word] |= (spread >>> 1) | (spread << 1);
+                if ((spread & 1L) != 0) next[word - 1] |= Long.MIN_VALUE;
+                if (spread < 0) next[word + 1] |= 1L;
+                next[word + row] |= spread;
+                next[word - row] |= spread;
+                next[word + layer] |= spread;
+                next[word - layer] |= spread;
             }
         }
         Arrays.fill(worldSections, 0, sections, null);
         return true;
     }
 
-    private void queueLight(final int cell, final int light) {
-        if (queuedLight[cell] >= light) return;
-        queuedLight[cell] = (byte) light;
-        lightQueues[light].add(cell);
+    private boolean lightVoxel(final LevelAccessor level, final int x, final int y, final int z,
+        final int localSection, final int voxel, final int light) {
+        int index = floodSections[localSection];
+        if (index == -2) {
+            final long sectionPos = SectionPos.asLong(x >> 4, y >> 4, z >> 4);
+            index = requestedThisFrame.contains(sectionPos) ? section2Index.get(sectionPos) : INVALID;
+            floodSections[localSection] = index;
+            if (level instanceof ClientLevel client) worldSections[localSection] = worldSection(client, x, y, z);
+        }
+        if (index != INVALID) {
+            final long ptr = arenaPtr + (long) index * SECTION_SIZE_BYTES + LIGHT_START_BYTES + voxel;
+            if ((MemoryUtil.memGetByte(ptr) & 15) >= light) return false;
+        }
+        final LevelChunkSection worldSection = worldSections[localSection];
+        if (level instanceof ClientLevel ? worldSection != null && worldSection.getBlockState(x & 15, y & 15, z & 15).canOcclude()
+            : isWorldOccluder(level, x, y, z)) return false;
+        if (index == INVALID) {
+            index = ensureSection(SectionPos.asLong(x >> 4, y >> 4, z >> 4));
+            floodSections[localSection] = index;
+        }
+        final long section = arenaPtr + (long) index * SECTION_SIZE_BYTES;
+        final long ptr = section + LIGHT_START_BYTES + voxel;
+        final byte previous = MemoryUtil.memGetByte(ptr);
+        MemoryUtil.memPutByte(ptr, (byte) ((previous & 0xf0) | light));
+        return light > 1 && (MemoryUtil.memGetInt(section + (long) (voxel >>> 5) * 4)
+            & (1 << (voxel & 31))) == 0;
     }
 
     private LevelChunkSection worldSection(final ClientLevel level, final int x, final int y, final int z) {
         if (level.isOutsideBuildHeight(y)) return null;
-        final ChunkAccess chunk = level.getChunk(x >> 4, z >> 4,
-            net.minecraft.world.level.chunk.ChunkStatus.FULL, false);
+        final ChunkAccess chunk = level.getChunk(x >> 4, z >> 4, ChunkStatus.FULL, false);
         if (chunk == null) return null;
         final LevelChunkSection section = chunk.getSection(chunk.getSectionIndex(y));
         return section.hasOnlyAir() ? null : section;
@@ -533,7 +557,7 @@ public class VsWorldFromShipLightStorage {
         if (fxHi * fyHi * fzHi > T) seedEmitter(bx + 1, by + 1, bz + 1, lightValue);
     }
 
-    private void seedEmitter(int wx, int wy, int wz, int lightValue) {
+    void seedEmitter(int wx, int wy, int wz, int lightValue) {
         pendingEmitterX.add(wx);
         pendingEmitterY.add(wy);
         pendingEmitterZ.add(wz);

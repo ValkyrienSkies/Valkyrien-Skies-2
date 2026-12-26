@@ -25,6 +25,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.joml.Matrix4dc;
+import org.jetbrains.annotations.Nullable;
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
 import org.valkyrienskies.mod.common.render.NativeShipPieces;
 import org.joml.primitives.AABBd;
@@ -101,6 +102,16 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
     @Override
     public WeakHashMap<ClientShip, SortedRenderLists> vs_getShipRenderLists() {
         return shipRenderLists;
+    }
+
+    @Shadow
+    public abstract boolean isSectionVisible(int x, int y, int z);
+
+    @Override
+    public @Nullable Object vs$worldGeometry(final int x, final int y, final int z) {
+        final RenderSection section = getRenderSection(x, y, z);
+        if (section == null || section.getFlags() == 0 || !isSectionVisible(x, y, z)) return null;
+        return section.getLastBuiltFrame();
     }
 
     @Override

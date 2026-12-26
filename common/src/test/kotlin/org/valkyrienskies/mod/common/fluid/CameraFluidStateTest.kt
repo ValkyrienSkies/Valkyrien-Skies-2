@@ -12,7 +12,6 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.Camera
 import net.minecraft.core.BlockPos
 import net.minecraft.server.Bootstrap
-import net.minecraft.tags.FluidTags
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.material.FluidState
 import net.minecraft.world.level.material.Fluids
@@ -128,16 +127,33 @@ class CameraFluidStateTest {
     }
 
     @Test
-    fun `a dry camera above the waterline still sees exterior water within the fog distance`() {
-        val water = mockk<FluidState>()
-        every { water.isEmpty } returns false
-        every { water.`is`(FluidTags.WATER) } returns true
-        val camera = BlockPos(-3, 66, 4)
-        every { level.getFluidState(any()) } answers { if (firstArg<BlockPos>().y == 18) water else empty }
-        assertTrue(ExteriorFluidFog.waterInRange(level, camera, empty))
-        assertFalse(ExteriorFluidFog.waterInRange(level, camera.above(), empty))
-        assertTrue(ExteriorFluidFog.waterInRange(level, camera, water))
-        assertFalse(ExteriorFluidFog.waterInRange(level, camera, Fluids.LAVA.defaultFluidState()))
+    fun `a thick glass wall masks its corners without crossing an opening`() {
+        val center = BlockPos(-11, 70, 0)
+        val topology = maskTopology(Triple(center.x, center.y, center.z))
+        val glass = BlockPos.betweenClosed(center.offset(-2, -2, -2), center.offset(2, 2, 2))
+            .map { it.immutable() }.toSet() - setOf(center, center.north(), center.north(2))
+        every { level.getBlockState(any()) } answers {
+            val pos = firstArg<BlockPos>()
+            when {
+                pos in glass || pos == center.north(3) -> Blocks.GLASS
+                pos == center.north() -> Blocks.GLASS_PANE
+                else -> Blocks.AIR
+            }.defaultBlockState()
+        }
+        val hull = FluidOcclusionMaskData.transparentHull(level, topology)
+        assertEquals(glass, hull.map { BlockPos.of(it) }.toSet())
+        val mask = FluidOcclusionMaskData.build(topology, null, hull)!!
+        assertEquals(5, mask.sizeZ)
+        assertEquals(1, mask.bytes.get(0).toInt() and 1)
+        assertEquals(0, mask.bytes.get(1).toInt() and 16)
+    }
+
+    @Test
+    fun `exterior fog considers nearby masks outside the ship even with no water directly below`() {
+        assertFalse(FluidOcclusionRenderer.hasActiveCandidates(world, cameraPosition))
+        ship()
+        assertTrue(FluidOcclusionRenderer.hasActiveCandidates(world, Vec3(58.0, 0.0, 0.0)))
+        assertFalse(FluidOcclusionRenderer.hasActiveCandidates(world, Vec3(58.01, 0.0, 0.0)))
     }
 
     @Test

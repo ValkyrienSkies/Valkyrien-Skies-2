@@ -26,7 +26,7 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.api.toMinecraft
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.shipObjectWorld
-import org.valkyrienskies.mod.mixinducks.world.entity.ShipStepHeight
+import org.valkyrienskies.core.api.bodies.properties.BodyTransform
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.mod.util.BugFixUtil
 import org.valkyrienskies.mod.mixinducks.server.ShipMovementListener
@@ -43,6 +43,8 @@ object EntityDragger {
     fun dragEntitiesWithShips(entities: Iterable<Entity>, preTick: Boolean = false) {
         for (entity in entities) {
             val info = (entity as? IEntityDraggingInformationProvider)?.draggingInformation ?: continue
+            val lastSupport = info.sneakingSupport
+            info.sneakingSupport = null
             info.presentedDragShip = null
             info.sweptContactTime = Double.NaN
             info.presentedPiece = null
@@ -125,14 +127,19 @@ object EntityDragger {
                 info.lastPieces = pieces
                 var movement: Vector3dc = ShipDraggingMath.movement(position, previousToLocal, currentToWorld)
                 if (entity is Player && entity.isShiftKeyDown &&
-                    (entity.onGround() || entity.fallDistance < ShipStepHeight.get(entity)) &&
+                    (entity.onGround() || entity.fallDistance < entity.maxUpStep()) &&
                     !entity.abilities.flying && !entity.noPhysics && entity.deltaMovement.y <= 0.0 && movement.isFinite
                 ) {
-                    movement = keepSneakingPlayerOnShip(entity, ship, movement, previous, piece)
+                    if (piece == null) info.sneakingSupport = ship.transform
+                    movement = keepSneakingPlayerOnShip(entity, ship, movement, previous, piece, lastSupport)
                 }
                 if (movement.isFinite) {
-                    val collision = if (entity.noPhysics) null else
+                    val collision = if (entity.noPhysics) null else try {
+                        info.dragStartTransform = previousToLocal
                         EntityShipCollisionUtils.adjustShipDraggingMovement(entity, ship.id, movement, piece)
+                    } finally {
+                        info.dragStartTransform = null
+                    }
                     val clipped = collision?.movement ?: movement
                     entity.setPos(entity.x + clipped.x(), entity.y + clipped.y(), entity.z + clipped.z())
                     val controllingPlayer = (entity as? ServerPlayer) ?: (entity.controllingPassenger as? ServerPlayer)
@@ -180,28 +187,30 @@ object EntityDragger {
             info.finishTick()
         }
     }
-    private fun keepSneakingPlayerOnShip(player: Player, ship: Ship, movement: Vector3dc,
-        oldPiece: ShipPhysicalPiece?, newPiece: ShipPhysicalPiece?): Vector3dc {
-        val previous = ship.prevTickTransform
+    internal fun keepSneakingPlayerOnShip(player: Player, ship: Ship, movement: Vector3dc,
+        oldPiece: ShipPhysicalPiece?, newPiece: ShipPhysicalPiece?, lastSupport: BodyTransform?): Vector3dc {
+        var previous: BodyTransform = ship.prevTickTransform
         val current = ship.transform
+        val stepHeight = player.maxUpStep().toDouble()
+        fun sameFootprint(frame: BodyTransform) = frame.rotation == current.rotation && frame.scaling == current.scaling
+
         // Translation preserves the footprint exactly. Only changing orientation
         // or scale needs another support check after vanilla's movement check.
-        if (oldPiece == null && newPiece == null && previous.shipToWorldRotation == current.shipToWorldRotation &&
-            previous.shipToWorldScaling == current.shipToWorldScaling
-        ) {
-            return movement
+        if (oldPiece == null && newPiece == null && sameFootprint(previous)) {
+            if (lastSupport == null || sameFootprint(lastSupport)) return movement
+            val carry = ShipDraggingMath.movement(player.position().toJOML(), lastSupport.toModel, current.toWorld)
+            if (!carry.isFinite || carry.distanceSquared(movement) > stepHeight * stepHeight) return movement
+            previous = lastSupport
         }
         val box = player.boundingBox
-        val stepHeight = ShipStepHeight.get(player).toDouble()
         val oldBounds = box.inflate(0.0, 0.05, 0.0).expandTowards(0.0, -stepHeight, 0.0)
-            .toJOML().transform(oldPiece?.worldToShip ?: previous.worldToShip)
+            .toJOML().transform(oldPiece?.worldToShip ?: previous.toModel)
         val nextBounds = box.move(movement.toMinecraft()).expandTowards(0.0, -stepHeight, 0.0)
             .toJOML().transform(newPiece?.worldToShip ?: current.worldToShip)
-        val localBounds = AABBd(oldBounds).union(nextBounds).toMinecraft()
-        if (BugFixUtil.isCollisionBoxTooBig(localBounds)) {
-            return movement
-        }
-        val support = ShipSneakingDrag(oldPiece?.shipToWorld ?: previous.shipToWorld, newPiece?.shipToWorld ?: current.shipToWorld)
+        val localBounds = BugFixUtil.shipCollisionBounds(
+            AABBd(oldBounds).union(nextBounds).toMinecraft(), ship.shipAABB
+        ) ?: return movement
+        val support = ShipSneakingDrag(oldPiece?.shipToWorld ?: previous.toWorld, newPiece?.shipToWorld ?: current.shipToWorld)
         // One bounded shape scan on the carrying ship, shared by all fallback candidates.
         for (shape in player.level().getBlockCollisions(player, localBounds)) {
             if (oldPiece == null && newPiece == null) shape.forAllBoxes(support::addBox)
@@ -237,13 +246,13 @@ object EntityDragger {
      * Checks if the entity is a ServerPlayer and has a [serverRelativePlayerPosition] set. If it does, returns that, which is in ship space; otherwise, returns worldspace eye position.
      */
     fun Entity.serversideEyePosition(): Vec3 {
-        if (this is IEntityDraggingInformationProvider && this.draggingInformation.isEntityBeingDraggedByAShip()) {
-            if (this.draggingInformation.bestRelativeEntityPosition() != null) {
-                return this.draggingInformation.bestRelativeEntityPosition()!!.add(0.0, this.getEyeHeight(pose).toDouble(), 0.0,
-                    Vector3d())!!.toMinecraft()
-            }
-        }
-        return this.eyePosition
+        if (this !is IEntityDraggingInformationProvider) return eyePosition
+        val info = draggingInformation
+        if (!info.isEntityBeingDraggedByAShip()) return eyePosition
+        val feet = info.bestRelativeEntityPosition() ?: return eyePosition
+        val ship = info.lastShipStoodOn?.let { level().allShips.getById(it) } ?: return eyePosition
+        return info.worldToSupport(ship).transformDirection(0.0, eyeHeight.toDouble(), 0.0, Vector3d())
+            .add(feet).toMinecraft()
     }
 
     /**
@@ -370,7 +379,7 @@ object EntityDragger {
             info.sweptBy = ship.id
             info.sweptPiece = part.piece
             info.ticksSinceSwept = 0
-            info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()))
+            info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()), ship)
             val contact = contactPoint(entity, (if (depth > 0.0) inside else Vector3d(movement)).normalize())
             // A carried entity's motion is its own on the ship that carries it
             val velocity = hullVelocity(ship, part.piece, contact).apply {
@@ -526,9 +535,12 @@ object EntityDragger {
         entity.hasImpulse = true
     }
 
-    fun contactElasticity(entity: Entity, worldToShip: Matrix4dc): Double {
+    @JvmOverloads
+    fun contactElasticity(entity: Entity, worldToShip: Matrix4dc, ship: Ship? = null): Double {
         val level = entity.level()
-        val local = entity.boundingBox.inflate(TOUCH_MARGIN).toJOML().transform(worldToShip)
+        val local = BugFixUtil.shipCollisionBounds(
+            entity.boundingBox.inflate(TOUCH_MARGIN).toJOML().transform(worldToShip), ship?.shipAABB
+        ) ?: return 0.0
         var elasticity = 0.0
         for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
             Mth.floor(local.maxX), Mth.floor(local.maxY), Mth.floor(local.maxZ))) {

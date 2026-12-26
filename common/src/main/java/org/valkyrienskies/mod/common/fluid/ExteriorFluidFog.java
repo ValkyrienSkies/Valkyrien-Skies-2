@@ -11,8 +11,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.world.level.BlockGetter;
-import net.minecraft.world.level.material.FluidState;
 import org.joml.Matrix4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -22,6 +20,7 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL33;
+import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.flooding.shaders.ShaderFluidFog;
@@ -64,23 +63,15 @@ public final class ExteriorFluidFog {
         final var camera = minecraft.gameRenderer.getMainCamera().getPosition();
         final var position = BlockPos.containing(camera);
         final var ambient = level.getFluidState(position);
-        if (!CameraFluidState.sample(level, camera, ambient, true).dryDomain()
-            || !waterInRange(level, position, ambient)) {
+        final boolean underwater = ambient.is(FluidTags.WATER)
+            && camera.y < position.getY() + ambient.getHeight(level, position);
+        if ((!ambient.isEmpty() && !ambient.is(FluidTags.WATER))
+            || !FluidOcclusionRenderer.hasActiveCandidates(VSGameUtilsKt.getShipObjectWorld(level), camera)
+            || (underwater && !CameraFluidState.sample(level, camera, ambient, true).dryDomain())) {
             framePending = false;
             return false;
         }
         return true;
-    }
-
-    static boolean waterInRange(final BlockGetter level, final BlockPos camera, final FluidState ambient) {
-        if (!ambient.isEmpty()) return ambient.is(FluidTags.WATER);
-        final var below = camera.mutable();
-        for (int distance = 1; distance <= 48; distance++) {
-            below.setY(camera.getY() - distance);
-            final var fluid = level.getFluidState(below);
-            if (!fluid.isEmpty()) return fluid.is(FluidTags.WATER);
-        }
-        return false;
     }
 
     public static void setShader(final ShaderInstance value) { clear(); shader = value; }

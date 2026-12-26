@@ -34,6 +34,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
@@ -83,6 +84,7 @@ import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 import org.valkyrienskies.mod.mixinducks.client.render.IVSViewAreaMethods;
 import org.valkyrienskies.mod.mixin.accessors.client.render.LightTextureAccessor;
+import org.valkyrienskies.mod.mixin.accessors.client.render.ViewAreaAccessor;
 import org.valkyrienskies.mod.mixin.mod_compat.optifine.RenderChunkInfoAccessorOptifine;
 import org.valkyrienskies.mod.mixinducks.mod_compat.vanilla_renderer.LevelRendererDuck;
 import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck;
@@ -386,6 +388,16 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     @Inject(method = "allChanged", at = @At("HEAD"))
     private void vs$freeBatchedBuffersOnAllChanged(final CallbackInfo ci) {
         ShipBatchRenderer.INSTANCE.freeAll();
+        vs$clearShipRenderState();
+    }
+
+    @Inject(method = "setLevel", at = @At("HEAD"))
+    private void vs$detachShipChunks(final ClientLevel next, final CallbackInfo ci) {
+        if (next == null) vs$clearShipRenderState();
+    }
+
+    @Unique
+    private void vs$clearShipRenderState() {
         shipRenderChunks.clear();
         vs$shipSectionCaches.clear();
         vs$clearRenderableChunkCaches();
@@ -547,6 +559,17 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
             sections, activeChunkCount[0], activeChunkSignature[0], this.vs$shipSectionCacheGeneration);
         this.vs$shipSectionCaches.put(ship, rebuilt);
         return rebuilt;
+    }
+
+    @Override
+    public @Nullable Object vs$worldGeometry(final int x, final int y, final int z) {
+        if (viewArea == null) return null;
+        final BlockPos origin = new BlockPos(x << 4, y << 4, z << 4);
+        if (vs$lastFrustum != null && !vs$lastFrustum.isVisible(new AABB(origin, origin.offset(16, 16, 16)))) return null;
+        final var chunk = ((ViewAreaAccessor) viewArea).callGetRenderChunkAt(origin);
+        if (chunk == null || !origin.equals(chunk.getOrigin())) return null;
+        final var geometry = chunk.getCompiledChunk();
+        return geometry.hasNoRenderableLayers() ? null : geometry;
     }
 
     @Override

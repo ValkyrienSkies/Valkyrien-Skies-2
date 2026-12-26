@@ -218,11 +218,14 @@ object TestHingeBlock :
     ): CompoundTag? {
         val tag = tag ?: return null
 
-        tag.putVector3d("pos0", centerPositions[tag.getLong("shipId0")]!!.let { (old, new) -> tag.getVector3d("pos0")!!.sub(old).add(new) })
-        tag.putVector3d("pos1", centerPositions[tag.getLong("shipId1")]!!.let { (old, new) -> tag.getVector3d("pos1")!!.sub(old).add(new) })
-        tag.putLong("shipId0", oldShipIdToNewId[tag.getLong("shipId0")]!!)
-        tag.putLong("shipId1", oldShipIdToNewId[tag.getLong("shipId1")]!!)
-
+        for (index in 0..1) {
+            val oldId = tag.getLong("shipId$index")
+            val newId = oldShipIdToNewId[oldId] ?: return CompoundTag()
+            val (oldCenter, newCenter) = centerPositions[oldId] ?: return CompoundTag()
+            val anchor = tag.getVector3d("pos$index") ?: return CompoundTag()
+            tag.putVector3d("pos$index", anchor.sub(oldCenter).add(newCenter))
+            tag.putLong("shipId$index", newId)
+        }
         return tag
     }
 

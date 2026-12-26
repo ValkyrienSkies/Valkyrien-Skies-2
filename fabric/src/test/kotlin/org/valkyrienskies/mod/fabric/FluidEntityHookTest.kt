@@ -43,9 +43,10 @@ class FluidEntityHookTest {
         field("bb", AABB(0.1, 0.0, 0.1, 0.9, 1.8, 0.9))
         field("fluidHeight", heights)
         mockkStatic(ShipFluidInteraction::class)
+        every { ShipFluidInteraction.hasShips(level) } returns true
         every { ShipFluidInteraction.prepareVolume(level, any()) } returns query
         every { query.retainedDepth(FluidTags.WATER) } returns 0.4
-        every { query.currentMovement(any(), any(), any(), any()) } answers { secondArg() }
+        every { query.currentMovement(any(), any(), any(), any(), false) } answers { secondArg() }
     }
     @AfterEach fun cleanup() = unmockkAll()
     private fun field(name: String, value: Any?) = MixinEntity::class.java.getDeclaredField(name)
@@ -53,19 +54,28 @@ class FluidEntityHookTest {
     private fun invoke(name: String, vararg args: Any): Any? = MixinEntity::class.java.declaredMethods
         .single { it.name == name }.apply { isAccessible = true }.invoke(entity, *args)
 
+    @Test fun `empty worlds use the original fluid loop once without a volume query`() {
+        every { ShipFluidInteraction.hasShips(level) } returns false
+        var calls = 0
+        val original = Operation<Boolean> { calls++; true }
+        assertEquals(true, invoke("vs\$mergeRetainedFluid", FluidTags.WATER, .014, original))
+        assertEquals(1, calls)
+        verify(exactly = 0) { ShipFluidInteraction.prepareVolume(level, any()) }
+    }
+
     @Test fun `retained current replaces motion once after vanilla and respects push immunity`() {
         val world = Vec3(.01, 0.0, 0.0)
         val retained = Vec3(0.0, .005, 0.0)
-        every { query.currentMovement(Vec3.ZERO, world, any(), any()) } returns retained
+        every { query.currentMovement(Vec3.ZERO, world, any(), any(), false) } returns retained
         val original = Operation<Boolean> { movement = world; true }
         invoke("vs\$mergeRetainedFluid", FluidTags.WATER, .014, original)
         assertEquals(retained, movement)
-        verify(exactly = 1) { query.currentMovement(Vec3.ZERO, world, any(), any()) }
+        verify(exactly = 1) { query.currentMovement(Vec3.ZERO, world, any(), any(), false) }
         clearMocks(query, answers = false)
         pushed = false; movement = Vec3.ZERO
         invoke("vs\$mergeRetainedFluid", FluidTags.WATER, .014, original)
         assertEquals(world, movement)
-        verify(exactly = 0) { query.currentMovement(any(), any(), any(), any()) }
+        verify(exactly = 0) { query.currentMovement(any(), any(), any(), any(), false) }
     }
 
     @Test fun `original world flow runs and retained depth merges without replacing greater world immersion`() {

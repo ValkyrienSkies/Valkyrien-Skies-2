@@ -3,12 +3,16 @@ package org.valkyrienskies.mod.common.util
 import io.mockk.every
 import io.mockk.mockk
 import net.minecraft.SharedConstants
+import net.minecraft.core.BlockPos
 import net.minecraft.server.Bootstrap
+import net.minecraft.world.level.BlockGetter
 import net.minecraft.world.level.Level
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.shapes.Shapes
 import org.joml.Matrix4d
 import org.joml.Vector3d
+import org.joml.primitives.AABBi
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeAll
@@ -25,12 +29,15 @@ class PistonShipPushTest {
         }
     }
 
-    private val level = mockk<Level>()
+    private val level = mockk<Level> {
+        every { getChunkForCollisions(any(), any()) } returns null
+    }
     private val cell = Vector3d(-28669952.0, 128.0, 12290048.0)
     private val sweep = AABB(-.5, -.5, -.5, .5, .5, .5)
 
     private fun ship(transform: Matrix4d): Ship {
         val ship = mockk<Ship>()
+        every { ship.shipAABB } returns null
         every { ship.shipToWorld } returns transform
         every { ship.worldToShip } returns transform.invert(Matrix4d())
         return ship
@@ -39,6 +46,31 @@ class PistonShipPushTest {
     private fun collision(vararg bounds: AABB) {
         every { level.getBlockCollisions(null, any()) } returns bounds.map {
             Shapes.create(it).move(cell.x, cell.y, cell.z)
+        }
+    }
+
+    @Test
+    fun `tiny ships only scan the occupied hull`() {
+        val target = ship(Matrix4d().scaling(.0001))
+        every { target.shipAABB } returns AABBi(-1, -1, -1, 1, 1, 1)
+        every { level.getBlockCollisions(null, AABB(-2.0, -2.0, -2.0, 2.0, 2.0, 2.0)) } returns listOf(Shapes.block())
+        assertEquals(Vector3d(), PistonShipPush.findContact(level, null, target, sweep, Vector3d()))
+    }
+
+    @Test
+    fun `physics solids transmit a push where their outline touches but decorations do not`() {
+        val target = ship(Matrix4d())
+        collision()
+        val chunk = mockk<BlockGetter>()
+        every { level.getChunkForCollisions(0, 0) } returns chunk
+        every { chunk.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
+        val front = AABB(0.0, -.95, 0.0, 1.0, .05, 1.0)
+        val center = Vector3d(.5, -.5, .5)
+        for (block in listOf(Blocks.OAK_SIGN, Blocks.STONE_PRESSURE_PLATE, Blocks.TORCH, Blocks.OAK_BUTTON)) {
+            every { chunk.getBlockState(BlockPos.ZERO) } returns block.defaultBlockState()
+            val expected = if (block == Blocks.OAK_SIGN || block == Blocks.STONE_PRESSURE_PLATE) Vector3d(.5, .0, .5) else null
+            assertEquals(expected, PistonShipPush.findContact(level, null, target, front, center), block.toString())
+            assertNull(PistonShipPush.findContact(level, null, target, front.move(0.0, -.1, 0.0), center))
         }
     }
 

@@ -35,7 +35,8 @@ class FractionalFluidSources(internal val maximumBytes: Long = 16L * 1024 * 1024
     }
 
     internal data class Splash(val tick: Long, val level: Int, val pending: Boolean = false)
-    internal data class Amount(val fluid: String, val units: BigDecimal, val bytes: Long, val splash: Splash? = null)
+    internal data class Amount(val fluid: String, val units: BigDecimal, val bytes: Long, val splash: Splash? = null,
+        val placing: Boolean = false)
     internal var amounts = TreeMap<Position, Amount>()
     internal val transfers = FractionalFluidTransfers(this)
     var retainedBytes = 0L
@@ -82,12 +83,13 @@ class FractionalFluidSources(internal val maximumBytes: Long = 16L * 1024 * 1024
         return true
     }
 
-    fun reconcileFluid(dimension: String, x: Int, y: Int, z: Int, fluid: String?) {
+    @JvmOverloads
+    fun reconcileFluid(dimension: String, x: Int, y: Int, z: Int, fluid: String?, sourcePlaced: Boolean = false) {
         if (amounts.isEmpty()) return
         val position = Position(dimension, x, y, z)
         if (transfers.isLocked(position)) return
         val previous = amounts[position] ?: return
-        if (previous.fluid != fluid) {
+        if (previous.fluid != fluid || sourcePlaced && !previous.placing) {
             amounts.remove(position)
             retainedBytes -= previous.bytes
         }
@@ -120,7 +122,7 @@ class FractionalFluidSources(internal val maximumBytes: Long = 16L * 1024 * 1024
         val reservedSplash = (previous?.splash ?: splash)?.copy(pending = true)
         val replacement = Amount(fluid, normalizedAfter, amountBytes(position, fluid, normalizedAfter, splash), splash)
         val reserved = Amount(fluid, normalizedBefore,
-            maxOf(amountBytes(position, fluid, normalizedBefore, reservedSplash), replacement.bytes), reservedSplash)
+            maxOf(amountBytes(position, fluid, normalizedBefore, reservedSplash), replacement.bytes), reservedSplash, placing = true)
         val additional = reserved.bytes - (previous?.bytes ?: 0L)
         if (additional > maximumBytes - retainedBytes) throw StorageCapacityException(retainedBytes, additional, maximumBytes)
         val change = PreparedChange({

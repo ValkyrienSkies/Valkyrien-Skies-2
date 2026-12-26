@@ -41,6 +41,7 @@ import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.ShipyardEntityQueryContext
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
+import org.valkyrienskies.mod.compat.powergrid.PowerGridWire
 import org.valkyrienskies.mod.util.scale
 import java.util.Vector
 import java.util.function.BiFunction
@@ -83,6 +84,11 @@ fun Level.clipIncludeShips(
         clip(ctx, start, end)
     } ?: vanillaHit
 }
+
+fun Level.clipShipBlocks(context: ClipContext, current: BlockHitResult, skip: Predicate<BlockState>): BlockHitResult =
+    clipShips(context.from, context.to, current, true, null, 0.0) { start, end ->
+        clip(context, start, end, skip)
+    } ?: current
 
 fun ClientLevel.clipShipOutlines(
     from: Vec3, to: Vec3, current: HitResult?, trace: BiFunction<Vec3, Vec3, BlockHitResult?>
@@ -206,7 +212,9 @@ internal fun clipToPiece(from: Vec3, to: Vec3, piece: ShipPhysicalPiece): Pair<V
     retainedRay(from, to, piece)?.takeUnless { it.pointOnly }?.let { it.from to it.to }
 
 // copy paste of vanilla raycast with the option to specify a custom start/end
-private fun Level.clip(context: ClipContext, realStart: Vec3, realEnd: Vec3): BlockHitResult {
+private fun Level.clip(
+    context: ClipContext, realStart: Vec3, realEnd: Vec3, skip: Predicate<BlockState>? = null
+): BlockHitResult {
     return clip(
         realStart, realEnd, context,
         cell@ { raycastContext: ClipContext, blockPos: BlockPos? ->
@@ -214,6 +222,7 @@ private fun Level.clip(context: ClipContext, realStart: Vec3, realEnd: Vec3): Bl
             val chunk = chunkSource.getChunk(pos.x shr 4, pos.z shr 4, ChunkStatus.FULL, false)
                 ?: return@cell null
             val blockState: BlockState = chunk.getBlockState(pos)
+            if (skip?.test(blockState) == true) return@cell null
             val fluidState: FluidState = chunk.getFluidState(pos)
             val vec3d = realStart
             val vec3d2 = realEnd
@@ -322,13 +331,18 @@ private fun Level.traceShipActors(shooter: Entity, from: Vec3, to: Vec3, worldBo
     val ships = if (render && this is ClientLevel) getRenderShipsIntersecting(bounds) else getShipsIntersecting(bounds)
     var best: EntityHitResult? = null
     var distance = limit
+    val candidatesFilter = if (render) filter.or { it is PowerGridWire && !it.isSpectator } else filter
     for (ship in ships) forEachRayImage(ship, from, to, render) { image ->
         val localBounds = AABBd(bounds).transform(image.inverse).toMinecraft()
         ShipyardEntityQueryContext.pushShipSpaceQuery(localBounds, ship.id)
-        val candidates = try { getEntities(shooter, localBounds, filter) } finally { ShipyardEntityQueryContext.popShipSpaceQuery() }
+        val candidates = try { getEntities(shooter, localBounds, candidatesFilter) } finally { ShipyardEntityQueryContext.popShipSpaceQuery() }
         for (entity in candidates) {
             if (projectilePadding == null && shooter.rootVehicle === entity.rootVehicle) continue
-            val local = image.clip(entity.boundingBox, projectilePadding ?: entity.pickRadius.toDouble(), projectilePadding == null) ?: continue
+            val local = if (render && entity is PowerGridWire) {
+                entity.raycast(image.from, image.to)
+            } else {
+                image.clip(entity.boundingBox, projectilePadding ?: entity.pickRadius.toDouble(), projectilePadding == null)
+            } ?: continue
             val world = image.world(local)
             val d = from.distanceToSqr(world)
             if (d < distance) {
@@ -351,7 +365,7 @@ fun BlockGetter.vanillaClip(context: ClipContext): BlockHitResult =
             val blockHitResult = clipWithInteractionOverride(vec3, vec32, blockPos, voxelShape, blockState)
             val voxelShape2 = clipContext.getFluidShape(fluidState, this, blockPos)
             val blockHitResult2 = voxelShape2.clip(vec3, vec32, blockPos)?.takeUnless {
-                this is Level && ShipFluidInteraction.samplePoint(this, it.location).insideDomain()
+                this is Level && ShipFluidInteraction.masksWorldFluid(this, it.location, fluidState.type)
             }
 
             val d = if (blockHitResult == null)

@@ -70,31 +70,42 @@ class ShipChunkTransferTest {
         every { ticksForSerialization } returns ChunkAccess.TicksToSave(blocks, fluids)
     }
 
-    @Test fun `only populated sections outside the destination block the move`() {
+    @Test fun `shipyard uses one section offset for the full height of the ship`() {
         for (y in listOf(0, 319)) sections[tall.getSectionIndex(y)] = full
-        ShipChunkTransfer.validate(chunk, lower)
+        assertEquals(0, ShipChunkTransfer.offsetY(listOf(chunk), lower))
         for (y in listOf(-1, 320, 500)) {
             sections[tall.getSectionIndex(y)] = full
-            assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.validate(chunk, lower) }
+            assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.offsetY(listOf(chunk), lower) }
             sections[tall.getSectionIndex(y)] = empty
         }
+        sections.fill(empty)
+        sections[tall.getSectionIndex(500)] = full
+        val offset = ShipChunkTransfer.offsetY(listOf(chunk), lower)
+        assertEquals(0, offset and 15)
+        assertEquals(148, 500 + offset)
+        val other = mockk<LevelChunk> {
+            every { sectionsCount } returns 0
+            every { blockEntitiesPos } returns setOf(BlockPos(16, 64, 0))
+            every { ticksForSerialization } returns ChunkAccess.TicksToSave(blocks, fluids)
+        }
+        assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.offsetY(listOf(chunk, other), lower) }
     }
 
     @Test fun `pending inventory and post processing data cannot be clipped`() {
         entities.add(BlockPos(0, -1, 0))
-        assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.validate(chunk, lower) }
-        entities.clear()
+        assertEquals(160, ShipChunkTransfer.offsetY(listOf(chunk), lower))
         offsets[tall.getSectionIndex(320)] = ShortArrayList.of(1.toShort())
-        assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.validate(chunk, lower) }
+        assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.offsetY(listOf(chunk), lower) }
     }
 
     @Test fun `queued and still packed ticks are checked before copying`() {
-        blocks.schedule(ScheduledTick(Blocks.STONE, BlockPos(0, 319, 0), 12L, 1L))
-        ShipChunkTransfer.validate(chunk, lower)
-        fluids.schedule(ScheduledTick(Fluids.WATER, BlockPos(0, 320, 0), 14L, 2L))
-        assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.validate(chunk, lower) }
+        blocks.schedule(ScheduledTick(Blocks.STONE, BlockPos(0, 0, 0), 12L, 1L))
+        assertEquals(0, ShipChunkTransfer.offsetY(listOf(chunk), lower))
+        fluids.schedule(ScheduledTick(Fluids.WATER, BlockPos(0, 320, 0), 14L, 1L))
+        assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.offsetY(listOf(chunk), lower) }
         val packed = LevelChunkTicks(listOf(SavedTick(Blocks.STONE, BlockPos(0, -1, 0), 4, TickPriority.NORMAL)))
-        assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.validateTicks(packed, lower) }
+        every { chunk.ticksForSerialization } returns ChunkAccess.TicksToSave(packed, fluids)
+        assertThrows(IllegalArgumentException::class.java) { ShipChunkTransfer.offsetY(listOf(chunk), lower) }
     }
 
     @Test fun `vanilla serialization preserves chests and tick delays across a floor change`() {
@@ -127,33 +138,37 @@ class ShipChunkTransferTest {
             every { level.getSectionIndexFromSectionY(any()) } answers { height.getSectionIndexFromSectionY(firstArg()) }
             return level
         }
-        val source = LevelChunk(level(tall, 100L), ChunkPos(0, 0))
-        val destination = level(lower, 800L)
-        val pos = BlockPos(4, 64, 7)
-        val state = Blocks.CHEST.defaultBlockState()
-        for ((index, location) in listOf(pos, pos.east()).withIndex()) {
-            source.getSection(tall.getSectionIndex(location.y)).setBlockState(location.x, 0, location.z, state)
-            val chest = ChestBlockEntity(location, state)
-            chest.setItem(0, ItemStack(Items.DIAMOND, index + 2))
-            if (index == 0) source.setBlockEntity(chest) else source.setBlockEntityNbt(chest.saveWithFullMetadata())
+        for (y in listOf(64, 500)) {
+            val source = LevelChunk(level(tall, 100L), ChunkPos(0, 0))
+            val destination = level(lower, 800L)
+            val pos = BlockPos(4, y, 7)
+            val state = Blocks.CHEST.defaultBlockState()
+            for ((index, location) in listOf(pos, pos.east()).withIndex()) {
+                source.getSection(tall.getSectionIndex(location.y)).setBlockState(location.x, y and 15, location.z, state)
+                val chest = ChestBlockEntity(location, state)
+                chest.setItem(0, ItemStack(Items.DIAMOND, index + 2))
+                if (index == 0) source.setBlockEntity(chest) else source.setBlockEntityNbt(chest.saveWithFullMetadata())
+            }
+            source.blockTicks.schedule(ScheduledTick(Blocks.CHEST, pos, 115L, 1L))
+            source.fluidTicks.schedule(ScheduledTick(Fluids.WATER, pos.above(), 120L, 2L))
+            val offset = ShipChunkTransfer.offsetY(listOf(source), destination)
+            val dest = pos.offset(0, offset, 0)
+            assertEquals(if (y == 64) pos else BlockPos(4, 148, 7), dest)
+            val copy = ShipChunkTransfer.copyAsProtoChunk(source, destination, offset)
+            for ((index, location) in listOf(dest, dest.east()).withIndex()) {
+                assertEquals(state, copy.getBlockState(location))
+                val restored = ChestBlockEntity(location, state)
+                restored.load(checkNotNull(copy.getBlockEntityNbt(location)))
+                assertEquals(Items.DIAMOND, restored.getItem(0).item)
+                assertEquals(index + 2, restored.getItem(0).count)
+            }
+            val nextBlock = copy.unpackBlockTicks().apply { unpack(destination.gameTime) }.peek()!!
+            val nextFluid = copy.unpackFluidTicks().apply { unpack(destination.gameTime) }.peek()!!
+            assertEquals(dest, nextBlock.pos())
+            assertEquals(815L, nextBlock.triggerTick())
+            assertEquals(dest.above(), nextFluid.pos())
+            assertEquals(820L, nextFluid.triggerTick())
         }
-        source.blockTicks.schedule(ScheduledTick(Blocks.CHEST, pos, 115L, 1L))
-        source.fluidTicks.schedule(ScheduledTick(Fluids.WATER, pos.above(), 120L, 2L))
-        ShipChunkTransfer.validate(source, destination)
-        val copy = ShipChunkTransfer.copyAsProtoChunk(source, destination)
-        for ((index, location) in listOf(pos, pos.east()).withIndex()) {
-            assertEquals(state, copy.getBlockState(location))
-            val restored = ChestBlockEntity(location, state)
-            restored.load(checkNotNull(copy.getBlockEntityNbt(location)))
-            assertEquals(Items.DIAMOND, restored.getItem(0).item)
-            assertEquals(index + 2, restored.getItem(0).count)
-        }
-        val nextBlock = copy.unpackBlockTicks().apply { unpack(destination.gameTime) }.peek()!!
-        val nextFluid = copy.unpackFluidTicks().apply { unpack(destination.gameTime) }.peek()!!
-        assertEquals(pos, nextBlock.pos())
-        assertEquals(815L, nextBlock.triggerTick())
-        assertEquals(pos.above(), nextFluid.pos())
-        assertEquals(820L, nextFluid.triggerTick())
     }
 
     @Test fun `post processing keeps its absolute section when the floor changes`() {
@@ -163,7 +178,7 @@ class ShipChunkTransferTest {
         entries.getList(tall.getSectionIndex(16)).add(ShortTag.valueOf(42))
         chunkTag.put("PostProcessing", entries)
         for ((source, destination) in listOf(tall to lower, lower to tall)) {
-            ShipChunkTransfer.alignPostProcessing(chunkTag, source, destination)
+            ShipChunkTransfer.alignPostProcessing(chunkTag, source, destination, 0)
             val aligned = chunkTag.getList("PostProcessing", Tag.TAG_LIST.toInt())
             assertEquals(destination.sectionsCount, aligned.size)
             assertEquals(42.toShort(), aligned.getList(destination.getSectionIndex(16)).getShort(0))
