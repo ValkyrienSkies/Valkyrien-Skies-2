@@ -105,6 +105,7 @@ public class MixinViewAreaVanilla implements IVSViewAreaMethods {
     @Unique
     private void vs$returnToPool(final ChunkRenderDispatcher.RenderChunk chunk) {
         if (vs$renderChunkPool.size() < VS$POOL_TARGET_SIZE) {
+            ((RenderChunkAccessor) chunk).callReset();
             vs$renderChunkPool.push(chunk);
         } else {
             chunk.releaseBuffers();

@@ -50,6 +50,7 @@ import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
 import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
+import org.valkyrienskies.mod.common.world.EmptyShipChunk;
 import org.valkyrienskies.mod.compat.VSRenderer;
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
@@ -87,6 +88,9 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
      */
     @Unique
     private final Long2ObjectMap<LevelChunk> emptyShipChunks = new Long2ObjectOpenHashMap<>();
+
+    @Unique
+    private LevelChunkSection[] vs$airSections;
 
     @Unique
     private final LongSet vs$litOnce = new LongOpenHashSet();
@@ -506,8 +510,10 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         if (cached != null) {
             return cached;
         }
-        // Create empty chunk — no blocks, just a container
-        LevelChunk chunk = new LevelChunk(this.level, new ChunkPos(x, z));
+        if (this.vs$airSections == null) {
+            this.vs$airSections = new LevelChunk(this.level, new ChunkPos(x, z)).getSections();
+        }
+        LevelChunk chunk = new EmptyShipChunk(this.level, new ChunkPos(x, z), this.vs$airSections);
         this.vs$unloads.track(x, z);
         this.emptyShipChunks.put(posLong, chunk);
         return chunk;
