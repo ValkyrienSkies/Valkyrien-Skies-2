@@ -1630,6 +1630,47 @@ public final class VsAutoTestHarness {
         });
     }
 
+    /** All positions of a box. Not held one by one: millions of them slow the assembly that is to be timed down to half. */
+    private static final class Box extends java.util.AbstractSet<BlockPos> {
+        private final int x0, y0, z0, x1, y1, z1;
+
+        Box(final int x0, final int y0, final int z0, final int x1, final int y1, final int z1) {
+            this.x0 = x0;
+            this.y0 = y0;
+            this.z0 = z0;
+            this.x1 = x1;
+            this.y1 = y1;
+            this.z1 = z1;
+        }
+
+        @Override
+        public int size() {
+            return Math.multiplyExact(Math.multiplyExact(x1 - x0 + 1, y1 - y0 + 1), z1 - z0 + 1);
+        }
+
+        @Override
+        public boolean contains(final Object other) {
+            return other instanceof final BlockPos pos && pos.getX() >= x0 && pos.getX() <= x1 && pos.getY() >= y0
+                && pos.getY() <= y1 && pos.getZ() >= z0 && pos.getZ() <= z1;
+        }
+
+        @Override
+        public java.util.Iterator<BlockPos> iterator() {
+            final java.util.Iterator<BlockPos> all = BlockPos.betweenClosed(x0, y0, z0, x1, y1, z1).iterator();
+            return new java.util.Iterator<>() {
+                @Override
+                public boolean hasNext() {
+                    return all.hasNext();
+                }
+
+                @Override
+                public BlockPos next() {
+                    return all.next().immutable();
+                }
+            };
+        }
+    }
+
     /** By name, as it is not on every branch these tests are for. */
     private static void bulkFrom(final int blocks) {
         try {
@@ -1649,11 +1690,8 @@ public final class VsAutoTestHarness {
         server.execute(() -> {
             final ServerLevel level = server.getLevel(dimension);
             // Collected as by the area assembler, which is part of how long it takes
-            timedAssembly("assemble", () -> {
-                final java.util.Set<BlockPos> blocks = new java.util.LinkedHashSet<>();
-                for (final BlockPos pos : BlockPos.betweenClosed(x0, y0, z0, x1, y1, z1)) blocks.add(pos.immutable());
-                return org.valkyrienskies.mod.common.assembly.ShipAssembler.assembleToShip(level, blocks, 1.0, true);
-            });
+            timedAssembly("assemble", () -> org.valkyrienskies.mod.common.assembly.ShipAssembler.assembleToShip(level,
+                new Box(x0, y0, z0, x1, y1, z1), 1.0, true));
         });
     }
 
