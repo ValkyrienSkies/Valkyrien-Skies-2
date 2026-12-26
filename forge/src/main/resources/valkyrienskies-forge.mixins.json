@@ -111,7 +111,8 @@
     "compat.sodium.MixinBlockRenderer",
     "compat.sodium.MixinFluidRenderer",
     "compat.sodium.MixinShaderModBridge",
-    "compat.sodium.MixinSodiumWorldRenderer"
+    "compat.sodium.MixinSodiumWorldRenderer",
+    "compat.titanium.MixinTitaniumClient"
   ],
   "injectors": {
     "defaultRequire": 1
