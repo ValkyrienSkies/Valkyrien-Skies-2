@@ -53,6 +53,7 @@ class AssemblyChunkHoldsTest {
         assertFalse(holds.awaitingReplacement)
         move(world, first)
         holds.releaseReady(14, { Destination.READY }, released::add) { true }
+        holds.releaseReady(50_000_014, { error("already released") }, released::add)
         holds.releaseReady(100_000_014, { error("already released") }, released::add)
         assertFalse(holds.isReplacement(claim))
         assertEquals(listOf(first, world, first, world), released)
@@ -69,6 +70,8 @@ class AssemblyChunkHoldsTest {
         holds.releaseReady(90_000_012L, { error("already released") }, released::add)
         drawn.remove(ChunkPos(5, 7))
         holds.releaseReady(180_000_012L, { error("already released") }, released::add)
+        assertTrue(holds.awaitingReplacement)
+        holds.releaseReady(270_000_012L, { error("already released") }, released::add)
         assertTrue(holds.awaitingReplacement)
         holds.releaseReady(280_000_012L, { error("already released") }, released::add)
         assertFalse(holds.awaitingReplacement)
@@ -88,6 +91,20 @@ class AssemblyChunkHoldsTest {
             drawn.remove(source)
             holds.releaseReady((index + 1) * 25_000_000L, { error("already released") }, released::add)
         }
+        assertFalse(holds.awaitingReplacement)
+    }
+
+    @Test
+    fun oneSlowRenderFrameDoesNotExposeBothPlatforms() {
+        move(world, first)
+        val claim = ChunkClaim.getClaimThenToLong(first.x, first.z)
+        var drawn = true
+        holds.releaseReady(12, { Destination.READY }, released::add, stillDrawn = { drawn })
+        holds.releaseReady(175_000_012L, { error("already released") }, released::add)
+        assertTrue(holds.isReplacement(claim))
+        drawn = false
+        assertFalse(holds.isReplacement(claim))
+        holds.releaseReady(350_000_012L, { error("already released") }, released::add)
         assertFalse(holds.awaitingReplacement)
     }
 
@@ -247,6 +264,29 @@ class AssemblyChunkHoldsTest {
         holds.releaseReady(1_600_000_010L, { Destination.READY }, released::add)
         assertEquals(listOf(first, world), released)
         assertEquals(0, holds.size)
+    }
+
+    @Test
+    fun aFleetBacklogCanKeepProgressingAfterThreeSeconds() {
+        move(world, first, second)
+        val partial: (ChunkPos) -> Destination = { if (it == first) Destination.READY else Destination.LOADING }
+        holds.releaseReady(2_000_000_010L, partial, released::add)
+        holds.releaseReady(4_000_000_010L, partial, released::add)
+        assertEquals(listOf(first, second), released)
+        holds.releaseReady(4_100_000_010L, { Destination.READY }, released::add)
+        assertEquals(listOf(first, second, world), released)
+    }
+
+    @Test
+    fun aPartialLoadStillExpiresWhenColumnsStopArriving() {
+        move(world, first, second)
+        val partial: (ChunkPos) -> Destination = { if (it == first) Destination.READY else Destination.LOADING }
+        holds.releaseReady(2_000_000_010L, partial, released::add)
+        holds.releaseReady(3_000_000_010L, { Destination.LOADING }, released::add)
+        holds.releaseReady(4_000_000_010L, partial, released::add)
+        assertEquals(listOf(first, second), released)
+        holds.releaseReady(5_000_000_010L, partial, released::add)
+        assertEquals(listOf(first, second, world), released)
     }
 
     @Test

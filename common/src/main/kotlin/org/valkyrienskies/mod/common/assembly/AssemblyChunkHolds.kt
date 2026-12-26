@@ -17,10 +17,32 @@ internal class AssemblyChunkHolds {
     private class Hold(val sources: List<Stop>, val destinations: List<ChunkPos>, val started: Long) {
         val movedAgain = LongOpenHashSet()
         var ready = false
+        private var lastLoaded = started
+        private var mostLoaded = 0
         private var lastProgress: Long? = null
         private var remaining = 0
+        private var stalledFrames = 0
 
         fun replacing() = sources.any { it.visible() }
+
+        fun destinationsReady(now: Long, state: (ChunkPos) -> Destination, stops: Long2ObjectOpenHashMap<Stop>): Boolean {
+            var loaded = 0
+            var waiting = false
+            for (pos in destinations) {
+                when (state(pos)) {
+                    Destination.READY -> loaded++
+                    Destination.MISSING -> if (now - started < MISSING_SHIP_LIMIT_NANOS) waiting = true
+                    Destination.LOADING -> waiting = true
+                    Destination.EMPTY -> if (pos.toLong() !in movedAgain || pos.toLong() in stops) waiting = true
+                }
+            }
+            if (!waiting) return true
+            if (loaded > mostLoaded) {
+                mostLoaded = loaded
+                lastLoaded = now
+            }
+            return now - lastLoaded >= LOAD_STALL_NANOS
+        }
 
         fun finishedUploading(now: Long, clock: () -> Long): Boolean {
             if (!ready || sources.any { it.count != 0 }) return false
@@ -30,9 +52,11 @@ internal class AssemblyChunkHolds {
             if (last == null || count < remaining) {
                 lastProgress = clock()
                 remaining = count
+                stalledFrames = 0
                 return false
             }
-            return now - last >= UPLOAD_STALL_NANOS
+            stalledFrames++
+            return stalledFrames >= 2 && now - last >= UPLOAD_STALL_NANOS
         }
 
         val claims = LongOpenHashSet().apply {
@@ -89,16 +113,7 @@ internal class AssemblyChunkHolds {
     ) {
         for (hold in held) {
             if (hold.ready) continue
-            val age = now - hold.started
-            val done = age >= HOLD_LIMIT_NANOS || hold.destinations.all {
-                when (state(it)) {
-                    Destination.READY -> true
-                    Destination.EMPTY -> it.toLong() in hold.movedAgain && it.toLong() !in stops
-                    Destination.MISSING -> age >= MISSING_SHIP_LIMIT_NANOS
-                    Destination.LOADING -> false
-                }
-            }
-            if (!done) continue
+            if (!hold.destinationsReady(now, state, stops)) continue
             releaseChunks(hold.sources, release, stillDrawn)
             hold.ready = true
         }
@@ -125,6 +140,6 @@ internal class AssemblyChunkHolds {
     private companion object {
         const val UPLOAD_STALL_NANOS = 100_000_000L
         const val MISSING_SHIP_LIMIT_NANOS = 1_000_000_000L
-        const val HOLD_LIMIT_NANOS = 3_000_000_000L
+        const val LOAD_STALL_NANOS = 3_000_000_000L
     }
 }

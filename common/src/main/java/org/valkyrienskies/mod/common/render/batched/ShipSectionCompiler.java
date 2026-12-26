@@ -151,7 +151,7 @@ public final class ShipSectionCompiler implements AutoCloseable {
         return compiled;
     }
 
-    private static LevelChunkSection loadedSection(final ClientLevel level, final long secPos) {
+    static LevelChunkSection loadedSection(final ClientLevel level, final long secPos) {
         final LevelChunk chunk = level.getChunk(SectionPos.x(secPos), SectionPos.z(secPos));
         final int sectionIndex = level.getSectionIndexFromSectionY(SectionPos.y(secPos));
         final LevelChunkSection[] allSections = chunk.getSections();

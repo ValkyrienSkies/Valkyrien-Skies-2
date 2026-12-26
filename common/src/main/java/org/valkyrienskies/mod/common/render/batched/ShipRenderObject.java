@@ -295,30 +295,16 @@ public final class ShipRenderObject implements BatchedShipDrawable {
             }
         }
 
-        final boolean hasDirty;
-        synchronized (dirtySections) {
-            hasDirty = !dirtySections.isEmpty();
-        }
-        if (!hasDirty) {
-            return;
-        }
-        final boolean showing = !meshEmpty;
-
         final LongList batch;
         synchronized (dirtySections) {
-            if (showing) {
-                batch = new LongArrayList(MAX_SECTIONS_PER_FRAME);
-                final var it = dirtySections.iterator();
-                while (it.hasNext() && batch.size() < MAX_SECTIONS_PER_FRAME) {
-                    batch.add(it.nextLong());
-                    it.remove();
-                }
-            } else {
-                batch = new LongArrayList(dirtySections);
-                dirtySections.clear();
-            }
+            if (dirtySections.isEmpty() || mesh == null) return;
+            batch = takeDirtySections(level, !meshEmpty);
         }
-        partialRemesh(level, dispatcher, compiler, spriteIndex, batch);
+        if (!batch.isEmpty()) {
+            compiler.compileSectionsIntoMesh(level, dispatcher, ship, biomeTints, batch, mesh, spriteIndex);
+            compiledSections.addAll(batch);
+        }
+        meshEmpty = mesh.isEmpty();
         if (hasBlockDirty) {
             hasBlockDirty = false;
             blockEntitiesDirty = true;
@@ -491,28 +477,29 @@ public final class ShipRenderObject implements BatchedShipDrawable {
         }
     }
 
-    private void partialRemesh(final ClientLevel level, final BlockRenderDispatcher dispatcher,
-        final ShipSectionCompiler compiler, final AnimatedSpriteIndex spriteIndex, final LongList batch) {
-        if (mesh == null) {
-            return;
-        }
-        final LongList sectionPositions = new LongArrayList(batch.size());
-        for (int i = 0; i < batch.size(); i++) {
-            final long secPos = batch.getLong(i);
-            final int y = SectionPos.y(secPos);
+    LongList takeDirtySections(final ClientLevel level, final boolean showing) {
+        final int limit = showing ? MAX_SECTIONS_PER_FRAME : dirtySections.size();
+        int checks = showing ? MAX_SECTIONS_PER_FRAME * level.getSectionsCount() : dirtySections.size();
+        final LongList batch = new LongArrayList(Math.min(limit, dirtySections.size()));
+        final var it = dirtySections.iterator();
+        while (it.hasNext() && batch.size() < limit && checks-- > 0) {
+            final long pos = it.nextLong();
+            it.remove();
+            final int y = SectionPos.y(pos);
             if (y < level.getMinSection() || y >= level.getMaxSection()
-                || !ship.getActiveChunksSet().contains(SectionPos.x(secPos), SectionPos.z(secPos))) {
+                || !ship.getActiveChunksSet().contains(SectionPos.x(pos), SectionPos.z(pos))) {
                 continue;
             }
-            sectionPositions.add(secPos);
+            final LevelChunkSection section = ShipSectionCompiler.loadedSection(level, pos);
+            if (section != null && !section.hasOnlyAir()) {
+                batch.add(pos);
+            } else if (compiledSections.remove(pos)) {
+                mesh.removeSection(pos);
+                biomeTints.clearSection(pos);
+                pendingRelightSections.remove(pos);
+            }
         }
-        if (sectionPositions.isEmpty()) {
-            return;
-        }
-        compiler.compileSectionsIntoMesh(level, dispatcher, ship, biomeTints, sectionPositions,
-            mesh, spriteIndex);
-        compiledSections.addAll(sectionPositions);
-        meshEmpty = mesh.isEmpty();
+        return batch;
     }
 
     @Override
