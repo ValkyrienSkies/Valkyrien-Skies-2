@@ -11,6 +11,7 @@ import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.LevelChunk
+import net.minecraft.world.phys.AABB
 import org.joml.primitives.AABBd
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.properties.ChunkClaim
@@ -18,6 +19,7 @@ import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.core.util.pollUntilEmpty
 import org.valkyrienskies.core.util.signedDistanceTo
 import org.valkyrienskies.mod.api.vsApi
+import org.valkyrienskies.mod.client.render.ShipRenderViews
 import org.valkyrienskies.mod.common.assembly.AssemblyChunkHolds.Destination
 import org.valkyrienskies.mod.common.assembly.DeferredShipPackets.Update
 import org.valkyrienskies.mod.common.dimensionId
@@ -39,7 +41,6 @@ import org.valkyrienskies.mod.compat.VSRenderer
 import org.valkyrienskies.mod.compat.iris.IrisCompat
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin
-import org.valkyrienskies.mod.mixin.accessors.network.protocol.game.ClientboundSectionBlocksUpdatePacketAccessor
 import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck
 import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck
 import org.valkyrienskies.mod.mixinducks.feature.seamless_copy.SeamlessCopyClientPacketListenerDuck
@@ -295,7 +296,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
 
     private fun releaseDrawnHolds(level: ClientLevel?) {
         if (!stalledChunks.awaitingReplacement) return
-        val retiring = mutableMapOf<ChunkPos, Map<Int, Any>>()
+        val retiring = mutableMapOf<ChunkPos, Map<Int, RetiringSection>>()
         stalledChunks.releaseReady(System.nanoTime(), { destinationState(level, it) }, { pos ->
             if (level != null && !level.isChunkInShipyard(pos.x, pos.z)) {
                 val sections = retiringSections(level, pos)
@@ -303,27 +304,40 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
             }
             releaseChunk(level, pos)
         }, System::nanoTime) { pos ->
-            retiring[pos]?.any { (y, old) -> worldGeometry(pos, y) == old } == true
+            retiring[pos]?.any { (y, old) ->
+                worldGeometry(pos, y) == old.geometry &&
+                    (old.changed == null || ShipRenderViews.isVisibleWorldSource(old.changed))
+            } == true
         }
     }
 
-    private fun retiringSections(level: ClientLevel, pos: ChunkPos): Map<Int, Any> {
+    private class RetiringSection(val geometry: Any, val changed: AABB?)
+
+    private fun retiringSections(level: ClientLevel, pos: ChunkPos): Map<Int, RetiringSection> {
         val packets = queuedUpdates[pos] ?: return emptyMap()
-        val sections = mutableSetOf<Int>()
+        val changes = mutableMapOf<Int, AABBd>()
+        fun include(block: BlockPos) {
+            changes.getOrPut(block.y shr 4) { AABBd() }.union(block.x.toDouble(), block.y.toDouble(), block.z.toDouble())
+        }
+        var fullChunk = false
         for (update in packets) {
             if (update !is Update.Vanilla) continue
             when (val packet = update.packet) {
-                is ClientboundBlockUpdatePacket -> sections.add(packet.pos.y shr 4)
-                is ClientboundSectionBlocksUpdatePacket ->
-                    sections.add((packet as ClientboundSectionBlocksUpdatePacketAccessor).sectionPos.y())
+                is ClientboundBlockUpdatePacket -> include(packet.pos)
+                is ClientboundSectionBlocksUpdatePacket -> packet.runUpdates { block, _ -> include(block) }
                 is ClientboundLevelChunkWithLightPacket -> {
-                    sections.addAll(level.minSection until level.maxSection)
+                    fullChunk = true
                     break
                 }
             }
         }
+        val sections = if (fullChunk) level.minSection until level.maxSection else changes.keys
         return buildMap {
-            for (y in sections) worldGeometry(pos, y)?.let { put(y, it) }
+            for (y in sections) {
+                val geometry = worldGeometry(pos, y) ?: continue
+                val changed = if (fullChunk) null else changes.getValue(y).toMinecraft().expandTowards(1.0, 1.0, 1.0)
+                put(y, RetiringSection(geometry, changed))
+            }
         }
     }
 

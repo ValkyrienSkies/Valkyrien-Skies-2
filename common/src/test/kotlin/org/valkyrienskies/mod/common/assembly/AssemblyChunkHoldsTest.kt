@@ -75,6 +75,38 @@ class AssemblyChunkHoldsTest {
     }
 
     @Test
+    fun slowUploadsRetireOneSectionAtATimeWithoutReleasingTheShipEarly() {
+        val sources = List(48) { ChunkPos(it, 5) }
+        val drawn = sources.toMutableSet()
+        val chunks = sources + first
+        val claim = ChunkClaim.getClaimThenToLong(first.x, first.z)
+        holds.stop(chunks) { false }
+        holds.restart(chunks, 0L, { it == first }, released::add)
+        holds.releaseReady(1L, { Destination.READY }, released::add, stillDrawn = drawn::contains)
+        for ((index, source) in sources.withIndex()) {
+            assertTrue(holds.isReplacement(claim))
+            drawn.remove(source)
+            holds.releaseReady((index + 1) * 25_000_000L, { error("already released") }, released::add)
+        }
+        assertFalse(holds.awaitingReplacement)
+    }
+
+    @Test
+    fun fluctuatingVisibilityDoesNotExtendTheUploadTimeout() {
+        val other = ChunkPos(6, 7)
+        val chunks = listOf(world, other, first)
+        val drawn = mutableSetOf(world)
+        holds.stop(chunks) { false }
+        holds.restart(chunks, 0L, { it == first }, released::add)
+        holds.releaseReady(1L, { Destination.READY }, released::add, stillDrawn = drawn::contains)
+        drawn.add(other)
+        holds.releaseReady(50_000_001L, { error("already released") }, released::add)
+        drawn.remove(other)
+        holds.releaseReady(100_000_001L, { error("already released") }, released::add)
+        assertFalse(holds.awaitingReplacement)
+    }
+
+    @Test
     fun uploadLimitStartsAfterApplyingSourcePackets() {
         move(world, first)
         var time = 12L

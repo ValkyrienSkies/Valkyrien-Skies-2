@@ -17,8 +17,7 @@ internal class AssemblyChunkHolds {
     private class Hold(val sources: List<Stop>, val destinations: List<ChunkPos>, val started: Long) {
         val movedAgain = LongOpenHashSet()
         var ready = false
-        private var releasedAt: Long? = null
-        private var lastProgress = 0L
+        private var lastProgress: Long? = null
         private var remaining = 0
 
         fun replacing() = sources.any { it.visible() }
@@ -27,18 +26,13 @@ internal class AssemblyChunkHolds {
             if (!ready || sources.any { it.count != 0 }) return false
             val count = sources.count { it.visible() }
             if (count == 0) return true
-            val start = releasedAt
-            if (start == null) {
+            val last = lastProgress
+            if (last == null || count < remaining) {
                 lastProgress = clock()
-                releasedAt = lastProgress
                 remaining = count
                 return false
             }
-            if (count < remaining) {
-                remaining = count
-                lastProgress = now
-            }
-            return now - lastProgress >= UPLOAD_STALL_NANOS || now - start >= UPLOAD_LIMIT_NANOS
+            return now - last >= UPLOAD_STALL_NANOS
         }
 
         val claims = LongOpenHashSet().apply {
@@ -130,7 +124,6 @@ internal class AssemblyChunkHolds {
 
     private companion object {
         const val UPLOAD_STALL_NANOS = 100_000_000L
-        const val UPLOAD_LIMIT_NANOS = 1_000_000_000L
         const val MISSING_SHIP_LIMIT_NANOS = 1_000_000_000L
         const val HOLD_LIMIT_NANOS = 3_000_000_000L
     }

@@ -1,10 +1,14 @@
 package org.valkyrienskies.mod.client.render
 
+import com.mojang.blaze3d.shaders.FogShape
+import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.BufferBuilder
 import com.mojang.blaze3d.vertex.PoseStack
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.MultiBufferSource
 import net.minecraft.core.BlockPos
+import net.minecraft.world.phys.AABB
+import net.minecraft.world.phys.Vec3
 import org.joml.Matrix3f
 import org.joml.Matrix4f
 import org.joml.primitives.AABBdc
@@ -30,6 +34,8 @@ import org.valkyrienskies.mod.common.config.ShipRenderer
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.config.shipRenderer
 import org.valkyrienskies.mod.common.render.ShipRenderConfig
+import org.valkyrienskies.mod.compat.LoadedMods
+import org.valkyrienskies.mod.compat.iris.IrisCompat
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.function.Supplier
@@ -70,6 +76,23 @@ object ShipRenderViews {
     @JvmStatic fun hasHiddenShips(): Boolean = active.get()?.let {
         it.hidden.isNotEmpty() || it.assembly?.awaitingReplacement == true
     } ?: false
+
+    internal fun isVisibleWorldSource(bounds: AABB): Boolean {
+        val view = current ?: return true
+        if (!view.frustum.isVisible(bounds)) return false
+        if (LoadedMods.iris && IrisCompat.isIrisShaderActive()) return true
+        return insideTerrainFog(bounds, view.camera.position, RenderSystem.getShaderFogEnd(), RenderSystem.getShaderFogShape())
+    }
+
+    internal fun insideTerrainFog(bounds: AABB, camera: Vec3, end: Float, shape: FogShape): Boolean {
+        if (!end.isFinite() || end <= 0f) return true
+        val dx = camera.x - camera.x.coerceIn(bounds.minX, bounds.maxX)
+        val dy = camera.y - camera.y.coerceIn(bounds.minY, bounds.maxY)
+        val dz = camera.z - camera.z.coerceIn(bounds.minZ, bounds.maxZ)
+        val horizontal = dx * dx + dz * dz
+        val distance = if (shape == FogShape.CYLINDER) maxOf(horizontal, dy * dy) else horizontal + dy * dy
+        return distance < end.toDouble() * end
+    }
 
     @JvmStatic fun hasActiveMaterials(): Boolean = active.get()?.materials?.isNotEmpty() == true
 
