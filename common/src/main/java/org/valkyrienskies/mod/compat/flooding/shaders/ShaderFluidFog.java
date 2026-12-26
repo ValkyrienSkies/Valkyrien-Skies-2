@@ -29,6 +29,7 @@ public final class ShaderFluidFog {
     public static void clear() {
         NativeFluidCompat.clear();
         UNIFORMS.clear();
+        FluidOcclusionRenderer.clearUniformCache();
         ExteriorFluidFog.clearUniformCache();
         ready = false;
         if (distance != null) distance.destroyBuffers();

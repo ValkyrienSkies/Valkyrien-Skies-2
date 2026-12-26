@@ -33,6 +33,7 @@ import org.valkyrienskies.core.internal.world.VsiClientShipWorld
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.compat.flooding.shaders.ShaderFluidFog
 import org.valkyrienskies.mod.compat.flooding.shaders.derivative.DerivativeFluidCompat
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat
 import net.minecraft.SharedConstants
@@ -109,6 +110,7 @@ class FluidOcclusionShaderTest {
             verifyInstalledTerrainShaders()
             verifyTerrainTextureState()
             verifyIrisSamplerReservation()
+            verifyShaderPackReload()
             val retained = program(expandImports(resource("core/vs_retained_fluid.vsh")), expandImports(resource("core/vs_retained_fluid.fsh")))
             glDeleteProgram(retained)
             verifyMaterialInterfaces()
@@ -357,6 +359,34 @@ class FluidOcclusionShaderTest {
             field.close()
             assertFalse(glIsTexture(texture))
         } finally { field.close() }
+    }
+
+    private fun verifyShaderPackReload() {
+        val id = program(
+            "#version 150\nvoid main() { gl_Position = vec4(0.0); }",
+            "#version 150\nout vec4 color; void main() { color = vec4(1.0); }"
+        )
+        try {
+            assertFalse(FluidOcclusionRenderer.supportsProgram(id))
+            ShaderFluidFog.clear()
+            val attached = IntArray(2)
+            glGetAttachedShaders(id, null, attached)
+            val fragment = attached.single { glGetShaderi(it, GL_SHADER_TYPE) == GL_FRAGMENT_SHADER }
+            glShaderSource(fragment, """
+                #version 150
+                uniform float VsFluidOcclusionEnabled;
+                out vec4 color;
+                void main() { color = vec4(VsFluidOcclusionEnabled); }
+            """.trimIndent())
+            glCompileShader(fragment)
+            assertEquals(GL_TRUE, glGetShaderi(fragment, GL_COMPILE_STATUS), glGetShaderInfoLog(fragment))
+            glLinkProgram(id)
+            assertEquals(GL_TRUE, glGetProgrami(id, GL_LINK_STATUS), glGetProgramInfoLog(id))
+            assertTrue(FluidOcclusionRenderer.supportsProgram(id))
+        } finally {
+            FluidOcclusionRenderer.onProgramClosed(id)
+            glDeleteProgram(id)
+        }
     }
 
     private fun verifyDerivativeViewport() {

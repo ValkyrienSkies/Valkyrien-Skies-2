@@ -180,9 +180,13 @@ public final class FluidOcclusionRenderer {
         if (mask != null) mask.hullDirty = true;
     }
 
+    public static void clearUniformCache() {
+        PROGRAMS.clear();
+    }
+
     public static void clear() {
         clearMasks();
-        PROGRAMS.clear();
+        clearUniformCache();
         lastLevel = null;
         FluidOcclusionRenderContext.clear();
     }
