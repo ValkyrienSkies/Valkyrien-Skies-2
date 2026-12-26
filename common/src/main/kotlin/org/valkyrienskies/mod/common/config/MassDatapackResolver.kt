@@ -104,6 +104,15 @@ object MassDatapackResolver : BlockStateInfoProvider {
         return vsCore.blockTypes.getType(vsState)
     }
 
+    internal fun shipAirCell(state: BlockState): Boolean? {
+        val solid = mcBlockStateToVs[state]?.solidState ?: return null
+        return when ((solid as? FluidBoundarySolidState)?.fluidBoundary) {
+            null, FluidBoundaryShape.CLOSED -> false
+            FluidBoundaryShape.OPEN -> true
+            else -> null
+        }
+    }
+
     fun getLiquidStateId(blockState: BlockState): Int? =
         getBlockStateType(blockState)?.let(vsCore.blockTypes::getLiquidStateId)
 

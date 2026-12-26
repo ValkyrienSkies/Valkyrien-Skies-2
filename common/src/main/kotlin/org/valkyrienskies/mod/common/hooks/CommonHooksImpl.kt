@@ -1,9 +1,13 @@
 package org.valkyrienskies.mod.common.hooks
 
 import net.minecraft.client.Minecraft
+import net.minecraft.core.BlockPos
+import net.minecraft.world.level.EmptyBlockGetter
 import org.valkyrienskies.core.api.util.PhysTickOnly
 import org.valkyrienskies.core.api.world.PhysLevel
+import org.valkyrienskies.core.api.world.ServerShipWorld
 import org.valkyrienskies.core.api.world.ShipWorld
+import org.valkyrienskies.core.api.world.properties.DimensionId
 import org.valkyrienskies.core.internal.hooks.VsiCoreHooksOut
 import org.valkyrienskies.core.internal.hooks.VsiPlayState
 import org.valkyrienskies.core.internal.hooks.VsiPlayState.CLIENT_MULTIPLAYER
@@ -11,7 +15,10 @@ import org.valkyrienskies.core.internal.hooks.VsiPlayState.CLIENT_SINGLEPLAYER
 import org.valkyrienskies.core.internal.hooks.VsiPlayState.CLIENT_TITLESCREEN
 import org.valkyrienskies.core.internal.hooks.VsiPlayState.SERVERSIDE
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
+import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.SlugDatapackResolver
+import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.getLevelFromDimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.vsCore
 
@@ -79,6 +86,27 @@ abstract class CommonHooksImpl : VsiCoreHooksOut {
     @PhysTickOnly
     override fun onFrozenPhysicsTick(level: PhysLevel) {
         ValkyrienSkiesMod.onFrozenPhysicsTick(level)
+    }
+
+    override fun isShipAirBlock(world: ShipWorld, dimensionId: DimensionId, x: Int, y: Int, z: Int): Boolean? {
+        val level = if (world is ServerShipWorld) {
+            val server = ValkyrienSkiesMod.currentServer ?: return null
+            if (!server.isSameThread || server.shipObjectWorld !== world) return null
+            server.getLevelFromDimensionId(dimensionId) ?: return null
+        } else {
+            if (!isPhysicalClient) return null
+            val client = Minecraft.getInstance()
+            if (!client.isSameThread || client.shipObjectWorld !== world) return null
+            client.level?.takeIf { it.dimensionId == dimensionId } ?: return null
+        }
+        val chunk = level.chunkSource.getChunkNow(x shr 4, z shr 4) ?: return null
+        val state = chunk.getBlockState(BlockPos(x, y, z))
+        if (state.isAir) return true
+        if (world is ServerShipWorld || Minecraft.getInstance().singleplayerServer != null) {
+            return MassDatapackResolver.shipAirCell(state)
+        }
+        if (state.block.hasDynamicShape()) return null
+        return if (state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) false else null
     }
 
     override fun generateSlug(): String {
