@@ -1,0 +1,84 @@
+# Does a ship's hull block ANOTHER ship's light from reaching the world?
+#
+# Three pairs side by side. In each, a glowstone ship with its floor open shines down onto a 13x13 stone plate
+# ship hovering two blocks below it; nothing but the plate stands between the light and the air under it, and
+# going round the plate's edge is over 15 blocks, so the air under the plate should get none of it.
+#   x=-24  plate on the block grid
+#   x=0    plate off the grid by (0.5, 0.25, 0.375): every hull cell straddles two world cells per axis
+#   x=24   plate turned 30 degrees and off the grid by (0.3, 0.15, 0.225)
+# and a fourth light ship with no plate, turned 30 degrees and off the grid itself, whose own light must still get
+# out: a hull's coverage is charged to light crossing it, and a ship's own hull must not dim what leaves it.
+#   x=0, z=24  free
+# flood_probe rows are taken just above the plate (y=-48) and below it (y=-52); check with
+#   python3 autotest/perf/light_block_check.py --log <latest.log>
+# or run autotest/perf/light_block.sh, which also runs it under the CPU flood.
+world autotest
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set midnight
+cmd gamerule doDaylightCycle false
+cmd gamerule doMobSpawning false
+cmd kill @e[type=!player]
+cmd tp @s 0 -36 -48 0 22
+look 0 22
+wait 40
+
+run plate_ship -24 -50 0 6
+wait-ships 1
+run light_ship -24 -45 0 minecraft:glowstone
+wait-ships 2
+# An edit this soon after the ship is built can miss the client entirely (it kept stone where the server had air).
+wait 100
+run hull open
+
+run plate_ship 0 -50 0 6 0 0.5
+wait-ships 3
+run light_ship 0 -45 0 minecraft:glowstone
+wait-ships 4
+# An edit this soon after the ship is built can miss the client entirely (it kept stone where the server had air).
+wait 100
+run hull open
+
+run plate_ship 24 -50 0 6 30 0.3
+wait-ships 5
+run light_ship 24 -45 0 minecraft:glowstone
+wait-ships 6
+# An edit this soon after the ship is built can miss the client entirely (it kept stone where the server had air).
+wait 100
+run hull open
+
+run light_ship 0 -45 24 minecraft:glowstone
+wait-ships 7
+# An edit this soon after the ship is built can miss the client entirely (it kept stone where the server had air).
+wait 100
+run hull open
+run rotate_ship 30 0 0
+wait 40
+run move_ship 0.3 0.2 0.4
+
+wait 200
+run ships
+run voxel_info
+log case aligned x=-24
+run flood_probe -27 -48 0 -21
+run flood_probe -27 -52 0 -21
+log case offset x=0
+run flood_probe -3 -48 0 3
+run flood_probe -3 -52 0 3
+log case rotated x=24
+run flood_probe 21 -48 0 27
+run flood_probe 21 -52 0 27
+log case free x=0,z=24
+run flood_probe -3 -48 24 3
+run flood_probe -3 -52 24 3
+log free detail
+run flood_probe -3 -46 24 3
+run flood_probe -3 -47 24 3
+run flood_probe -3 -49 24 3
+run flood_probe -3 -50 24 3
+run flood_probe -3 -48 24 3
+run ship_light_info
+screenshot light_block
+quit

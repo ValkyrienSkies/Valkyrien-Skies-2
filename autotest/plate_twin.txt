@@ -1,0 +1,26 @@
+world plate_twin
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -24 -61 -16 24 -61 30 minecraft:snow_block
+cmd fill 4 -58 0 6 -58 2 minecraft:stone
+cmd fill 4 -58 14 6 -58 16 minecraft:stone
+wait 40
+run shipify_box 4 -58 0 6 -58 2
+wait 200
+run ships
+cmd tp @s 5.5 -56.5 -3.5 0 35
+look 0 35
+wait 100
+screenshot plate_twin_ship
+cmd tp @s 5.5 -56.5 10.5 0 35
+look 0 35
+wait 100
+screenshot plate_twin_world
+run flood_dump 3 sky
+quit

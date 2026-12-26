@@ -1,0 +1,176 @@
+# An end city's ship, as vanilla builds it, at several tilts over a flat floor. Its shadow must have the outline of the ship and no holes the
+# ship does not have, however far over the floor its parts are.
+#   e_<tilt>       the shadow from between the ship and the floor, straight down
+#   o_<tilt>       the ship and its shadow from the side
+#   e_world        the same blocks in the world, for e_level
+#   f_endspin      a film from below as it turns, f_endfly as it flies tilted
+world end_ship
+wait-level
+wait 40
+run flat_textures white_concrete=e0e0e0
+wait 100
+hud off
+fov 100
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -70 -61 -70 70 -61 70 minecraft:white_concrete
+cmd fill 100 -61 -40 180 -61 40 minecraft:white_concrete
+cmd place template minecraft:end_city/ship 134 -46 -14
+cmd place template minecraft:end_city/ship -6 -40 -14
+wait 40
+run shipify_box -6 -40 -14 6 -17 14
+wait-ships 1
+cmd kill @e[type=!player]
+cmd tp @s 140.5 -52.6 0.5 90 90
+look 90 90
+wait 140
+run frames settle 20
+screenshot e_world
+run use_shipified 0
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 -6 0
+wait 30
+cmd tp @s 0.5 -52.60 0.5 90 90
+look 90 90
+wait 20
+run frames settle 20
+screenshot e_level
+cmd tp @s 26.5 -40.00 -30.5 40 25
+look 40 25
+wait 20
+run frames settle 20
+screenshot o_level
+run rotate_ship 0 15 0
+wait 5
+run move_ship 0 4 0
+wait 30
+cmd tp @s 0.5 -52.62 0.5 90 90
+look 90 90
+wait 20
+run frames settle 20
+screenshot e_nose
+cmd tp @s 26.5 -40.00 -30.5 40 25
+look 40 25
+wait 20
+run frames settle 20
+screenshot o_nose
+run rotate_ship 0 -25 0
+wait 5
+run move_ship 0 10 0
+wait 30
+cmd tp @s 0.5 -52.62 0.5 90 90
+look 90 90
+wait 20
+run frames settle 20
+screenshot e_stern
+cmd tp @s 26.5 -40.00 -30.5 40 25
+look 40 25
+wait 20
+run frames settle 20
+screenshot o_stern
+run rotate_ship 0 0 20
+wait 5
+run move_ship 0 4 0
+wait 30
+cmd tp @s 0.5 -52.62 0.5 90 90
+look 90 90
+wait 20
+run frames settle 20
+screenshot e_side
+cmd tp @s 26.5 -40.00 -30.5 40 25
+look 40 25
+wait 20
+run frames settle 20
+screenshot o_side
+run rotate_ship 30 20 15
+wait 5
+run move_ship 0 10 0
+wait 30
+cmd tp @s 0.5 -52.62 0.5 90 90
+look 90 90
+wait 20
+run frames settle 20
+screenshot e_both
+cmd tp @s 26.5 -40.00 -30.5 40 25
+look 40 25
+wait 20
+run frames settle 20
+screenshot o_both
+run rotate_ship 0 45 0
+wait 5
+run move_ship 0 10 0
+wait 30
+cmd tp @s 0.5 -52.62 0.5 90 90
+look 90 90
+wait 20
+run frames settle 20
+screenshot e_steep
+cmd tp @s 26.5 -40.00 -30.5 40 25
+look 40 25
+wait 20
+run frames settle 20
+screenshot o_steep
+run rotate_ship 0 0 90
+wait 5
+run move_ship 0 10 0
+wait 30
+cmd tp @s 0.5 -52.62 0.5 90 90
+look 90 90
+wait 20
+run frames settle 20
+screenshot e_onside
+cmd tp @s 26.5 -40.00 -30.5 40 25
+look 40 25
+wait 20
+run frames settle 20
+screenshot o_onside
+run rotate_ship 10 5 180
+wait 5
+run move_ship 0 10 0
+wait 30
+cmd tp @s 0.5 -52.62 0.5 90 90
+look 90 90
+wait 20
+run frames settle 20
+screenshot e_over
+cmd tp @s 26.5 -40.00 -30.5 40 25
+look 40 25
+wait 20
+run frames settle 20
+screenshot o_over
+run rotate_ship 20 -20 10
+wait 5
+run move_ship 0 60 0
+wait 30
+cmd tp @s 0.5 -52.62 0.5 90 90
+look 90 90
+wait 20
+run frames settle 20
+screenshot e_high
+cmd tp @s 26.5 -40.00 -30.5 40 25
+look 40 25
+wait 20
+run frames settle 20
+screenshot o_high
+run rotate_ship 0 -20 5
+wait 5
+run move_ship 0 10 0
+cmd tp @s 0.5 -40.0 0.5 90 90
+wait 40
+run ride 0.0 -22.0 0.0 90 90
+run drag_ship 0 0 0 0.3 0.2 0.1
+wait 10
+run film f_endspin 90
+wait 2
+run drag_ship 0.06 0 0.04
+wait 10
+run film f_endfly 90
+wait 2
+run drag_stop
+quit

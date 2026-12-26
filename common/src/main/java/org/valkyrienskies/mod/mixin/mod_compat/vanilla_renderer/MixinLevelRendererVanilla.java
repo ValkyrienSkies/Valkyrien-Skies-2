@@ -27,6 +27,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.chunk.ChunkRenderDispatcher;
+import net.minecraft.client.renderer.chunk.RenderRegionCache;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
@@ -115,6 +116,8 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
 
     @Shadow
     private @Nullable ViewArea viewArea;
+    @Shadow
+    private ChunkRenderDispatcher chunkRenderDispatcher;
     @Shadow
     @Final
     private Minecraft minecraft;
@@ -734,6 +737,95 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         VSGameEvents.INSTANCE.getPostRenderShip().emit(event);
     }
 
+    /** Lightmap a portrait draws with in place of the world's, or -1; see {@link #vs$renderShipPortrait}. */
+    @Unique
+    private int vs$portraitLightmap = -1;
+
+    @Override
+    public boolean vs$renderShipPortrait(final ClientShip ship, final Matrix4f modelView, final Matrix4f projection,
+        final double camX, final double camY, final double camZ, final boolean opaqueOnly, final int lightmapOverride) {
+        RenderSystem.assertOnRenderThread();
+        final IVSViewAreaMethods shipViewArea = (IVSViewAreaMethods) viewArea;
+        if (shipViewArea == null) return false;
+
+        // Every section of the ship, not the frame's list: that one is culled against the world camera, and a
+        // portrait is usually of a ship the world camera is not looking at. Only compiled sections have
+        // buffers to draw. A section the world never compiled — a ship it has never seen — is queued here the
+        // way compileChunks queues a visible one, so the portrait fills in once the build lands.
+        final RenderRegionCache regionCache = new RenderRegionCache();
+        final ObjectArrayList<RenderChunkInfo> sections = new ObjectArrayList<>();
+        for (final ShipSectionCandidate candidate : vs$getShipSectionCache(ship).sections) {
+            final ChunkRenderDispatcher.RenderChunk renderChunk =
+                shipViewArea.vs$getOrCreateShipRenderChunk(candidate.x, candidate.y, candidate.z);
+            if (renderChunk == null) continue;
+            if (renderChunk.isDirty() && this.chunkRenderDispatcher != null) {
+                renderChunk.rebuildChunkAsync(this.chunkRenderDispatcher, regionCache);
+                renderChunk.setNotDirty();
+            }
+            sections.add(ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.OPTIFINE
+                ? RenderChunkInfoAccessorOptifine.vs$new(renderChunk, null, 0)
+                : RenderChunkInfoAccessor.vs$new(renderChunk, null, 0));
+        }
+        if (sections.isEmpty()) return false;
+
+        // Materials as the world pass picks them. A blended stack is drawn in the translucent layer from every
+        // source layer, which an opaque-only portrait never reaches, so that one goes without.
+        final boolean materialPass = ShipRenderViews.getMaterialTable() != null
+            && VSRenderTypes.Companion.getShipMaterialShader() != null;
+        final ShipMaterialStack materials = materialPass && !opaqueOnly ? ShipRenderViews.materialsFor(ship) : null;
+        final boolean blended = materials != null && materials.getBlended();
+
+        // The same ship transform the world pass applies, from the caller's world-space camera.
+        final Vector3dc camera = ship.getRenderTransform().getWorldToShip().transformPosition(new Vector3d(camX, camY, camZ));
+        final PoseStack poseStack = new PoseStack();
+        poseStack.last().pose().set(modelView);
+        poseStack.last().normal().set(new Matrix3f(modelView).invert().transpose());
+        VSClientGameUtils.transformRenderWithShip(ship.getRenderTransform(), poseStack,
+            camera.x(), camera.y(), camera.z(), camX, camY, camZ);
+
+        this.vs$portraitLightmap = lightmapOverride;
+        // The ship fog is cached against the fog inputs; the portrait changes them, and the world must not
+        // keep the portrait's values afterwards.
+        this.vs$shipFogFrameReady = false;
+        boolean drew = false;
+        try {
+            for (final RenderType layer : RenderType.chunkBufferLayers()) {
+                if (opaqueOnly && layer == RenderType.translucent()) continue;
+                if (blended) {
+                    if (layer != RenderType.translucent()) continue;
+                    for (final RenderType source : RenderType.chunkBufferLayers()) {
+                        if (source == RenderType.tripwire()) continue;
+                        drew |= vs$drawPortraitLayer(ship, source, layer, materials, sections, poseStack, camera,
+                            projection, camX, camY, camZ);
+                    }
+                    continue;
+                }
+                drew |= vs$drawPortraitLayer(ship, layer, layer, materials, sections, poseStack, camera,
+                    projection, camX, camY, camZ);
+            }
+        } finally {
+            this.vs$portraitLightmap = -1;
+            this.vs$shipFogFrameReady = false;
+        }
+        return drew;
+    }
+
+    @Unique
+    private boolean vs$drawPortraitLayer(final ClientShip ship, final RenderType source, final RenderType pass,
+        final ShipMaterialStack materials, final ObjectArrayList<RenderChunkInfo> sections, final PoseStack poseStack,
+        final Vector3dc camera, final Matrix4f projection, final double camX, final double camY, final double camZ) {
+        final ObjectArrayList<RenderChunkInfo> layerSections = new ObjectArrayList<>();
+        for (final RenderChunkInfo info : sections) {
+            final ChunkRenderDispatcher.RenderChunk renderChunk = ((RenderChunkInfoAccessor) info).getChunk();
+            if (!renderChunk.getCompiledChunk().isEmpty(source)) layerSections.add(info);
+        }
+        if (layerSections.isEmpty()) return false;
+        RenderSystem.setShaderTexture(2, 0);
+        renderChunkLayer(source, pass, materials, ship, poseStack, camera.x(), camera.y(), camera.z(), projection,
+            layerSections, null, camX, camY, camZ, false);
+        return true;
+    }
+
     @Unique
     private void vs$syncRenderableChunkCachesIfCompiledChanged() {
         if (this.vs$renderableLayerCachesDirty) {
@@ -822,6 +914,9 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         final boolean blended = materials != null && materials.getBlended();
         final boolean depthWrite = blended && GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
         pass.setupRenderState();
+        // After the pass's own setup, which binds the world lightmap to slot 2, and before the samplers below
+        // read the slots: a portrait drawn full-bright swaps in its own.
+        if (this.vs$portraitLightmap >= 0) RenderSystem.setShaderTexture(2, this.vs$portraitLightmap);
         boolean profilerPushed = false;
         ShaderInstance shaderInstance = null;
         boolean shaderApplied = false;

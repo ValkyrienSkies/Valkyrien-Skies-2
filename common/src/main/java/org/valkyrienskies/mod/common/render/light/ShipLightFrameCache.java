@@ -3,7 +3,9 @@ package org.valkyrienskies.mod.common.render.light;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import org.joml.Matrix4dc;
+import org.joml.Vector4dc;
 import org.joml.primitives.AABBi;
 import org.joml.primitives.AABBic;
 import org.valkyrienskies.core.api.ships.properties.IShipActiveChunksSet;
@@ -17,6 +19,7 @@ public final class ShipLightFrameCache {
         AABBi bounds;
         long[] chunks = new long[0];
         final long[] transform = new long[16];
+        List<? extends Vector4dc> planes = List.of();
     }
 
     private final ArrayList<Entry> entries = new ArrayList<>();
@@ -45,7 +48,7 @@ public final class ShipLightFrameCache {
     }
 
     public void add(final Object ship, final long id, final AABBic bounds, final Matrix4dc transform,
-        final IShipActiveChunksSet activeChunks) {
+        final List<? extends Vector4dc> planes, final IShipActiveChunksSet activeChunks) {
         chunks.clear();
         activeChunks.forEach(collectChunk);
         transform.get(matrix);
@@ -64,12 +67,13 @@ public final class ShipLightFrameCache {
         cursor++;
         final boolean same = entry.ship == ship && entry.id == id
             && (entry.bounds == null ? bounds == null : bounds != null && entry.bounds.equals(bounds))
-            && Arrays.equals(entry.transform, matrixBits)
+            && Arrays.equals(entry.transform, matrixBits) && entry.planes.equals(planes)
             && Arrays.equals(entry.chunks, 0, entry.chunks.length, chunks.elements(), 0, chunks.size());
         if (!same) {
             matches = false;
             entry.ship = ship;
             entry.id = id;
+            entry.planes = planes;
             entry.bounds = bounds == null ? null : new AABBi(bounds);
             entry.chunks = chunks.toLongArray();
             System.arraycopy(matrixBits, 0, entry.transform, 0, matrixBits.length);

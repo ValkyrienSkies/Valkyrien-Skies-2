@@ -1,0 +1,54 @@
+# A ship split by a portal, under each shader pack: cut flat at the mouth, the other half at the exit, as in ship_images.txt.
+world ship_images_packs
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill 2 -60 14 3 -50 14 minecraft:gold_block
+cmd fill 0 -57 4 5 -54 9 minecraft:stone_bricks
+cmd fill 0 -57 4 2 -55 9 minecraft:oak_planks
+cmd fill 3 -56 4 5 -55 9 minecraft:red_stained_glass
+cmd fill 0 -53 4 5 -53 9 minecraft:grass_block
+cmd setblock 5 -57 4 minecraft:glowstone
+run shipify_box 0 -57 4 5 -53 9
+wait-ships 1
+run use_shipified 0
+run vs_config betterVanillaShipShading true
+run vs_config dynamicShipLighting true
+run vs_config dynamicShipToWorldLighting true
+run ship_portal 3 -55 0 17 -55 0 6 12
+wait 10
+run ship_stop_at 0.6
+run drift_ship 0 1.5 -8
+wait 120
+run split_info
+cmd tp @s 10 -52 -9 0 16
+look 0 16
+shaders pack BSL_v10.1.3.zip
+wait 60
+run frames settle 60
+screenshot p_BSLv
+shaders pack ComplementaryUnbound_r5.9.3.zip
+wait 60
+run frames settle 60
+screenshot p_Compl
+shaders pack photon_v1.3b.zip
+wait 60
+run frames settle 60
+screenshot p_photo
+shaders pack Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip
+wait 60
+run frames settle 60
+screenshot p_Bliss
+shaders pack Eclipse-Shader
+wait 60
+run frames settle 60
+screenshot p_Eclip
+shaders off
+quit

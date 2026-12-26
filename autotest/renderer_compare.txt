@@ -1,0 +1,138 @@
+# Ships through the Sodium chunk renderer (VANILLA) against the batched one, switched back and forth in one launch.
+#
+# tower: 60 three-block ships close up, frozen. near: a turned 24x24x24 ship filling the view. Each pair of renderers is
+# measured with everything on, then with one more feature off each time, to see which feature the difference is.
+#   all        as configured
+#   nolight    no light or AO from ships (dynamicShipToWorldLighting off)
+#   nobiome    and no biome tinting
+#   bare       and no world light on ships, no world-space shading
+# none is the same view with the ships behind the camera. Run at two sizes with perf/renderer_compare.sh.
+world renderer_compare
+wait-level
+wait 60
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd tp @s 0 -60 -6 0 30
+look 0 30
+wait 40
+cmd vs perf-test jenga 20
+wait-ships 60
+cmd vs set-static @v true
+wait 40
+run block_ship big 100 -40 0 minecraft:oak_planks 24
+wait-ships 61
+run rotate_ship 25 10 0
+wait 60
+cmd tp @s 1.5 -48 -1 0 20
+look 0 20
+wait 40
+run vs_config dynamicShipToWorldLighting true
+run vs_config dynamicShipBiomeTinting true
+run vs_config dynamicShipLighting true
+run vs_config betterVanillaShipShading true
+run renderer VANILLA
+wait 60
+screenshot rc_tower_VANILLA
+run renderer VANILLA
+wait 50
+run frames tower_all_VANILLA 400
+run renderer BATCHED
+wait 50
+run frames tower_all_BATCHED 400
+screenshot rc_tower_BATCHED
+run renderer VANILLA
+wait 50
+run frames tower_all2_VANILLA 400
+run renderer BATCHED
+wait 50
+run frames tower_all2_BATCHED 400
+run vs_config dynamicShipToWorldLighting false
+run renderer VANILLA
+wait 50
+run frames tower_nolight_VANILLA 4000 jfr
+run renderer BATCHED
+wait 50
+run frames tower_nolight_BATCHED 4000 jfr
+run vs_config dynamicShipBiomeTinting false
+run renderer VANILLA
+wait 50
+run frames tower_nobiome_VANILLA 400
+run renderer BATCHED
+wait 50
+run frames tower_nobiome_BATCHED 400
+run vs_config dynamicShipLighting false
+run vs_config betterVanillaShipShading false
+run renderer VANILLA
+wait 50
+run frames tower_bare_VANILLA 400
+run renderer BATCHED
+wait 50
+run frames tower_bare_BATCHED 400
+run vs_config dynamicShipToWorldLighting true
+run vs_config dynamicShipBiomeTinting true
+run vs_config dynamicShipLighting true
+run vs_config betterVanillaShipShading true
+run renderer VANILLA
+look 180 -60
+wait 60
+run frames tower_none 400
+cmd tp @s 112 -44 -7 0 -20
+look 0 -20
+wait 40
+run vs_config dynamicShipToWorldLighting true
+run vs_config dynamicShipBiomeTinting true
+run vs_config dynamicShipLighting true
+run vs_config betterVanillaShipShading true
+run renderer VANILLA
+wait 60
+screenshot rc_near_VANILLA
+run renderer VANILLA
+wait 50
+run frames near_all_VANILLA 400
+run renderer BATCHED
+wait 50
+run frames near_all_BATCHED 400
+screenshot rc_near_BATCHED
+run renderer VANILLA
+wait 50
+run frames near_all2_VANILLA 400
+run renderer BATCHED
+wait 50
+run frames near_all2_BATCHED 400
+run vs_config dynamicShipToWorldLighting false
+run renderer VANILLA
+wait 50
+run frames near_nolight_VANILLA 400
+run renderer BATCHED
+wait 50
+run frames near_nolight_BATCHED 400
+run vs_config dynamicShipBiomeTinting false
+run renderer VANILLA
+wait 50
+run frames near_nobiome_VANILLA 400
+run renderer BATCHED
+wait 50
+run frames near_nobiome_BATCHED 400
+run vs_config dynamicShipLighting false
+run vs_config betterVanillaShipShading false
+run renderer VANILLA
+wait 50
+run frames near_bare_VANILLA 400
+run renderer BATCHED
+wait 50
+run frames near_bare_BATCHED 400
+run vs_config dynamicShipToWorldLighting true
+run vs_config dynamicShipBiomeTinting true
+run vs_config dynamicShipLighting true
+run vs_config betterVanillaShipShading true
+run renderer VANILLA
+look 180 -60
+wait 60
+run frames near_none 400
+quit

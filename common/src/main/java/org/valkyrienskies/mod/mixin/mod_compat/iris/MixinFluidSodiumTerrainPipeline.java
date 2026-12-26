@@ -28,6 +28,12 @@ public abstract class MixinFluidSodiumTerrainPipeline {
     @Shadow Optional<String> translucentTessControl;
     @Shadow Optional<String> translucentTessEval;
     @Shadow Optional<String> translucentFragment;
+    @Shadow Optional<String> shadowVertex;
+    @Shadow Optional<String> shadowGeometry;
+    @Shadow Optional<String> shadowTessControl;
+    @Shadow Optional<String> shadowTessEval;
+    @Shadow Optional<String> shadowFragment;
+    @Shadow Optional<String> shadowCutoutFragment;
 
     @Inject(method = "patchShaders", at = @At("RETURN"))
     private void vs$patchFluidTerrain(final CallbackInfo ci) {
@@ -62,6 +68,21 @@ public abstract class MixinFluidSodiumTerrainPipeline {
             } else {
                 LogManager.getLogger("Valkyrien Skies Fluid Occlusion").warn(
                     "Fluid masking unavailable for Iris translucent: unsupported shader stages or entry point");
+            }
+        }
+        // The sun's view needs the same water taken out: left in the shadow map, the surface a dry ship displaces kept
+        // lighting the ship's inside as if it were under water. Both fragment shaders run behind the one vertex shader.
+        if (shadowVertex.isPresent() && shadowFragment.isPresent()) {
+            if (shadowGeometry.isEmpty() && shadowTessControl.isEmpty() && shadowTessEval.isEmpty()
+                && FluidOcclusionShader.canPatch(shadowVertex.get())
+                && FluidOcclusionShader.canPatch(shadowFragment.get())
+                && shadowCutoutFragment.map(FluidOcclusionShader::canPatch).orElse(true)) {
+                shadowVertex = shadowVertex.map(source -> FluidOcclusionShader.vertex(source, true));
+                shadowFragment = shadowFragment.map(FluidOcclusionShader::fragment);
+                shadowCutoutFragment = shadowCutoutFragment.map(FluidOcclusionShader::fragment);
+            } else {
+                LogManager.getLogger("Valkyrien Skies Fluid Occlusion").warn(
+                    "Fluid masking unavailable for Iris shadow: unsupported shader stages or entry point");
             }
         }
     }

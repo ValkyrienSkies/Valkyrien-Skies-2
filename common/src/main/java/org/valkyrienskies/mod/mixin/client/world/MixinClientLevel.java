@@ -103,6 +103,15 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
     @Unique
     private final Long2LongOpenHashMap vs$chunksToUnload = new Long2LongOpenHashMap();
 
+    /**
+     * The light that comes with a chunk is put in place section by section, and only this is called for it: onLightUpdate
+     * is for what changes later. Without it a section read before its light arrived kept the wrong light.
+     */
+    @Inject(method = "setSectionDirtyWithNeighbors", at = @At("HEAD"))
+    private void vs$readLightAgain(final int x, final int y, final int z, final CallbackInfo ci) {
+        VsDynamicLight.invalidateLightSection(SectionPos.asLong(x, y, z));
+    }
+
     @Inject(method = "sendBlockUpdated", at = @At("HEAD"))
     private void vs$invalidateShipGeometry(final BlockPos pos, final BlockState oldState,
         final BlockState newState, final int flags, final CallbackInfo ci) {

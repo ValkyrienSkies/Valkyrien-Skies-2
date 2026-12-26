@@ -44,7 +44,6 @@ public final class VanillaShipMask {
             glUniform1i(glGetUniformLocation(program, "Sampler0"), 0);
             glUniform1i(glGetUniformLocation(program, "Sampler2"), 2);
             glUniform1i(glGetUniformLocation(program, "vs_DisableShipShade"), VSGameConfig.CLIENT.getBetterVanillaShipShading() ? 0 : 1);
-            glUniform1f(glGetUniformLocation(program, "u_VsShipShadeStrength"), (float) VSGameConfig.CLIENT.getShipShadeStrength());
             if (lit) VsShipWorldLightTerrainUniforms.setupForProgram(program, terrain.getX(), terrain.getY(), terrain.getZ());
             final float[] matrix = new float[16];
             glUniformMatrix4fv(glGetUniformLocation(program, "ModelViewMat"), false, modelView.get(matrix));

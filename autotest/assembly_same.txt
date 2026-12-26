@@ -1,0 +1,43 @@
+# Does an assembly move the same things as another version of the code did? Boxes of plain blocks mixed with any blocks of
+# the game in any state become ships, one of them with holes in the selection, and one with few odd blocks, so that most
+# are buried. Every block, its data, ticks, drops and light is written to forge/run/autotest-state-*.txt.
+# perf/assembly_same.py <dir> <dir> compares two runs. Run the old code twice first: what differs between those is chance.
+world assembly_same
+wait-level
+wait 40
+cmd gamemode spectator
+cmd gamerule doMobSpawning false
+cmd gamerule randomTickSpeed 0
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+# So that boxes this small are moved section by section too, as only huge ships are. Run it without as well.
+run bulk_from 1
+cmd forceload add -80 -80 80 80
+cmd tp @s 0.5 0 -2.5 0 20
+wait-server 60
+run fuzz_blocks 11 40 -40 -58 -40 -20 -40 -20
+wait-server 5
+run assemble_some odd 1 100 -38 -56 -38 -22 -42 -22
+wait-server 60
+run fuzz_blocks 12 3 10 -58 -40 45 -30 -5
+wait-server 5
+run assemble_some buried 2 100 12 -56 -38 43 -32 -7
+wait-server 60
+run fuzz_blocks 13 15 -45 -58 10 -15 -35 40
+wait-server 5
+run assemble_some holes 3 96 -43 -56 12 -17 -37 38
+wait-server 60
+# Down to one that lies across water and has no odd blocks, but outside of it there are
+cmd fill 10 -60 10 40 -50 40 minecraft:water
+run fuzz_blocks 14 0 14 -58 14 36 -45 36
+wait-server 5
+run assemble_some water 4 100 14 -58 14 36 -45 36
+wait-server 200
+wait-ships 4
+run client_same -50 -60 -50 50 -25 50
+run dump_state settled -50 -60 -50 50 -25 50
+wait 40
+run ships
+quit

@@ -1,0 +1,23 @@
+# How long the ship and world shaders take to build with an empty driver cache. Run it with __GL_SHADER_DISK_CACHE=0; the log's times
+# around each mark tell. Ships close together and one in glass, so every pass and both kinds of ship program are asked for.
+world cold_shaders
+wait-level
+log level ready
+wait 60
+run frames settle 60
+log world settled
+cmd gamemode spectator
+cmd time set noon
+cmd fill 5 -57 10 12 -56 17 minecraft:oak_planks
+cmd fill 16 -57 10 18 -56 17 minecraft:glass
+run shipify_box 5 -57 10 12 -56 17
+run shipify_box 16 -57 10 18 -56 17
+wait-ships 2
+cmd tp @s 9 -50 0 0 35
+look 0 35
+log ships there
+wait 20
+run frames settle 60
+log ships settled
+run dump_programs
+quit

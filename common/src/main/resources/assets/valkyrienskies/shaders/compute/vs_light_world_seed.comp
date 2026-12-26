@@ -1,0 +1,100 @@
+#version 430
+
+// Seeds the WORLD block light channel (bits 10-19 of the working light, see vs_light_common.glsl): vanilla's
+// own block light, to be flooded again under the flood's rules, where ship hulls cost light the way terrain
+// blocks it. The pack pass then stores how far below vanilla that lands -- the light ships take away.
+//
+// Only the sources are seeded, and they can be read straight off vanilla's light: it falls by exactly one level
+// per block from where it starts, so a cell at least as bright as all six neighbours is an emitter (or the
+// brightest of a row of them). Every other lit cell is explained by a neighbour and is left for the flood to
+// reach -- or not, if a ship is in the way.
+//
+// A cell on the edge of the flooded region seeds its vanilla level as it stands, block and sky alike: that is
+// the light arriving from outside, which this pass cannot trace back. (Sky light inside the region is seeded by
+// vs_light_sky_column.comp, which runs before this.)
+//
+// It also works out the ways light has into each cell past the hulls in it (VS_OCCL_WAYS), for the sweeps.
+//
+// Each thread is the only writer of its cell, and the ship and sky seed passes before it are complete.
+
+layout(local_size_x = 256) in;
+
+#include "vs_light_common.glsl"
+
+uniform int u_ActiveCount;
+
+// The lines from the middle of a cell to its face at VS_STEPS[d] that hull closes, in a mask that lines up with the same
+// line's in the neighbour's half: any part of hull on it closes it.
+uvec2 vs_closedLines(uvec2 fill, int d) {
+    if (d == 0) return ((fill >> 2u) | (fill >> 3u)) & 0x11111111u;
+    if (d == 1) return (fill | (fill >> 1u)) & 0x11111111u;
+    if (d == 2) return uvec2((fill.y | (fill.y >> 16u)) & 0xFFFFu, 0u);
+    if (d == 3) return uvec2((fill.x | (fill.x >> 16u)) & 0xFFFFu, 0u);
+    if (d == 4) return ((fill >> 8u) | (fill >> 12u)) & 0x000F000Fu;
+    return (fill | (fill >> 4u)) & 0x000F000Fu;
+}
+
+uvec2 vs_fillAt(uint vi) {
+    uint at = vi * VS_OCCL_STRIDE + VS_OCCL_FILL;
+    return uvec2(vs_occl[at], vs_occl[at + 1u]);
+}
+
+// Which neighbours light gets into this cell from. Two lines have to be open from its middle to the neighbour's, of
+// the sixteen each way: hulls are at least a block thick, so no wall has open lines across it.
+//
+// A cell all of hull that touches terrain is let light into along that terrain after all, though none comes out of it
+// again. It lies between a hull and the ground it stands on, or is about to: so the shade there is the one it
+// had while there was a gap.
+void vs_writeWays(uint idx, ivec3 block) {
+    uvec2 fill = vs_fillAt(idx);
+    uint ways = 0u;
+    uint terrain = 0u;
+    for (int d = 0; d < 6; d++) {
+        int n = vs_voxelIndexAt(block + VS_STEPS[d]);
+        if (n < 0) continue;
+        if (vs_isSolidAt(n)) terrain |= 1u << d;
+        uvec2 closed = vs_closedLines(fill, d) | vs_closedLines(vs_fillAt(uint(n)), d ^ 1);
+        if (16 - bitCount(closed.x) - bitCount(closed.y) >= 2) ways |= 1u << d;
+    }
+    // Along it: not from straight across the hull, the bits opposite the terrain's.
+    if (terrain != 0u && (fill.x & fill.y) == 0xFFFFFFFFu) ways = 63u & ~(((terrain & 21u) << 1u) | ((terrain & 42u) >> 1u));
+    vs_occl[idx * VS_OCCL_STRIDE + VS_OCCL_WAYS] = ways;
+}
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= uint(u_ActiveCount) * VS_CORE_VOXELS) return;
+    uint si = gid >> 12u;
+    uint v = gid & (VS_CORE_VOXELS - 1u);
+    ivec4 slotPos = vs_slotPos[si];
+    ivec3 block = (slotPos.yzw << 4) + vs_coreCoords(v);
+
+    uint idx = uint(slotPos.x) * VS_CORE_VOXELS + v;
+    vs_writeWays(idx, block);
+
+    bool known;
+    uint vanilla = vs_vanillaLightByte(block, known);
+    if (!known || vanilla == 0u) return;
+    uint level = vanilla & 15u;
+    uint sky = vanilla >> 4u;
+
+    uint brightestNeighbour = 0u;
+    bool edge = false;
+    for (int i = 0; i < 6; i++) {
+        ivec3 n = block + VS_STEPS[i];
+        bool neighbourKnown;
+        brightestNeighbour = max(brightestNeighbour, vs_vanillaBlockLight(n, neighbourKnown));
+        // A live section without world light passes none on, so its neighbours are on the edge as well.
+        if (!neighbourKnown || vs_voxelIndexAt(n) < 0) edge = true;
+    }
+
+    uint value = vs_lightSrc[idx];
+    if (level > 0u && (level >= brightestNeighbour || edge)) {
+        value |= (level * VS_LIGHT_SCALE) << VS_WORLD_LANE;
+    }
+    if (edge && sky > 0u) {
+        uint current = (value >> VS_SKY_LANE) & VS_LANE_MASK;
+        value = (value & ~(VS_LANE_MASK << VS_SKY_LANE)) | (max(current, sky * VS_LIGHT_SCALE) << VS_SKY_LANE);
+    }
+    vs_lightSrc[idx] = value;
+}

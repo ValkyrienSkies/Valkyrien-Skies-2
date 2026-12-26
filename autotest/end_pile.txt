@@ -1,0 +1,133 @@
+# /vs perf-test end_ship 3 3 left to fall into a pile: hulls at all angles against one another, with several others' light, shadow
+# and AO on each. No hard-edged triangles or saw teeth on them. A pile is another one every time, so there is nothing to compare
+# but one setting with the next in the same run.
+#   p_<view>_<mode>   modes: all, noflood (gpuDynamicLightFlood off: ships' own light only)
+# Hulls of one colour, for shading is all there is to look at then.
+world end_pile
+wait-level
+wait 40
+run flat_textures purpur_block=c0a0c0 purpur_pillar=c0a0c0 purpur_pillar_top=c0a0c0 end_stone_bricks=c0c0a0 white_concrete=e0e0e0
+wait 100
+hud off
+fov 70
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -20 -61 -20 90 -61 100 minecraft:white_concrete
+cmd tp @s 0.5 -45.0 0.5 -90 0
+look -90 0
+wait 20
+cmd vs perf-test end_ship 3 3
+wait-ships 27
+wait 300
+cmd vs set-static @v true
+wait 60
+run ships
+cmd tp @s 20.5 -48.0 20.5 -45 -25
+look -45 -25
+wait 16
+run frames settle 10
+screenshot p_a_all
+cmd tp @s 65.5 -46.0 20.5 45 -25
+look 45 -25
+wait 16
+run frames settle 10
+screenshot p_b_all
+cmd tp @s 42.5 -50.0 38.5 0 -35
+look 0 -35
+wait 16
+run frames settle 10
+screenshot p_c_all
+cmd tp @s 30.5 -42.0 60.5 -135 -20
+look -135 -20
+wait 16
+run frames settle 10
+screenshot p_d_all
+cmd tp @s 50.5 -40.0 45.5 120 -20
+look 120 -20
+wait 16
+run frames settle 10
+screenshot p_e_all
+cmd tp @s 36.5 -52.0 28.5 -20 -40
+look -20 -40
+wait 16
+run frames settle 10
+screenshot p_f_all
+cmd tp @s 48.5 -52.0 50.5 160 -40
+look 160 -40
+wait 16
+run frames settle 10
+screenshot p_g_all
+cmd tp @s 25.5 -25.0 38.5 -90 -25
+look -90 -25
+wait 16
+run frames settle 10
+screenshot p_h_all
+cmd tp @s 60.5 -25.0 38.5 90 -25
+look 90 -25
+wait 16
+run frames settle 10
+screenshot p_i_all
+cmd tp @s 42.5 -30.0 10.5 0 -20
+look 0 -20
+wait 16
+run frames settle 10
+screenshot p_j_all
+run vs_config gpuDynamicLightFlood false
+wait 60
+cmd tp @s 20.5 -48.0 20.5 -45 -25
+look -45 -25
+wait 16
+run frames settle 10
+screenshot p_a_noflood
+cmd tp @s 65.5 -46.0 20.5 45 -25
+look 45 -25
+wait 16
+run frames settle 10
+screenshot p_b_noflood
+cmd tp @s 42.5 -50.0 38.5 0 -35
+look 0 -35
+wait 16
+run frames settle 10
+screenshot p_c_noflood
+cmd tp @s 30.5 -42.0 60.5 -135 -20
+look -135 -20
+wait 16
+run frames settle 10
+screenshot p_d_noflood
+cmd tp @s 50.5 -40.0 45.5 120 -20
+look 120 -20
+wait 16
+run frames settle 10
+screenshot p_e_noflood
+cmd tp @s 36.5 -52.0 28.5 -20 -40
+look -20 -40
+wait 16
+run frames settle 10
+screenshot p_f_noflood
+cmd tp @s 48.5 -52.0 50.5 160 -40
+look 160 -40
+wait 16
+run frames settle 10
+screenshot p_g_noflood
+cmd tp @s 25.5 -25.0 38.5 -90 -25
+look -90 -25
+wait 16
+run frames settle 10
+screenshot p_h_noflood
+cmd tp @s 60.5 -25.0 38.5 90 -25
+look 90 -25
+wait 16
+run frames settle 10
+screenshot p_i_noflood
+cmd tp @s 42.5 -30.0 10.5 0 -20
+look 0 -20
+wait 16
+run frames settle 10
+screenshot p_j_noflood
+run vs_config gpuDynamicLightFlood true
+quit

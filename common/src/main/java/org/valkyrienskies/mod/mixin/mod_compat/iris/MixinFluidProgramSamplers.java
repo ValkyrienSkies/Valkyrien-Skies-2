@@ -25,8 +25,6 @@ public abstract class MixinFluidProgramSamplers {
             result.add(FluidOcclusionTextureState.DESCRIPTOR_UNIT);
         }
         if (fog) result.add(ShaderFluidFog.TEXTURE_UNIT);
-        if (GL20.glGetUniformLocation(program, "vs_ExteriorWorldWater") >= 0)
-            result.add(ShaderFluidFog.WATER_FIELD_UNIT);
         return result;
     }
 }

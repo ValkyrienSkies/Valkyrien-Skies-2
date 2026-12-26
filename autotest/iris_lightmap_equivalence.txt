@@ -1,0 +1,20 @@
+world iris_lightmap_equivalence
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set midnight
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -24 -61 -16 24 -61 16 minecraft:white_wool
+run light_ship -10 -56 0 minecraft:glowstone
+wait 120
+run hull open
+cmd setblock 10 -56 0 minecraft:glowstone
+wait 160
+cmd tp @s 0 -35 0 0 90
+look 0 90
+wait 100
+screenshot iris_lightmap_equivalence
+quit

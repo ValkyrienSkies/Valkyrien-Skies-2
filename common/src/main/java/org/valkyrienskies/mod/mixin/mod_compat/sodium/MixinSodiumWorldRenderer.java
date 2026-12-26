@@ -61,6 +61,11 @@ public abstract class MixinSodiumWorldRenderer implements SodiumWorldRendererDuc
     private boolean vs$prevFrameHadShips;
 
     @Override
+    public RenderSectionManager vs$getRenderSectionManager() {
+        return renderSectionManager;
+    }
+
+    @Override
     public void vs$renderNestedShipView(final Runnable draw) {
         final SortedRenderLists outer = currentRenderLists;
         currentRenderLists = null;
@@ -275,6 +280,7 @@ public abstract class MixinSodiumWorldRenderer implements SodiumWorldRendererDuc
         SodiumCompat.populateWorldFromShipsForFrame(world);
         SodiumCompat.populateLightSectionStorage(world);
         SodiumCompat.populateBiomeSectionStorage(world);
+        SodiumCompat.dispatchGpuLightFlood();
 
     }
 }

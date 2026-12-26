@@ -1,0 +1,323 @@
+# A moving ship has to look the same wherever it is. The camera goes with the ship, over a floor of one colour, so every shot of a
+# view must be the same picture, pixel for pixel: what differs is tied to the world's grid. perf/motion_check.py compares them.
+# Written by perf/gen_motion_exact.py.
+#
+# Off or fixed, because they differ between shots by themselves: block textures (one colour each), clouds, the clock and
+# weather, mobs, the HUD, the flicker of block light; no horizon or edge of the floor in view; steps are sixteenths of a block,
+# which floats hold exactly. (tp takes a coordinate without a decimal point for the middle of the block: always write one.)
+#   m_<pose>_<view>_<n>   poses: lamp (over the floor by 3, in line with the world), lampturned. twin_world_<view> and twin_ship_<view>: the same
+#                         blocks in the world, and as a ship in the same place on the grid
+#                         views: out, back (the ship from two sides), in (the floor under it, from inside its hull: its faces
+#                         do not draw from within)
+world motion_lamp
+wait-level
+wait 40
+run flat_textures white_concrete=e0e0e0 light_gray_concrete=b0b0b0 glowstone=d0c090
+run steady_light
+wait 100
+hud off
+fov 60
+cmd gamemode spectator
+cmd time set midnight
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -60 -61 -60 60 -61 60 minecraft:white_concrete
+cmd fill -4 -50 -3 4 -48 3 minecraft:light_gray_concrete
+cmd fill -2 -48 -1 2 -47 1 minecraft:light_gray_concrete
+cmd fill 0 -47 0 4 -47 0 minecraft:light_gray_concrete
+cmd setblock -2 -50 -1 minecraft:glowstone
+cmd setblock 4 -50 1 minecraft:glowstone
+cmd setblock -4 -49 0 minecraft:glowstone
+run shipify_box -4 -50 -3 4 -47 3
+cmd fill 100 -61 -40 180 -61 40 minecraft:white_concrete
+cmd fill 136 -57 -3 144 -55 3 minecraft:light_gray_concrete
+cmd fill 138 -55 -1 142 -54 1 minecraft:light_gray_concrete
+cmd fill 140 -54 0 144 -54 0 minecraft:light_gray_concrete
+cmd setblock 138 -57 -1 minecraft:glowstone
+cmd setblock 144 -57 1 minecraft:glowstone
+cmd setblock 136 -56 0 minecraft:glowstone
+wait-ships 1
+run use_shipified 0
+run rotate_ship 0 0 0
+wait 5
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 -7 0
+wait 6
+cmd tp @s -6.5000 -52.6200 -7.5000 -41 48
+look -41 48
+wait 100
+run frames settle 6
+screenshot m_lamp_out_0
+cmd tp @s 7.5000 -52.6200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lamp_back_0
+cmd tp @s 0.5000 -58.2400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lamp_in_0
+run move_ship 0.0625 -7 0
+wait 6
+cmd tp @s -6.4375 -52.6200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lamp_out_1
+cmd tp @s 7.5625 -52.6200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lamp_back_1
+cmd tp @s 0.5625 -58.2400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lamp_in_1
+run move_ship 0.25 -7 0.1875
+wait 6
+cmd tp @s -6.2500 -52.6200 -7.3125 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lamp_out_2
+cmd tp @s 7.7500 -52.6200 8.6875 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lamp_back_2
+cmd tp @s 0.7500 -58.2400 0.6875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lamp_in_2
+run move_ship 0.5 -7 0.5
+wait 6
+cmd tp @s -6.0000 -52.6200 -7.0000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lamp_out_3
+cmd tp @s 8.0000 -52.6200 9.0000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lamp_back_3
+cmd tp @s 1.0000 -58.2400 1.0000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lamp_in_3
+run move_ship 0.8125 -7 0.375
+wait 6
+cmd tp @s -5.6875 -52.6200 -7.1250 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lamp_out_4
+cmd tp @s 8.3125 -52.6200 8.8750 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lamp_back_4
+cmd tp @s 1.3125 -58.2400 0.8750 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lamp_in_4
+run move_ship 1 -7 0
+wait 6
+cmd tp @s -5.5000 -52.6200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lamp_out_5
+cmd tp @s 8.5000 -52.6200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lamp_back_5
+cmd tp @s 1.5000 -58.2400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lamp_in_5
+run move_ship 5.4375 -7 -3.6875
+wait 6
+cmd tp @s -1.0625 -52.6200 -11.1875 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lamp_out_6
+cmd tp @s 12.9375 -52.6200 4.8125 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lamp_back_6
+cmd tp @s 5.9375 -58.2400 -3.1875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lamp_in_6
+run rotate_ship 17 3 -4
+wait 5
+run move_ship 0 -7 0
+wait 6
+cmd tp @s -6.5000 -52.6200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_out_0
+cmd tp @s 7.5000 -52.6200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_back_0
+cmd tp @s 0.5000 -58.2400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lampturned_in_0
+run move_ship 0.0625 -7 0
+wait 6
+cmd tp @s -6.4375 -52.6200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_out_1
+cmd tp @s 7.5625 -52.6200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_back_1
+cmd tp @s 0.5625 -58.2400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lampturned_in_1
+run move_ship 0.25 -7 0.1875
+wait 6
+cmd tp @s -6.2500 -52.6200 -7.3125 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_out_2
+cmd tp @s 7.7500 -52.6200 8.6875 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_back_2
+cmd tp @s 0.7500 -58.2400 0.6875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lampturned_in_2
+run move_ship 0.5 -7 0.5
+wait 6
+cmd tp @s -6.0000 -52.6200 -7.0000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_out_3
+cmd tp @s 8.0000 -52.6200 9.0000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_back_3
+cmd tp @s 1.0000 -58.2400 1.0000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lampturned_in_3
+run move_ship 0.8125 -7 0.375
+wait 6
+cmd tp @s -5.6875 -52.6200 -7.1250 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_out_4
+cmd tp @s 8.3125 -52.6200 8.8750 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_back_4
+cmd tp @s 1.3125 -58.2400 0.8750 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lampturned_in_4
+run move_ship 1 -7 0
+wait 6
+cmd tp @s -5.5000 -52.6200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_out_5
+cmd tp @s 8.5000 -52.6200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_back_5
+cmd tp @s 1.5000 -58.2400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lampturned_in_5
+run move_ship 5.4375 -7 -3.6875
+wait 6
+cmd tp @s -1.0625 -52.6200 -11.1875 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_out_6
+cmd tp @s 12.9375 -52.6200 4.8125 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_lampturned_back_6
+cmd tp @s 5.9375 -58.2400 -3.1875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_lampturned_in_6
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 -7 0
+wait 20
+cmd tp @s -6.5000 -52.6200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot twin_ship_out
+cmd tp @s 133.5000 -52.6200 -7.5000 -41 48
+look -41 48
+wait 100
+run frames settle 6
+screenshot twin_world_out
+cmd tp @s 7.5000 -52.6200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot twin_ship_back
+cmd tp @s 147.5000 -52.6200 8.5000 139 48
+look 139 48
+wait 100
+run frames settle 6
+screenshot twin_world_back
+cmd tp @s 0.5000 -58.2400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot twin_ship_in
+cmd tp @s 140.5000 -58.2400 0.5000 -41 50
+look -41 50
+wait 100
+run frames settle 6
+screenshot twin_world_in
+quit

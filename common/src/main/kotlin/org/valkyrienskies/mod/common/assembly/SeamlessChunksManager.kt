@@ -30,7 +30,7 @@ import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.compat.LoadedMods
 import org.valkyrienskies.mod.compat.VSRenderer
 import org.valkyrienskies.mod.compat.iris.IrisCompat
-import org.valkyrienskies.mod.compat.sodium.SodiumCompat
+import org.valkyrienskies.mod.compat.SodiumDispatch
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin
 import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck
 import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck
@@ -252,7 +252,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         return chunk.sections.indices.any { i ->
             val y = chunk.getSectionYFromSectionIndex(i)
             chunk.sections[i].hasOnlyAir() && if (sodium) {
-                SodiumCompat.hasWorldGeometry(pos.x, y, pos.z)
+                SodiumDispatch.hasWorldGeometry(pos.x, y, pos.z)
             } else {
                 renderer?.`vs$hasWorldGeometry`(pos.x, y, pos.z) == true
             }
@@ -277,7 +277,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
             val y = chunk.getSectionYFromSectionIndex(i)
             chunk.sections[i].hasOnlyAir() || when {
                 !terrain -> ShipBatchRenderer.INSTANCE.isSectionCompiled(ship.id, BlockPos(pos.x shl 4, y shl 4, pos.z shl 4))
-                sodium -> SodiumCompat.isSectionReadyOrOutOfView(pos.x, y, pos.z)
+                sodium -> SodiumDispatch.isSectionReadyOrOutOfView(pos.x, y, pos.z)
                 else -> Minecraft.getInstance().levelRenderer.let {
                     it.isChunkCompiled(BlockPos(pos.x shl 4, y shl 4, pos.z shl 4)) ||
                         (it as? LevelRendererVanillaDuck)?.`vs$isShipChunkVisible`(pos.x, y, pos.z) == false

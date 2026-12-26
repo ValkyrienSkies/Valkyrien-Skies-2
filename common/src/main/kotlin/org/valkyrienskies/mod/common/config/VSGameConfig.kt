@@ -177,7 +177,7 @@ object VSGameConfig {
         fun isShipToWorldLightingEnabled(): Boolean =
             dynamicShipToWorldLighting
 
-        @ConfigEntry(description = "Draw ship shadows on terrain and other ships. Disable this to skip the shadow map pass.")
+        @ConfigEntry(description = "Draw ship shadows on terrain and other ships with a top-down shadow map. Only used with shipsBlockWorldLight off or without OpenGL 4.3: otherwise ships shade what they cover from the sky the way vanilla's sky light would, and that replaces this. Disable this to skip the shadow map pass.")
         var shipShadows = false
 
         fun isShipToWorldShaderEnabled(): Boolean =
@@ -192,9 +192,6 @@ object VSGameConfig {
         @ConfigEntry(description = "Increase shadow filter width per block between the surface and the shadow caster. Zero keeps a fixed width. A softness of zero keeps hard shadows.", min = 0.0, max = 0.5)
         var shipShadowBlurGrowth = 0.08
 
-        @ConfigEntry(description = "Directional shade strength for ship faces when betterVanillaShipShading is on. Without it, ships use the normal Minecraft face shade. 0 gives all faces the same shade. 1 uses the full Minecraft face shade.", min = 0.0, max = 1.0)
-        var shipShadeStrength = 0.6
-
         @ConfigEntry(description = "Enable searching by block physical properties in JEI")
         var jeiSearch = true
 
@@ -207,6 +204,15 @@ object VSGameConfig {
                 "over every loaded ship each tick. Turn it off if you want to test performance without it running. This setting does not affect servers"
         )
         var computeDragDebugInfo = true
+        @ConfigEntry(description = "Flood light through the world around ships on the GPU every frame, so that terrain and other ships block a ship's light and shadow. Off, every ship lights and shades the world as if nothing else were in the way, which costs less. Requires OpenGL 4.3; without it a slower flood on the CPU carries the light of ships only.")
+        var gpuDynamicLightFlood = true
+
+        @ConfigEntry(description = "Let ships block world light: a torch boxed in by a ship's hull stops lighting the terrain and ship surfaces outside it, and a ship overhead shades what is under it from the sky. Re-floods world block and sky light around every ship on the GPU each frame. Needs the GPU light flood (gpuDynamicLightFlood) and ship-to-world lighting.")
+        var shipsBlockWorldLight = true
+
+        @ConfigEntry(description = "Debug paint for the GPU light flood, replacing world terrain shading. 0 = off. 1 = leak hunt: GREEN is light the flood justifies, RED is light applied beyond it, BLUE is a fragment outside the tracked grid. 2 = accuracy: RED is vanilla's own block light, GREEN is the flood, so agreement reads yellow. 3 = ship chunks: RED is the shipyard-baked lightmap, GREEN is the world-sampled light, showing which source lights a ship's own blocks. Diagnostic only.")
+        var debugFloodPaint = 0
+
     }
 
     class Server {

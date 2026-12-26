@@ -98,7 +98,7 @@ import org.valkyrienskies.mod.common.render.light.ShipShadowMap;
 import org.valkyrienskies.mod.common.render.light.ShipShadowMapLayout;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
-import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipEmitterList;
 
 class BatchedRendererOptimizationTest {
 

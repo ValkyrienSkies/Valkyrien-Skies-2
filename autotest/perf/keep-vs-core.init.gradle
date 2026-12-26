@@ -1,0 +1,5 @@
+// Use vs-core as it is already built: other games run from its classes, and a build with another JDK rewrites them.
+def core = new File("/media/Other/Software/programming/java/vs-core").canonicalFile
+gradle.beforeProject { p ->
+    if (p.projectDir.canonicalPath.startsWith(core.path)) p.tasks.configureEach { enabled = false }
+}

@@ -4,7 +4,6 @@ import org.lwjgl.opengl.GL20;
 
 public final class ShipShadowUniforms {
     final int shadowStrength;
-    final int shadeStrength;
     final int softness;
     final int blurGrowth;
     final int map;
@@ -16,7 +15,6 @@ public final class ShipShadowUniforms {
 
     private ShipShadowUniforms(final int programId) {
         shadowStrength = GL20.glGetUniformLocation(programId, "u_VsShipShadowStrength");
-        shadeStrength = GL20.glGetUniformLocation(programId, "u_VsShipShadeStrength");
         softness = GL20.glGetUniformLocation(programId, "u_VsShipShadowSoftness");
         blurGrowth = GL20.glGetUniformLocation(programId, "u_VsShipShadowBlurGrowth");
         map = GL20.glGetUniformLocation(programId, "u_VsShipShadowMap");

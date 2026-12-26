@@ -1,0 +1,54 @@
+# Ship AO on the ground under a ship standing close to it, near (10 blocks) and far (25), as it moves a quarter of a block a shot: the
+# shade should keep its shape and move with the ship. Light flood off, so only AO shows.
+world ao_drag
+wait-level
+wait 40
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -20 -61 -10 30 -61 40 minecraft:white_concrete
+cmd fill 5 -57 10 12 -56 17 minecraft:oak_planks
+run shipify_box 5 -57 10 12 -56 17
+wait-ships 1
+run use_shipified 0
+run vs_config shipsBlockWorldLight false
+run vs_config shipShadows false
+run rotate_ship 20 0 0
+wait 5
+run move_ship 0 -2.6 0
+wait 20
+cmd tp @s 9 -53 7 0 42
+look 0 42
+wait 20
+run frames settle 60
+screenshot a_near_0
+run move_ship 0.25 -2.6 0
+wait 6
+screenshot a_near_1
+run move_ship 0.5 -2.6 0
+wait 6
+screenshot a_near_2
+run move_ship 0.75 -2.6 0
+wait 6
+screenshot a_near_3
+run move_ship 0 -2.6 0
+cmd tp @s 9 -43 -6 0 40
+look 0 40
+wait 60
+run frames settle 60
+screenshot a_far_0
+run move_ship 0.25 -2.6 0
+wait 6
+screenshot a_far_1
+run move_ship 0.5 -2.6 0
+wait 6
+screenshot a_far_2
+run move_ship 0.75 -2.6 0
+wait 6
+screenshot a_far_3
+quit

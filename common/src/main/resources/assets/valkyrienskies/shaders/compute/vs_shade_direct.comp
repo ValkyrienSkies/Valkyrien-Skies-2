@@ -1,0 +1,42 @@
+#version 430
+
+// The sky light that falls straight into each cell of a ship's box: full where nothing of the ship is above, none under it.
+// A ship that is not tilted has the world's up along one of its axes, and this is vanilla's all or nothing. On a tilted
+// one lines run from many places in the cell, and it gets the share of them that is clear.
+
+layout(local_size_x = 256) in;
+#include "vs_shade_common.glsl"
+
+void main() {
+    ivec2 tile = vs_shadeTiles[gl_WorkGroupID.x];
+    VsShade s = vs_shades[tile.x];
+    int i = tile.y + int(gl_LocalInvocationID.x);
+    if (i >= s.dims.x * s.dims.y * s.dims.z) return;
+    ivec3 cell = vs_shadeCell(i, s.dims.xyz);
+    uint light = VS_SHADE_HULL;
+    if ((vs_shadeBlock(s, cell) & VS_BLOCK_HULL) == 0u) {
+        vec3 a = abs(s.up.xyz), centre = vec3(cell) + 0.5;
+        int up = a.x > a.y && a.x > a.z ? 0 : (a.y >= a.z ? 1 : 2);
+        if (a[up] > 0.999999) {
+            light = vs_clearAbove(s, centre) ? VS_SHADE_FULL : 0u;
+        } else {
+            vec3 x = vec3(0.0), z = vec3(0.0);
+            x[(up + 1) % 3] = 1.0;
+            z[(up + 2) % 3] = 1.0;
+            float direct = vs_direct(s, centre, x, z);
+            // A tilted ship hangs over the sides of its box. Light comes in there from as far out as it takes to be clear of
+            // it, a level a block, where the steps that spread it inside do not reach.
+            for (int axis = 0; axis < 3; axis++) {
+                int side = cell[axis] == 0 ? -1 : cell[axis] == s.dims[axis] - 1 ? 1 : 0;
+                if (side == 0) continue;
+                vec3 at = centre;
+                for (int k = 1; k < 15 && direct < float(VS_SHADE_FULL - 16 * k); k++) {
+                    at[axis] += float(side);
+                    direct = max(direct, vs_direct(s, at, x, z) - 16.0 * float(k));
+                }
+            }
+            light = uint(round(direct));
+        }
+    }
+    vs_shadeSrc[s.starts.x + i] = light;
+}

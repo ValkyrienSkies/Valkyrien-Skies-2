@@ -1,0 +1,16 @@
+world ship_dupe
+wait-level
+wait 80
+cmd fill -8 -61 -8 8 -61 8 minecraft:snow_block
+cmd setblock 0 -60 0 minecraft:snow_block
+cmd setblock 3 -60 0 minecraft:stone
+wait 20
+run shipify 0 -60 0
+run shipify 3 -60 0
+wait 5
+run ships
+wait 40
+run ships
+wait 200
+run ships
+quit

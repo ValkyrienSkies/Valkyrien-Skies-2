@@ -1,0 +1,7 @@
+load-world vs_leak_copy
+wait-level
+wait 200
+hud off
+screenshot leak_world
+run flood_dump 4
+quit

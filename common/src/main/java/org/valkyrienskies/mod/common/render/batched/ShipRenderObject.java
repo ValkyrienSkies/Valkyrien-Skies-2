@@ -25,7 +25,7 @@ import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat;
-import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipEmitterList;
 import org.valkyrienskies.mod.mixinducks.client.render.BlockEntityRenderDispatcherDuck;
 
 public final class ShipRenderObject implements BatchedShipDrawable {

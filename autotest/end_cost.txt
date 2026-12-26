@@ -1,0 +1,146 @@
+# What 27 end city ships (/vs perf-test end_ship 3 3) cost at 1920x1080, held still, by view: with everything on, without the light, shadow
+# and AO between ships and world, with ships drawn as Sodium would draw them, and with none. AUTOTEST_W=1920 AUTOTEST_H=1080.
+# "compare <view>_<mode>_t" in the log; autotest-deck.jfr is the CPU's side of it.
+world end_cost
+run window 1920 1080
+wait 20
+wait-level
+wait 40
+run flat_textures purpur_block=c0a0c0 purpur_pillar=c0a0c0 purpur_pillar_top=c0a0c0 end_stone_bricks=c0c0a0 white_concrete=e0e0e0
+wait 100
+hud off
+fov 70
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -20 -61 -20 90 -61 100 minecraft:white_concrete
+cmd tp @s 0.5 -45.0 0.5 -90 0
+look -90 0
+wait 20
+cmd vs perf-test end_ship 3 3
+cmd vs set-static @v true
+wait-ships 27
+cmd vs set-static @v true
+wait 200
+cmd tp @s -25.5 -20 -25.5 -45 10
+look -45 10
+wait 25
+run frames settle 10
+screenshot c_out
+cmd tp @s 20.5 -48 20.5 -45 -25
+look -45 -25
+wait 25
+run frames settle 10
+screenshot c_deck
+cmd tp @s 36.5 -30 -12.5 0 0
+look 0 0
+wait 25
+run frames settle 10
+screenshot c_rows
+cmd tp @s 25.5 -58 25.5 -45 20
+look -45 20
+wait 25
+run frames settle 10
+screenshot c_floor
+cmd tp @s -25.5 -20 -25.5 -45 10
+look -45 10
+wait 25
+run frames settle 10
+run compare out_all 1 800 t
+cmd tp @s 20.5 -48 20.5 -45 -25
+look -45 -25
+wait 25
+run frames settle 10
+run compare deck_all 1 800 t
+cmd tp @s 36.5 -30 -12.5 0 0
+look 0 0
+wait 25
+run frames settle 10
+run compare rows_all 1 800 t
+cmd tp @s 25.5 -58 25.5 -45 20
+look -45 20
+wait 25
+run frames settle 10
+run compare floor_all 1 800 t
+cmd tp @s 20.5 -48 20.5 -45 -25
+look -45 -25
+wait 25
+run frames settle 10
+run frames deck 1500 jfr
+run vs_config dynamicShipToWorldLighting false
+wait 60
+cmd tp @s -25.5 -20 -25.5 -45 10
+look -45 10
+wait 25
+run frames settle 10
+run compare out_nolight 1 800 t
+cmd tp @s 20.5 -48 20.5 -45 -25
+look -45 -25
+wait 25
+run frames settle 10
+run compare deck_nolight 1 800 t
+cmd tp @s 36.5 -30 -12.5 0 0
+look 0 0
+wait 25
+run frames settle 10
+run compare rows_nolight 1 800 t
+cmd tp @s 25.5 -58 25.5 -45 20
+look -45 20
+wait 25
+run frames settle 10
+run compare floor_nolight 1 800 t
+run vs_config dynamicShipLighting false
+run vs_config betterVanillaShipShading false
+run vs_config dynamicShipBiomeTinting false
+wait 60
+cmd tp @s -25.5 -20 -25.5 -45 10
+look -45 10
+wait 25
+run frames settle 10
+run compare out_plain 1 800 t
+cmd tp @s 20.5 -48 20.5 -45 -25
+look -45 -25
+wait 25
+run frames settle 10
+run compare deck_plain 1 800 t
+cmd tp @s 36.5 -30 -12.5 0 0
+look 0 0
+wait 25
+run frames settle 10
+run compare rows_plain 1 800 t
+cmd tp @s 25.5 -58 25.5 -45 20
+look -45 20
+wait 25
+run frames settle 10
+run compare floor_plain 1 800 t
+cmd vs delete @v
+wait 100
+cmd tp @s -25.5 -20 -25.5 -45 10
+look -45 10
+wait 25
+run frames settle 10
+run compare out_noships 1 800 t
+cmd tp @s 20.5 -48 20.5 -45 -25
+look -45 -25
+wait 25
+run frames settle 10
+run compare deck_noships 1 800 t
+cmd tp @s 36.5 -30 -12.5 0 0
+look 0 0
+wait 25
+run frames settle 10
+run compare rows_noships 1 800 t
+cmd tp @s 25.5 -58 25.5 -45 20
+look -45 20
+wait 25
+run frames settle 10
+run compare floor_noships 1 800 t
+run vs_config dynamicShipToWorldLighting true
+run vs_config dynamicShipLighting true
+run vs_config betterVanillaShipShading true
+run vs_config dynamicShipBiomeTinting true
+quit

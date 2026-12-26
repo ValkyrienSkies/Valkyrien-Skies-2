@@ -34,6 +34,10 @@ sourceSets {
     }
 }
 
+// Read outside the loom block: inside it, `rootProject` resolves against Loom's extension rather than
+// the Gradle project.
+def vsSodiumRuntime = rootProject.sodium_runtime
+
 // IntelliJ run configs only build `classes`, so refresh the Architectury transformer config here too. It names the
 // common dev jar by git hash; without this, IDE launches after a commit silently load an old jar.
 tasks.named("classes") { dependsOn("prepareArchitecturyTransformer") }
@@ -50,6 +54,67 @@ loom {
     }
 
     accessWidenerPath = project(":common").loom.accessWidenerPath
+
+    // Autotest passthrough: `-Pvs_autotest=<script>` hands the script path to the client, where
+    // VsAutoTestHarness drives it. Absent the property the harness never installs itself.
+    if (project.hasProperty('vs_autotest')) {
+        runs.configureEach {
+            property("vs.autotest", project.property('vs_autotest').toString())
+        }
+    }
+
+    // `-Pvs_floodtrace=true` turns on VsGpuLightFlood's per-frame state trace, which logs only when the
+    // flood's inputs change — the thing to line up against a screenshot burst when chasing flicker.
+    if (project.hasProperty('vs_floodtrace')) {
+        runs.configureEach {
+            property("vs.floodtrace", project.property('vs_floodtrace').toString())
+        }
+    }
+
+    // `-Pvs_floodbench=N` — see VsGpuLightFlood.BENCH.
+    if (project.hasProperty('vs_floodbench')) {
+        runs.configureEach {
+            property("vs.floodbench", project.property('vs_floodbench').toString())
+        }
+    }
+
+    // GC pause target for the dev client. The JFR of a jenga run (autotest/perf/results/jfr/jfr_move.jfr,
+    // read with autotest/perf/jfr_stall.py) shows why the pauses are long: G1 grows the young generation to
+    // whatever still fits under its 200 ms target, and on a 12 GB heap with ~1.8 GB live that is 1.6 GB of
+    // eden, which fills in about 5 s. Two kinds of pause come out of that:
+    //   - a plain young GC walks all of eden: 1619 MB -> 34.3 ms, 1636 MB -> 46.1 ms;
+    //   - after a concurrent mark cycle G1 runs mixed GCs, which also evacuate old regions: gcId 57 had only
+    //     75 MB of eden and still took 50.9 ms, so the floor is the ~1.8 GB live set, not eden.
+    // On the render thread at 150-300 fps those are 5-15 dropped frames every few seconds. It is the pause
+    // length that makes it visible, not the ~200 MB/s allocation rate — the mod's share of that is spread
+    // over many small sites, and cutting allocation would shorten nothing here.
+    //
+    // A tighter target asks G1 to do less per pause: keep eden small, and spread the mixed work over more
+    // cycles instead of a few long ones. Pauses shorten and come more often; roughly the same total stop-the-world
+    // time, spread thin enough that no single frame loses more than a couple. 10 ms may not be reachable with
+    // this live set — G1 then does the least it can — so -Pvs_gctuning=20 is the gentler setting to try.
+    // Only the dev client is affected: a shipped jar is launched with the player's own JVM arguments.
+    // `-Pvs_gctuning=off` leaves the JVM at its defaults, for comparing against older runs.
+    def vsGcTuning = project.findProperty('vs_gctuning')?.toString() ?: '10'
+    if (vsGcTuning == 'off' || vsGcTuning == 'false') {
+        logger.lifecycle('Dev client JVM left at the GC defaults (-Pvs_gctuning=<ms> to set a pause target)')
+    } else {
+        runs.configureEach {
+            vmArg "-XX:MaxGCPauseMillis=${vsGcTuning}"
+        }
+        logger.lifecycle("Dev client JVM GC pause target ${vsGcTuning} ms (-Pvs_gctuning=off for the JVM defaults)")
+    }
+
+    if (vsSodiumRuntime == "backport") {
+        // Sodium refuses to start when the running LWJGL differs from the one it was compiled against.
+        // The version pin below reaches this module's runtimeClasspath, but Forge's dev launch classpath
+        // is assembled by Loom outside it and still supplies 3.3.2 against Sodium's 3.3.1. That is a
+        // patch-level difference, so opt out of the check for the dev run rather than fighting Loom's
+        // library provisioning. Sodium documents this switch; see BugChecks.ISSUE_2561.
+        runs.configureEach {
+            property("sodium.checks.issue2561", "false")
+        }
+    }
 
     forge {
         mixinConfig "valkyrienskies-common.mixins.json"
@@ -84,6 +149,23 @@ configurations {
     compileClasspath.extendsFrom core
     forgeRuntimeLibrary.extendsFrom core
     shadowCommon.extendsFrom core
+}
+
+// Sodium's pre-launch check refuses to start when the running LWJGL differs from the one it was
+// compiled against (BuildConfig.LWJGL_VERSION over in the backport, and the version 1.20.1 itself
+// ships). Something on this module's runtime classpath declares 3.3.2 and wins conflict resolution,
+// so pin the whole group back to what vanilla uses. Scoped to the backport runtime, since the legacy
+// Sodium/Embeddium dev setup has no such check and is known to work as-is.
+if (rootProject.sodium_runtime == "backport") {
+    configurations.all {
+        resolutionStrategy {
+            eachDependency { details ->
+                if (details.requested.group == "org.lwjgl") {
+                    details.useVersion("3.3.1")
+                }
+            }
+        }
+    }
 }
 
 def includeJacksonExtension(String groupId, String artifact, String moduleName) {
@@ -124,8 +206,23 @@ dependencies {
     }
 
     modCompileOnly("maven.modrinth:embeddium:${embeddium_version}")
+    compileOnly("net.caffeinemc:sodium-forge:${rootProject.sodium_backport_version}:dev")
+
+    // Which Sodium the dev client runs with. See the fabric module for why this is the `dev` artifact
+    // consumed as a plain runtimeOnly: the production jar is reobfuscated to SRG and carries a refmap
+    // that translates its mixins the same way, neither of which a Mojang-named dev environment wants.
+    if (rootProject.sodium_runtime == "backport") {
+        runtimeOnly("net.caffeinemc:sodium-forge:${rootProject.sodium_backport_version}:dev")
+    } else if (rootProject.sodium_runtime == "legacy") {
+        modRuntimeOnly("maven.modrinth:embeddium:${embeddium_version}")
+    }
     //modRuntimeOnly("maven.modrinth:embeddium:${embeddium_version}")
     modCompileOnly("maven.modrinth:oculus:${oculus_version}")
+    // Oculus requires Embeddium and refuses to load without it, so it rides with the legacy runtime only;
+    // with `backport` or `none` it would stop the dev client at mod loading.
+    if (rootProject.sodium_runtime == "legacy") {
+        modRuntimeOnly("maven.modrinth:oculus:${oculus_version}")
+    }
 
     modRuntimeOnly("maven.modrinth:forge-config-screens:v8.0.2-1.20.1-Forge")
 
@@ -226,7 +323,10 @@ dependencies {
     modCompileOnly("maven.modrinth:terrafirmacraft:3.2.23")
 
 
-    // Add Kotlin for Forge (3.12.0)
+    // VMod playtest dependencies go through Loom so the published SRG-named Forge
+    // jar is remapped for this Mojang-named development runtime.
+    modRuntimeOnly("dev.architectury:architectury-forge:${rootProject.architectury_version}")
+    modRuntimeOnly(files("$projectDir/run/playtest/VMod-Forge-1.20.1-1.9.1.jar"))
     forgeRuntimeLibrary("maven.modrinth:kotlin-for-forge:${kotlin_version}")
 
     // Shade vs-core

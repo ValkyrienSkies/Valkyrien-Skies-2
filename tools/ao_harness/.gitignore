@@ -1,0 +1,8 @@
+aor
+java/cls/
+java/cp.env
+*.bin
+*.f32
+*.glsl
+png/
+__pycache__/

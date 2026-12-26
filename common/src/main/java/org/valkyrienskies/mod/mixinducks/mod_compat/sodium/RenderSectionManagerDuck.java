@@ -20,4 +20,11 @@ public interface RenderSectionManagerDuck extends NestedShipView {
     void vs$invalidateShipSectionCache(ClientShip ship);
 
     void vs$updateShipRenderLists(Camera camera, Viewport viewport, int frame, boolean spectator);
+
+    /**
+     * Render lists holding every section of one ship that has a render section, not culled against the
+     * world camera. Built into view-local lists, so the frame's own lists are untouched. Null when the ship
+     * has no sections. Used by ship portraits.
+     */
+    SortedRenderLists vs$createShipPortraitLists(ClientShip ship);
 }

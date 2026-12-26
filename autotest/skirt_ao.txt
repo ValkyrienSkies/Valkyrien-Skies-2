@@ -1,0 +1,19 @@
+world skirt_ao
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -24 -61 -16 24 -61 16 minecraft:snow_block
+run light_ship 0 -59 0 minecraft:stone
+wait 120
+run move_ship 0.3 0 0.3
+wait 160
+cmd tp @s 4.5 -57 6.5 145 25
+look 145 25
+wait 120
+screenshot skirt_ao
+quit

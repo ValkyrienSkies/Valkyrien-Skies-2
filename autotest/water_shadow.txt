@@ -1,0 +1,90 @@
+# The water's surface right under a floating ship, seen from below: a turned raft with its bottom from above the surface to dipping
+# into it, and a hollow one. The water between must be evenly in the ship's shadow, without patches the size of blocks.
+#   w_<ship>_<height>   from under water, up at the hull          w_off  the same with shipsBlockWorldLight off
+world water_shadow
+wait-level
+wait 60
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -21 -61 -21 21 -48 21 minecraft:glass hollow
+cmd fill -20 -48 -20 20 -48 20 minecraft:air
+cmd fill -20 -61 -20 20 -61 20 minecraft:sand
+cmd fill -4 -46 -5 4 -45 5 minecraft:light_gray_concrete
+run shipify_box -4 -46 -5 4 -45 5
+wait-ships 1
+cmd fill -4 -40 -5 4 -36 5 minecraft:light_gray_concrete hollow
+run shipify_box -4 -40 -5 4 -36 5
+wait-ships 2
+cmd fill -20 -60 -20 20 -49 20 minecraft:water
+wait 100
+run use_shipified 1
+run move_ship 0 60 0
+wait 5
+run use_shipified 0
+run rotate_ship 7 1.5 2
+wait 5
+run move_ship 0.3 -1.61 0.4
+wait 20
+cmd tp @s 6 -53.5 -6 45 -42
+look 45 -42
+wait 15
+screenshot w_raft_0.5
+run move_ship 0.3 -1.86 0.4
+wait 20
+cmd tp @s 6 -53.5 -6 45 -42
+look 45 -42
+wait 15
+screenshot w_raft_0.25
+run move_ship 0.3 -2.11 0.4
+wait 20
+cmd tp @s 6 -53.5 -6 45 -42
+look 45 -42
+wait 15
+screenshot w_raft_0.0
+run move_ship 0.3 -2.51 0.4
+wait 20
+cmd tp @s 6 -53.5 -6 45 -42
+look 45 -42
+wait 15
+screenshot w_raft_-0.4
+run vs_config shipsBlockWorldLight false
+wait 20
+screenshot w_off
+run vs_config shipsBlockWorldLight true
+run use_shipified 0
+run move_ship 0 60 0
+wait 5
+run use_shipified 1
+run rotate_ship 7 1.5 2
+wait 5
+run move_ship 0.3 -7.61 0.4
+wait 20
+cmd tp @s 6 -53.5 -6 45 -42
+look 45 -42
+wait 15
+screenshot w_box_0.5
+run move_ship 0.3 -7.86 0.4
+wait 20
+cmd tp @s 6 -53.5 -6 45 -42
+look 45 -42
+wait 15
+screenshot w_box_0.25
+run move_ship 0.3 -8.11 0.4
+wait 20
+cmd tp @s 6 -53.5 -6 45 -42
+look 45 -42
+wait 15
+screenshot w_box_0.0
+run move_ship 0.3 -8.51 0.4
+wait 20
+cmd tp @s 6 -53.5 -6 45 -42
+look 45 -42
+wait 15
+screenshot w_box_-0.4
+quit

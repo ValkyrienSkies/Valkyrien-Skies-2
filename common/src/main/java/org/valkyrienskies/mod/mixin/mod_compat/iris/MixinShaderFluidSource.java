@@ -1,7 +1,6 @@
 package org.valkyrienskies.mod.mixin.mod_compat.iris;
 
 import java.util.Optional;
-import net.irisshaders.iris.shaderpack.programs.ProgramSet;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -9,42 +8,32 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import org.valkyrienskies.mod.compat.flooding.shaders.bliss.BlissFluidCompat;
-import org.valkyrienskies.mod.compat.flooding.shaders.bsl.BslFluidCompat;
-import org.valkyrienskies.mod.compat.flooding.shaders.derivative.DerivativeFluidCompat;
-import org.valkyrienskies.mod.compat.flooding.shaders.complementary.ComplementaryFog;
-import org.valkyrienskies.mod.compat.flooding.shaders.complementary.ComplementaryFluidCompat;
-import org.valkyrienskies.mod.compat.flooding.shaders.complementary.ComplementaryVolumetrics;
-import org.valkyrienskies.mod.compat.flooding.shaders.iterationrp.IterationRpFluidCompat;
-import org.valkyrienskies.mod.compat.flooding.shaders.photon.PhotonFluidCompat;
+import org.valkyrienskies.mod.compat.iris.IrisWaterShader;
 
+/** Hands Iris each pack program with {@link IrisWaterShader}'s patches in it, whichever pack it is from. */
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.shaderpack.programs.ProgramSource", remap = false)
 public abstract class MixinShaderFluidSource {
     @Shadow @Final private String name;
-    @Shadow public abstract ProgramSet getParent();
+    @Shadow @Final private String vertexSource;
+    @Shadow @Final private String geometrySource;
+    @Shadow @Final private String fragmentSource;
 
     @Inject(method = "getFragmentSource", at = @At("RETURN"), cancellable = true)
     private void vs$patchFluidFragment(final CallbackInfoReturnable<Optional<String>> cir) {
-        cir.setReturnValue(cir.getReturnValue().map(source -> {
-            final String complementary = ComplementaryFluidCompat.fragment(name,
-                ComplementaryVolumetrics.fragment(name, ComplementaryFog.fragment(name, source)));
-            final String patched = IterationRpFluidCompat.fragment(name, DerivativeFluidCompat.fragment(name,
-                BlissFluidCompat.fragment(name, PhotonFluidCompat.fragment(name, complementary))));
-            return BslFluidCompat.fragment(name, patched,
-                () -> BslFluidCompat.compositeFragment(getParent()));
-        }));
+        if (IrisWaterShader.isFullScreen(name, vertexSource, geometrySource, fragmentSource)) {
+            cir.setReturnValue(cir.getReturnValue().map(IrisWaterShader::fullScreenFragment));
+        } else if (IrisWaterShader.isSurface(name, vertexSource, geometrySource, fragmentSource)) {
+            cir.setReturnValue(cir.getReturnValue().map(IrisWaterShader::surfaceFragment));
+        }
     }
 
     @Inject(method = "getVertexSource", at = @At("RETURN"), cancellable = true)
     private void vs$patchFluidVertex(final CallbackInfoReturnable<Optional<String>> cir) {
-        cir.setReturnValue(cir.getReturnValue().map(source -> BslFluidCompat.vertex(name, IterationRpFluidCompat.vertex(name,
-            DerivativeFluidCompat.vertex(name, BlissFluidCompat.vertex(name,
-                PhotonFluidCompat.vertex(name, ComplementaryFluidCompat.vertex(name, source))))))));
-    }
-
-    @Inject(method = "getGeometrySource", at = @At("RETURN"), cancellable = true)
-    private void vs$patchFluidGeometry(final CallbackInfoReturnable<Optional<String>> cir) {
-        cir.setReturnValue(cir.getReturnValue().map(source -> IterationRpFluidCompat.geometry(name, source)));
+        if (IrisWaterShader.isFullScreen(name, vertexSource, geometrySource, fragmentSource)) {
+            cir.setReturnValue(cir.getReturnValue().map(IrisWaterShader::fullScreenVertex));
+        } else if (IrisWaterShader.isSurface(name, vertexSource, geometrySource, fragmentSource)) {
+            cir.setReturnValue(cir.getReturnValue().map(IrisWaterShader::surfaceVertex));
+        }
     }
 }

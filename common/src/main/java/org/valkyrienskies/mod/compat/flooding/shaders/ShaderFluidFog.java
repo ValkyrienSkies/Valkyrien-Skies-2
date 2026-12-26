@@ -12,17 +12,16 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL33;
 import org.valkyrienskies.mod.common.fluid.ExteriorFluidFog;
-import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
-import org.valkyrienskies.mod.common.fluid.FluidOcclusionTextureState;
 
 public final class ShaderFluidFog {
     public static final int TEXTURE_UNIT = 13;
-    public static final int WATER_FIELD_UNIT = 12;
     private static final Int2ObjectOpenHashMap<Uniforms> UNIFORMS = new Int2ObjectOpenHashMap<>();
     private static TextureTarget distance;
     private static boolean ready;
+    /** Whether a fog program of the running pipeline reads the traced water path (IrisWaterShader). */
+    private static boolean traced;
 
-    private record Uniforms(int enabled, int waterPath, int worldWater, int waterColor) { }
+    private record Uniforms(int enabled, int waterPath, int waterColor) { }
 
     private ShaderFluidFog() { }
 
@@ -35,9 +34,20 @@ public final class ShaderFluidFog {
         distance = null;
     }
 
+    /** The pipeline is gone, and with it the programs {@link #traced} was seen on. */
+    public static void pipelineDestroyed() {
+        clear();
+        traced = false;
+    }
+
+    /** Whether the pack fogs outside water itself; where not, ExteriorFluidFog lays its own fog over the scene. */
+    public static boolean traced() {
+        return traced;
+    }
+
     public static void prepare() {
         ready = false;
-        if (!NativeFluidCompat.active()) return;
+        if (!NativeFluidCompat.active() || !traced) return;
         if (!ExteriorFluidFog.needsRenderForCamera()) return;
         final var target = Minecraft.getInstance().getMainRenderTarget();
         final int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
@@ -65,9 +75,9 @@ public final class ShaderFluidFog {
         final Uniforms uniforms = UNIFORMS.computeIfAbsent(program, p -> new Uniforms(
             GL20.glGetUniformLocation(p, "vs_ExteriorFogEnabled"),
             GL20.glGetUniformLocation(p, "vs_ExteriorWaterPath"),
-            GL20.glGetUniformLocation(p, "vs_ExteriorWorldWater"),
             GL20.glGetUniformLocation(p, "vs_ExteriorWaterColor")));
         if (uniforms.enabled < 0) return;
+        traced = true;
         GL20.glUniform1i(uniforms.enabled, ready ? 1 : 0);
         if (!ready) return;
         final int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
@@ -75,14 +85,6 @@ public final class ShaderFluidFog {
         GL33.glBindSampler(TEXTURE_UNIT, 0);
         GlStateManager._bindTexture(distance.getColorTextureId());
         if (uniforms.waterPath >= 0) GL20.glUniform1i(uniforms.waterPath, TEXTURE_UNIT);
-        if (uniforms.worldWater >= 0) {
-            ExteriorFluidFog.bindWaterField(program, WATER_FIELD_UNIT);
-            final var client = Minecraft.getInstance();
-            final var camera = client.gameRenderer.getMainCamera().getPosition();
-            GL33.glBindSampler(FluidOcclusionTextureState.MASK_UNIT, 0);
-            GL33.glBindSampler(FluidOcclusionTextureState.DESCRIPTOR_UNIT, 0);
-            FluidOcclusionRenderer.setupForProgram(program, client.level, camera.x, camera.y, camera.z);
-        }
         GlStateManager._activeTexture(active);
         if (uniforms.waterColor < 0) return;
         final var minecraft = Minecraft.getInstance();

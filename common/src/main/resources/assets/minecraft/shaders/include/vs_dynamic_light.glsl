@@ -132,14 +132,16 @@ vec3 vs_lightForDirection(uint[27] lights, vec3 interpolant,
     VS_SUM_CORNER(1u, 1u, 1u, 7)
 
     vec3[8] adjusted;
-    #define VS_CORNER_INDEX(i) ((summed[uint(i)] & VS_UPPER_10_BITS) == 0u ? uint(i) ^ oppositeMask : uint(i))
-
-    const float[5] normalizers = float[](0.0, 1.0, 1.0/2.0, 1.0/3.0, 1.0/4.0);
+    // Every index below is a constant: the corner across the face is i ^ oppositeMask, picked from the three
+    // masks there are, and the normalizer from its five values. Read from tables by a runtime index, they lived
+    // in local memory, and every ship fragment paid for that whether it took this path or not.
+    #define VS_OPPOSITE(i) (oppositeMask == 1u ? summed[(i) ^ 1] : oppositeMask == 2u ? summed[(i) ^ 2] : summed[(i) ^ 4])
+    #define VS_NORMALIZER(n) ((n) == 1u ? 1.0 : (n) == 2u ? 1.0/2.0 : (n) == 3u ? 1.0/3.0 : (n) == 4u ? 1.0/4.0 : 0.0)
 
     #define VS_ADJUST_CORNER(i) { \
-        uint corner = summed[VS_CORNER_INDEX(i)]; \
+        uint corner = (summed[i] & VS_UPPER_10_BITS) == 0u ? VS_OPPOSITE(i) : summed[i]; \
         uint validCount = corner >> 20u; \
-        adjusted[i].xy = vec2(corner & VS_LOWER_10_BITS, (corner >> 10u) & VS_LOWER_10_BITS) * normalizers[validCount]; \
+        adjusted[i].xy = vec2(corner & VS_LOWER_10_BITS, (corner >> 10u) & VS_LOWER_10_BITS) * VS_NORMALIZER(validCount); \
         adjusted[i].z = float(validCount); \
     }
     VS_ADJUST_CORNER(0) VS_ADJUST_CORNER(1) VS_ADJUST_CORNER(2) VS_ADJUST_CORNER(3)

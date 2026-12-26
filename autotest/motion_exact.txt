@@ -1,0 +1,506 @@
+# A moving ship has to look the same wherever it is. The camera goes with the ship, over a floor of one colour, so every shot of a
+# view must be the same picture, pixel for pixel: what differs is tied to the world's grid. perf/motion_check.py compares them.
+# Written by perf/gen_motion_exact.py.
+#
+# Off or fixed, because they differ between shots by themselves: block textures (one colour each), clouds, the clock and
+# weather, mobs, the HUD, the flicker of block light; no horizon or edge of the floor in view; steps are sixteenths of a block,
+# which floats hold exactly. (tp takes a coordinate without a decimal point for the middle of the block: always write one.)
+#   m_<pose>_<view>_<n>   poses: grid (over the floor by 2.5, in line with the world), high (the same, turned and tilted), low (by 0.4), noship (it is far away)
+#                         views: out, back (the ship from two sides), in (the floor under it, from inside its hull: its faces
+#                         do not draw from within)
+world motion_exact
+wait-level
+wait 40
+run flat_textures white_concrete=e0e0e0 light_gray_concrete=b0b0b0 glowstone=d0c090
+run steady_light
+wait 100
+hud off
+fov 60
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -60 -61 -60 60 -61 60 minecraft:white_concrete
+cmd fill -4 -50 -3 4 -48 3 minecraft:light_gray_concrete
+cmd fill -2 -48 -1 2 -47 1 minecraft:light_gray_concrete
+cmd fill 0 -47 0 4 -47 0 minecraft:light_gray_concrete
+run shipify_box -4 -50 -3 4 -47 3
+wait-ships 1
+run use_shipified 0
+run rotate_ship 0 0 0
+wait 5
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 -7.5 0
+wait 6
+cmd tp @s -6.5000 -53.1200 -7.5000 -41 48
+look -41 48
+wait 100
+run frames settle 6
+screenshot m_grid_out_0
+cmd tp @s 7.5000 -53.1200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_grid_back_0
+cmd tp @s 0.5000 -58.7400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_grid_in_0
+run move_ship 0.0625 -7.5 0
+wait 6
+cmd tp @s -6.4375 -53.1200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_grid_out_1
+cmd tp @s 7.5625 -53.1200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_grid_back_1
+cmd tp @s 0.5625 -58.7400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_grid_in_1
+run move_ship 0.25 -7.5 0.1875
+wait 6
+cmd tp @s -6.2500 -53.1200 -7.3125 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_grid_out_2
+cmd tp @s 7.7500 -53.1200 8.6875 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_grid_back_2
+cmd tp @s 0.7500 -58.7400 0.6875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_grid_in_2
+run move_ship 0.5 -7.5 0.5
+wait 6
+cmd tp @s -6.0000 -53.1200 -7.0000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_grid_out_3
+cmd tp @s 8.0000 -53.1200 9.0000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_grid_back_3
+cmd tp @s 1.0000 -58.7400 1.0000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_grid_in_3
+run move_ship 0.8125 -7.5 0.375
+wait 6
+cmd tp @s -5.6875 -53.1200 -7.1250 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_grid_out_4
+cmd tp @s 8.3125 -53.1200 8.8750 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_grid_back_4
+cmd tp @s 1.3125 -58.7400 0.8750 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_grid_in_4
+run move_ship 1 -7.5 0
+wait 6
+cmd tp @s -5.5000 -53.1200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_grid_out_5
+cmd tp @s 8.5000 -53.1200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_grid_back_5
+cmd tp @s 1.5000 -58.7400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_grid_in_5
+run move_ship 5.4375 -7.5 -3.6875
+wait 6
+cmd tp @s -1.0625 -53.1200 -11.1875 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_grid_out_6
+cmd tp @s 12.9375 -53.1200 4.8125 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_grid_back_6
+cmd tp @s 5.9375 -58.7400 -3.1875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_grid_in_6
+run rotate_ship 17 3 -4
+wait 5
+run move_ship 0 -7.5 0
+wait 6
+cmd tp @s -6.5000 -53.1200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_high_out_0
+cmd tp @s 7.5000 -53.1200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_high_back_0
+cmd tp @s 0.5000 -58.7400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_high_in_0
+run move_ship 0.0625 -7.5 0
+wait 6
+cmd tp @s -6.4375 -53.1200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_high_out_1
+cmd tp @s 7.5625 -53.1200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_high_back_1
+cmd tp @s 0.5625 -58.7400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_high_in_1
+run move_ship 0.25 -7.5 0.1875
+wait 6
+cmd tp @s -6.2500 -53.1200 -7.3125 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_high_out_2
+cmd tp @s 7.7500 -53.1200 8.6875 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_high_back_2
+cmd tp @s 0.7500 -58.7400 0.6875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_high_in_2
+run move_ship 0.5 -7.5 0.5
+wait 6
+cmd tp @s -6.0000 -53.1200 -7.0000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_high_out_3
+cmd tp @s 8.0000 -53.1200 9.0000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_high_back_3
+cmd tp @s 1.0000 -58.7400 1.0000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_high_in_3
+run move_ship 0.8125 -7.5 0.375
+wait 6
+cmd tp @s -5.6875 -53.1200 -7.1250 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_high_out_4
+cmd tp @s 8.3125 -53.1200 8.8750 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_high_back_4
+cmd tp @s 1.3125 -58.7400 0.8750 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_high_in_4
+run move_ship 1 -7.5 0
+wait 6
+cmd tp @s -5.5000 -53.1200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_high_out_5
+cmd tp @s 8.5000 -53.1200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_high_back_5
+cmd tp @s 1.5000 -58.7400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_high_in_5
+run move_ship 5.4375 -7.5 -3.6875
+wait 6
+cmd tp @s -1.0625 -53.1200 -11.1875 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_high_out_6
+cmd tp @s 12.9375 -53.1200 4.8125 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_high_back_6
+cmd tp @s 5.9375 -58.7400 -3.1875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_high_in_6
+run rotate_ship 17 1 -1
+wait 5
+run move_ship 0 -9.600000000000001 0
+wait 6
+cmd tp @s -6.5000 -55.2200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_low_out_0
+cmd tp @s 7.5000 -55.2200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_low_back_0
+cmd tp @s 0.5000 -60.8400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_low_in_0
+run move_ship 0.0625 -9.600000000000001 0
+wait 6
+cmd tp @s -6.4375 -55.2200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_low_out_1
+cmd tp @s 7.5625 -55.2200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_low_back_1
+cmd tp @s 0.5625 -60.8400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_low_in_1
+run move_ship 0.25 -9.600000000000001 0.1875
+wait 6
+cmd tp @s -6.2500 -55.2200 -7.3125 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_low_out_2
+cmd tp @s 7.7500 -55.2200 8.6875 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_low_back_2
+cmd tp @s 0.7500 -60.8400 0.6875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_low_in_2
+run move_ship 0.5 -9.600000000000001 0.5
+wait 6
+cmd tp @s -6.0000 -55.2200 -7.0000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_low_out_3
+cmd tp @s 8.0000 -55.2200 9.0000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_low_back_3
+cmd tp @s 1.0000 -60.8400 1.0000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_low_in_3
+run move_ship 0.8125 -9.600000000000001 0.375
+wait 6
+cmd tp @s -5.6875 -55.2200 -7.1250 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_low_out_4
+cmd tp @s 8.3125 -55.2200 8.8750 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_low_back_4
+cmd tp @s 1.3125 -60.8400 0.8750 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_low_in_4
+run move_ship 1 -9.600000000000001 0
+wait 6
+cmd tp @s -5.5000 -55.2200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_low_out_5
+cmd tp @s 8.5000 -55.2200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_low_back_5
+cmd tp @s 1.5000 -60.8400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_low_in_5
+run move_ship 5.4375 -9.600000000000001 -3.6875
+wait 6
+cmd tp @s -1.0625 -55.2200 -11.1875 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_low_out_6
+cmd tp @s 12.9375 -55.2200 4.8125 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_low_back_6
+cmd tp @s 5.9375 -60.8400 -3.1875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_low_in_6
+run move_ship 0 200 0
+wait 40
+cmd tp @s -6.5000 -53.1200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_noship_out_0
+cmd tp @s 7.5000 -53.1200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_noship_back_0
+cmd tp @s 0.5000 -58.7400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_noship_in_0
+cmd tp @s -6.4375 -53.1200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_noship_out_1
+cmd tp @s 7.5625 -53.1200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_noship_back_1
+cmd tp @s 0.5625 -58.7400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_noship_in_1
+cmd tp @s -6.2500 -53.1200 -7.3125 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_noship_out_2
+cmd tp @s 7.7500 -53.1200 8.6875 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_noship_back_2
+cmd tp @s 0.7500 -58.7400 0.6875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_noship_in_2
+cmd tp @s -6.0000 -53.1200 -7.0000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_noship_out_3
+cmd tp @s 8.0000 -53.1200 9.0000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_noship_back_3
+cmd tp @s 1.0000 -58.7400 1.0000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_noship_in_3
+cmd tp @s -5.6875 -53.1200 -7.1250 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_noship_out_4
+cmd tp @s 8.3125 -53.1200 8.8750 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_noship_back_4
+cmd tp @s 1.3125 -58.7400 0.8750 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_noship_in_4
+cmd tp @s -5.5000 -53.1200 -7.5000 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_noship_out_5
+cmd tp @s 8.5000 -53.1200 8.5000 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_noship_back_5
+cmd tp @s 1.5000 -58.7400 0.5000 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_noship_in_5
+cmd tp @s -1.0625 -53.1200 -11.1875 -41 48
+look -41 48
+wait 8
+run frames settle 6
+screenshot m_noship_out_6
+cmd tp @s 12.9375 -53.1200 4.8125 139 48
+look 139 48
+wait 8
+run frames settle 6
+screenshot m_noship_back_6
+cmd tp @s 5.9375 -58.7400 -3.1875 -41 50
+look -41 50
+wait 8
+run frames settle 6
+screenshot m_noship_in_6
+quit

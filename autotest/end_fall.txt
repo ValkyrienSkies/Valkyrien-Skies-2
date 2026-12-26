@@ -1,0 +1,31 @@
+# 27 end city ships (/vs perf-test end_ship 3 3) as they fall and settle: what a frame costs while every one of them moves, "compare fall_a"
+# to "_c" in the log.
+world end_fall
+wait-level
+wait 40
+run flat_textures purpur_block=c0a0c0 purpur_pillar=c0a0c0 purpur_pillar_top=c0a0c0 end_stone_bricks=c0c0a0 white_concrete=e0e0e0
+wait 100
+hud off
+fov 70
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -20 -61 -20 90 -61 100 minecraft:white_concrete
+cmd tp @s 0.5 -45.0 0.5 -90 0
+look -90 0
+wait 20
+cmd tp @s -25.5 -20 -25.5 -45 10
+look -45 10
+wait 20
+cmd vs perf-test end_ship 3 3
+wait-ships 27
+wait 10
+run compare fall 1 1500 a
+run compare fall 1 1500 b
+run compare fall 1 1500 c
+screenshot fall
+quit

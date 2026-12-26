@@ -33,11 +33,11 @@ internal object ShipMaterials {
         }
     }
 
+    /** The materials include with the registered materials in it, for VsShaderSource.load. */
     @JvmStatic
-    fun terrainFragment(resources: ResourceProvider, source: String): String =
-        shaderResources(resources).openAsReader(include).use {
-            source.replace("#import <minecraft:include/vs_ship_materials.glsl>", it.readText())
-        }
+    fun terrainInclude(resources: ResourceProvider): Map<String, String> =
+        mapOf("minecraft:include/vs_ship_materials.glsl" to
+            shaderResources(resources).openAsReader(include).use { it.readText() })
 
     private fun materialSource(resources: ResourceProvider, base: Resource, effects: List<ShipMaterial>) = buildString {
         appendLine("#define VS_SHIP_MATERIALS")

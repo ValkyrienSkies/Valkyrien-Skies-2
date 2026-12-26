@@ -1,0 +1,19 @@
+world iris_ao_closeup
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd fill -16 -61 -16 16 -61 16 minecraft:white_wool
+run light_ship 0 -56 0 minecraft:stone
+wait 140
+run hull closed
+wait 80
+cmd tp @s 0 -54 -7 0 18
+look 0 18
+wait 120
+screenshot iris_ao_closeup
+quit

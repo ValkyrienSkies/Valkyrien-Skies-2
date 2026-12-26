@@ -1,0 +1,509 @@
+# Dry ships in open water, in line with the world grid and then off it, without shaders and under each pack.
+#
+# A pool 12 deep. Ship 0 is an open-topped boat floating with its rim 2 above the surface and a window below the
+# waterline; ship 1 is the sealed hull of water_shaders.txt, fully under. "grid" is as built, "turned" is yawed,
+# pitched, rolled and shifted by fractions of a block. The world water must end at the hull in both poses:
+#   o_<pack>_<pose>_top     down into the boat: dry floor, water right up to the outside of the hull, no gap or spill
+#   o_<pack>_<pose>_low     the waterline from just above the water, outside
+#   o_<pack>_<pose>_boat    inside the boat below the waterline, out of its window
+#   o_<pack>_<pose>_sub     inside the sealed hull, out of its window
+#   o_<pack>_<pose>_wall    inside the sealed hull, the opposite wall: no water in between
+#   o_<pack>_<pose>_out     from the water, in through the sealed hull's window
+# Run with autotest/perf/run_script.sh.
+world water_offgrid
+wait-level
+wait 60
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -21 -61 -21 21 -48 21 minecraft:glass hollow
+cmd fill -20 -48 -20 20 -48 20 minecraft:air
+cmd fill -20 -61 -20 20 -61 20 minecraft:sand
+cmd fill -13 -52 -5 -5 -47 5 minecraft:light_gray_concrete hollow
+cmd fill -12 -51 -4 -6 -47 4 minecraft:air
+cmd fill -11 -51 5 -7 -49 5 minecraft:glass
+run shipify_box -13 -52 -5 -5 -47 5
+wait-ships 1
+cmd fill 7 -58 -3 13 -53 3 minecraft:light_gray_concrete hollow
+cmd fill 8 -57 3 12 -54 3 minecraft:glass
+run shipify_box 7 -58 -3 13 -53 3
+wait-ships 2
+cmd fill -20 -60 -20 20 -49 20 minecraft:water
+cmd fill -7 -60 12 -6 -51 12 minecraft:white_concrete
+cmd fill -12 -60 16 -11 -51 16 minecraft:white_concrete
+cmd fill 7 -60 9 7 -51 9 minecraft:white_concrete
+cmd fill 13 -60 15 14 -51 15 minecraft:white_concrete
+wait 100
+run use_shipified 0
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+run use_shipified 1
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+run fluid_info
+screenshot o_none_grid_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+run fluid_info
+screenshot o_none_grid_low
+cmd tp @s -8.5 -51.6 0.5 0 0
+look 0 0
+wait 25
+run fluid_info
+screenshot o_none_grid_boat
+cmd tp @s 10.5 -57.0 0.5 0 0
+look 0 0
+wait 25
+run fluid_info
+screenshot o_none_grid_sub
+cmd tp @s 10.5 -57.0 0.5 180 0
+look 180 0
+wait 25
+run fluid_info
+screenshot o_none_grid_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+run fluid_info
+screenshot o_none_grid_out
+run use_shipified 0
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+run use_shipified 1
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+run fluid_info
+screenshot o_none_turned_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+run fluid_info
+screenshot o_none_turned_low
+cmd tp @s -8.5 -51.6 0.5 -27 7
+look -27 7
+wait 25
+run fluid_info
+screenshot o_none_turned_boat
+cmd tp @s 10.5 -57.0 0.5 -27 7
+look -27 7
+wait 25
+run fluid_info
+screenshot o_none_turned_sub
+cmd tp @s 10.5 -57.0 0.5 153 -7
+look 153 -7
+wait 25
+run fluid_info
+screenshot o_none_turned_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+run fluid_info
+screenshot o_none_turned_out
+shaders pack BSL_v10.1.3.zip
+wait 50
+run use_shipified 0
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+run use_shipified 1
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_bsl_grid_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_bsl_grid_low
+cmd tp @s -8.5 -51.6 0.5 0 0
+look 0 0
+wait 25
+screenshot o_bsl_grid_boat
+cmd tp @s 10.5 -57.0 0.5 0 0
+look 0 0
+wait 25
+screenshot o_bsl_grid_sub
+cmd tp @s 10.5 -57.0 0.5 180 0
+look 180 0
+wait 25
+screenshot o_bsl_grid_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_bsl_grid_out
+run use_shipified 0
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+run use_shipified 1
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_bsl_turned_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_bsl_turned_low
+cmd tp @s -8.5 -51.6 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_bsl_turned_boat
+cmd tp @s 10.5 -57.0 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_bsl_turned_sub
+cmd tp @s 10.5 -57.0 0.5 153 -7
+look 153 -7
+wait 25
+screenshot o_bsl_turned_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_bsl_turned_out
+shaders pack ComplementaryUnbound_r5.9.3.zip
+wait 50
+run use_shipified 0
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+run use_shipified 1
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_comp_grid_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_comp_grid_low
+cmd tp @s -8.5 -51.6 0.5 0 0
+look 0 0
+wait 25
+screenshot o_comp_grid_boat
+cmd tp @s 10.5 -57.0 0.5 0 0
+look 0 0
+wait 25
+screenshot o_comp_grid_sub
+cmd tp @s 10.5 -57.0 0.5 180 0
+look 180 0
+wait 25
+screenshot o_comp_grid_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_comp_grid_out
+run use_shipified 0
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+run use_shipified 1
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_comp_turned_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_comp_turned_low
+cmd tp @s -8.5 -51.6 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_comp_turned_boat
+cmd tp @s 10.5 -57.0 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_comp_turned_sub
+cmd tp @s 10.5 -57.0 0.5 153 -7
+look 153 -7
+wait 25
+screenshot o_comp_turned_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_comp_turned_out
+shaders pack photon_v1.3b.zip
+wait 50
+run use_shipified 0
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+run use_shipified 1
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_photon_grid_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_photon_grid_low
+cmd tp @s -8.5 -51.6 0.5 0 0
+look 0 0
+wait 25
+screenshot o_photon_grid_boat
+cmd tp @s 10.5 -57.0 0.5 0 0
+look 0 0
+wait 25
+screenshot o_photon_grid_sub
+cmd tp @s 10.5 -57.0 0.5 180 0
+look 180 0
+wait 25
+screenshot o_photon_grid_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_photon_grid_out
+run use_shipified 0
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+run use_shipified 1
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_photon_turned_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_photon_turned_low
+cmd tp @s -8.5 -51.6 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_photon_turned_boat
+cmd tp @s 10.5 -57.0 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_photon_turned_sub
+cmd tp @s 10.5 -57.0 0.5 153 -7
+look 153 -7
+wait 25
+screenshot o_photon_turned_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_photon_turned_out
+shaders pack Eclipse-Shader
+wait 50
+run use_shipified 0
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+run use_shipified 1
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_eclipse_grid_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_eclipse_grid_low
+cmd tp @s -8.5 -51.6 0.5 0 0
+look 0 0
+wait 25
+screenshot o_eclipse_grid_boat
+cmd tp @s 10.5 -57.0 0.5 0 0
+look 0 0
+wait 25
+screenshot o_eclipse_grid_sub
+cmd tp @s 10.5 -57.0 0.5 180 0
+look 180 0
+wait 25
+screenshot o_eclipse_grid_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_eclipse_grid_out
+run use_shipified 0
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+run use_shipified 1
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_eclipse_turned_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_eclipse_turned_low
+cmd tp @s -8.5 -51.6 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_eclipse_turned_boat
+cmd tp @s 10.5 -57.0 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_eclipse_turned_sub
+cmd tp @s 10.5 -57.0 0.5 153 -7
+look 153 -7
+wait 25
+screenshot o_eclipse_turned_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_eclipse_turned_out
+shaders pack Bliss_v2.1.2_(Chocapic13_Shaders_edit).zip
+wait 50
+run use_shipified 0
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+run use_shipified 1
+run rotate_ship 0 0 0
+wait 5
+run move_ship 0 0 0
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_bliss_grid_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_bliss_grid_low
+cmd tp @s -8.5 -51.6 0.5 0 0
+look 0 0
+wait 25
+screenshot o_bliss_grid_boat
+cmd tp @s 10.5 -57.0 0.5 0 0
+look 0 0
+wait 25
+screenshot o_bliss_grid_sub
+cmd tp @s 10.5 -57.0 0.5 180 0
+look 180 0
+wait 25
+screenshot o_bliss_grid_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_bliss_grid_out
+run use_shipified 0
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+run use_shipified 1
+run rotate_ship 27 7 11
+wait 5
+run move_ship 0.37 0.21 0.43
+wait 5
+wait 20
+run use_shipified 0
+run use_shipified 1
+cmd tp @s -8.5 -42.5 -9 0 48
+look 0 48
+wait 25
+screenshot o_bliss_turned_top
+cmd tp @s -1.5 -48.2 -6.5 45 16
+look 45 16
+wait 25
+screenshot o_bliss_turned_low
+cmd tp @s -8.5 -51.6 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_bliss_turned_boat
+cmd tp @s 10.5 -57.0 0.5 -27 7
+look -27 7
+wait 25
+screenshot o_bliss_turned_sub
+cmd tp @s 10.5 -57.0 0.5 153 -7
+look 153 -7
+wait 25
+screenshot o_bliss_turned_wall
+cmd tp @s 10.5 -57.0 9.5 180 0
+look 180 0
+wait 25
+screenshot o_bliss_turned_out
+shaders off
+quit

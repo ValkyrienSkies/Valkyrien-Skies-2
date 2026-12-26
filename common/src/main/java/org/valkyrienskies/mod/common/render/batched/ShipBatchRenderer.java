@@ -69,7 +69,7 @@ import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat;
 import org.valkyrienskies.mod.compat.iris.IrisCompat;
 import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.compat.lod.LodDepth;
-import org.valkyrienskies.mod.compat.sodium.light.VsShipEmitterList;
+import org.valkyrienskies.mod.compat.sodium.shader.VsShipEmitterList;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 
 public final class ShipBatchRenderer {
@@ -139,7 +139,6 @@ public final class ShipBatchRenderer {
     private boolean frameAnyGlow;
     private boolean frameAnyLod;
     private int frameEmitterCount;
-    private float frameShadeStrength;
 
     private final FloatBuffer matrixUploadBuf = MemoryUtil.memAllocFloat(16);
     private IntBuffer multiCounts = MemoryUtil.memAllocInt(128);
@@ -620,12 +619,9 @@ public final class ShipBatchRenderer {
                     if (prog.uShipEmitterCount >= 0) {
                         GL20.glUniform1i(prog.uShipEmitterCount, frameShipLight ? frameEmitterCount : 0);
                     }
-                    if (prog.uShipShadeStrength >= 0) {
-                        GL20.glUniform1f(prog.uShipShadeStrength, frameShadeStrength);
-                    }
                     if ((activeFeatureMask & ShipBatchedShaderCache.FEAT_SHIP_SHADOWS) != 0) {
                         ShipShadowRenderer.bindCachedOnUnitZero(
-                            prog.uShipShadowStrength, -1,
+                            prog.uShipShadowStrength,
                             prog.uShipShadowSoftness, prog.uShipShadowBlurGrowth,
                             prog.uShipShadowMap, prog.uShipShadowCompare, prog.uShipShadowMapEnabled,
                             prog.uShipShadowOrigin, prog.uShipShadowHeight, prog.uShipShadowCascades);
@@ -1320,7 +1316,6 @@ public final class ShipBatchRenderer {
         frameShipLight = VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
         final boolean shipShadows = ShipShadowRenderer.isActive();
         final boolean betterShading = VSGameConfig.CLIENT.getBetterVanillaShipShading();
-        frameShadeStrength = (float) VSGameConfig.CLIENT.getShipShadeStrength();
 
         int baseFeatures = 0;
         if (frameDynamicLight) baseFeatures |= ShipBatchedShaderCache.FEAT_DYNAMIC_LIGHT;

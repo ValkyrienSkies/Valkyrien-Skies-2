@@ -1,0 +1,66 @@
+#version 430
+
+// Seeds the SKY channel (bits 20-29 of the working light, see vs_light_common.glsl) with direct sky light: what
+// falls straight down each column of the flooded region, where vanilla's own sky light would, but stopped by
+// ship hulls as well as by terrain. The sweeps then spread it sideways one level per block, as vanilla does, and
+// the pack pass stores how far below vanilla's sky light that lands -- the sky ships take away.
+//
+// Vanilla's sky light cannot simply be re-seeded where it is brightest, the way block light is: under a ship it
+// reads full sky everywhere, since the light engine never sees the ship. So the light is carried down from the
+// top of the region instead, starting at vanilla's level there. It never exceeds vanilla's level on the way, so
+// whatever vanilla already dims (water, leaves) stays as vanilla has it.
+//
+// One thread per column of a section with no live section above it that has world light, walking down through every
+// live section below. A section can be live without: one a ship has just left is kept for some frames, while its world
+// light goes at once. Taken for the top it read as no sky at all, and everything under it went dark.
+// Runs after the ship seeds, which leave the sky lane zero, and before the world seed pass; it is the only
+// writer of its column's cells.
+
+layout(local_size_x = 256) in;
+
+#include "vs_light_common.glsl"
+
+uniform int u_ActiveCount;
+
+// How much of a column's sky light its closed sub-columns take, in 16ths of a level, for a column `level` bright.
+//
+// Up to VS_SKY_GAP closed it is that share of ONE level. Beside a hull's edge the cells under it are already one
+// level darker each, lit sideways from the open column next to them, so a column losing up to one level as the hull
+// slides over it is what makes the shadow slide too: taking the closed share of all fifteen levels dropped it to its
+// neighbour's light in the first fifteenth of a block, and it then stood still until the next block. Past VS_SKY_GAP
+// only a crack is left, and the rest goes as that closes.
+const float VS_SKY_GAP = 0.75;
+uint vs_closedSkyCost(uvec2 closed, uint level) {
+    float share = float(bitCount(closed.x) + bitCount(closed.y)) / 64.0;
+    float rest = float(level) - 1.0;
+    return uint(round(float(VS_LIGHT_SCALE) * (share + rest * smoothstep(VS_SKY_GAP, 1.0, share))));
+}
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= uint(u_ActiveCount) * 256u) return;
+    uint si = gid >> 8u;
+    uint column = gid & 255u;
+    ivec3 sectionPos = vs_slotPos[si].yzw;
+    ivec3 above = sectionPos + ivec3(0, 1, 0);
+    if (vs_findWorldSection(sectionPos) < 0 || (vs_findSection(above) >= 0 && vs_findWorldSection(above) >= 0)) return;
+
+    ivec3 block = (sectionPos << 4) + ivec3(int(column & 15u), 15, int(column >> 4u));
+    bool known;
+    uint level = vs_vanillaSkyLight(block, known);
+    // The sub-columns ships have closed so far on the way down. A closed one stays closed, and two hulls over the
+    // same one close it once, so how tall a hull is makes no difference to what gets past it.
+    uvec2 closed = uvec2(0u);
+    for (int vi = vs_voxelIndexAt(block); vi >= 0 && level > 0u; block.y--, vi = vs_voxelIndexAt(block)) {
+        if (vs_isSolidAt(vi)) break;
+        uint vanilla = vs_vanillaSkyLight(block, known);
+        if (!known) break;
+        level = min(level, vanilla);
+        uint at = uint(vi) * VS_OCCL_STRIDE + 1u;
+        closed |= uvec2(vs_occl[at], vs_occl[at + 1u]);
+        if ((closed.x & closed.y) == 0xFFFFFFFFu) break;
+        uint cost = vs_closedSkyCost(closed, level);
+        uint light = level * VS_LIGHT_SCALE;
+        if (light > cost) atomicOr(vs_lightSrc[uint(vi)], (light - cost) << VS_SKY_LANE);
+    }
+}

@@ -1,0 +1,38 @@
+world heap_move
+wait-level
+wait 80
+hud off
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd kill @e[type=!player]
+cmd tp @s 0 -45 -6 0 0
+look 0 0
+wait 40
+run fps BEFORE
+# 216 one-block ships in the air ahead; they fall and pile up, so every frame has moving ships.
+cmd vs perf-test spawn-ship-cube 6
+wait 10
+look 0 25
+wait 20
+run fps FALL
+wait 20
+run fps FALL
+wait 20
+run fps FALL
+wait 20
+run fps FALL
+wait 20
+run fps FALL
+wait 20
+run fps FALL
+run ships
+screenshot heap_move
+wait 200
+run fps HEAP
+wait 40
+run fps HEAP
+wait 40
+run fps HEAP
+quit

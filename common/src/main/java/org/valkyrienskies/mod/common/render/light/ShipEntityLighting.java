@@ -15,7 +15,7 @@ public final class ShipEntityLighting {
 
     public static int apply(final int packedLight, final Entity entity, final float partialTick) {
         final boolean emitters = VSGameConfig.CLIENT.isShipToWorldLightingEnabled();
-        final boolean shadows = (packedLight >>> 16) != 0 && ShipShadowRenderer.isActive();
+        final boolean shadows = (packedLight >>> 16) != 0 && ShipShadowRenderer.shadesEntities();
         if (!emitters && !shadows) return packedLight;
         final Vec3 probe = entity.getLightProbePosition(partialTick);
         final var loadedShip = VSGameUtilsKt.getLoadedShipManagingPos(entity.level(), probe.x, probe.y, probe.z);

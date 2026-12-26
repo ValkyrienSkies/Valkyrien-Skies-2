@@ -1,0 +1,314 @@
+# What ships of small scales cost a player and animals that can touch them (issue 2155): the length of the client's and the
+# server's ticks, "tick_cost" in the log, and what they spend it on in autotest-tick-<label>.jfr.
+# Nobody can push anybody: the ships of the smallest scale are half a block wide together, and cows shove the player off them.
+# s<scale>: the player stands on nine ships of 12x12x12 blocks; b<scale>: on one of 40x40x40; _cows: with twenty cows there too
+world scaled_ships
+wait-level
+wait 40
+hud off
+cmd gamemode creative
+cmd gamerule doMobSpawning false
+cmd gamerule doDaylightCycle false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd team add still
+cmd team modify still collisionRule never
+cmd team join still @a
+cmd fill -20 -61 -20 60 -61 60 minecraft:white_concrete
+cmd fill -10 -50 40 1 -39 51 minecraft:stone
+wait-server 3
+run assemble_box -10 -50 40 1 -39 51
+wait-ships 1
+cmd fill 6 -50 40 17 -39 51 minecraft:stone
+wait-server 3
+run assemble_box 6 -50 40 17 -39 51
+wait-ships 2
+cmd fill 22 -50 40 33 -39 51 minecraft:stone
+wait-server 3
+run assemble_box 22 -50 40 33 -39 51
+wait-ships 3
+cmd fill -10 -50 56 1 -39 67 minecraft:stone
+wait-server 3
+run assemble_box -10 -50 56 1 -39 67
+wait-ships 4
+cmd fill 6 -50 56 17 -39 67 minecraft:stone
+wait-server 3
+run assemble_box 6 -50 56 17 -39 67
+wait-ships 5
+cmd fill 22 -50 56 33 -39 67 minecraft:stone
+wait-server 3
+run assemble_box 22 -50 56 33 -39 67
+wait-ships 6
+cmd fill -10 -50 72 1 -39 83 minecraft:stone
+wait-server 3
+run assemble_box -10 -50 72 1 -39 83
+wait-ships 7
+cmd fill 6 -50 72 17 -39 83 minecraft:stone
+wait-server 3
+run assemble_box 6 -50 72 17 -39 83
+wait-ships 8
+cmd fill 22 -50 72 33 -39 83 minecraft:stone
+wait-server 3
+run assemble_box 22 -50 72 33 -39 83
+wait-ships 9
+cmd fill 60 -50 0 99 -31 39 minecraft:stone
+cmd fill 60 -30 0 99 -11 39 minecraft:stone
+wait-server 5
+run assemble_box 60 -50 0 99 -11 39
+wait-ships 10
+wait-server 60
+cmd tp @s 0.5 -60.0 0.5 0 30
+wait 60
+run tick_cost alone 100
+run scale_ships 0 8 1 0.5 -60.0 0.5 12.5
+wait-server 40
+cmd tp @s 0.5 -47.900 0.5 0 30
+wait 40
+run tick_cost s1 100
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -47.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd team join still @e[type=cow]
+cmd tp @s 0.5 -47.900 0.5 0 30
+wait 40
+run tick_cost s1_cows 100
+cmd kill @e[type=!player]
+wait 5
+run scale_ships 0 8 0.1 0.5 -60.0 0.5 1.3
+wait-server 40
+cmd tp @s 0.5 -58.700 0.5 0 30
+wait 40
+run tick_cost s0.1 100
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -58.700 0.5 run summon minecraft:cow ~ ~ ~
+cmd team join still @e[type=cow]
+cmd tp @s 0.5 -58.700 0.5 0 30
+wait 40
+run tick_cost s0.1_cows 100
+cmd kill @e[type=!player]
+wait 5
+run scale_ships 0 8 0.02 0.5 -60.0 0.5 0.3
+wait-server 40
+cmd tp @s 0.5 -59.660 0.5 0 30
+wait 40
+run tick_cost s0.02 100
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.660 0.5 run summon minecraft:cow ~ ~ ~
+cmd team join still @e[type=cow]
+cmd tp @s 0.5 -59.660 0.5 0 30
+wait 40
+run tick_cost s0.02_cows 100
+cmd kill @e[type=!player]
+wait 5
+run scale_ships 0 8 0.01 0.5 -60.0 0.5 0.15
+wait-server 40
+cmd tp @s 0.5 -59.780 0.5 0 30
+wait 40
+run tick_cost s0.01 100
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.780 0.5 run summon minecraft:cow ~ ~ ~
+cmd team join still @e[type=cow]
+cmd tp @s 0.5 -59.780 0.5 0 30
+wait 40
+run tick_cost s0.01_cows 100
+cmd kill @e[type=!player]
+wait 5
+run scale_ships 0 8 0.1 -15.5 -60.0 -15.5 1.3
+wait-server 20
+run scale_ships 9 9 1 0.5 -60.0 0.5 1
+wait-server 40
+cmd tp @s 0.5 -19.900 0.5 0 30
+wait 40
+run tick_cost b1 100
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -19.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd team join still @e[type=cow]
+cmd tp @s 0.5 -19.900 0.5 0 30
+wait 40
+run tick_cost b1_cows 100
+cmd kill @e[type=!player]
+wait 5
+run scale_ships 9 9 0.1 0.5 -60.0 0.5 1
+wait-server 40
+cmd tp @s 0.5 -55.900 0.5 0 30
+wait 40
+run tick_cost b0.1 100
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -55.900 0.5 run summon minecraft:cow ~ ~ ~
+cmd team join still @e[type=cow]
+cmd tp @s 0.5 -55.900 0.5 0 30
+wait 40
+run tick_cost b0.1_cows 100
+cmd kill @e[type=!player]
+wait 5
+run scale_ships 9 9 0.02 0.5 -60.0 0.5 1
+wait-server 40
+cmd tp @s 0.5 -59.100 0.5 0 30
+wait 40
+run tick_cost b0.02 100
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.100 0.5 run summon minecraft:cow ~ ~ ~
+cmd team join still @e[type=cow]
+cmd tp @s 0.5 -59.100 0.5 0 30
+wait 40
+run tick_cost b0.02_cows 100
+cmd kill @e[type=!player]
+wait 5
+run scale_ships 9 9 0.01 0.5 -60.0 0.5 1
+wait-server 40
+cmd tp @s 0.5 -59.500 0.5 0 30
+wait 40
+run tick_cost b0.01 100
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd execute positioned 0.5 -59.500 0.5 run summon minecraft:cow ~ ~ ~
+cmd team join still @e[type=cow]
+cmd tp @s 0.5 -59.500 0.5 0 30
+wait 40
+run tick_cost b0.01_cows 100
+cmd kill @e[type=!player]
+wait 5
+screenshot scaled_last
+quit

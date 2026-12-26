@@ -1,0 +1,11 @@
+load-world vs_leak_copy
+wait-level
+wait 200
+hud off
+screenshot leak_world_shaders
+run flood_dump 3
+walk 0.13 0 0
+burst 12 walk_flicker
+walk_stop
+wait 10
+quit

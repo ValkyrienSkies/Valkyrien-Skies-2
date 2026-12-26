@@ -33,6 +33,7 @@ import org.valkyrienskies.core.internal.world.VsiClientShipWorld
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.compat.sodium.shader.VsShaderSource
 import net.minecraft.SharedConstants
 import net.minecraft.server.Bootstrap
 import net.minecraft.client.multiplayer.ClientChunkCache
@@ -1020,7 +1021,6 @@ class FluidOcclusionShaderTest {
 
     private fun verifyInstalledTerrainShaders() {
         val jars = System.getenv("VS_FLUID_RENDERER_JARS") ?: return
-        val root = System.getenv("VS_FLUID_SOURCE_ROOT")?.let { java.io.File(it) }
         for (path in jars.split(java.io.File.pathSeparator)) java.util.zip.ZipFile(path).use { jar ->
             fun read(name: String): String = jar.getInputStream(jar.getEntry(name)
                 ?: error("Missing $name in $path")).bufferedReader().use { it.readText() }
@@ -1033,15 +1033,15 @@ class FluidOcclusionShaderTest {
             val pairs = mutableListOf(
                 read("assets/sodium/shaders/blocks/block_layer_opaque.vsh") to
                     read("assets/sodium/shaders/blocks/block_layer_opaque.fsh"))
-            if (root != null) {
-                val platform = if (path.contains("embeddium")) "forge" else "fabric"
-                pairs += java.io.File(root, "$platform/src/main/resources/assets/valkyrienskies/shaders/blocks/world_layer_opaque.vsh").readText() to
-                    java.io.File(root, "common/src/main/resources/assets/valkyrienskies/shaders/blocks/world_layer_opaque.fsh").readText()
-            }
+            // VS's world program, as SodiumCompat loads it for the 0.5 generation.
+            pairs += VsShaderSource.load("chunk/world.vsh", VsShaderSource.SODIUM_05) to
+                VsShaderSource.load("chunk/world.fsh", VsShaderSource.SODIUM_05)
+            // Embeddium's vertex decode constants, which only Embeddium's options pass (and VS's shaders tell it apart by).
+            val vertexDecode = if (path.contains("embeddium")) "#define VERT_POS_SCALE 0.00048828125\n" +
+                "#define VERT_POS_OFFSET -8.0\n#define VERT_TEX_SCALE 0.000030517578125\n" else ""
             for ((vertex, fragment) in pairs) for (defines in listOf("", "#define USE_FOG\n#define USE_FRAGMENT_DISCARD\n")) {
                 fun constants(source: String) = expand(source).replaceFirst("\n", "\n" + defines +
-                    "#define USE_VERTEX_COMPRESSION\n#define VERT_POS_SCALE 0.00048828125\n" +
-                    "#define VERT_POS_OFFSET -8.0\n#define VERT_TEX_SCALE 0.000030517578125\n")
+                    "#define USE_VERTEX_COMPRESSION\n" + vertexDecode)
                 val linked = program(FluidOcclusionShader.vertex(constants(vertex), false),
                     FluidOcclusionShader.fragment(constants(fragment)))
                 glUseProgram(linked)

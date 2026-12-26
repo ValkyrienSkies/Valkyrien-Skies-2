@@ -1,0 +1,48 @@
+# Face shade and AO occluders on ships. Check with autotest/perf/shade_check.py, or run autotest/perf/shade.sh,
+# which runs it with betterVanillaShipShading off and on.
+#
+# Full-bright portraits of ships made of one uniformly textured block. The portrait camera sees each ship's +Y, +X and
+# -Z faces, so the covered pixels fall into vanilla's face shades, 1.0 : 0.6 : 0.8, in either setting: off, the face
+# keeps the shade it has in the ship; on, the shade of the way it faces in the world, the same for an unturned ship.
+#   concrete  full cubes
+#   slab      bottom slabs, not full cubes: their faces take no projected AO and used to be packed as unshaded
+#   pipe      Create fluid pipes, the case that was reported; look at s_pipe.png
+# Then the AO occluder list: glowstone emits light, so it casts no AO (Sodium's rule); a stone block does.
+world shade_test
+wait-level
+wait 80
+hud off
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd tp @s 8 -52 -22 0 20
+look 0 20
+wait 40
+run block_ship concrete 0 -56 0 minecraft:white_concrete
+wait-ships 1
+run block_ship slab 6 -56 0 minecraft:smooth_quartz_slab
+wait-ships 2
+run block_ship pipe 12 -56 0 create:fluid_pipe
+wait-ships 3
+wait 120
+portrait s_concrete ship=concrete fullbright
+portrait s_slab ship=slab fullbright
+portrait s_pipe ship=pipe fullbright
+screenshot s_world
+log occluders three ships
+run occluders
+run block_ship glow 18 -56 0 minecraft:glowstone 1
+wait-ships 4
+wait 60
+log occluders plus glowstone
+run occluders
+run block_ship stone 20 -56 0 minecraft:stone 1
+wait-ships 5
+wait 60
+log occluders plus stone
+run occluders
+quit

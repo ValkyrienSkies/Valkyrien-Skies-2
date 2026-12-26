@@ -1,0 +1,53 @@
+#version 430
+
+// Where the topmost thing of a ship is that stops light, for every place of its shadow's map: the first a line straight down
+// meets. The light that falls straight into a cell of a tilted ship takes dozens of places to tell, at the sides of the box
+// hundreds, and with a line up from each of them two dozen ships that turned took 18 ms a frame.
+
+layout(local_size_x = 256) in;
+#define VS_TOPS_ACCESS
+#include "vs_shade_common.glsl"
+
+const float VS_NO_TOP = -1.0e9;
+
+float vs_topBelow(VsShade s, vec3 from) {
+    vec3 down = -s.up.xyz;
+    down = mix(down, vec3(1.0e-7), lessThan(abs(down), vec3(1.0e-7)));
+    vec3 size = vec3(s.dims.xyz);
+    vec3 a = -from / down, b = (size - from) / down;
+    vec3 enter = min(a, b), leave = max(a, b);
+    float t = max(enter.x, max(enter.y, enter.z));
+    if (t < 0.0 || t >= min(leave.x, min(leave.y, leave.z))) return VS_NO_TOP;
+    // The box's outer cells are empty, so it does not matter which of them this comes in by.
+    from = clamp(from + down * t, vec3(1.0e-4), size - 1.0e-4);
+    float height = dot(from - 0.5 * size, s.up.xyz);
+    ivec3 cell = ivec3(floor(from));
+    ivec3 dir = ivec3(sign(down));
+    vec3 perCell = abs(1.0 / down);
+    vec3 next = (vec3(cell) + max(vec3(dir), vec3(0.0)) - from) / down;
+    int most = s.dims.x + s.dims.y + s.dims.z;
+    uint block = vs_shadeBlock(s, cell);
+    for (int i = 0; i < most; i++) {
+        int axis = next.x < next.y ? (next.x < next.z ? 0 : 2) : (next.y < next.z ? 1 : 2);
+        float at = next[axis];
+        cell[axis] += dir[axis];
+        next[axis] += perCell[axis];
+        if ((block & vs_faceBit(axis, dir[axis])) != 0u) return height - at;
+        if (cell[axis] < 0 || cell[axis] >= s.dims[axis]) return VS_NO_TOP;
+        block = vs_shadeBlock(s, cell);
+        if ((block & vs_faceBit(axis, -dir[axis])) != 0u) return height - at;
+    }
+    return VS_NO_TOP;
+}
+
+void main() {
+    ivec2 tile = vs_shadeTiles[gl_WorkGroupID.x];
+    VsShade s = vs_shades[tile.x];
+    int i = tile.y + int(gl_LocalInvocationID.x);
+    ivec2 size = s.flatMap.xy * u_Tops;
+    if (i >= size.x * size.y) return;
+    vec2 p = (vec2(i % size.x, i / size.x) + 0.5) / float(u_Tops) - 0.5 * vec2(s.flatMap.xy);
+    vec3 box = vec3(s.dims.xyz);
+    vec3 from = 0.5 * box + s.flatX.xyz * p.x + s.flatY.xyz * p.y + s.up.xyz * (0.5 * dot(abs(s.up.xyz), box) + 1.0);
+    vs_shadeTops[s.starts.w + i] = vs_topBelow(s, from);
+}

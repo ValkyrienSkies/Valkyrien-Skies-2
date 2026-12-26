@@ -1,0 +1,29 @@
+# Two one-block ships with a 1.5 block gap (x_1.5x): the ship-AO seam check.
+world autotest
+wait-level
+wait 80
+hud off
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doMobSpawning false
+cmd kill @e[type=!player]
+cmd fill -12 -61 -12 44 -61 12 minecraft:white_concrete
+wait 40
+run plate_ship 0 -60 0 0
+wait 40
+run plate_ship 2 -60 0 0 0 0.5
+wait 40
+cmd setblock 30 -60 0 minecraft:stone
+cmd setblock 32 -60 0 minecraft:stone
+wait 100
+cmd tp @s 1.75 -57.5 0.9 0 90
+wait 60
+screenshot gap15_top
+cmd tp @s 1.75 -58 -2.5 0 35
+wait 40
+screenshot gap15_side
+cmd tp @s 31.0 -57.5 0.5 0 90
+wait 60
+screenshot world_x_x_top
+quit

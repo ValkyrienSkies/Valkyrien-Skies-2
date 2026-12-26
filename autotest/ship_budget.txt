@@ -1,0 +1,707 @@
+# 64 end city ships (/vs perf-test end_ship 4 4) and less of the flood's sections, of ships' own light, or of AO than they need
+# (run ship_budget): the farthest go without. The camera creeps up on them, a fifth of a block at a time so that little else changes, and at each step there is a shot like that and one with
+# enough for all. What is missing has to come and go gradually: autotest/perf/budget_check.py on the shots b_<what>_<n>_<few|all>.
+world ship_budget
+wait-level
+wait 40
+run flat_textures purpur_block=c0a0c0 purpur_pillar=c0a0c0 purpur_pillar_top=c0a0c0 end_stone_bricks=c0c0a0 white_concrete=e0e0e0
+wait 100
+hud off
+fov 70
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd weather clear
+cmd gamerule doMobSpawning false
+cmd difficulty peaceful
+cmd kill @e[type=!player]
+cmd fill -20 -61 -20 90 -61 100 minecraft:white_concrete
+cmd tp @s 0.5 -45.0 0.5 -90 0
+look -90 0
+wait 20
+cmd vs perf-test end_ship 4 4
+cmd vs set-static @v true
+wait-ships 64
+cmd vs set-static @v true
+wait 200
+look 0 10
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -14.5 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_00_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_00_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -14.3 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_01_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_01_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -14.1 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_02_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_02_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -13.9 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_03_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_03_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -13.7 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_04_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_04_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -13.5 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_05_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_05_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -13.3 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_06_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_06_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -13.1 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_07_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_07_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -12.9 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_08_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_08_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -12.7 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_09_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_09_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -12.5 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_10_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_10_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -12.3 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_11_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_11_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -12.1 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_12_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_12_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -11.9 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_13_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_13_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -11.7 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_14_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_14_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -11.5 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_15_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_15_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -11.3 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_16_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_16_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -11.1 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_17_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_17_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -10.9 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_18_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_18_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -10.7 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_19_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_19_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -10.5 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_20_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_20_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -10.3 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_21_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_21_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -10.1 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_22_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_22_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -9.9 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_23_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_23_all
+run ship_budget 512 33554432 2097152
+cmd tp @s 20.5 -20.0 -9.7 0 10
+wait 3
+run frames settle 3
+screenshot b_flood_24_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_flood_24_all
+run ship_budget 512 33554432 2097152
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -14.5 0 10
+wait 3
+run frames settle 3
+screenshot b_light_00_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_00_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -14.3 0 10
+wait 3
+run frames settle 3
+screenshot b_light_01_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_01_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -14.1 0 10
+wait 3
+run frames settle 3
+screenshot b_light_02_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_02_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -13.9 0 10
+wait 3
+run frames settle 3
+screenshot b_light_03_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_03_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -13.7 0 10
+wait 3
+run frames settle 3
+screenshot b_light_04_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_04_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -13.5 0 10
+wait 3
+run frames settle 3
+screenshot b_light_05_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_05_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -13.3 0 10
+wait 3
+run frames settle 3
+screenshot b_light_06_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_06_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -13.1 0 10
+wait 3
+run frames settle 3
+screenshot b_light_07_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_07_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -12.9 0 10
+wait 3
+run frames settle 3
+screenshot b_light_08_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_08_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -12.7 0 10
+wait 3
+run frames settle 3
+screenshot b_light_09_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_09_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -12.5 0 10
+wait 3
+run frames settle 3
+screenshot b_light_10_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_10_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -12.3 0 10
+wait 3
+run frames settle 3
+screenshot b_light_11_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_11_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -12.1 0 10
+wait 3
+run frames settle 3
+screenshot b_light_12_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_12_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -11.9 0 10
+wait 3
+run frames settle 3
+screenshot b_light_13_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_13_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -11.7 0 10
+wait 3
+run frames settle 3
+screenshot b_light_14_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_14_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -11.5 0 10
+wait 3
+run frames settle 3
+screenshot b_light_15_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_15_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -11.3 0 10
+wait 3
+run frames settle 3
+screenshot b_light_16_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_16_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -11.1 0 10
+wait 3
+run frames settle 3
+screenshot b_light_17_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_17_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -10.9 0 10
+wait 3
+run frames settle 3
+screenshot b_light_18_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_18_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -10.7 0 10
+wait 3
+run frames settle 3
+screenshot b_light_19_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_19_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -10.5 0 10
+wait 3
+run frames settle 3
+screenshot b_light_20_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_20_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -10.3 0 10
+wait 3
+run frames settle 3
+screenshot b_light_21_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_21_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -10.1 0 10
+wait 3
+run frames settle 3
+screenshot b_light_22_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_22_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -9.9 0 10
+wait 3
+run frames settle 3
+screenshot b_light_23_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_23_all
+run ship_budget 512 6000000 2097152
+cmd tp @s 20.5 -20.0 -9.7 0 10
+wait 3
+run frames settle 3
+screenshot b_light_24_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_light_24_all
+run ship_budget 512 6000000 2097152
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -14.5 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_00_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_00_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -14.3 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_01_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_01_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -14.1 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_02_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_02_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -13.9 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_03_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_03_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -13.7 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_04_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_04_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -13.5 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_05_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_05_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -13.3 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_06_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_06_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -13.1 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_07_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_07_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -12.9 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_08_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_08_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -12.7 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_09_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_09_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -12.5 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_10_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_10_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -12.3 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_11_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_11_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -12.1 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_12_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_12_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -11.9 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_13_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_13_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -11.7 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_14_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_14_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -11.5 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_15_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_15_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -11.3 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_16_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_16_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -11.1 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_17_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_17_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -10.9 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_18_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_18_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -10.7 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_19_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_19_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -10.5 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_20_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_20_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -10.3 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_21_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_21_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -10.1 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_22_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_22_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -9.9 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_23_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_23_all
+run ship_budget 512 33554432 4000
+cmd tp @s 20.5 -20.0 -9.7 0 10
+wait 3
+run frames settle 3
+screenshot b_ao_24_few
+run ship_budget 100000 1000000000000 1000000000000
+wait 2
+run frames settle 3
+screenshot b_ao_24_all
+run ship_budget 512 33554432 4000
+run ship_budget 512 33554432 2097152
+quit
