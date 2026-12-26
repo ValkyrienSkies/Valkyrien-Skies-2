@@ -33,6 +33,7 @@ import org.valkyrienskies.core.internal.world.VsiClientShipWorld
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.compat.flooding.shaders.derivative.DerivativeFluidCompat
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat
 import net.minecraft.SharedConstants
 import net.minecraft.server.Bootstrap
@@ -358,6 +359,37 @@ class FluidOcclusionShaderTest {
         } finally { field.close() }
     }
 
+    private fun verifyDerivativeViewport() {
+        val fogDepth = DerivativeFluidCompat::class.java.getDeclaredMethod("fogDepth", String::class.java)
+            .apply { isAccessible = true }
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, 16, 10, 0, GL_RED, GL_UNSIGNED_BYTE, 0L)
+        val half = "vec4 scaleClip(vec4 p) { return vec4((p.xy - p.ww) * 0.5, p.zw); }"
+        for ((scale, expected) in listOf("" to "16, 10, 8, 5", half to "8, 5, 4, 3")) {
+            val source = fogDepth.invoke(null, scale) as String
+            val viewport = source.substring(source.indexOf("ivec2 vs_FogViewport("))
+            val shader = program(resource("core/vs_exterior_fluid_fog.vsh"), """
+                #version 150
+                uniform sampler2D depthtex0;
+                out vec4 color;
+                $scale
+                $viewport
+                void main() {
+                    ivec4 actual = ivec4(vs_FogViewport(), vs_FogTileSize());
+                    color = actual == ivec4($expected) ? vec4(1.0) : vec4(0.0);
+                }
+            """.trimIndent())
+            try {
+                glUseProgram(shader)
+                glClearColor(0f, 0f, 0f, 1f)
+                glClear(GL_COLOR_BUFFER_BIT)
+                glDrawArrays(GL_TRIANGLES, 0, 3)
+                val pixel = BufferUtils.createByteBuffer(4)
+                glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel)
+                assertEquals(255, pixel[0].toInt() and 255, "expected viewport and tile $expected")
+            } finally { glUseProgram(0); glDeleteProgram(shader) }
+        }
+    }
+
     private fun verifyExteriorFog() {
         val shader = program(resource("core/vs_exterior_fluid_fog.vsh"),
             expandImports(resource("core/vs_exterior_fluid_fog.fsh")))
@@ -366,7 +398,6 @@ class FluidOcclusionShaderTest {
         val vao = glGenVertexArrays()
         val overflow = FluidOcclusionOverflow()
         try {
-            glUseProgram(shader)
             glBindVertexArray(vao)
             glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE)
             glColorMask(true, true, true, true)
@@ -375,6 +406,8 @@ class FluidOcclusionShaderTest {
             glBindTexture(GL_TEXTURE_2D, depth)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+            verifyDerivativeViewport()
+            glUseProgram(shader)
             glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 1, 1, 0, GL_RED, GL_FLOAT,
                 BufferUtils.createFloatBuffer(1).put(0, 0.5f))
             glActiveTexture(GL_TEXTURE1)

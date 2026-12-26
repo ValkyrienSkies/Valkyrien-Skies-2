@@ -14,6 +14,8 @@ enum FluidShaderPack {
             }
             if (translations.getOrDefault("option.ABOUT", "").startsWith("BSL v10.")) return BSL;
             if (translations.getOrDefault("profile.SHADER_VERSION_LABEL", "").startsWith("Bliss V2.")) return BLISS;
+            if (translations.getOrDefault("screen.INFO", "").endsWith("Derivative Shaders")
+                && translations.getOrDefault("screen.INFO.comment", "").contains("Derivative by")) return DERIVATIVE;
             if (translations.containsKey("screen.photonics_sharp")
                 && translations.containsKey("option.PHOTONICS_LIGHTING_MODE")) return PHOTON;
         }

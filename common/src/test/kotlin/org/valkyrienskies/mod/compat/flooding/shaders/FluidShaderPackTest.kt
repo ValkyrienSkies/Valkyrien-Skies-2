@@ -17,6 +17,16 @@ class FluidShaderPackTest {
     }
 
     @Test
+    fun `derivative uses the pack information with or without formatting codes`() {
+        val info = mapOf("screen.INFO" to "§4§l§oDerivative Shaders", "screen.INFO.comment" to "§lDerivative by |")
+        assertEquals(FluidShaderPack.DERIVATIVE, FluidShaderPack.identify("river.zip", info))
+        assertEquals(FluidShaderPack.DERIVATIVE, FluidShaderPack.identify(null,
+            mapOf("screen.INFO" to "Derivative Shaders", "screen.INFO.comment" to "Derivative by |")))
+        assertEquals(FluidShaderPack.NONE, FluidShaderPack.identify("other.zip",
+            mapOf("screen.INFO" to "Inspired by Derivative Shaders")))
+    }
+
+    @Test
     fun `fallback accepts family versions but rejects unrelated archives`() {
         assertEquals(FluidShaderPack.BSL, FluidShaderPack.identify("BSL_v10.1.8.zip", null))
         assertEquals(FluidShaderPack.COMPLEMENTARY, FluidShaderPack.identify("ComplementaryUnbound_r5.10", null))
