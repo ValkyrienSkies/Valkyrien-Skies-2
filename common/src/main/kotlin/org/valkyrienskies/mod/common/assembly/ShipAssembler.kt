@@ -2,11 +2,14 @@ package org.valkyrienskies.mod.common.assembly
 
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
+import net.minecraft.core.SectionPos
 import net.minecraft.core.Vec3i
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.TicketType
 import net.minecraft.world.Clearable
+import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.player.Player
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.LevelReader
@@ -21,12 +24,14 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProc
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorType
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate
 import net.minecraft.world.level.material.Fluid
+import net.minecraft.world.phys.AABB
 import net.minecraft.world.ticks.LevelChunkTicks
 import net.minecraft.world.ticks.LevelTicks
 import net.minecraft.world.ticks.ScheduledTick
 import org.joml.Matrix4dc
 import org.joml.Quaterniond
 import org.joml.RoundingMode
+import org.joml.Vector2i
 import org.joml.Vector3d
 import org.joml.Vector3i
 import org.valkyrienskies.core.api.ships.LoadedServerShip
@@ -39,7 +44,10 @@ import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.mod.common.assembly.ShipAssembler.assembleToShipFull
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.allShips
+import org.valkyrienskies.mod.common.debug.ShipDebugService
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
+import org.valkyrienskies.mod.common.entity.handling.WorldEntityHandler
 import org.valkyrienskies.mod.common.executeIf
 import org.valkyrienskies.mod.common.fluid.FractionalFluidLifecycle
 import org.valkyrienskies.mod.common.forEach
@@ -53,7 +61,7 @@ import org.valkyrienskies.mod.common.playerWrapper
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.toDenseVoxelUpdate
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
-import org.valkyrienskies.mod.common.util.SplittingDisablerAttachment
+import org.valkyrienskies.mod.common.util.splitSettings
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toJOMLD
 import org.valkyrienskies.mod.common.vsCore
@@ -63,6 +71,7 @@ import org.valkyrienskies.mod.mixin.accessors.server.level.ServerChunkCacheAcces
 import org.valkyrienskies.mod.util.StructureTemplateFillFromVoxelSet
 import org.valkyrienskies.mod.util.logger
 import org.valkyrienskies.mod.util.updateBlock
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.locks.LockSupport
 
@@ -142,8 +151,11 @@ object ShipAssembler {
 
     // The new ship gets one split check after placement instead of a request per placed block
     private fun placeWithOneSplitRequest(level: ServerLevel, toShip: ServerShip?, place: Runnable) {
+        val newShip = toShip?.activeChunksSet?.size == 0
         ValkyrienSkiesMod.splitHandler.withoutQueuingSplits(level, setOfNotNull(toShip?.id), place)
-        if (toShip != null && VSCoreConfig.SERVER.sp.enableSplitting) ValkyrienSkiesMod.splitHandler.queueSplit(level, toShip.id)
+        if (toShip != null && VSCoreConfig.SERVER.sp.enableSplitting) {
+            ValkyrienSkiesMod.splitHandler.queueSplit(level, toShip.id, if (newShip) toShip.shipAABB else null)
+        }
     }
 
     private val DIRECTIONS = Direction.values()
@@ -219,6 +231,17 @@ object ShipAssembler {
             // blockUpdated notifies only neighbours, so a block with no moved neighbour is notified here.
             // Rails, wire, and repeaters check support only when notified. Torches and signs and such check it in updateShape.
             if (drop && !hasMovedNeighbour && !state.isAir) level.neighborChanged(dest, state.block, dest)
+        }
+    }
+
+    private fun restartChunkUpdates(level: ServerLevel, chunks: List<Vector2i>, discarded: Set<ChunkPos>) {
+        val (empty, remaining) = if (discarded.isEmpty()) emptyList<Vector2i>() to chunks
+            else chunks.partition { ChunkPos(it.x, it.y) in discarded }
+        level.players().forEach { player ->
+            with(vsCore.simplePacketNetworking) {
+                if (empty.isNotEmpty()) sendRestartChunkUpdates(empty, player.playerWrapper)
+                if (remaining.isNotEmpty()) sendRestartChunkUpdates(remaining, player.playerWrapper)
+            }
         }
     }
 
@@ -318,7 +341,7 @@ object ShipAssembler {
 
         val toShip = level.shipObjectWorld.createNewShipAtBlock(Vector3i(worldOldCenter, RoundingMode.FLOOR), false, scale * oldScale, level.dimensionId)
         toShip.isStatic = fromShip == null || fromShip.isStatic
-        org.valkyrienskies.mod.common.debug.ShipDebugService.markCreated(level.server, toShip, fromShip)
+        ShipDebugService.markCreated(level.server, toShip, fromShip)
 
         // Mark as recently spawned immediately so player movement packets processed
         // during chunk loading don't treat this new ship as "unloaded".
@@ -327,12 +350,14 @@ object ShipAssembler {
         )
 
         val claimCenter = toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
+        val destination = destinationCorner(claimCenter, offset)
+        (toShip as VsiServerShip).setAttachmentBeforeLoad(ShipModelOffset.forMove(fromShip, minB, destination))
         val rotation = fromShip?.transform?.shipToWorldRotation?.let { Quaterniond(image).mul(it) } ?: Quaterniond()
         val scaling = Vector3d(scale * oldScale, scale * oldScale, scale * oldScale)
         // Sets the new ship's pose to where the blocks stand now, before they are moved into the shipyard.
         // Items dropped in the new ship's shipyard during the move, like from blocks losing support, then appear in the world where their blocks stood.
-        (toShip as VsiServerShip).unsafeSetKinematics(vsCore.newBodyKinematics(Vector3d(), Vector3d(), vsCore.newBodyTransform(
-            worldOldCenter, rotation, scaling, destinationCorner(claimCenter, offset).toJOMLD().add(offset)
+        toShip.unsafeSetKinematics(vsCore.newBodyKinematics(Vector3d(), Vector3d(), vsCore.newBodyTransform(
+            worldOldCenter, rotation, scaling, destination.toJOMLD().add(offset)
         )))
 
         val (wasSuccessful, _, toCenter) = ValkyrienSkiesMod.platformUtils.withoutBlockSnapshots(level) {
@@ -363,6 +388,9 @@ object ShipAssembler {
             )
         ))
         toShip.isStatic = false
+        if (fromShip != null && !fromShip.isStatic && piece == null && scale == 1.0) {
+            toShip.setSplitSource(fromShip.id, fromCenter.sub(toCenter, Vector3d()))
+        }
 
         return AssembleContext(toShip, fromCenter, toCenter)
     }
@@ -383,6 +411,43 @@ object ShipAssembler {
             Vector3i(Math.subtractExact(destinationCorner.x, sourceCorner.x),
                 Math.subtractExact(destinationCorner.y, sourceCorner.y),
                 Math.subtractExact(destinationCorner.z, sourceCorner.z)))
+    }
+
+    // Call before removing the source blocks, or Create controllers will disassemble their contraptions
+    private fun discardCapturedEntities(template: StructureTemplateFillFromVoxelSet): Map<Player, UUID> {
+        val playerVehicles = template.`vs$getCapturedEntities`().flatMap { it.indirectPassengers }
+            .filterIsInstance<Player>().associateWith { it.vehicle!!.uuid }
+        for (entity in template.`vs$getCapturedEntities`()) {
+            for (passenger in entity.indirectPassengers) {
+                if (passenger !is Player && passenger.type.canSerialize()) {
+                    Clearable.tryClear(passenger)
+                    passenger.discard()
+                }
+            }
+            // Its copy holds the contents, which discarding would drop
+            Clearable.tryClear(entity)
+            entity.discard()
+        }
+        return playerVehicles
+    }
+
+    private fun remountPlayers(template: StructureTemplateFillFromVoxelSet, playerVehicles: Map<Player, UUID>) {
+        // The level cannot find these by UUID until their chunks are visible
+        val placed = template.`vs$takePlacedVehicles`().flatMap { listOf(it) + it.indirectPassengers }.associateBy { it.uuid }
+        for ((player, vehicle) in playerVehicles) {
+            placed[vehicle]?.let { player.startRiding(it, true) }
+        }
+    }
+
+    // Conservative: the template path applies the exact ownership check, the fast path moves no entities
+    private fun mayOwnEntities(level: Level, min: BlockPos, max: BlockPos): Boolean {
+        val bounds = AABB(
+            min.x.toDouble(), min.y.toDouble(), min.z.toDouble(),
+            max.x + 1.0, max.y + 1.0, max.z + 1.0
+        ).inflate(1.0)
+        return level.getEntitiesOfClass(Entity::class.java, bounds) {
+            !it.isPassenger && VSEntityManager.getHandler(it) != WorldEntityHandler
+        }.isNotEmpty()
     }
 
     data class MoveContext(val wasSuccessful: Boolean, val fromCenter: Vector3d, val toCenter: Vector3d)
@@ -434,167 +499,160 @@ object ShipAssembler {
         // waiting only at placement lets queued light work finish while the old blocks are removed
         val placementChunks = destChunks + edgeNeighbourChunks(blocks, minStructurePos, cornerOfShip)
         requestChunks(level, placementChunks)
-        FractionalFluidLifecycle.beginMove(level, blocks, fromShip, toShip, minStructurePos, cornerOfShip, !removeOriginal).use { fluidTransfer ->
-        var wasSplittingEnabled = true
-        if (fromShip is LoadedServerShip) {
-            val splittingDisabler = fromShip.getAttachment(SplittingDisablerAttachment::class.java)
-            wasSplittingEnabled = splittingDisabler?.canSplit() != false
-            splittingDisabler?.disableSplitting()
-        }
+        val splitHold = (fromShip as? LoadedServerShip)?.splitSettings()?.hold()
+        try {
+            FractionalFluidLifecycle.beginMove(level, blocks, fromShip, toShip, minStructurePos, cornerOfShip, !removeOriginal).use { fluidTransfer ->
+                // ========== Copy Blocks
+                VSAssemblyEvents.beforeCopy.emit(VSAssemblyEvents.BeforeCopy(level, oldMin, oldMax, fromCenter, fromShip, blocks, eventData))
 
-        // ========== Copy Blocks
-        VSAssemblyEvents.beforeCopy.emit(VSAssemblyEvents.BeforeCopy(level, oldMin, oldMax, fromCenter, fromShip, blocks, eventData))
+                val template = StructureTemplate()
+                template as StructureTemplateFillFromVoxelSet
+                template.`vs$fillFromVoxelSet`(
+                    level, blocks,
+                    fromShip, fromShip?.let { listOf(it) } ?: emptyList(),
+                    SingleItemMap(fromId, fromCenter, Vector3d()),
+                    minStructurePos, maxStructurePos,
+                    if (removeOriginal) blocks else null
+                )
 
-        val template = StructureTemplate()
-        template as StructureTemplateFillFromVoxelSet
-        template.`vs$fillFromVoxelSet`(
-            level, blocks,
-            fromShip, fromShip?.let { listOf(it) } ?: emptyList(),
-            SingleItemMap(fromId, fromCenter, Vector3d()),
-            minStructurePos, maxStructurePos
-        )
+                // ========== Pause Chunk Updates
 
-        // ========== Pause Chunk Updates
+                val chunkPoses = sourceChunks + destChunks
+                val chunkPosesJOML = chunkPoses.map { it.toJOML() }
 
-        val chunkPoses = sourceChunks + destChunks
-        val chunkPosesJOML = chunkPoses.map { it.toJOML() }
-
-        level.players().forEach { player ->
-            ASSEMBLY_LOGGER.debug("Pausing chunk updates for ${player.name}")
-            with(vsCore.simplePacketNetworking) {
-                sendStopChunkUpdates(chunkPosesJOML, player.playerWrapper)
-            }
-        }
-
-        // ========== Removing Old Blocks
-        if (removeOriginal) {
-            // All emptied first, so a block broken by a neighbour's removal spills nothing
-            for (pos in blocks) {
-                level.getBlockEntity(pos)?.let {
-                    if (it is Clearable) {
-                        Clearable.tryClear(it)
-                    } else {
-                        MovedBlockEntityTags.clearBeforeRemoval(it)
-                    }
-                    // Without this, copycats still drop their items
-                    level.removeBlockEntity(pos)
-                }
-            }
-            AssemblyDropBlocker.withoutDropsAt(level, blocks) {
-                for (pos in blocks) {
-                    val state = level.getBlockState(pos)
-                    level.setBlock(pos, Blocks.BARRIER.defaultBlockState(), Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE)
-                    // The flag also skips redstone wire's diagonal updates
-                    state.updateIndirectNeighbourShapes(level, pos, Block.UPDATE_CLIENTS, 511)
-                }
-            }
-            for (pos in blocks) {
-                level.removeBlock(pos, false)
-            }
-        }
-        // ========== Placing New Blocks
-
-        //structure template builds from a corner, so offset center of plot so that structure's center and center of
-        //plot roughly align
-        val centerOfShip = cornerOfShip.toJOMLD().add(offset)
-
-        val structureSettings = StructurePlaceSettings().addProcessor(
-            ICopyableProcessor(
-                SingleItemMap(fromId, toShip?.id ?: -1L, -1L) {it},
-                SingleItemMap(fromId, Pair(fromCenter, Vector3d(centerOfShip)), Pair(Vector3d(), Vector3d())),
-                cornerOfShip.subtract(minStructurePos)
-            )
-        )
-
-        structureSettings.rotationPivot = cornerOfShip
-        // Skips StructureTemplate's last pass, which removes unsupported blocks without drops. settleMovedBlocks then drops them as appropriate
-        structureSettings.knownShape = true
-        val blockOffset = cornerOfShip.subtract(minStructurePos)
-
-        // preload target chunks in batch to skip slow single chunk loads
-        for (cp in placementChunks) level.getChunk(cp.x, cp.z)
-        VSAssemblyEvents.onPasteBeforeBlocksAreLoaded.emit(VSAssemblyEvents.OnPasteBeforeBlocksAreLoaded(level, fromShip, toShip, Pair(fromCenter, centerOfShip), eventData))
-        val toShipWasEmpty = toShip != null && toShip.shipAABB == null
-        var anyBlockLeft = false
-        copyScheduledTicks(level, blocks, blockOffset)
-        placeWithOneSplitRequest(level, toShip) {
-            val placeFlags = Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE
-            if (template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, placeFlags)) {
-                fluidTransfer?.complete()
-            }
-            settleMovedBlocks(level, blocks, blockOffset, removeOriginal)
-            anyBlockLeft = blocks.any { !level.getBlockState(it.offset(blockOffset)).isAir }
-        }
-
-        if (removeOriginal) {
-            transferRetainedWater(level, fromShip, toShip, blocks, minStructurePos, cornerOfShip)
-            StructureMetadataRelocator.relocateStructureMetadata(level, blocks, minStructurePos, maxStructurePos, cornerOfShip)
-        }
-
-        // Compute correct sky light for the destination blocks using column-based shadows.
-        val moveDestPositions = blocks.map { srcPos ->
-            val dx = srcPos.x - minStructurePos.x
-            val dy = srcPos.y - minStructurePos.y
-            val dz = srcPos.z - minStructurePos.z
-            BlockPos(cornerOfShip.x + dx, cornerOfShip.y + dy, cornerOfShip.z + dz)
-        }
-        initSkyLightForShip(level, moveDestPositions)
-
-        // ========== Resume Chunk Updates
-        val timeAtExecution = level.server.tickCount
-        // Clients hold the old blocks until the ship is drawn, so resuming only has to follow a tick's block broadcast
-        level.server.executeIf({ level.server.tickCount > timeAtExecution }) {
-            level.players().forEach { player ->
-                ASSEMBLY_LOGGER.debug("Resuming chunk updates for ${player.name}")
-                with (vsCore.simplePacketNetworking) {
-                    sendRestartChunkUpdates(chunkPosesJOML, player.playerWrapper)
-                }
-            }
-        }
-        level.server.executeIf(
-            // This condition will return true if all modified chunks have been both loaded 
-            { chunkPoses.all(level::isChunkLoadedForVS) || level.server.tickCount - timeAtExecution > 20 }
-        ) {
-            if (level.server.tickCount - timeAtExecution > 20) {
-                ASSEMBLY_LOGGER.warn("Timed out waiting for chunks to start ticking after assembly! Forcibly resuming...")
-                ASSEMBLY_LOGGER.warn("All chunks involved in assembly: $chunkPoses")
-                ASSEMBLY_LOGGER.warn("Chunks that were not loaded: ${chunkPoses.filterNot { level.isChunkLoadedForVS(it) }}")
-            }
-            VSAssemblyEvents.onPasteAfterBlocksAreLoaded.emit(VSAssemblyEvents.OnPasteAfterBlocksAreLoaded(level, fromShip, toShip, Pair(fromCenter, centerOfShip), eventData))
-            //force update connectivity because this new assemblyslop doesn't update it :(
-            if (VSCoreConfig.SERVER.sp.enableConnectivity) {
-                for (pos in chunkPoses) {
-                    val worldChunk = level.getChunk(pos.x, pos.z) ?: continue
-                    val chunkSections = worldChunk.sections ?: continue
-                    for (sectionY in 0 until worldChunk.sectionsCount) {
-                        val sectionPos = Vector3i(pos.x, worldChunk.getSectionYFromSectionIndex(sectionY), pos.z)
-                        val section = chunkSections[sectionY] ?: continue
-                        if (section.hasOnlyAir()) continue
-                        val update = section.toDenseVoxelUpdate(sectionPos, level)
-                        level.shipObjectWorld.forceUpdateConnectivityChunk(
-                            level.dimensionId,
-                            sectionPos.x,
-                            sectionPos.y,
-                            sectionPos.z,
-                            update
-                        )
+                level.players().forEach { player ->
+                    ASSEMBLY_LOGGER.debug("Pausing chunk updates for ${player.name}")
+                    with(vsCore.simplePacketNetworking) {
+                        sendStopChunkUpdates(chunkPosesJOML, player.playerWrapper)
                     }
                 }
-            }
 
-            if (fromShip is LoadedServerShip) {
-                val splittingDisabler = fromShip.getAttachment(SplittingDisablerAttachment::class.java)
-                if (wasSplittingEnabled) {
-                    splittingDisabler?.enableSplitting()
+                // ========== Removing Old Blocks
+                val playerVehicles = if (removeOriginal) discardCapturedEntities(template) else emptyMap()
+                if (removeOriginal) {
+                    // All emptied first, so a block broken by a neighbour's removal spills nothing
+                    for (pos in blocks) {
+                        level.getBlockEntity(pos)?.let {
+                            if (it is Clearable) {
+                                Clearable.tryClear(it)
+                            } else {
+                                MovedBlockEntityTags.clearBeforeRemoval(it)
+                            }
+                            // Without this, copycats still drop their items
+                            level.removeBlockEntity(pos)
+                        }
+                    }
+                    AssemblyDropBlocker.withoutDropsAt(level, blocks) {
+                        for (pos in blocks) {
+                            val state = level.getBlockState(pos)
+                            level.setBlock(pos, Blocks.BARRIER.defaultBlockState(), Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE)
+                            // The flag also skips redstone wire's diagonal updates
+                            state.updateIndirectNeighbourShapes(level, pos, Block.UPDATE_CLIENTS, 511)
+                        }
+                    }
+                    for (pos in blocks) {
+                        level.removeBlock(pos, false)
+                    }
                 }
-            }
+                // ========== Placing New Blocks
 
-            if (toShipWasEmpty && !anyBlockLeft && level.shipObjectWorld.allShips.getById(toShip!!.id) != null) {
-                level.shipObjectWorld.deleteShip(toShip)
-            }
-        }
+                //structure template builds from a corner, so offset center of plot so that structure's center and center of
+                //plot roughly align
+                val centerOfShip = cornerOfShip.toJOMLD().add(offset)
 
-        return MoveContext(true, fromCenter, centerOfShip)
+                val structureSettings = StructurePlaceSettings().addProcessor(
+                    ICopyableProcessor(
+                        SingleItemMap(fromId, toShip?.id ?: -1L, -1L) {it},
+                        SingleItemMap(fromId, Pair(fromCenter, Vector3d(centerOfShip)), Pair(Vector3d(), Vector3d())),
+                        cornerOfShip.subtract(minStructurePos)
+                    )
+                )
+
+                structureSettings.rotationPivot = cornerOfShip
+                // Skips StructureTemplate's last pass, which removes unsupported blocks without drops. settleMovedBlocks then drops them as appropriate
+                structureSettings.knownShape = true
+                val blockOffset = cornerOfShip.subtract(minStructurePos)
+
+                // preload target chunks in batch to skip slow single chunk loads
+                for (cp in placementChunks) level.getChunk(cp.x, cp.z)
+                VSAssemblyEvents.onPasteBeforeBlocksAreLoaded.emit(VSAssemblyEvents.OnPasteBeforeBlocksAreLoaded(level, fromShip, toShip, Pair(fromCenter, centerOfShip), eventData))
+                val toShipWasEmpty = toShip != null && toShip.shipAABB == null
+                var anyBlockLeft = false
+                copyScheduledTicks(level, blocks, blockOffset)
+                placeWithOneSplitRequest(level, toShip) {
+                    val placeFlags = Block.UPDATE_CLIENTS or Block.UPDATE_KNOWN_SHAPE
+                    if (template.placeInWorld(level, cornerOfShip, cornerOfShip, structureSettings, level.random, placeFlags)) {
+                        fluidTransfer?.complete()
+                    }
+                    settleMovedBlocks(level, blocks, blockOffset, removeOriginal)
+                    anyBlockLeft = blocks.any { !level.getBlockState(it.offset(blockOffset)).isAir }
+                }
+                remountPlayers(template, playerVehicles)
+
+                if (removeOriginal) {
+                    transferRetainedWater(level, fromShip, toShip, blocks, minStructurePos, cornerOfShip)
+                    StructureMetadataRelocator.relocateStructureMetadata(level, blocks, minStructurePos, maxStructurePos, cornerOfShip)
+                }
+
+                // Compute correct sky light for the destination blocks using column-based shadows.
+                val moveDestPositions = blocks.map { srcPos ->
+                    val dx = srcPos.x - minStructurePos.x
+                    val dy = srcPos.y - minStructurePos.y
+                    val dz = srcPos.z - minStructurePos.z
+                    BlockPos(cornerOfShip.x + dx, cornerOfShip.y + dy, cornerOfShip.z + dz)
+                }
+                initSkyLightForShip(level, moveDestPositions)
+
+                // ========== Resume Chunk Updates
+                val timeAtExecution = level.server.tickCount
+                // Clients hold the old blocks until the ship is drawn, so resuming only has to follow a tick's block broadcast
+                val discard = toShipWasEmpty && !anyBlockLeft
+                level.server.executeIf({ level.server.tickCount > timeAtExecution }) {
+                    restartChunkUpdates(level, chunkPosesJOML, if (discard) destChunks else emptySet())
+                }
+                level.server.executeIf(
+                    // This condition will return true if all modified chunks have been both loaded
+                    { chunkPoses.all(level::isChunkLoadedForVS) || level.server.tickCount - timeAtExecution > 20 }
+                ) {
+                    splitHold.use {
+                        if (level.server.tickCount - timeAtExecution > 20) {
+                            ASSEMBLY_LOGGER.warn("Timed out waiting for chunks to start ticking after assembly! Forcibly resuming...")
+                            ASSEMBLY_LOGGER.warn("All chunks involved in assembly: $chunkPoses")
+                            ASSEMBLY_LOGGER.warn("Chunks that were not loaded: ${chunkPoses.filterNot { level.isChunkLoadedForVS(it) }}")
+                        }
+                        VSAssemblyEvents.onPasteAfterBlocksAreLoaded.emit(VSAssemblyEvents.OnPasteAfterBlocksAreLoaded(level, fromShip, toShip, Pair(fromCenter, centerOfShip), eventData))
+                        //force update connectivity because this new assemblyslop doesn't update it :(
+                        if (VSCoreConfig.SERVER.sp.enableConnectivity) {
+                            for (pos in chunkPoses) {
+                                val worldChunk = level.getChunk(pos.x, pos.z) ?: continue
+                                val chunkSections = worldChunk.sections ?: continue
+                                for (sectionY in 0 until worldChunk.sectionsCount) {
+                                    val sectionPos = Vector3i(pos.x, worldChunk.getSectionYFromSectionIndex(sectionY), pos.z)
+                                    val section = chunkSections[sectionY] ?: continue
+                                    if (section.hasOnlyAir()) continue
+                                    val update = section.toDenseVoxelUpdate(sectionPos, level)
+                                    level.shipObjectWorld.forceUpdateConnectivityChunk(
+                                        level.dimensionId,
+                                        sectionPos.x,
+                                        sectionPos.y,
+                                        sectionPos.z,
+                                        update
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (discard && level.shipObjectWorld.allShips.getById(toShip!!.id) != null) {
+                        level.shipObjectWorld.deleteShip(toShip)
+                    }
+                }
+
+                return MoveContext(true, fromCenter, centerOfShip)
+            }
+        } catch (error: Throwable) {
+            splitHold?.close()
+            throw error
         }
     }
 
@@ -673,7 +731,7 @@ object ShipAssembler {
                 Vector3i(worldOldCenter, RoundingMode.FLOOR), false, scale * oldScale, level.dimensionId
             )
             toShip.isStatic = fromShip == null || fromShip.isStatic
-            org.valkyrienskies.mod.common.debug.ShipDebugService.markCreated(level.server, toShip, fromShip)
+            ShipDebugService.markCreated(level.server, toShip, fromShip)
 
             // Mark ship as recently spawned immediately so that player movement packets
             // processed during managedBlock (in the preload phase) don't treat this new
@@ -684,6 +742,7 @@ object ShipAssembler {
 
             val toCenter = toShip.chunkClaim.getCenterBlockCoordinates(level.yRange, Vector3i())
             val destinationCorner = destinationCorner(toCenter, offset)
+            (toShip as VsiServerShip).setAttachmentBeforeLoad(ShipModelOffset.forMove(fromShip, minB, destinationCorner))
             val (sourceChunks, destChunks) = chunksForMove(blockSet, minB, destinationCorner)
 
             allSourceChunkPoses.addAll(sourceChunks)
@@ -779,6 +838,7 @@ object ShipAssembler {
 
         // Phase 3: Execute all block moves
         val phase3Start = System.currentTimeMillis()
+        val discarded = mutableSetOf<ChunkPos>()
         for (pending in pendingAssemblies) {
             // Cache block states during filtering to avoid double getBlockState calls
             val filteredBlocksWithState = mutableListOf<Pair<BlockPos, BlockState>>()
@@ -790,6 +850,7 @@ object ShipAssembler {
             }
 
             if (filteredBlocksWithState.isEmpty()) {
+                discarded.addAll(pending.destChunks)
                 discardShip(level, pending.toShip, pending.destChunks)
                 continue
             }
@@ -803,14 +864,7 @@ object ShipAssembler {
             val offset = pending.offset
             val fromCenter = pending.fromCenter
 
-            // Disable splitting on source ship
-            var wasSplittingEnabled = true
-            if (pending.fromShip is LoadedServerShip) {
-                val splittingDisabler = pending.fromShip.getAttachment(SplittingDisablerAttachment::class.java)
-                wasSplittingEnabled = splittingDisabler?.canSplit() != false
-                splittingDisabler?.disableSplitting()
-            }
-
+            val splitHold = (pending.fromShip as? LoadedServerShip)?.splitSettings()?.hold()
             try {
                 VSAssemblyEvents.beforeCopy.emit(VSAssemblyEvents.BeforeCopy(level, oldMin, oldMax, fromCenter, pending.fromShip, filteredBlocks, eventData))
 
@@ -824,7 +878,9 @@ object ShipAssembler {
 
                 FractionalFluidLifecycle.beginMove(level, filteredBlocks, pending.fromShip, pending.toShip,
                     pending.minB, cornerOfShip, false).use { fluidTransfer ->
-                if (filteredBlocksWithState.size <= 8) {
+                if (filteredBlocksWithState.size <= 8 &&
+                    filteredBlocks.none { MovedBlockEntityTags.controlsMovingEntities(level.getBlockEntity(it)) } &&
+                    !mayOwnEntities(level, pending.minB, pending.maxB)) {
                     val destPositions = ArrayList<BlockPos>(filteredBlocksWithState.size)
                     val tags = filteredBlocksWithState.map { (pos, _) -> level.getBlockEntity(pos)?.saveWithFullMetadata() }
                     for ((index, entry) in filteredBlocksWithState.withIndex()) {
@@ -866,8 +922,10 @@ object ShipAssembler {
                         level, filteredBlocks,
                         pending.fromShip,pending.fromShip?.let { listOf(it) } ?: emptyList(),
                         SingleItemMap(fromId, fromCenter, Vector3d()),
-                        pending.minB, pending.maxB
+                        pending.minB, pending.maxB,
+                        filteredBlocks
                     )
+                    val playerVehicles = discardCapturedEntities(template)
 
                     for (pos in filteredBlocks) {
                         level.getBlockEntity(pos)?.let {
@@ -900,6 +958,7 @@ object ShipAssembler {
                         )
                         settleMovedBlocks(level, filteredBlocks, blockOffset, true)
                     }
+                    remountPlayers(template, playerVehicles)
 
                     StructureMetadataRelocator.relocateStructureMetadata(level, filteredBlocks, pending.minB, pending.maxB, cornerOfShip)
 
@@ -920,6 +979,7 @@ object ShipAssembler {
                 }
 
                 if (filteredBlocks.all { level.getBlockState(it.offset(blockOffset)).isAir }) {
+                    discarded.addAll(pending.destChunks)
                     discardShip(level, pending.toShip, pending.destChunks)
                     continue
                 }
@@ -941,12 +1001,13 @@ object ShipAssembler {
                     )
                 ))
                 pending.toShip.isStatic = false
+                if (pending.fromShip != null && !pending.fromShip.isStatic && scale == 1.0) {
+                    pending.toShip.setSplitSource(pending.fromShip.id, fromCenter.sub(centerOfShip, Vector3d()))
+                }
 
                 results.add(AssembleContext(pending.toShip, fromCenter, centerOfShip))
             } finally {
-                if (pending.fromShip is LoadedServerShip && wasSplittingEnabled) {
-                    pending.fromShip.getAttachment(SplittingDisablerAttachment::class.java)?.enableSplitting()
-                }
+                splitHold?.close()
             }
         }
 
@@ -956,7 +1017,7 @@ object ShipAssembler {
         }
 
         // Phase 4: ONE batch executeIf callback for ALL ships
-        val destChunkPoses = allDestChunkPoses
+        val destChunkPoses = allDestChunkPoses - discarded
         val timeAtExecution = level.server.tickCount
         level.server.executeIf(
             { level.server.tickCount > timeAtExecution && (destChunkPoses.all(level::isChunkLoadedForVS) || level.server.tickCount - timeAtExecution > 60) }
@@ -965,11 +1026,7 @@ object ShipAssembler {
                 ASSEMBLY_LOGGER.warn("Batch assembly: timed out waiting for ${destChunkPoses.size} chunks")
             }
             // Resume chunk updates for ALL ships at once
-            level.players().forEach { player ->
-                with(vsCore.simplePacketNetworking) {
-                    sendRestartChunkUpdates(allChunkPosesJOML, player.playerWrapper)
-                }
-            }
+            restartChunkUpdates(level, allChunkPosesJOML, discarded)
             // Batch connectivity updates for all destination chunks
             if (VSCoreConfig.SERVER.sp.enableConnectivity) {
                 for (pos in destChunkPoses) {
@@ -999,24 +1056,22 @@ object ShipAssembler {
         return !state.inAssemblyBlacklist()
     }
 
+    @OptIn(GameTickOnly::class)
     fun deleteShip(level: ServerLevel, ship: ServerShip, deleteBlocks: Boolean, dropBlocks: Boolean): Int {
+        if (level.shipObjectWorld.allShips.getById(ship.id) == null) return 0
         FractionalFluidLifecycle.releaseShip(level, ship)
-        if (ship is LoadedServerShip) {
-            val splittingDisabler = ship.getAttachment(SplittingDisablerAttachment::class.java)
-            splittingDisabler?.disableSplitting()
-        }
-        if (deleteBlocks) {
-            val aabb = ship.shipAABB ?: return 0
-            aabb.forEach { x, y, z ->
-                if (dropBlocks)
-                    level.destroyBlock(BlockPos(x, y, z), true)
-                else
-                    // Not sure if 2 is what we want, but it's what /fill uses
-                    level.setBlock(BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), 2)
+        (ship as? LoadedServerShip)?.splitSettings()?.hold().use {
+            if (deleteBlocks) {
+                val aabb = ship.shipAABB ?: return 0
+                aabb.forEach { x, y, z ->
+                    if (dropBlocks)
+                        level.destroyBlock(BlockPos(x, y, z), true)
+                    else
+                        level.setBlock(BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS)
+                }
             }
+            vsCore.deleteShips(level.shipObjectWorld, listOf(ship))
         }
-
-        vsCore.deleteShips(level.shipObjectWorld, listOf<ServerShip>(ship))
         return 1
     }
 
@@ -1070,7 +1125,7 @@ object ShipAssembler {
         // During chunk generation (initializeLight), these sections were all air,
         // so the light engine doesn't know they contain blocks yet.
         val sectionPositions = destPositions.map {
-            net.minecraft.core.SectionPos.of(it)
+            SectionPos.of(it)
         }.distinct()
         for (sp in sectionPositions) {
             lightEngine.updateSectionStatus(sp, false)

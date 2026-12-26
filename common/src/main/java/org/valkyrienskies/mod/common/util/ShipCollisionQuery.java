@@ -5,6 +5,7 @@ import java.util.List;
 import org.joml.Matrix4d;
 import org.joml.Matrix4dc;
 import org.joml.Vector3d;
+import org.joml.primitives.AABBdc;
 
 /**
  * A snapshot of nearby ship collision boxes, reused for one movement's support checks.
@@ -13,7 +14,7 @@ import org.joml.Vector3d;
  */
 public final class ShipCollisionQuery {
     private static final double EPSILON = 1.0E-7;
-    private static final double MIN_WALKABLE_NORMAL_Y = Math.sin(Math.toRadians(45.0));
+    private static final double MIN_WALKABLE_NORMAL_Y = Math.cos(Math.toRadians(45.01));
     // VS-core's EntityPolygonCollider.canStep4 insets the feet by height * 1e-3 and
     // requires a collision response longer than 1e-4. Smaller overlaps can be pushed
     // sideways by gravity even after vanilla has reduced horizontal movement to zero.
@@ -62,7 +63,7 @@ public final class ShipCollisionQuery {
 
     public boolean hasSupport(final double minX, final double minY, final double minZ,
         final double maxX, final double maxY, final double maxZ) {
-        return !Double.isNaN(supportHeight(minX, minY, minZ, maxX, maxY, maxZ, false));
+        return !Double.isNaN(verticalContact(minX, minY, minZ, maxX, maxY, maxZ, Probe.ANY_SUPPORT));
     }
 
     public Vector3d penetrationResponse(final double minX, final double minY, final double minZ,
@@ -112,7 +113,12 @@ public final class ShipCollisionQuery {
     /** Highest walkable contact under the full footprint, or NaN when none exists in the probe. */
     public double supportHeight(final double minX, final double minY, final double minZ,
         final double maxX, final double maxY, final double maxZ) {
-        return supportHeight(minX, minY, minZ, maxX, maxY, maxZ, true);
+        return verticalContact(minX, minY, minZ, maxX, maxY, maxZ, Probe.FLOOR);
+    }
+
+    public double ceilingHeight(final double minX, final double minY, final double minZ,
+        final double maxX, final double maxY, final double maxZ) {
+        return verticalContact(minX, minY, minZ, maxX, maxY, maxZ, Probe.CEILING);
     }
 
     /** Whether VS-core's below-feet slice resolves upward instead of out through a nearby edge. */
@@ -148,7 +154,7 @@ public final class ShipCollisionQuery {
                         upward = walkable && offset * normal.y > 0.0 && response > MIN_STANDING_RESPONSE;
                     }
                 }
-                if (upward) {
+                if (upward && shortestResponse <= standingInset(maxY - feetY)) {
                     return true;
                 }
             }
@@ -156,11 +162,13 @@ public final class ShipCollisionQuery {
         return false;
     }
 
-    private double supportHeight(final double minX, final double minY, final double minZ,
-        final double maxX, final double maxY, final double maxZ, final boolean highest) {
+    private enum Probe { ANY_SUPPORT, FLOOR, CEILING }
+
+    private double verticalContact(final double minX, final double minY, final double minZ,
+        final double maxX, final double maxY, final double maxZ, final Probe probe) {
         // Boolean probes need a stable overlap margin; settling needs the actual
         // contact height at the outer edge of the player's collision box.
-        final double inset = highest ? 0.0 : standingInset(maxY - minY);
+        final double inset = probe == Probe.ANY_SUPPORT ? standingInset(maxY - minY) : 0.0;
         final double halfX = (maxX - minX) * 0.5 - inset;
         final double halfZ = (maxZ - minZ) * 0.5 - inset;
         if (halfX <= 0.0 || halfZ <= 0.0 || maxY - minY <= EPSILON * 2.0) {
@@ -181,16 +189,25 @@ public final class ShipCollisionQuery {
                     || maxY - EPSILON <= box.center.y - box.worldHalfExtents.y) {
                     continue;
                 }
-                final double height = ship.supportHeight(box, dx, dz, halfX, halfZ, minY, maxY);
-                if (!Double.isNaN(height)) {
-                    if (!highest) {
+                final double height = ship.verticalLimit(box, dx, dz, halfX, halfZ, probe == Probe.CEILING);
+                if (height > minY + EPSILON && height < maxY - EPSILON) {
+                    if (probe == Probe.ANY_SUPPORT) {
                         return height;
                     }
-                    result = Double.isNaN(result) ? height : Math.max(result, height);
+                    if (Double.isNaN(result) || (probe == Probe.CEILING ? height < result : height > result)) {
+                        result = height;
+                    }
                 }
             }
         }
         return result;
+    }
+
+    public static double bottomOverBlock(final Matrix4dc worldToShip, final AABBdc bounds, final int x, final int z) {
+        final ShipShapes shapes = new ShipShapes(worldToShip);
+        shapes.addBox(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ());
+        final Box box = shapes.boxes.get(0);
+        return shapes.verticalLimit(box, x + 0.5 - box.center.x, z + 0.5 - box.center.z, 0.5, 0.5, true);
     }
 
     static double standingInset(final double height) {
@@ -264,8 +281,8 @@ public final class ShipCollisionQuery {
             boxes.add(new Box(center, worldHalfExtents, radii, null));
         }
 
-        private double supportHeight(final Box box, final double dx, final double dz,
-            final double halfX, final double halfZ, final double minY, final double maxY) {
+        private double verticalLimit(final Box box, final double dx, final double dz,
+            final double halfX, final double halfZ, final boolean fromBelow) {
             // SAT for a horizontal footprint swept vertically through the box. The
             // upper end of the intersection interval is the first surface hit from
             // above. Merely intersecting a lower walkable face would also accept a
@@ -295,9 +312,8 @@ public final class ShipCollisionQuery {
                     return Double.NaN;
                 }
             }
-            final double surfaceY = box.center.y + top;
-            return topNormalY >= MIN_WALKABLE_NORMAL_Y && surfaceY > minY + EPSILON && surfaceY < maxY - EPSILON
-                ? surfaceY : Double.NaN;
+            if (fromBelow) return box.center.y + bottom;
+            return topNormalY >= MIN_WALKABLE_NORMAL_Y ? box.center.y + top : Double.NaN;
         }
     }
 

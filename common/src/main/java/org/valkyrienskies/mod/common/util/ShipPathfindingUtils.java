@@ -97,11 +97,16 @@ public final class ShipPathfindingUtils {
             testAABB.transform(ship.getWorldToShip(), localTestAABB);
             if (VSGameUtilsKt.getAllShips(level).getSplitPieces(ship.getId()).isEmpty()
                 && !EntityShipCollisionUtils.mayShipIntersectLocalAabb(ship, localTestAABB)) continue;
-            final BlockPos pos = findSupportingShipBlock(level, ship, new Vector3d(sampleX, sampleY, sampleZ), new Vector3d());
+            final BlockPos pos = findSupportingShipBlock(level, ship, sampleX, sampleY, sampleZ);
             if (pos != null) return pos;
         }
 
         return null;
+    }
+
+    public static BlockPos findSupportingShipBlock(final Level level, final Ship ship, final double sampleX,
+        final double sampleY, final double sampleZ) {
+        return findSupportingShipBlock(level, ship, new Vector3d(sampleX, sampleY, sampleZ), new Vector3d());
     }
 
     private static BlockPos findSupportingShipBlock(final Level level, final Ship ship, final Vector3d samplePosInGlobal,

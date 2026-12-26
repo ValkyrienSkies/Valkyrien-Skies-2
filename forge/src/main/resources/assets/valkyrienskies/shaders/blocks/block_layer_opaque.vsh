@@ -26,12 +26,12 @@ uniform usamplerBuffer u_VsBiomeLut;
 #ifdef VS_NATIVE_SHIP_COLOR
 uniform sampler2D u_LightTex;
 #endif
+out vec4 v_Color;
 #ifdef VS_MATERIAL_TERRAIN
 uniform vec3 vs_MaterialOrigin;
 out vec3 vs_ShipPos;
 #endif
 
-out vec4 v_Color;
 out vec2 v_TexCoord;
 out vec2 v_BakedLightCoord;
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_SHIP_ON_SHIP)
@@ -49,7 +49,6 @@ flat out int v_IsShaded;
 flat out int v_IsFullbright;
 out vec3 v_VertexBiomeTint;
 
-out float v_MaterialMipBias;
 #ifdef USE_FRAGMENT_DISCARD
 out float v_MaterialAlphaCutoff;
 #endif
@@ -135,6 +134,7 @@ vec3 vs_faceSlotToNormal(uint slot) {
 #ifdef VS_NATIVE_PIECE
 out vec3 vs_PiecePos;
 #endif
+out float v_MaterialMipBias;
 
 void main() {
     _vert_init();
@@ -180,6 +180,12 @@ void main() {
     v_Color = _vert_color * texture(u_LightTex, clamp(v_BakedLightCoord, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
 #else
     v_Color = vec4(_vert_color.rgb, aoFloat);
+#ifndef VS_DYNAMIC_SHADE
+    if (v_IsShaded != 0) {
+        float shade = faceSlot == 0u ? 0.5 : faceSlot == 1u ? 1.0 : faceSlot < 4u ? 0.8 : 0.6;
+        v_Color.rgb *= shade;
+    }
+#endif
 #endif
 
 #if defined(VS_DYNAMIC_LIGHT) || defined(VS_DYNAMIC_SHADE) || defined(VS_SHIP_ON_SHIP)

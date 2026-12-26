@@ -4,9 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import java.util.Map;
-import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.MultiBufferSource;
-import org.valkyrienskies.mod.common.render.batched.ShipPieceBuffers;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.core.BlockPos;
@@ -15,15 +13,15 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Matrix4dc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.core.api.ships.properties.ShipTransform;
 import org.valkyrienskies.mod.client.render.ShipRenderViews;
-import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
+import org.valkyrienskies.mod.common.render.batched.ShipPieceBuffers;
 import org.valkyrienskies.mod.mixinducks.client.render.BlockEntityRenderDispatcherDuck;
 
 /**
@@ -34,9 +32,6 @@ public class MixinBlockEntityRenderDispatcher implements BlockEntityRenderDispat
 
     @Shadow
     public Level level;
-
-    @Shadow
-    public Camera camera;
 
     @Shadow
     private Map<BlockEntityType<?>, BlockEntityRenderer<?>> renderers;
@@ -67,26 +62,15 @@ public class MixinBlockEntityRenderDispatcher implements BlockEntityRenderDispat
             return true;
         }
 
-        final boolean inRange = operation.call(instance, blockEntity, cameraPos);
-        if (inRange && !ShipRenderViews.hasHiddenShips()) {
-            return true;
+        final BlockPos pos = blockEntity.getBlockPos();
+        if (!(VSGameUtilsKt.getLoadedShipManagingPos(level, pos) instanceof ClientShip ship)) {
+            return operation.call(instance, blockEntity, cameraPos);
         }
-
-        final BlockPos bePos = blockEntity.getBlockPos();
-        final Ship nullableShip = VSGameUtilsKt.getLoadedShipManagingPos(level, bePos);
-        if (nullableShip instanceof ClientShip ship) {
-            if (!ShipRenderViews.shouldRenderShip(ship)) return false;
-            if (inRange) return true;
-            final Matrix4dc m = ship.getRenderTransform().getShipToWorld();
-
-            return new Vec3(
-                m.m00() * bePos.getX() + m.m10() * bePos.getY() + m.m20() * bePos.getZ() + m.m30(),
-                m.m01() * bePos.getX() + m.m11() * bePos.getY() + m.m21() * bePos.getZ() + m.m31(),
-                m.m02() * bePos.getX() + m.m12() * bePos.getY() + m.m22() * bePos.getZ() + m.m32()
-            ).closerThan(this.camera.getPosition(), instance.getViewDistance());
-        }
-
-        return inRange;
+        if (!ShipRenderViews.shouldRenderShip(ship)) return false;
+        final ShipTransform transform = ship.getRenderTransform();
+        final Vec3 local = ShipBatchRenderer.blockEntityCamera(transform, cameraPos);
+        final Vec3 view = ShipBatchRenderer.blockEntityView(local, pos, transform.getScaling());
+        return operation.call(instance, blockEntity, view);
     }
 
     /** Hands a batched ship's block entity the light the batched renderer already knows for it. */

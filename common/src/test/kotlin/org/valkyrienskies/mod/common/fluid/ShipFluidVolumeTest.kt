@@ -8,6 +8,7 @@ import net.minecraft.server.Bootstrap
 import net.minecraft.tags.FluidTags
 import net.minecraft.world.level.material.FlowingFluid
 import net.minecraft.world.level.material.FluidState
+import net.minecraft.world.level.material.Fluids
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.EmptyBlockGetter
 import net.minecraft.world.level.block.Blocks
@@ -63,6 +64,51 @@ class ShipFluidVolumeTest {
             surfaceRegions = listOf(VsiFluidSurfaceRegion(bounds, 0.0, 1.0, 0.0, 0.0, top,
                 listOf(VsiFluidSurfaceConstituent(17, 255 * top)), current))))
         ShipFluidInteraction.clear(world)
+    }
+
+    private fun emptyLevel(): Level {
+        val level = mockk<Level>()
+        every { level.hasChunkAt(any()) } returns true
+        every { level.getFluidState(any()) } returns Fluids.EMPTY.defaultFluidState()
+        return level
+    }
+
+    @Test fun `diagonal waterlogged slab has no liquid in its solid half or beyond its edge`() {
+        val level = emptyLevel()
+        every { level.getFluidState(BlockPos.ZERO) } returns Fluids.WATER.defaultFluidState()
+        every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
+        every { level.getBlockState(BlockPos.ZERO) } returns Blocks.OAK_SLAB.defaultBlockState()
+        flooding = floodingSnapshot()
+        transform.rotateY(Math.PI / 4)
+        fun depth(x: Double, y: Double, z: Double): Double {
+            val p = transform.transformPosition(Vector3d(x, y, z))
+            val box = AABB.ofSize(Vec3(p.x, p.y, p.z), .08, .08, .08)
+            var depth = 0.0
+            ShipFluidInteraction.prepareVolume(level, world, listOf(ship), box).forEachRetained { state, h ->
+                assertSame(Fluids.WATER, state.type)
+                depth = h
+            }
+            return depth
+        }
+        assertEquals(0.0, depth(.5, .25, .5))
+        assertEquals(0.0, depth(1.1, .7, .5))
+        assertEquals(0.0, depth(.5, .96, .5))
+        assertEquals(.08, depth(.5, .7, .5), 1e-7)
+    }
+
+    @Test fun `shallow ship streams average block flows and move stationary mobs and players`() {
+        val flow = ShipFluidInteraction.BlockFlow()
+        flow.add(0.2, 0.02, Vec3(0.0, 0.0, 1.0))
+        flow.add(0.2, 0.0, Vec3.ZERO)
+        val moving = Vec3(0.1, 0.0, 0.0)
+        assertEquals(0.014, flow.push(Vec3.ZERO, 0.014, false).z, 1e-12)
+        assertEquals(0.0045, flow.push(Vec3.ZERO, 0.014, true).z, 1e-12)
+        assertEquals(0.0045, flow.push(Vec3.ZERO, 0.002333, false).z, 1e-12)
+        assertEquals(0.0014, flow.push(moving, 0.014, true).z, 1e-12)
+        assertEquals(0.002333, flow.push(moving, 0.002333, false).z, 1e-12)
+        assertEquals(Vec3.ZERO, flow.push(Vec3.ZERO, 0.0, true))
+        flow.add(0.2, 0.02, Vec3(0.0, 0.0, -1.0))
+        assertEquals(Vec3.ZERO, flow.push(Vec3.ZERO, 0.014, false))
     }
 
     @Test fun `retained current uses submerged volume and replaces its share of vanilla flow`() {
@@ -268,7 +314,7 @@ class ShipFluidVolumeTest {
 
     @Test fun `standing and wall torch outlines do not reintroduce exterior water`() {
         flooding = floodingSnapshot()
-        val level = mockk<Level>()
+        val level = emptyLevel()
         every { level.getBlockCollisions(null, any()) } returns emptyList()
         for (block in listOf(Blocks.TORCH, Blocks.WALL_TORCH, Blocks.SOUL_TORCH,
             Blocks.SOUL_WALL_TORCH, Blocks.REDSTONE_TORCH, Blocks.REDSTONE_WALL_TORCH)) {
@@ -322,7 +368,7 @@ class ShipFluidVolumeTest {
     }
 
     @Test fun `partial outline masks preserve unowned voids and retained fluid`() {
-        val level = mockk<Level>()
+        val level = emptyLevel()
         every { level.getBlockCollisions(null, any()) } returns emptyList()
         every { level.getBlockState(any()) } returns Blocks.TORCH.defaultBlockState()
         // Only the left part of the cell is a published dry domain. Do not fill its other empty space.
@@ -342,7 +388,7 @@ class ShipFluidVolumeTest {
 
     @Test fun `small ship outline masks use sparse topology beyond the collision scan cap`() {
         flooding = floodingSnapshot()
-        val level = mockk<Level>()
+        val level = emptyLevel()
         val torch = Blocks.TORCH.defaultBlockState()
         every { level.getBlockState(any()) } answers {
             if (firstArg<BlockPos>() == BlockPos.ZERO) torch else Blocks.AIR.defaultBlockState()
@@ -378,7 +424,7 @@ class ShipFluidVolumeTest {
         } } }
         topology = topology.copy(voxels = cells, totalDomainVoxelCount = cells.size)
         val collider = VsiCoreFactory.instance.newVsCoreServer(mockk(relaxed = true)).entityPolygonCollider
-        val level = mockk<Level>()
+        val level = emptyLevel()
         for (tilt in listOf(-0.6, -0.2, 0.0, 0.2, 0.6)) for (yaw in listOf(0.0, 0.7, 2.2)) {
             transform.identity().translation(100.5, 64.0, -300.5).rotateY(yaw).rotateZ(tilt)
                 .translate(-localX.toDouble(), -localY.toDouble(), -localZ.toDouble())
@@ -425,7 +471,7 @@ class ShipFluidVolumeTest {
 
     @Test fun `solid hull masks are lazy and preserve real water beyond the wall`() {
         flooding = floodingSnapshot()
-        val level = mockk<Level>()
+        val level = emptyLevel()
         every { level.getBlockCollisions(null, any()) } returns listOf(Shapes.box(1.0, 0.0, 0.0, 2.0, 1.0, 1.0))
         val q = ShipFluidInteraction.prepareVolume(level, world, listOf(ship), AABB(0.2, 0.1, 0.2, 2.2, 0.9, 0.8))
         assertTrue(q.worldHeight(BlockPos.ZERO, 1.0f).isNaN())
@@ -436,7 +482,7 @@ class ShipFluidVolumeTest {
     }
 
     @Test fun `partial hull shapes leave water in their empty portion and retain interior liquid`() {
-        val level = mockk<Level>()
+        val level = emptyLevel()
         every { level.getBlockCollisions(null, any()) } returns listOf(Shapes.box(1.0, 0.0, 0.0, 2.0, 0.5, 1.0))
         val q = ShipFluidInteraction.prepareVolume(level, world, listOf(ship), AABB(0.2, 0.1, 0.2, 1.2, 0.9, 0.8))
         assertEquals(1.0f, q.worldHeight(BlockPos(1, 0, 0), 1.0f))
@@ -446,7 +492,7 @@ class ShipFluidVolumeTest {
     }
 
     @Test fun `tiny ships do not cause unbounded hull block scans`() {
-        val level = mockk<Level>()
+        val level = emptyLevel()
         transform.scale(1e-9)
         val q = ShipFluidInteraction.prepareVolume(level, world, listOf(ship), AABB(-1.0, -1.0, -1.0, 1.0, 1.0, 1.0))
         assertEquals(1.0f, q.worldHeight(BlockPos.ZERO, 1.0f))

@@ -1,10 +1,15 @@
 package org.valkyrienskies.mod.common.fluid;
 
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.BlockGetter;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.BufferUtils;
 import org.valkyrienskies.core.internal.physics.VsiFluidTopologyVoxel;
@@ -36,14 +41,50 @@ final class FluidOcclusionMaskData {
             partialCount == other.partialCount && bytes.equals(other.bytes);
     }
 
+    static long[] transparentHull(final BlockGetter level, final FluidTopologyClientCache.CachedSnapshot topology) {
+        final var snapshot = topology.getSnapshot();
+        if (!snapshot.getEnabled() || !snapshot.getValid()) return new long[0];
+        final var hull = new LongOpenHashSet();
+        final var pending = new LongArrayFIFOQueue();
+        final var cells = snapshot.getVoxels().iterator();
+        final var origin = new BlockPos.MutableBlockPos();
+        final var pos = new BlockPos.MutableBlockPos();
+        final var directions = Direction.values();
+        while (cells.hasNext() || !pending.isEmpty()) {
+            if (pending.isEmpty()) {
+                final var cell = cells.next();
+                origin.set(cell.getPositionX(), cell.getPositionY(), cell.getPositionZ());
+            } else {
+                origin.set(pending.dequeueLong());
+            }
+            for (final var face : directions) {
+                pos.setWithOffset(origin, face);
+                if (topology.get(pos.getX(), pos.getY(), pos.getZ()) != null || hull.contains(pos.asLong())) continue;
+                final var state = level.getBlockState(pos);
+                if (!state.isAir() && !state.canOcclude() && state.getFluidState().isEmpty()
+                    && state.isCollisionShapeFullBlock(level, pos)) {
+                    if (hull.size() >= MAX_VOLUME) return new long[0];
+                    hull.add(pos.asLong());
+                    pending.enqueue(pos.asLong());
+                }
+            }
+        }
+        return hull.toLongArray();
+    }
+
     /** Null means no dry cells. Oversized bounds are rejected before allocating. */
     static @Nullable FluidOcclusionMaskData build(final FluidTopologyClientCache.CachedSnapshot topology,
         final @Nullable FloodedFluidClientCache.CachedSnapshot flooding) {
+        return build(topology, flooding, new long[0]);
+    }
+
+    static @Nullable FluidOcclusionMaskData build(final FluidTopologyClientCache.CachedSnapshot topology,
+        final @Nullable FloodedFluidClientCache.CachedSnapshot flooding, final long[] hull) {
         if (topology.getSnapshot().getEnabled() && topology.getSnapshot().getValid()
             && topology.getSnapshot().getVoxels().stream().anyMatch(voxel -> !voxel.getRegions().isEmpty()
                 || flooding != null && flooding.get(voxel.getPositionX(), voxel.getPositionY(), voxel.getPositionZ()) != null
                 && (!flooding.get(voxel.getPositionX(), voxel.getPositionY(), voxel.getPositionZ()).getRegions().isEmpty() || !flooding.get(voxel.getPositionX(), voxel.getPositionY(), voxel.getPositionZ()).getSurfaceRegions().isEmpty()))) {
-            return buildRegions(topology, flooding);
+            return buildRegions(topology, flooding, hull);
         }
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
@@ -60,9 +101,15 @@ final class FluidOcclusionMaskData {
             maxY = Math.max(maxY, voxel.getPositionY());
             maxZ = Math.max(maxZ, voxel.getPositionZ());
         }
+        for (final long p : hull) {
+            minX = Math.min(minX, BlockPos.getX(p)); maxX = Math.max(maxX, BlockPos.getX(p));
+            minY = Math.min(minY, BlockPos.getY(p)); maxY = Math.max(maxY, BlockPos.getY(p));
+            minZ = Math.min(minZ, BlockPos.getZ(p)); maxZ = Math.max(maxZ, BlockPos.getZ(p));
+        }
         if (maxX < minX) return null;
         final long sx = (long) maxX - minX + 1, sy = (long) maxY - minY + 1, sz = (long) maxZ - minZ + 1;
         if (sx > MAX_VOLUME || sy > MAX_VOLUME / sx || sz > MAX_VOLUME / (sx * sy)) {
+            if (hull.length > 0) return build(topology, flooding);
             throw new IllegalArgumentException("Fluid mask bounds exceed " + MAX_VOLUME + " cells");
         }
         final int volume = (int) (sx * sy * sz);
@@ -83,6 +130,7 @@ final class FluidOcclusionMaskData {
             bytes.put(bit >>> 3, (byte) (bytes.get(bit >>> 3) | (state << (bit & 7))));
             if (fill > 0) partials[partial++] = ((long) index << 8) | fill;
         }
+        putHull(bytes, hull, minX, minY, minZ, (int) sx, (int) sy, bitsPerCell);
         Arrays.sort(partials); // Unsigned 32-bit records: high 24 bits index, low 8 bits fill.
         for (int i = 0; i < partialCount; i++) {
             final int offset = (denseWords + i) * 4;
@@ -93,7 +141,7 @@ final class FluidOcclusionMaskData {
     }
 
     private static FluidOcclusionMaskData buildRegions(final FluidTopologyClientCache.CachedSnapshot topology,
-        final @Nullable FloodedFluidClientCache.CachedSnapshot flooding) {
+        final @Nullable FloodedFluidClientCache.CachedSnapshot flooding, final long[] hull) {
         final List<VsiFluidTopologyVoxel> cells = new ArrayList<>();
         final List<VsiFluidTopologyVoxel> complex = new ArrayList<>();
         for (final var cell : topology.getSnapshot().getVoxels()) {
@@ -119,8 +167,14 @@ final class FluidOcclusionMaskData {
             payloadWords += Math.max(1, cell.getRegions().size());
             if (wet != null) payloadWords += 6L * (wet.getSurfaceRegions().isEmpty() ? Math.max(1, wet.getRegions().size()) : wet.getSurfaceRegions().size());
         }
+        for (final long p : hull) {
+            minX = Math.min(minX, BlockPos.getX(p)); maxX = Math.max(maxX, BlockPos.getX(p));
+            minY = Math.min(minY, BlockPos.getY(p)); maxY = Math.max(maxY, BlockPos.getY(p));
+            minZ = Math.min(minZ, BlockPos.getZ(p)); maxZ = Math.max(maxZ, BlockPos.getZ(p));
+        }
         final long sx = (long) maxX - minX + 1, sy = (long) maxY - minY + 1, sz = (long) maxZ - minZ + 1;
         if (sx > MAX_VOLUME || sy > MAX_VOLUME / sx || sz > MAX_VOLUME / (sx * sy)) {
+            if (hull.length > 0) return build(topology, flooding);
             throw new IllegalArgumentException("Fluid mask bounds exceed " + MAX_VOLUME + " cells");
         }
         final int sizeX = (int) sx, sizeY = (int) sy, originX = minX, originY = minY, originZ = minZ;
@@ -137,6 +191,7 @@ final class FluidOcclusionMaskData {
             final int bit = index * 2;
             bytes.put(bit >>> 3, (byte) (bytes.get(bit >>> 3) | (1 << (bit & 7))));
         }
+        putHull(bytes, hull, minX, minY, minZ, sizeX, sizeY, 2);
         int payload = denseWords + complex.size() * 4;
         for (int i = 0; i < complex.size(); i++) {
             final var cell = complex.get(i);
@@ -171,6 +226,16 @@ final class FluidOcclusionMaskData {
             }
         }
         return new FluidOcclusionMaskData(minX, minY, minZ, sizeX, sizeY, (int) sz, -complex.size(), bytes);
+    }
+
+    private static void putHull(final ByteBuffer bytes, final long[] hull, final int minX, final int minY,
+        final int minZ, final int sizeX, final int sizeY, final int bits) {
+        for (final long p : hull) {
+            final int index = BlockPos.getX(p) - minX + sizeX *
+                (BlockPos.getY(p) - minY + sizeY * (BlockPos.getZ(p) - minZ));
+            final int bit = index * bits;
+            bytes.put(bit >>> 3, (byte) (bytes.get(bit >>> 3) | (1 << (bit & 7))));
+        }
     }
 
     private static int fullBounds() { return (16 << 15) | (16 << 20) | (16 << 25); }

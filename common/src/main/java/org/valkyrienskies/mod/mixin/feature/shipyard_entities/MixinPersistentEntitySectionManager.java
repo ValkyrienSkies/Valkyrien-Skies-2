@@ -1,7 +1,6 @@
 package org.valkyrienskies.mod.mixin.feature.shipyard_entities;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
@@ -9,6 +8,7 @@ import net.minecraft.world.level.entity.EntityAccess;
 import net.minecraft.world.level.entity.EntitySectionStorage;
 import net.minecraft.world.level.entity.PersistentEntitySectionManager;
 import net.minecraft.world.level.entity.Visibility;
+import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -22,9 +22,14 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.mixinducks.world.OfLevel;
+import org.valkyrienskies.mod.util.BugFixUtil;
 
 @Mixin(PersistentEntitySectionManager.class)
 public abstract class MixinPersistentEntitySectionManager implements OfLevel {
+    @Shadow
+    @Final
+    static Logger LOGGER;
+
     @Shadow
     @Final
     EntitySectionStorage<Entity> sectionStorage;
@@ -56,26 +61,15 @@ public abstract class MixinPersistentEntitySectionManager implements OfLevel {
         throw new IllegalStateException("This should not be invoked");
     }
 
-    /**
-     * This fixes this function randomly crashing. I'm not sure why but the removeIf() function is buggy
-     */
     @Inject(
         method = "processUnloads", at = @At(value = "HEAD"), cancellable = true
     )
     private void replaceProcessUnloads(final CallbackInfo ci) {
-        // I don't know why this crashes, try-catch please help me!
         try {
-            final LongSet toRemove = new LongOpenHashSet();
-            for (final long key : this.chunksToUnload) {
-                if (this.chunkVisibility.get(key) != Visibility.HIDDEN) {
-                    toRemove.add(key);
-                } else if (this.processChunkUnload(key)) {
-                    toRemove.add(key);
-                }
-            }
-            chunksToUnload.removeAll(toRemove);
+            BugFixUtil.processChunkUnloads(chunksToUnload,
+                key -> chunkVisibility.get(key) != Visibility.HIDDEN || processChunkUnload(key));
         } catch (final Exception e) {
-            e.printStackTrace();
+            LOGGER.error("Failed to unload chunk entities", e);
         }
         ci.cancel();
     }

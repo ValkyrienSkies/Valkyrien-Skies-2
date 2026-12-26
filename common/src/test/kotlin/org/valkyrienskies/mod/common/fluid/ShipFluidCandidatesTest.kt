@@ -42,9 +42,12 @@ class ShipFluidCandidatesTest {
         every { level.shipObjectWorld } returns world
         every { level.shipWorldNullable } returns world
         every { level.dimensionId } returns "test"
+        every { level.hasChunkAt(any()) } returns true
+        every { level.getFluidState(any()) } returns Fluids.EMPTY.defaultFluidState()
         every { level.getBlockState(any()) } returns Blocks.AIR.defaultBlockState()
+        every { world.allShips.isEmpty() } answers { !loaded }
         every { world.allShips.getIntersecting(any(), any()) } returns emptyList()
-        every { world.loadedShips.iterator() } answers { if (loaded) listOf(ship).iterator() else emptyList<ClientShip>().iterator() }
+        every { world.loadedShips.iterator() } answers { if (loaded) arrayListOf(ship).iterator() else arrayListOf<ClientShip>().iterator() }
         every { world.allShips.getById(7) } answers { if (loaded) ship else null }
         every { world.getFluidGameplaySnapshot(7) } answers { gameplaySnapshot(topology, flooding) }
         every { ship.id } returns 7
@@ -133,5 +136,14 @@ class ShipFluidCandidatesTest {
         assertFalse(hull.flooded())
         assertFalse(ShipFluidInteraction.samplePoint(level, Vec3(1.5, .75, .5)).insideDomain())
         assertFalse(ShipFluidInteraction.samplePoint(level, Vec3(2.5, .25, .5)).insideDomain())
+    }
+
+    @Test fun `freezing tests the entire cell but allows face contact`() {
+        flooding = floodingSnapshot()
+        every { world.allShips.getIntersecting(any(), any()) } returns listOf(ship)
+        every { level.getBlockCollisions(null, any()) } returns listOf(Shapes.box(0.0, .6, 0.0, 1.0, 1.0, 1.0))
+        assertFalse(ShipFluidInteraction.samplePoint(level, Vec3(.5, .5, .5)).insideDomain())
+        assertTrue(ShipFluidInteraction.prepareVolume(level, AABB(BlockPos.ZERO)).overlapsDomain())
+        assertFalse(ShipFluidInteraction.prepareVolume(level, AABB(BlockPos.ZERO.above())).overlapsDomain())
     }
 }

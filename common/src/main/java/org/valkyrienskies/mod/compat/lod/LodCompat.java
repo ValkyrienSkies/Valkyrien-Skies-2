@@ -231,6 +231,39 @@ public final class LodCompat {
         return false;
     }
 
+    public static final class ShipLodFade {
+        private int nearLocation;
+        private int farLocation = -1;
+        private float near;
+        private float far;
+        private boolean checked;
+
+        public void apply(final int program, final float shipDistance) {
+            if (checked || shipDistance <= 0.0f || !Float.isFinite(shipDistance)) return;
+            checked = true;
+            nearLocation = GL20.glGetUniformLocation(program, "dhNearPlane");
+            if (nearLocation < 0) return;
+            final int location = GL20.glGetUniformLocation(program, "far");
+            if (location < 0) return;
+            near = GL20.glGetUniformf(program, nearLocation);
+            far = GL20.glGetUniformf(program, location);
+            if (near < 0.0f || !(near < shipDistance && near < far)) return;
+
+            farLocation = location;
+            GL20.glUniform1f(nearLocation, shipDistance);
+            GL20.glUniform1f(farLocation, shipDistance + (far - near));
+        }
+
+        public void restore() {
+            if (farLocation >= 0) {
+                GL20.glUniform1f(nearLocation, near);
+                GL20.glUniform1f(farLocation, far);
+                farLocation = -1;
+            }
+            checked = false;
+        }
+    }
+
     public static final class ShipShaderUniforms {
         private final int occlusion;
         private final int depth;

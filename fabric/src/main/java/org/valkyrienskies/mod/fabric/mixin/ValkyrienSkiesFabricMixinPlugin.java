@@ -2,10 +2,12 @@ package org.valkyrienskies.mod.fabric.mixin;
 
 import java.util.List;
 import java.util.Set;
+import net.fabricmc.loader.api.FabricLoader;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.valkyrienskies.mod.compat.LoadedMods;
+import org.valkyrienskies.mod.compat.create.GlueHookVersions;
 
 public class ValkyrienSkiesFabricMixinPlugin implements IMixinConfigPlugin {
 
@@ -25,15 +27,16 @@ public class ValkyrienSkiesFabricMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public String getRefMapperConfig() {
-        return "";
+        return null;
     }
 
     @Override
     public boolean shouldApplyMixin(final String s, final String mixinClassName) {
         final boolean splitPieceGlue = mixinClassName.endsWith(".MixinSuperGlueSelectionHandler");
         if (splitPieceGlue || mixinClassName.endsWith(".MixinSuperGlueSelectionRay")) {
-            return net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("create")
-                .map(mod -> org.valkyrienskies.mod.compat.create.GlueHookVersions.enabled(mod.getMetadata().getVersion().getFriendlyString(), true) == splitPieceGlue)
+            return FabricLoader.getInstance().getModContainer("create")
+                .map(mod -> GlueHookVersions.enabled(mod.getMetadata().getVersion().getFriendlyString(), true)
+                    == splitPieceGlue)
                 .orElse(false);
         }
         final boolean isMixinBoosterLoaded = classExists("io.github.steelwoolmc.mixintransmog.MixinModlauncherRemapper");

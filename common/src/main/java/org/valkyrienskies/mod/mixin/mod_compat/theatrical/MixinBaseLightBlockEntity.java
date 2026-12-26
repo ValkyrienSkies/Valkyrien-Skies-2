@@ -71,9 +71,10 @@ public abstract class MixinBaseLightBlockEntity extends BlockEntity {
             }
         }
 
-        distance = VSGameUtilsKt.toWorldCoordinates(this.level, result.getLocation()).distanceTo(originCenter);
+        final Vec3 offset = VSGameUtilsKt.toWorldCoordinates(this.level, result.getLocation()).subtract(originCenter);
         this.emissionBlock = lightPos;
-        return distance;
+        return ship == null ? offset.length()
+            : ship.getWorldToShip().transformDirection(VectorConversionsMCKt.toJOML(offset)).length();
     }
 
 }

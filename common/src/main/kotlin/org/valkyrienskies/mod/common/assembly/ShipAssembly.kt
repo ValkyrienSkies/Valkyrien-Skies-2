@@ -5,9 +5,12 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.ChunkPos
 import org.joml.Vector3d
 import org.valkyrienskies.core.api.ships.ServerShip
+import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.core.util.datastructures.DenseBlockPosSet
+import org.valkyrienskies.mod.common.debug.ShipDebugService
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.executeIf
+import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.isChunkLoadedForVS
 import org.valkyrienskies.mod.common.isTickingChunk
 import org.valkyrienskies.mod.common.networking.PacketRestartChunkUpdates
@@ -27,7 +30,7 @@ fun createNewShipWithBlocks(
     if (blocks.isEmpty()) throw IllegalArgumentException()
 
     val ship = level.shipObjectWorld.createNewShipAtBlock(centerBlock.toJOML(), false, 1.0, level.dimensionId)
-    org.valkyrienskies.mod.common.debug.ShipDebugService.markCreated(level.server, ship, null)
+    ShipDebugService.markCreated(level.server, ship, null)
 
     val shipChunkX = ship.chunkClaim.xMiddle
     val shipChunkZ = ship.chunkClaim.zMiddle
@@ -37,6 +40,10 @@ fun createNewShipWithBlocks(
 
     val deltaX = worldChunkX - shipChunkX
     val deltaZ = worldChunkZ - shipChunkZ
+    val destination = centerBlock.offset(-deltaX shl 4, 0, -deltaZ shl 4)
+    (ship as VsiServerShip).setAttachmentBeforeLoad(
+        ShipModelOffset.forMove(level.getShipManagingPos(centerBlock), centerBlock, destination)
+    )
 
     val chunksToBeUpdated = mutableMapOf<ChunkPos, Pair<ChunkPos, ChunkPos>>()
     blocks.forEachChunk { x, _, z, _ ->

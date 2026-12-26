@@ -2,10 +2,16 @@ package org.valkyrienskies.mod.common.fluid
 
 import net.minecraft.core.BlockPos
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.tags.FluidTags
+import net.minecraft.world.level.Level
+import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.chunk.LevelChunk
 import org.joml.Vector3d
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.IShipActiveChunksSet
+import org.valkyrienskies.mod.common.BlockStateInfo
 import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
@@ -23,6 +29,55 @@ class FractionalFluidTransferScope internal constructor(private val finish: () -
 }
 
 object FractionalFluidLifecycle {
+    @JvmStatic
+    fun tickSettled(level: Level, pos: BlockPos) {
+        if (level !is ServerLevel || pos.y <= level.minBuildHeight) return
+        val below = pos.below()
+        if (!level.hasChunkAt(below)) return
+        val state = level.getBlockState(pos)
+        if (state.block !is LiquidBlock) return
+        val sources = FractionalFluidSources.forLevel(level) ?: return
+        val from = Position(level.dimensionId, pos.x, pos.y, pos.z)
+        val to = from.copy(y = below.y)
+        val amount = sources.amounts[from] ?: return
+        val fluid = state.fluidState.type
+        if (sources.transfers.isLocked(from) || sources.transfers.isLocked(to)) {
+            level.scheduleTick(pos, fluid, fluid.getTickDelay(level))
+            return
+        }
+        if (amount.placing || amount.units.signum() == 0 || amount.fluid != FractionalFluidSources.fluidName(state)) return
+        val above = pos.above()
+        val upstream = level.getBlockState(above)
+        if (!state.fluidState.isSource && upstream.block is LiquidBlock && fluid.isSame(upstream.fluidState.type) &&
+            !FractionalFluidSources.owns(level, above)) {
+            sources.reconcileFluid(level.dimensionId, pos.x, pos.y, pos.z, null)
+            BlockStateInfo.onSourceAmountChanged(level, pos, state, 255)
+            level.scheduleTick(pos, fluid, fluid.getTickDelay(level))
+            return
+        }
+        if (sources.amounts.containsKey(to)) return
+        val support = level.getBlockState(below)
+        if (!support.isAir && (!state.fluidState.`is`(FluidTags.WATER) || amount.units < MIN_SETTLED_UNITS ||
+                !RetainedFluidBlockInteractions.isWaterBreakable(support))) return
+        val ship = level.getShipManagingPos(pos)
+        val transfer = try {
+            beginMove(level, setOf(pos), ship, ship, pos, below, false)
+        } catch (_: FractionalFluidSources.StorageCapacityException) {
+            level.scheduleTick(pos, fluid, fluid.getTickDelay(level))
+            return
+        } ?: return
+        transfer.use {
+            if (!support.isAir && !level.destroyBlock(below, true)) return
+            level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)
+            if (!level.getBlockState(pos).isAir) {
+                level.scheduleTick(pos, fluid, fluid.getTickDelay(level))
+                return
+            }
+            if (ship != null && below.y < (ship.shipAABB?.minY() ?: pos.y)) return
+            if (level.getBlockState(below).isAir && level.setBlock(below, state, Block.UPDATE_ALL)) it.complete()
+        }
+    }
+
     fun beginMove(level: ServerLevel, blocks: Set<BlockPos>, source: ServerShip?, destination: ServerShip?,
         fromCorner: BlockPos, toCorner: BlockPos, copy: Boolean): FractionalFluidTransferScope? {
         val sources = FractionalFluidSources.forLevel(level)?.takeIf { it.size != 0 } ?: return null
@@ -39,7 +94,8 @@ object FractionalFluidLifecycle {
     }
 
     @JvmStatic
-    fun beginDimensionMove(source: ServerLevel, destination: ServerLevel, chunks: IShipActiveChunksSet): FractionalFluidTransferScope? {
+    @JvmOverloads
+    fun beginDimensionMove(source: ServerLevel, destination: ServerLevel, chunks: IShipActiveChunksSet, offsetY: Int = 0): FractionalFluidTransferScope? {
         val sources = FractionalFluidSources.forLevel(source)?.takeIf { it.size != 0 } ?: return null
         val fromDimension = source.dimensionId
         val toDimension = destination.dimensionId
@@ -47,7 +103,7 @@ object FractionalFluidLifecycle {
             it.dimension == fromDimension && chunks.contains(it.x shr 4, it.z shr 4)
         }.map { pos ->
             val ship = source.getShipManagingPos(BlockPos(pos.x, pos.y, pos.z))
-            request(pos, pos.copy(dimension = toDimension), ship, ship, false)
+            request(pos, pos.copy(dimension = toDimension, y = pos.y + offsetY), ship, ship, false)
         }
         return sources.transfers.begin(moves, mapOf(fromDimension to source, toDimension to destination), parcels(source))
     }

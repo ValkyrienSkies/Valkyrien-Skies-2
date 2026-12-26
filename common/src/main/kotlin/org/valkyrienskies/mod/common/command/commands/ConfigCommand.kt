@@ -9,6 +9,7 @@ import net.minecraft.commands.Commands.argument
 import net.minecraft.commands.Commands.literal
 import net.minecraft.network.chat.Component.translatable
 import net.minecraftforge.common.ForgeConfigSpec
+import org.valkyrienskies.core.impl.api_impl.config.ConfigPhysicsBackendType
 import org.valkyrienskies.core.internal.config.VsiConfigModelEntry
 import org.valkyrienskies.mod.api.config.VSConfigApi
 import org.valkyrienskies.mod.common.config.ConfigType
@@ -113,7 +114,15 @@ object ConfigCommand {
                             val desiredType = resultEntry.get()
 
                             val default = modelEntry.default
-                            val value = if (desiredType is List<*>) {
+                            val value = if (default is ConfigPhysicsBackendType) {
+                                val backend = ConfigPhysicsBackendType.values().firstOrNull { b -> b.name.equals(valueString, true) }
+                                if (backend == null) {
+                                    it.source.sendFailure(translatable("command.valkyrienskies.backend.invalid", valueString))
+                                    return@executes 0
+                                }
+                                if (!BackendCommand.canSwitch(it.source, backend)) return@executes 0
+                                backend
+                            } else if (desiredType is List<*>) {
                                 parseList(valueString, default as? List<*> ?: desiredType)
                             } else {
                                 stringToType(valueString, desiredType)

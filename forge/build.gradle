@@ -1,3 +1,5 @@
+import net.fabricmc.loom.build.nesting.IncludedJarFactory
+
 buildscript {
     repositories {
         mavenCentral()
@@ -37,6 +39,16 @@ sourceSets {
 tasks.named("classes") { dependsOn("prepareArchitecturyTransformer") }
 
 loom {
+    runs {
+        gameTestServer {
+            environment "gameTestServer"
+            forgeTemplate("gameTestServer")
+            property "fabric.dli.env", "gameTestServer"
+            property "forge.enabledGameTestNamespaces", "valkyrienskies_tests"
+            runDir "build/gametest"
+        }
+    }
+
     accessWidenerPath = project(":common").loom.accessWidenerPath
 
     forge {
@@ -47,6 +59,17 @@ loom {
     }
     mixin {
         defaultRefmapName = "valkyrienskies-refmap.json"
+    }
+}
+
+apply from: '../gradle-scripts/gametest.gradle'
+
+tasks.named('runGameTestServer') {
+    doFirst {
+        copy {
+            from 'src/gametest/structures'
+            into layout.buildDirectory.dir('gametest/gameteststructures')
+        }
     }
 }
 
@@ -63,10 +86,30 @@ configurations {
     shadowCommon.extendsFrom core
 }
 
+def includeJacksonExtension(String groupId, String artifact, String moduleName) {
+    def version = rootProject.jackson_version
+    def library = dependencies.create("$groupId:$artifact:$version") { transitive = false }
+    dependencies.add("forgeRuntimeLibrary", library)
+    def source = configurations.detachedConfiguration(library.copy())
+    def automaticModule = tasks.register("bundle" + artifact.split("-").collect { it.capitalize() }.join(), Jar) {
+        archiveFileName.set("${artifact}-${version}.jar")
+        destinationDirectory.set(layout.buildDirectory.dir("jackson"))
+        from({ zipTree(source.singleFile) }) {
+            exclude "META-INF/MANIFEST.MF", "**/module-info.class"
+        }
+        manifest.attributes("Automatic-Module-Name": moduleName, "Implementation-Version": version)
+    }
+    tasks.named("remapJar") {
+        forgeNestedJars.add(automaticModule.flatMap { it.archiveFile }.map {
+            new IncludedJarFactory.NestedFile(new IncludedJarFactory.Metadata(groupId, artifact, version, null), it.asFile)
+        })
+    }
+}
+
 dependencies {
     testImplementation "org.junit.jupiter:junit-jupiter-api:5.8.1"
     testRuntimeOnly "org.junit.jupiter:junit-jupiter-engine:5.8.1"
-    testImplementation "io.mockk:mockk:1.12.5"
+    testImplementation "io.mockk:mockk-jvm:1.13.13"
     implementation(annotationProcessor("io.github.llamalad7:mixinextras-common:${rootProject.mixinextras_version}"))
     implementation(include("io.github.llamalad7:mixinextras-forge:${rootProject.mixinextras_version}"))
     annotationProcessor("net.fabricmc:sponge-mixin:0.12.5+mixin.0.8.5") // use fabric mixin so we can write interface injectors (conditionally loaded if mixinbooster is enabled)
@@ -126,6 +169,8 @@ dependencies {
     modCompileOnly("maven.modrinth:entitytexturefeatures:7.0.6-forge-1.20.1")
 
     modCompileOnly("curse.maven:vista-1368607:7929283")
+    modCompileOnly("maven.modrinth:B1CBVXHX:ZED9HBe4") { transitive = false }
+    modCompileOnly("curse.maven:codechicken-lib-1-8-242818:8491810") { transitive = false }
 
     modCompileOnly("maven.modrinth:create-utilities:0.2.0+1.20.1")
     modCompileOnly("teamreborn:energy:${energy_version}") {
@@ -142,6 +187,8 @@ dependencies {
 
     // Epic Fight
     modCompileOnly("maven.modrinth:epic-fight:20.10.3")
+
+    modCompileOnly("maven.modrinth:enderio:6.2.18-beta") { transitive = false }
 
     // Dynmap
     modCompileOnly("maven.modrinth:dynmap:${dynmap_version}")
@@ -223,11 +270,11 @@ dependencies {
     forgeRuntimeLibrary include("org.apache.commons:commons-math3:3.6.1") { transitive = false }
 
     // Jackson Binary Dataformat for Object Serialization
-    def jacksonVersion = '2.14.0'
+    def jacksonVersion = rootProject.jackson_version
     // forked to remove module-info
     forgeRuntimeLibrary include("com.fasterxml.jackson.module:jackson-module-kotlin:$jacksonVersion-rubyfork") { transitive = false }
-    forgeRuntimeLibrary include("com.fasterxml.jackson.module:jackson-module-parameter-names:$jacksonVersion") { transitive = false }
-    forgeRuntimeLibrary include("com.fasterxml.jackson.dataformat:jackson-dataformat-cbor:$jacksonVersion") { transitive = false }
+    includeJacksonExtension("com.fasterxml.jackson.module", "jackson-module-parameter-names", "com.fasterxml.jackson.module.paramnames")
+    includeJacksonExtension("com.fasterxml.jackson.dataformat", "jackson-dataformat-cbor", "com.fasterxml.jackson.dataformat.cbor")
     forgeRuntimeLibrary include("com.fasterxml.jackson.core:jackson-databind:$jacksonVersion") { transitive = false }
     forgeRuntimeLibrary include("com.fasterxml.jackson.core:jackson-annotations:$jacksonVersion") { transitive = false }
     forgeRuntimeLibrary include("com.fasterxml.jackson.core:jackson-core:$jacksonVersion") { transitive = false }

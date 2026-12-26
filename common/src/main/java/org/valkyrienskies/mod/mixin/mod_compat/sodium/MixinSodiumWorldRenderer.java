@@ -25,6 +25,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -70,6 +71,11 @@ public abstract class MixinSodiumWorldRenderer implements SodiumWorldRendererDuc
         } finally {
             currentRenderLists = outer;
         }
+    }
+
+    @Override
+    public @Nullable Object vs$worldGeometry(final int x, final int y, final int z) {
+        return this.renderSectionManager instanceof RenderSectionManagerDuck duck ? duck.vs$worldGeometry(x, y, z) : null;
     }
 
     @Override

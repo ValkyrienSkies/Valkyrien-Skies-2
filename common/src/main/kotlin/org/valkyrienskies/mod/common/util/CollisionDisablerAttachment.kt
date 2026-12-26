@@ -6,58 +6,87 @@ import net.minecraft.nbt.ListTag
 import net.minecraft.nbt.Tag
 import net.minecraft.server.level.ServerLevel
 import org.joml.Vector3dc
+import org.valkyrienskies.core.api.bodies.PhysVsBody
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.PhysShip
 import org.valkyrienskies.core.api.ships.ServerShip
-import org.valkyrienskies.core.api.ships.ShipPhysicsListener
 import org.valkyrienskies.core.api.ships.properties.ShipId
 import org.valkyrienskies.core.api.util.PhysTickOnly
 import org.valkyrienskies.core.api.world.PhysLevel
 import org.valkyrienskies.core.api.world.properties.DimensionId
-import org.valkyrienskies.core.util.pollUntilEmpty
+import org.valkyrienskies.core.internal.hooks.VsiFrozenShipListener
+import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.mod.common.assembly.ICopyableAttachment
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 
-class CollisionDisablerAttachment : ShipPhysicsListener, ICopyableAttachment {
+class CollisionDisablerAttachment : VsiFrozenShipListener, ICopyableAttachment {
     companion object GroundBodyIdHolder {
         var dimensionToGroundBodyIdImmutable: Map<DimensionId, ShipId> = mapOf()
+
+        internal fun setPair(ship: VsiServerShip, other: VsiServerShip?, disabled: Boolean) {
+            if (ship.id == other?.id) return
+            val id = other?.id ?: -1L
+            val type = CollisionDisablerAttachment::class.java
+            val saved = ship.getAttachmentBeforeLoad(type)
+            val reverse = other?.getAttachmentBeforeLoad(type)
+            if (reverse != null && reverse.state.containsKey(ship.id)) {
+                if (saved?.state?.containsKey(id) != true) {
+                    reverse.set(ship.id, disabled)
+                    return
+                }
+                reverse.state.remove(ship.id)
+                reverse.applied.remove(ship.id)
+            }
+            val owner = saved ?: CollisionDisablerAttachment().also {
+                if (ship is LoadedServerShip) ship.setAttachment(it) else ship.setAttachmentBeforeLoad(it)
+            }
+            owner.set(id, disabled)
+        }
     }
 
     private val state = ConcurrentHashMap<ShipId, Boolean>()
     @JsonIgnore
-    private var dirty = ConcurrentLinkedQueue<Pair<ShipId, Boolean>>()
+    private val applied = ConcurrentHashMap<ShipId, AppliedPair>()
+
+    private class AppliedPair(ship: PhysShip, body: PhysVsBody, val disabled: Boolean) {
+        val owner = WeakReference(ship)
+        val other = WeakReference(body)
+    }
 
     fun set(other: ShipId, disabled: Boolean) {
-        val previous = state.put(other, disabled)
-        if (previous != disabled) {
-            dirty.add(other to disabled)
-        }
+        state[other] = disabled
+        applied.remove(other)
     }
 
     fun markDirty() {
-        state.forEach { (id, disabled) ->
-            dirty.add(id to disabled)
-        }
+        applied.clear()
     }
 
     fun markDirty(id: ShipId) {
-        dirty.add(id to state.getOrDefault(id, false))
+        state.putIfAbsent(id, false)
+        applied.remove(id)
     }
 
     @PhysTickOnly
-    override fun physTick(
-        physShip: PhysShip, physLevel: PhysLevel
-    ) {
-        dirty.pollUntilEmpty { pair ->
-            val other = if (pair.first == -1L) dimensionToGroundBodyIdImmutable[physLevel.dimension] else pair.first
-            other?.let {
-                if (pair.second) {
-                    physLevel.disableCollisionBetween(physShip.id, other)
-                } else {
-                    physLevel.enableCollisionBetween(physShip.id, other)
-                }
+    override fun physTick(physShip: PhysShip, physLevel: PhysLevel) {
+        state.forEach { (id, disabled) ->
+            val other = id.takeUnless { it == -1L }
+            val body = (other ?: physLevel.groundBodyId)?.let(physLevel::getBodyById)
+            if (body == null || other == physShip.id) {
+                applied.remove(id)
+                return@forEach
             }
+            val pair = applied[id]
+            if (pair?.disabled == disabled && pair.owner.refersTo(physShip) && pair.other.refersTo(body)) {
+                return@forEach
+            }
+            if (disabled) {
+                physLevel.disableCollisionBetween(physShip.id, other)
+            } else {
+                physLevel.enableCollisionBetween(physShip.id, other)
+            }
+            applied[id] = AppliedPair(physShip, body, disabled)
         }
     }
 

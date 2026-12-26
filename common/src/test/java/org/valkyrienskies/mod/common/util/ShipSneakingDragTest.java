@@ -53,6 +53,24 @@ class ShipSneakingDragTest {
     }
 
     @Test
+    void tallStepsDoNotSelectTheDeckBelowCrouchingFeet() {
+        final Matrix4d previous = new Matrix4d();
+        final Matrix4d current = transform(0.1, 0, 10, -5);
+        final AABBd box = player(1.29, 1, 1.29);
+        final Vector3d drag = centerDrag(box, previous, current);
+        final ShipSneakingDrag deck = support(previous, current);
+        for (final double step : new double[] {1.5, 1.6, 2.0}) {
+            final Vector3dc corrected = deck.adjustDrag(box, drag, step);
+            assertTrue(supported(new AABBd(box).translate(corrected), current));
+            assertEquals(0, corrected.y(), 1e-6);
+        }
+        deck.addBox(0, -1, 0, 1, 0, 1);
+        final Vector3dc corrected = deck.adjustDrag(box, drag, 1.6);
+        assertTrue(supported(new AABBd(box).translate(corrected), current));
+        assertEquals(0, corrected.y(), 1e-6);
+    }
+
+    @Test
     void repeatedTurningAndTranslationKeepAnOverhangingPlayerSupported() {
         for (final double roll : new double[] {0, Math.PI, Math.PI / 2}) {
             Matrix4d previous = transform(0, roll, 0, 0);

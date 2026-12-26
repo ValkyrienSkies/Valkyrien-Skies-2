@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.client.render
 
+import com.mojang.blaze3d.shaders.FogShape
 import io.mockk.mockk
 import io.mockk.every
 import net.minecraft.SharedConstants
@@ -28,6 +29,18 @@ import org.valkyrienskies.mod.common.util.DimensionIdProvider
 
 class ShipRenderViewsTest {
     private val api: VsApi = VsApiImpl(mockk())
+
+    @Test
+    fun onlyVisibleDockSectionsKeepTheReplacementHidden() {
+        val camera = Vec3(58.0, 166.62, 8.0)
+        val corner = AABB(-32.0, 105.0, -42.0, -16.0, 106.0, -32.0)
+        val edge = corner.move(0.0, 0.0, 16.0)
+        assertFalse(ShipRenderViews.insideTerrainFog(corner, camera, 80f, FogShape.CYLINDER))
+        assertTrue(ShipRenderViews.insideTerrainFog(edge, camera, 80f, FogShape.CYLINDER))
+        assertFalse(ShipRenderViews.insideTerrainFog(edge, camera, 80f, FogShape.SPHERE))
+        assertTrue(ShipRenderViews.insideTerrainFog(corner, camera, 128f, FogShape.CYLINDER))
+        assertTrue(ShipRenderViews.insideTerrainFog(corner, camera, Float.POSITIVE_INFINITY, FogShape.SPHERE))
+    }
 
     @Test
     fun materialSelectionIsOrderedAndScopedToVisibleShipsInEachView() {

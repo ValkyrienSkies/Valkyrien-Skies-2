@@ -4,6 +4,8 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
 import com.simibubi.create.content.contraptions.Contraption;
+import com.simibubi.create.content.contraptions.bearing.BearingContraption;
+import com.simibubi.create.content.contraptions.bearing.ClockworkContraption;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -34,7 +36,7 @@ public class MixinContraption {
     protected Map<BlockPos, StructureBlockInfo> blocks;
 
     @WrapMethod(method = "removeBlocksFromWorld")
-    private void vs$removeBlocksWithoutQueuingSplits(Level level, BlockPos offset, Operation<Void> original) {
+    private void vs$removeBlocksWithBatchedSplits(Level level, BlockPos offset, Operation<Void> original) {
         if (!(level instanceof ServerLevel serverLevel) || blocks.isEmpty()
             || !VSCoreConfig.SERVER.getSp().getEnableSplitting()) {
             original.call(level, offset);
@@ -54,8 +56,11 @@ public class MixinContraption {
             }
         }
 
-        ValkyrienSkiesMod.getSplitHandler().withoutQueuingSplits(serverLevel, shipIds,
-            () -> original.call(level, offset));
+        var splitHandler = ValkyrienSkiesMod.getSplitHandler();
+        splitHandler.withoutQueuingSplits(serverLevel, shipIds, () -> original.call(level, offset));
+        if ((Object) this instanceof BearingContraption || (Object) this instanceof ClockworkContraption) {
+            for (long shipId : shipIds) splitHandler.queueSplit(serverLevel, shipId);
+        }
     }
 
     @Redirect(method = "onEntityCreated", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;addFreshEntity(Lnet/minecraft/world/entity/Entity;)Z"))
