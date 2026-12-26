@@ -6,7 +6,10 @@ import net.minecraft.network.protocol.Packet
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
 
 internal class DeferredShipPackets {
-    class Update(val chunk: Long, val packet: Packet<*>)
+    sealed class Update(val chunk: Long) {
+        class Vanilla(chunk: Long, val packet: Packet<*>) : Update(chunk)
+        class Custom(chunk: Long, val action: Runnable) : Update(chunk)
+    }
 
     private val queue = ArrayDeque<Update>()
     private val priority = ArrayDeque<Update>()
@@ -33,13 +36,13 @@ internal class DeferredShipPackets {
     }
 
     @Synchronized
-    fun poll(allowChunk: Boolean): Packet<*>? {
+    fun poll(allowChunk: Boolean): Update? {
         val next = if (priority.isEmpty()) queue else priority
         val update = next.firstOrNull() ?: return null
-        if (!allowChunk && update.packet is ClientboundLevelChunkWithLightPacket) return null
+        if (!allowChunk && update is Update.Vanilla && update.packet is ClientboundLevelChunkWithLightPacket) return null
         next.removeFirst()
         if (latest.get(update.chunk) === update) latest.remove(update.chunk)
-        return update.packet
+        return update
     }
 
     @Synchronized

@@ -47,6 +47,7 @@ import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
 import org.valkyrienskies.mod.util.logger
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.function.Supplier
 
 /**
  * @see createNewShipWithBlocks
@@ -104,7 +105,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     }
 
     private val shipQueuedUpdates = ConcurrentHashMap<ChunkClaim, ConcurrentLinkedQueue<Update>>()
-    private val queuedUpdates = ConcurrentHashMap<ChunkPos, ConcurrentLinkedQueue<Packet<*>>>()
+    private val queuedUpdates = ConcurrentHashMap<ChunkPos, ConcurrentLinkedQueue<Update>>()
     private val loadedShipClaims = ConcurrentHashMap<Long, ClientShip>()
     private val stalledChunks = AssemblyChunkHolds()
     // Guard flag to prevent re-entrant throttling when drainDeferredBatch dispatches packets
@@ -190,7 +191,7 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         val packets = queuedUpdates.remove(pos) ?: return
         logger.debug("Executing ${packets.size} deferred updates at <${pos.x}, ${pos.z}>")
         if (level?.isChunkInShipyard(pos.x, pos.z) != false) {
-            packets.pollUntilEmpty { deferredDispatch.add(Update(pos.toLong(), it)) }
+            packets.pollUntilEmpty(deferredDispatch::add)
         } else {
             packets.pollUntilEmpty(::dispatch)
         }
@@ -260,9 +261,9 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         try {
             while (true) {
                 val allowChunk = chunksProcessed == 0 || System.nanoTime() - frameStart < budgetNanos
-                val packet = deferredDispatch.poll(allowChunk) ?: break
-                if (packet is ClientboundLevelChunkWithLightPacket) chunksProcessed++
-                dispatch(packet)
+                val update = deferredDispatch.poll(allowChunk) ?: break
+                if (update is Update.Vanilla && update.packet is ClientboundLevelChunkWithLightPacket) chunksProcessed++
+                dispatch(update)
             }
         } finally {
             dispatching = false
@@ -278,6 +279,11 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
                     chunksProcessed, totalMs, perChunkUs, budget, deferredDispatch.size)
             }
         }
+    }
+
+    private fun dispatch(update: Update) = when (update) {
+        is Update.Vanilla -> dispatch(update.packet)
+        is Update.Custom -> update.action.run()
     }
 
     private fun dispatch(packet: Packet<*>) = when (packet) {
@@ -304,8 +310,9 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
     private fun retiringSections(level: ClientLevel, pos: ChunkPos): Map<Int, Any> {
         val packets = queuedUpdates[pos] ?: return emptyMap()
         val sections = mutableSetOf<Int>()
-        for (packet in packets) {
-            when (packet) {
+        for (update in packets) {
+            if (update !is Update.Vanilla) continue
+            when (val packet = update.packet) {
                 is ClientboundBlockUpdatePacket -> sections.add(packet.pos.y shr 4)
                 is ClientboundSectionBlocksUpdatePacket ->
                     sections.add((packet as ClientboundSectionBlocksUpdatePacketAccessor).sectionPos.y())
@@ -381,7 +388,15 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
      *
      * @return true if the chunk update was deferred, false if otherwise
      */
-    fun queue(chunkX: Int, chunkZ: Int, packet: Packet<*>, level: ClientLevel): Boolean {
+    fun queue(chunkX: Int, chunkZ: Int, packet: Packet<*>, level: ClientLevel): Boolean =
+        queue(chunkX, chunkZ, level, packet) { Update.Vanilla(it, packet) }
+
+    fun queueBlockAction(pos: BlockPos, level: ClientLevel, action: Supplier<Runnable>): Boolean =
+        queue(pos.x shr 4, pos.z shr 4, level, null) { Update.Custom(it, action.get()) }
+
+    private inline fun queue(
+        chunkX: Int, chunkZ: Int, level: ClientLevel, packet: Packet<*>?, update: (Long) -> Update
+    ): Boolean {
         // note, this will get re-called when we're processing the shipQueuedUpdates queue,
         // so if any updates in there are actually still stalled by a [PacketStopChunkUpdates] it will
         // be added to the queuedUpdates queue here (and vice versa)
@@ -396,14 +411,14 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
             if (isLoadedShipClaim(claim)) {
                 // The ship-load event already happened; avoid stranding packets behind a one-shot callback.
                 if (!dispatching && !stalledChunks.contains(chunkKey)) {
-                    deferredDispatch.add(Update(chunkKey, packet))
+                    deferredDispatch.add(update(chunkKey))
                     return true
                 }
             } else {
-                logger.debug("Deferring ship update at <$chunkX, $chunkZ> for ${packet::class}")
+                logger.debug("Deferring ship update at <$chunkX, $chunkZ> for ${packet?.javaClass?.simpleName ?: "custom packet"}")
                 shipQueuedUpdates
                     .computeIfAbsent(claim) { ConcurrentLinkedQueue() }
-                    .add(Update(chunkKey, packet))
+                    .add(update(chunkKey))
 
                 return true
             }
@@ -411,10 +426,10 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
 
         // The chunk prevented from updating by a [PacketStopChunkUpdates]
         if (stalledChunks.contains(chunkKey)) {
-            logger.debug("Deferring update at <$chunkX, $chunkZ> for ${packet::class}")
+            logger.debug("Deferring update at <$chunkX, $chunkZ> for ${packet?.javaClass?.simpleName ?: "custom packet"}")
             queuedUpdates
                 .computeIfAbsent(ChunkPos(chunkX, chunkZ)) { ConcurrentLinkedQueue() }
-                .add(packet)
+                .add(update(chunkKey))
 
             return true
         }
@@ -427,11 +442,11 @@ class SeamlessChunksManager(private val listener: ClientPacketListener) {
         if (!dispatching && inShipyard &&
             (packet is ClientboundLevelChunkWithLightPacket || deferredDispatch.hasPending(chunkKey))
         ) {
-            deferredDispatch.add(Update(chunkKey, packet))
+            deferredDispatch.add(update(chunkKey))
             return true
         }
 
-        logger.trace("Received update at <$chunkX, $chunkZ> for ${packet::class}")
+        logger.trace("Received update at <$chunkX, $chunkZ> for ${packet?.javaClass?.simpleName ?: "custom packet"}")
 
         return false
     }
