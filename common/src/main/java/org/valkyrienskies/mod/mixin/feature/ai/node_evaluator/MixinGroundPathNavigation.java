@@ -61,10 +61,11 @@ public abstract class MixinGroundPathNavigation extends PathNavigation {
         final double x = pos.getX() + 0.5;
         final double y = pos.getY() + 0.5;
         final double z = pos.getZ() + 0.5;
-        final AABBd probe = VS$PROBE.get().setMin(x, y - 1.0, z).setMax(x, y, z);
+        final AABBd probe = VS$PROBE.get().setMin(x, y - 2.0, z).setMax(x, y, z);
         for (final Ship ship : VSGameUtilsKt.getShipsIntersecting(this.level, probe)) {
             if (ship.getWorldAABB().containsPoint(x, y, z)) return false;
-            if (ShipPathfindingUtils.findSupportingShipBlock(this.level, ship, x, y - 1.0, z) != null) return false;
+            if (ShipPathfindingUtils.findSupportingShipBlock(this.level, ship, x, y - 1.0, z) != null ||
+                ShipPathfindingUtils.findSupportingShipBlock(this.level, ship, x, y - 2.0, z) != null) return false;
         }
         return true;
     }
