@@ -49,6 +49,7 @@ object VsMessages {
     lateinit var FLUID_PARCEL: VsNetworkMessageType<PacketFluidParcel>; private set
     lateinit var FLUID_PARCEL_BATCH: VsNetworkMessageType<PacketFluidParcelBatch>; private set
     lateinit var GRAVITRON_FREEZE: VsNetworkMessageType<PacketGravitronFreeze>; private set
+    lateinit var COLLISION_SOUND: VsNetworkMessageType<PacketCollisionSound>; private set
     lateinit var SHIP_RENDER_DISTANCE: VsNetworkMessageType<PacketShipRenderDistance>; private set
     lateinit var DISTANT_SHIP: VsNetworkMessageType<PacketDistantShip>; private set
     lateinit var DISTANT_SHIP_SECTIONS: VsNetworkMessageType<PacketDistantShipSections>; private set
@@ -146,6 +147,18 @@ object VsMessages {
         GRAVITRON_FREEZE = ch.message("gravitron_freeze",
             vsApi.newCompositeCodec(vsApi.newEnumCodec<InteractionHand>(), PacketGravitronFreeze::hand, ::PacketGravitronFreeze),
             VsNetworkDirection.TO_SERVER, boundClass = PacketGravitronFreeze::class.java)
+
+        COLLISION_SOUND = ch.message("collision_sound",
+            vsApi.newCompositeCodec(
+                vsApi.newStringCodec(256), PacketCollisionSound::sound,
+                vsApi.vector3dCodec, PacketCollisionSound::position,
+                vsApi.floatCodec, PacketCollisionSound::volume,
+                vsApi.floatCodec, PacketCollisionSound::pitch,
+                vsApi.varIntCodec, PacketCollisionSound::distance,
+                ::PacketCollisionSound
+            ),
+            VsNetworkDirection.TO_CLIENT, vsApi.reliableDelivery, vsApi.gameHandlerThread,
+            boundClass = PacketCollisionSound::class.java)
 
         val distant = DistantShipCodecs(vsApi)
         SHIP_RENDER_DISTANCE = ch.message("ship_render_distance", distant.SHIP_RENDER_DISTANCE,

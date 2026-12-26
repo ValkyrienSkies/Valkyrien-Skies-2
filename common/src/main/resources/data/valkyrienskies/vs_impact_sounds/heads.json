@@ -1,0 +1,16 @@
+[
+  { "block": "minecraft:skeleton_skull", "sounds": [{ "sound": "minecraft:entity.skeleton.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:skeleton_wall_skull", "sounds": [{ "sound": "minecraft:entity.skeleton.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:wither_skeleton_skull", "sounds": [{ "sound": "minecraft:entity.wither_skeleton.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:wither_skeleton_wall_skull", "sounds": [{ "sound": "minecraft:entity.wither_skeleton.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:zombie_head", "sounds": [{ "sound": "minecraft:entity.zombie.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:zombie_wall_head", "sounds": [{ "sound": "minecraft:entity.zombie.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:creeper_head", "sounds": [{ "sound": "minecraft:entity.creeper.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:creeper_wall_head", "sounds": [{ "sound": "minecraft:entity.creeper.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:piglin_head", "sounds": [{ "sound": "minecraft:entity.piglin.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:piglin_wall_head", "sounds": [{ "sound": "minecraft:entity.piglin.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:dragon_head", "sounds": [{ "sound": "minecraft:entity.ender_dragon.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:dragon_wall_head", "sounds": [{ "sound": "minecraft:entity.ender_dragon.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:player_head", "sounds": [{ "sound": "minecraft:entity.player.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 },
+  { "block": "minecraft:player_wall_head", "sounds": [{ "sound": "minecraft:entity.player.hurt", "pitch": [0.8, 1.0] }], "loudness": 60 }
+]
