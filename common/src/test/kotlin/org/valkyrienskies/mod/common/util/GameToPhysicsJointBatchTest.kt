@@ -120,6 +120,57 @@ class GameToPhysicsJointBatchTest {
     }
 
     @Test
+    fun frozenJointCallbackSeesRestoredBodyStateAndCanQueueChangesForTheSameTick() {
+        val ship = mockk<PhysShip>(relaxed = true)
+        var isStatic = true
+        every { physics.getShipById(3L) } returns ship
+        every { ship.isStatic } answers { isStatic }
+        every { ship.isStatic = any() } answers { isStatic = firstArg() }
+        adapter.setStatic(3L, false)
+        adapter.applyChanges(physics, frozen = true)
+        assertFalse(isStatic)
+
+        isStatic = true
+        val other: Long? = 5L
+        adapter.disableCollisionBetween(3L, other)
+        adapter.addJoint(joint(3L, other)) { id ->
+            assertSame(inserted[id], adapter.getJointById(id))
+            assertFalse(isStatic)
+            verify(exactly = 1) { physics.disableCollisionBetween(3L, other) }
+            adapter.setStatic(3L, true)
+            adapter.enableCollisionBetween(3L, other)
+        }
+        adapter.applyChanges(physics, frozen = true)
+        assertTrue(isStatic)
+        verify(exactly = 1) { physics.enableCollisionBetween(3L, other) }
+    }
+
+    @Test
+    fun batchCompletionCanChangeBodyStateBeforeTheFirstForce() {
+        val ship = mockk<PhysShip>(relaxed = true)
+        every { physics.getShipById(3L) } returns ship
+        bodies.add(3L)
+        val other: Long? = 5L
+        adapter.disableCollisionBetween(3L, other)
+        val result = adapter.addJointsWhenReady(mapOf(7 to joint(3L, null))).thenApply {
+            verify(exactly = 1) { physics.disableCollisionBetween(3L, other) }
+            adapter.setStatic(3L, true)
+            adapter.enableCollisionBetween(3L, other)
+            it
+        }
+        adapter.applyWorldTorque(3L, Vector3d(1.0))
+        tick()
+
+        assertEquals(mapOf(7 to 0), result.getNow(null))
+        verifyOrder {
+            physics.disableCollisionBetween(3L, other)
+            ship.isStatic = true
+            physics.enableCollisionBetween(3L, other)
+            ship.applyWorldTorque(any())
+        }
+    }
+
+    @Test
     fun waitsForEveryBodyAndPublishesTheWholeChainOnceAfterTheSnapshot() {
         val joints = (1L..9L).associate { it.toInt() + 160 to joint(it, it + 1) }
         val pending = adapter.addJointsWhenReady(joints)

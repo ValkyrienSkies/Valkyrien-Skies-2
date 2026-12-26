@@ -124,6 +124,8 @@ class GameToPhysicsAdapter {
             (physLevel as VsiPhysLevel).removeJoint(jointId)
         }
 
+        applyBodyChanges(physLevel, frozen)
+
         // Update our joint maps - strategically placed between adding the joints, and calling the callbacks
         // Publish both indexes together. Clearing live maps briefly made anchored ships appear jointless.
         joints = JointSnapshot(
@@ -131,9 +133,14 @@ class GameToPhysicsAdapter {
             physLevel.getAllJoints().toMap()
         )
 
-        // and finally... call the callbacks
+        if (callbackQueue.isEmpty()) return
         callbackQueue.forEach { it() }
+        if (toBeStatic.isNotEmpty() || collisionChanges.isNotEmpty()) {
+            applyBodyChanges(physLevel, frozen)
+        }
+    }
 
+    private fun applyBodyChanges(physLevel: PhysLevel, frozen: Boolean) {
         toBeStatic.pollUntilEmpty { (id, value) -> pendingStatic[id] = value }
         if (pendingStatic.isNotEmpty()) {
             pendingStatic.entries.removeIf { (id, value) ->
