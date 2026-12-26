@@ -47,6 +47,25 @@ class ContraptionColliderTransformTest {
     }
 
     @Test
+    fun translatingPlatformsCarryPlayersAlongShipUpWithoutApplyingTheLiftTwice() {
+        val ship = mockk<Ship>()
+        for (angle in listOf(-45.0, -16.0, 0.0, 16.0, 45.0)) {
+            val toWorld = Matrix4d().rotateY(0.7).rotateZ(Math.toRadians(angle)).scale(0.8)
+            every { ship.worldToShip } returns toWorld.invert(Matrix4d())
+            for (rise in listOf(-0.49, 0.0, 0.25)) {
+                val travel = Vec3(0.03, rise, -0.02)
+                val carry = ContraptionColliderTransform.playerPlatformMotion(travel, ship)
+                assertEquals(0.0, carry.y)
+                val lift = toWorld.transformDirection(Vector3d(0.0, rise, 0.0))
+                val height = if (rise == 0.0) 0.0 else lift.lengthSquared() / lift.y
+                val actual = toWorld.transformDirection(Vector3d(carry.x, 0.0, carry.z)).add(0.0, height, 0.0)
+                val expected = toWorld.transformDirection(Vector3d(travel.x, travel.y, travel.z))
+                assertEquals(0.0, actual.distance(expected), 1e-9)
+            }
+        }
+    }
+
+    @Test
     fun wallsCeilingsAndSteepContactKeepTheirResponse() {
         for (motion in listOf(Vec3.ZERO, Vec3(0.0, -0.1, 0.0), Vec3(0.1, 0.0, 0.0), Vec3(0.1, 0.08, 0.0))) {
             assertEquals(motion, ContraptionColliderTransform.playerResponse(motion))

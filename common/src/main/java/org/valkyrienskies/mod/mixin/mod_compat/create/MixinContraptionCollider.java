@@ -3,9 +3,11 @@ package org.valkyrienskies.mod.mixin.mod_compat.create;
 import static org.valkyrienskies.mod.common.util.VectorConversionsMCKt.toJOML;
 import static org.valkyrienskies.mod.common.util.VectorConversionsMCKt.toMinecraft;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
 import com.simibubi.create.content.contraptions.ContraptionCollider;
+import com.simibubi.create.content.contraptions.TranslatingContraption;
 import com.simibubi.create.foundation.collision.Matrix3d;
 import javax.annotation.Nullable;
 import net.createmod.catnip.math.VecHelper;
@@ -28,6 +30,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
@@ -273,6 +276,17 @@ public abstract class MixinContraptionCollider {
             delta -> collide(playerOnShip ? ContraptionColliderTransform.playerResponse(delta) : delta, entity));
     }
 
+    @ModifyExpressionValue(method = "savePlayerFromClipping", at = @At(value = "INVOKE",
+        target = "Lcom/simibubi/create/content/contraptions/AbstractContraptionEntity;toGlobalVector"),
+        remap = false, require = 0)
+    private static Vec3 vs$worldContactPoint(final Vec3 hit,
+        @Local(argsOnly = true) final AbstractContraptionEntity contraption) {
+        final Vec3 anchor = contraption.getAnchorVec();
+        final Ship ship = VSGameUtilsKt.getLoadedShipManagingPos(contraption.level(), anchor.x, anchor.y, anchor.z);
+        return ship instanceof ClientShip client
+            ? toMinecraft(client.getRenderTransform().getShipToWorld().transformPosition(toJOML(hit))) : hit;
+    }
+
     @ModifyArg(method = "collideEntities", at = @At(value = "INVOKE",
         target = "Lcom/simibubi/create/content/contraptions/sync/ClientMotionPacket;<init>(Lnet/minecraft/world/phys/Vec3;ZF)V",
         ordinal = 1), index = 0)
@@ -287,7 +301,10 @@ public abstract class MixinContraptionCollider {
         final AbstractContraptionEntity contraption) {
         final Ship contraptionShip = VSGameUtilsKt.getShipManagingPos(contraption.level(), contraption.getAnchorVec());
         final Ship entityShip = VSGameUtilsKt.getShipManagingPos(entity.level(), entity.blockPosition());
-        return ContraptionColliderTransform.collide(motion, contraptionShip, entityShip, delta -> collide(delta, entity));
+        final Vec3 travel = entity instanceof Player && contraptionShip != null && entityShip == null &&
+            contraption.getContraption() instanceof TranslatingContraption
+            ? ContraptionColliderTransform.playerPlatformMotion(motion, contraptionShip) : motion;
+        return ContraptionColliderTransform.collide(travel, contraptionShip, entityShip, delta -> collide(delta, entity));
     }
 
     @Inject(method = "worldToLocalPos(Lnet/minecraft/world/phys/Vec3;Lcom/simibubi/create/content/contraptions/AbstractContraptionEntity;)Lnet/minecraft/world/phys/Vec3;", at = @At("HEAD"), cancellable = true)
