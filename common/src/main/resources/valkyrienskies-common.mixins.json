@@ -477,6 +477,7 @@
     "accessors.client.render.ViewAreaAccessor",
     "accessors.client.render.chunk.RenderChunkAccessor",
     "accessors.client.renderer.texture.TextureAtlasAccessor",
+    "accessors.client.resources.sounds.AbstractSoundInstanceAccessor",
     "accessors.client.world.ClientChunkCacheStorageAccessor",
     "client.MixinCamera",
     "client.MixinMinecraft",

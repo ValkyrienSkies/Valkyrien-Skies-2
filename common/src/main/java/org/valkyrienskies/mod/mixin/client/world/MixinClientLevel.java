@@ -20,8 +20,6 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Entity;
@@ -44,7 +42,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.core.api.util.AerodynamicUtils;
@@ -63,6 +61,7 @@ import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.common.util.EntityLerper;
 import org.valkyrienskies.mod.common.networking.ClientShipMovement;
+import org.valkyrienskies.mod.mixin.accessors.client.resources.sounds.AbstractSoundInstanceAccessor;
 import org.valkyrienskies.mod.util.McMathUtilKt;
 
 @Mixin(ClientLevel.class)
@@ -325,24 +324,21 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
         return original.call(camera, world.x, world.y, world.z);
     }
 
-    @Redirect(
-        at = @At(
-            value = "NEW",
-            target = "(Lnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFLnet/minecraft/util/RandomSource;DDD)Lnet/minecraft/client/resources/sounds/SimpleSoundInstance;"
-        ),
-        method = "playSound(DDDLnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFZJ)V"
+    @ModifyVariable(
+        method = "playSound(DDDLnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFZJ)V",
+        at = @At("LOAD")
     )
-    private SimpleSoundInstance redirectNewSoundInstance(final SoundEvent soundEvent, final SoundSource soundSource,
-        final float volume, final float pitch, final RandomSource randomSource, final double x, final double y,
-        final double z) {
-
+    private SimpleSoundInstance vs$positionShipSound(final SimpleSoundInstance sound) {
+        if (sound == null || sound.getClass() != SimpleSoundInstance.class || sound.isRelative()) return sound;
+        final double x = sound.getX();
+        final double y = sound.getY();
+        final double z = sound.getZ();
         final Ship ship = VSGameUtilsKt.getShipManagingPos(ClientLevel.class.cast(this), x, y, z);
-        if (ship != null) {
-            return new SimpleSoundInstanceOnShip(soundEvent, soundSource, volume, pitch, randomSource, x, y, z,
-                ship);
-        }
+        if (ship == null) return sound;
 
-        return new SimpleSoundInstance(soundEvent, soundSource, volume, pitch, randomSource, x, y, z);
+        final AbstractSoundInstanceAccessor raw = (AbstractSoundInstanceAccessor) sound;
+        return new SimpleSoundInstanceOnShip(sound.getLocation(), sound.getSource(), raw.vs$getVolume(),
+            raw.vs$getPitch(), raw.vs$getRandom(), sound.isLooping(), sound.getDelay(), sound.getAttenuation(),
+            x, y, z, false, ship);
     }
-
 }
