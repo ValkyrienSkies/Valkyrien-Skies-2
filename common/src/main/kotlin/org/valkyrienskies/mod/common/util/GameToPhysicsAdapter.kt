@@ -11,117 +11,109 @@ import org.valkyrienskies.core.internal.joints.VSJointAndId
 import org.valkyrienskies.core.internal.joints.VSJointId
 import org.valkyrienskies.core.internal.world.VsiPhysLevel
 import org.valkyrienskies.core.util.pollUntilEmpty
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.function.Consumer
 
-@OptIn(VsBeta::class)
+@OptIn(VsBeta::class, PhysTickOnly::class)
 class GameToPhysicsAdapter {
-    private val worldForces = ConcurrentLinkedQueue<Pair<ShipId, ForceAtPos>>()
-    private val worldTorques = ConcurrentLinkedQueue<Pair<ShipId, Vector3dc>>()
-    private val modelForces = ConcurrentLinkedQueue<Pair<ShipId, ForceAtPos>>()
-    private val modelTorques = ConcurrentLinkedQueue<Pair<ShipId, Vector3dc>>()
-    private val bodyForces = ConcurrentLinkedQueue<Pair<ShipId, ForceAtPos>>()
-    private val bodyTorques = ConcurrentLinkedQueue<Pair<ShipId, Vector3dc>>()
-    private val worldToModelForces = ConcurrentLinkedQueue<Pair<ShipId, ForceAtPos>>()
-    private val worldToBodyForces = ConcurrentLinkedQueue<Pair<ShipId, ForceAtPos>>()
+    private val forceLock = Any()
+    private var coalesceForces = false
+    private var incomingForces: MutableList<(PhysLevel) -> Unit>? = null
+    private var completedForces: MutableList<(PhysLevel) -> Unit>? = null
+
+    private fun enqueueForce(force: (PhysLevel) -> Unit) {
+        synchronized(forceLock) {
+            val forces = incomingForces ?: ArrayList<(PhysLevel) -> Unit>().also { incomingForces = it }
+            forces.add(force)
+        }
+    }
+
+    internal fun finishGameTick(coalesce: Boolean) {
+        synchronized(forceLock) {
+            coalesceForces = coalesce
+            if (coalesce) {
+                completedForces = incomingForces
+                incomingForces = null
+            } else {
+                if (incomingForces == null) incomingForces = completedForces
+                completedForces = null
+            }
+        }
+    }
+
+    private fun takeForces() = synchronized(forceLock) {
+        if (coalesceForces) completedForces.also { completedForces = null }
+        else incomingForces.also { incomingForces = null }
+    }
 
     private val addedJoints = ConcurrentHashMap<Pair<VSJoint, Consumer<VSJointId>>, Int>()
+    private val jointBatches = ConcurrentHashMap.newKeySet<JointBatch>()
     private val updatedJoints = ConcurrentLinkedQueue<VSJointAndId>()
     private val deletedJoints = ConcurrentLinkedQueue<VSJointId>()
 
     private data class JointSnapshot(val byShip: Map<ShipId, Set<VSJointId>>, val byId: Map<VSJointId, VSJoint>)
 
+    private class JointBatch(val joints: Map<VSJointId, VSJoint>) {
+        val bodyIds = buildSet {
+            for (joint in joints.values) {
+                joint.shipId0?.let(::add)
+                joint.shipId1?.let(::add)
+            }
+        }
+        val result = CompletableFuture<Map<VSJointId, VSJointId>>()
+    }
+
     @Volatile
     private var joints = JointSnapshot(emptyMap(), emptyMap())
 
     private val toBeStatic = ConcurrentLinkedQueue<Pair<ShipId, Boolean>>()
+    private val pendingStatic = HashMap<ShipId, Boolean>()
 
-    private val enablePairs = ConcurrentLinkedQueue<Pair<ShipId, ShipId>>()
-    private val disablePairs = ConcurrentLinkedQueue<Pair<ShipId, ShipId>>()
+    private data class CollisionChange(val a: ShipId?, val b: ShipId?, val enabled: Boolean)
+    private val collisionChanges = ConcurrentLinkedQueue<CollisionChange>()
 
     private val shipToLiquidOverlap = ConcurrentHashMap<Long, Double>()
 
-    @OptIn(PhysTickOnly::class)
     fun physTick(physLevel: PhysLevel, delta: Double) {
+        applyChanges(physLevel, frozen = false)
+        takeForces()?.forEach { it(physLevel) }
 
-        worldForces.pollUntilEmpty { pair ->
-            val ship = physLevel.getShipById(pair.first)
-            if (pair.second.pos != null) {
-                ship?.applyWorldForce(pair.second.force, pair.second.pos!!)
-            } else {
-                ship?.applyWorldForce(
-                    pair.second.force
-                )
-            }
+        shipToLiquidOverlap.clear()
+        (physLevel as VsiPhysLevel).getAllPhysShips().forEach { ship ->
+            shipToLiquidOverlap[ship.id] = ship.liquidOverlap
         }
-        worldTorques.pollUntilEmpty { pair ->
-            physLevel.getShipById(pair.first)
-                ?.applyWorldTorque(pair.second)
-        }
-        modelForces.pollUntilEmpty { pair ->
-            val ship = physLevel.getShipById(pair.first)
-            if (pair.second.pos != null) {
-                ship?.applyModelForce(pair.second.force, pair.second.pos!!)
-            } else {
-                ship?.applyModelForce(
-                    pair.second.force
-                )
-            }
-        }
-        modelTorques.pollUntilEmpty { pair ->
-            physLevel.getShipById(pair.first)
-                ?.applyModelTorque(pair.second)
-        }
-        bodyForces.pollUntilEmpty { pair ->
-            val ship = physLevel.getShipById(pair.first)
-            if (pair.second.pos != null) {
-                ship?.applyBodyForce(pair.second.force, pair.second.pos!!)
-            } else {
-                ship?.applyBodyForce(
-                    pair.second.force
-                )
-            }
+    }
 
-        }
-        bodyTorques.pollUntilEmpty { pair ->
-            physLevel.getShipById(pair.first)
-                ?.applyBodyTorque(pair.second)
-        }
-        worldToModelForces.pollUntilEmpty { pair ->
-            val ship = physLevel.getShipById(pair.first)
-            if (pair.second.pos != null) {
-                ship?.applyWorldForceToModelPos(pair.second.force, pair.second.pos!!)
-            } else {
-                ship?.applyWorldForceToModelPos(
-                    pair.second.force
-                )
-            }
-
-        }
-        worldToBodyForces.pollUntilEmpty { pair ->
-            val ship = physLevel.getShipById(pair.first)
-            if (pair.second.pos != null) {
-                ship?.applyWorldForceToBodyPos(pair.second.force, pair.second.pos!!)
-            } else {
-                ship?.applyWorldForceToBodyPos(
-                    pair.second.force
-                )
-            }
-        }
-
+    internal fun applyChanges(physLevel: PhysLevel, frozen: Boolean) {
         // We have to have this weird queue so that we can add all our joints,
         // then update our jointById maps, then call the callbacks.
         // Otherwise, people trying to get their joint by id _in_ the callback will get null.
-        val callbackQueue = ArrayList<Pair<Consumer<VSJointId>, VSJointId>>()
+        val callbackQueue = ArrayList<() -> Unit>()
 
         val safeJoints = HashMap(addedJoints)
         safeJoints.forEach { newJoint, timer ->
             if (timer > 0) {
                 addedJoints[newJoint] = timer - 1
             } else {
-                callbackQueue.add(Pair(newJoint.second, (physLevel as VsiPhysLevel).addJoint(newJoint.first)))
+                val id = (physLevel as VsiPhysLevel).addJoint(newJoint.first)
+                callbackQueue.add { newJoint.second.accept(id) }
                 addedJoints.remove(newJoint)
+            }
+        }
+
+        for (batch in jointBatches) {
+            if (batch.bodyIds.any { physLevel.getBodyById(it) == null }) continue
+            if (!jointBatches.remove(batch)) continue
+            val ids = buildMap {
+                for ((oldId, joint) in batch.joints) {
+                    val id = (physLevel as VsiPhysLevel).addJoint(joint)
+                    if (id >= 0) put(oldId, id)
+                }
+            }
+            callbackQueue.add {
+                if (!batch.result.complete(ids)) ids.values.forEach(::removeJoint)
             }
         }
 
@@ -132,6 +124,8 @@ class GameToPhysicsAdapter {
             (physLevel as VsiPhysLevel).removeJoint(jointId)
         }
 
+        applyBodyChanges(physLevel, frozen)
+
         // Update our joint maps - strategically placed between adding the joints, and calling the callbacks
         // Publish both indexes together. Clearing live maps briefly made anchored ships appear jointless.
         joints = JointSnapshot(
@@ -139,17 +133,26 @@ class GameToPhysicsAdapter {
             physLevel.getAllJoints().toMap()
         )
 
-        // and finally... call the callbacks
-        callbackQueue.forEach { (consumer, i) -> consumer.accept(i) }
+        if (callbackQueue.isEmpty()) return
+        callbackQueue.forEach { it() }
+        if (toBeStatic.isNotEmpty() || collisionChanges.isNotEmpty()) {
+            applyBodyChanges(physLevel, frozen)
+        }
+    }
 
-        toBeStatic.pollUntilEmpty { pair -> physLevel.getShipById(pair.first)?.isStatic = pair.second }
+    private fun applyBodyChanges(physLevel: PhysLevel, frozen: Boolean) {
+        toBeStatic.pollUntilEmpty { (id, value) -> pendingStatic[id] = value }
+        if (pendingStatic.isNotEmpty()) {
+            pendingStatic.entries.removeIf { (id, value) ->
+                val body = physLevel.getShipById(id) ?: return@removeIf true
+                if (body.isStatic != value) body.isStatic = value
+                !frozen
+            }
+        }
 
-        enablePairs.pollUntilEmpty { pair -> physLevel.enableCollisionBetween(pair.first, pair.second) }
-        disablePairs.pollUntilEmpty { pair -> physLevel.disableCollisionBetween(pair.first, pair.second) }
-
-        shipToLiquidOverlap.clear()
-        physLevel.getAllPhysShips().forEach { ship ->
-            shipToLiquidOverlap[ship.id] = ship.liquidOverlap
+        collisionChanges.pollUntilEmpty { change ->
+            if (change.enabled) physLevel.enableCollisionBetween(change.a, change.b)
+            else physLevel.disableCollisionBetween(change.a, change.b)
         }
     }
 
@@ -161,7 +164,10 @@ class GameToPhysicsAdapter {
      * @param posInWorld The position in World Space where the force is applied. Defaults to the ship's center of mass in World Space.
      */
     fun applyWorldForce(ship: ShipId, forceInWorld: Vector3dc, posInWorld: Vector3dc?) {
-        worldForces.add(ship to ForceAtPos(forceInWorld, posInWorld))
+        enqueueForce { level ->
+            val body = level.getShipById(ship) ?: return@enqueueForce
+            if (posInWorld == null) body.applyWorldForce(forceInWorld) else body.applyWorldForce(forceInWorld, posInWorld)
+        }
     }
     /**
      * Applies a torque in World Space to a ship at a World Space position. A World Space torque is independent of the ship's transform, and is always global; for example, up in World Space
@@ -170,7 +176,7 @@ class GameToPhysicsAdapter {
      * @param torqueInWorld The force vector in World Space.
      */
     fun applyWorldTorque(ship: ShipId, torqueInWorld: Vector3dc) {
-        worldTorques.add(ship to torqueInWorld)
+        enqueueForce { level -> level.getShipById(ship)?.applyWorldTorque(torqueInWorld) }
     }
 
     /**
@@ -183,7 +189,10 @@ class GameToPhysicsAdapter {
      * @param posInShip The position in Model Space where the force is applied. Defaults to the ship's center of mass in Model Space.
      */
     fun applyModelForce(ship: ShipId, forceInShip: Vector3dc, posInShip: Vector3dc?) {
-        modelForces.add(ship to ForceAtPos(forceInShip, posInShip))
+        enqueueForce { level ->
+            val body = level.getShipById(ship) ?: return@enqueueForce
+            if (posInShip == null) body.applyModelForce(forceInShip) else body.applyModelForce(forceInShip, posInShip)
+        }
     }
     /**
      * Applies a torque in Model Space to a ship at a Model Space position. A Model Space torque is relative to the ship's transform, meaning that it rotates and scales with the ship.
@@ -192,7 +201,7 @@ class GameToPhysicsAdapter {
      * @param posInShip The position in Model Space where the torque is applied. Defaults to the ship's center of mass in Model Space.
      */
     fun applyModelTorque(ship: ShipId, torqueInShip: Vector3dc) {
-        modelTorques.add(ship to torqueInShip)
+        enqueueForce { level -> level.getShipById(ship)?.applyModelTorque(torqueInShip) }
     }
     /**
      * Applies a force in World Space to a ship at a Model Space position. A World Space force is independent of the ship's transform, and is always global; for example, up in World Space
@@ -204,7 +213,7 @@ class GameToPhysicsAdapter {
      * @param posInShip The position in Model Space where the force is applied. Defaults to the ship's center of mass in Model Space.
      */
     fun applyWorldForceToModelPos(ship: ShipId, forceInWorld: Vector3dc, posInShip: Vector3dc) {
-        worldToModelForces.add(ship to ForceAtPos(forceInWorld, posInShip))
+        enqueueForce { level -> level.getShipById(ship)?.applyWorldForceToModelPos(forceInWorld, posInShip) }
     }
 
     /**
@@ -214,7 +223,7 @@ class GameToPhysicsAdapter {
      * @param posInBody The position in Body Space where the force is applied. Defaults to (0,0,0), the ship's center of mass.
      */
     fun applyBodyForce(ship: ShipId, forceInBody: Vector3dc, posInBody: Vector3dc = Vector3d()) {
-        bodyForces.add(ship to ForceAtPos(forceInBody, posInBody))
+        enqueueForce { level -> level.getShipById(ship)?.applyBodyForce(forceInBody, posInBody) }
     }
     /**
      * Applies a torque in Body Space to a ship at a Body Space position. A Body Space torque is positionally relative to the ship's Center of Mass, and applies relative to the ship's transform, meaning that it rotates and scales with the ship.
@@ -223,7 +232,7 @@ class GameToPhysicsAdapter {
      * @param posInBody The position in Body Space where the force is applied. Defaults to (0,0,0), the ship's center of mass.
      */
     fun applyBodyTorque(ship: ShipId, torqueInBody: Vector3dc) {
-        bodyTorques.add(ship to torqueInBody)
+        enqueueForce { level -> level.getShipById(ship)?.applyBodyTorque(torqueInBody) }
     }
     /**
      * Applies a force in World Space to a ship at a Body Space position. A World Space force is independent of the ship's transform, and is always global; for example, up in World Space
@@ -233,7 +242,7 @@ class GameToPhysicsAdapter {
      * @param posInBody The position in Body Space where the force is applied. Defaults to (0,0,0), the ship's center of mass.
      */
     fun applyWorldForceToBodyPos(ship: ShipId, forceInWorld: Vector3dc, posInBody: Vector3dc = Vector3d()) {
-        worldToBodyForces.add(ship to ForceAtPos(forceInWorld, posInBody))
+        enqueueForce { level -> level.getShipById(ship)?.applyWorldForceToBodyPos(forceInWorld, posInBody) }
     }
 
     @Deprecated("Use applyWorldForceToBodyPos instead")
@@ -272,6 +281,14 @@ class GameToPhysicsAdapter {
 
     fun addJoint(joint: VSJoint, delay: Int = 0, function: Consumer<VSJointId>) {
         addedJoints.put(joint to function, delay)
+    }
+
+    internal fun addJointsWhenReady(joints: Map<VSJointId, VSJoint>): CompletableFuture<Map<VSJointId, VSJointId>> {
+        if (joints.isEmpty()) return CompletableFuture.completedFuture(emptyMap())
+        val batch = JointBatch(joints.toMap())
+        jointBatches.add(batch)
+        batch.result.whenComplete { _, _ -> jointBatches.remove(batch) }
+        return batch.result
     }
 
     fun updateJoint(jointAndId: VSJointAndId) {
@@ -321,12 +338,20 @@ class GameToPhysicsAdapter {
         return joints.byShip.mapValues { it.value.toSet() }
     }
 
-    fun enableCollisionBetween(shipA: ShipId, shipB: ShipId) {
-        enablePairs.add(shipA to shipB)
-    }
+    /** A null endpoint uses the ground of this adapter's physics level. */
+    fun enableCollisionBetween(shipA: ShipId, shipB: ShipId) = queueCollision(shipA, shipB, true)
+    fun enableCollisionBetween(shipA: ShipId?, shipB: ShipId) = queueCollision(shipA, shipB, true)
+    fun enableCollisionBetween(shipA: ShipId, shipB: ShipId?) = queueCollision(shipA, shipB, true)
+    fun enableCollisionBetween(shipA: ShipId?, shipB: ShipId?) = queueCollision(shipA, shipB, true)
 
-    fun disableCollisionBetween(shipA: ShipId, shipB: ShipId) {
-        disablePairs.add(shipA to shipB)
+    /** A null endpoint uses the ground of this adapter's physics level. */
+    fun disableCollisionBetween(shipA: ShipId, shipB: ShipId) = queueCollision(shipA, shipB, false)
+    fun disableCollisionBetween(shipA: ShipId?, shipB: ShipId) = queueCollision(shipA, shipB, false)
+    fun disableCollisionBetween(shipA: ShipId, shipB: ShipId?) = queueCollision(shipA, shipB, false)
+    fun disableCollisionBetween(shipA: ShipId?, shipB: ShipId?) = queueCollision(shipA, shipB, false)
+
+    private fun queueCollision(shipA: ShipId?, shipB: ShipId?, enabled: Boolean) {
+        if (shipA != shipB) collisionChanges.add(CollisionChange(shipA, shipB, enabled))
     }
 
     /**
@@ -377,6 +402,4 @@ class GameToPhysicsAdapter {
     fun getLiquidOverlap(id: Long): Double? {
         return shipToLiquidOverlap[id]
     }
-
-    private data class ForceAtPos(val force: Vector3dc, val pos: Vector3dc?)
 }

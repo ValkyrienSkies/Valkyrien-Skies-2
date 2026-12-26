@@ -25,6 +25,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -73,6 +74,16 @@ public abstract class MixinSodiumWorldRenderer implements SodiumWorldRendererDuc
     }
 
     @Override
+    public @Nullable Object vs$worldGeometry(final int x, final int y, final int z) {
+        return this.renderSectionManager instanceof RenderSectionManagerDuck duck ? duck.vs$worldGeometry(x, y, z) : null;
+    }
+
+    @Override
+    public boolean vs$isShipChunkVisible(final int x, final int y, final int z) {
+        return ((RenderSectionManagerDuck) this.renderSectionManager).vs$isShipChunkVisible(x, y, z);
+    }
+
+    @Override
     public void vs$markShipRenderListsDirty() {
         ((RenderSectionManagerDuck) this.renderSectionManager).vs$markShipRenderListsDirty();
     }
@@ -80,6 +91,13 @@ public abstract class MixinSodiumWorldRenderer implements SodiumWorldRendererDuc
     @Override
     public void vs$invalidateShipSectionCache(final ClientShip ship) {
         ((RenderSectionManagerDuck) this.renderSectionManager).vs$invalidateShipSectionCache(ship);
+    }
+
+    @Override
+    public SortedRenderLists vs$getShipRenderList(final ClientShip ship) {
+        return this.renderSectionManager instanceof final RenderSectionManagerDuck duck
+            ? duck.vs_getShipRenderLists().get(ship)
+            : null;
     }
 
     @Redirect(

@@ -82,6 +82,12 @@ object MassDatapackResolver : BlockStateInfoProvider {
     fun getBlockStateFriction(blockState: BlockState): Double? =
         map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.friction
 
+    internal fun physicsOnlyShape(state: BlockState, level: BlockGetter, pos: BlockPos): VoxelShape? {
+        if (!state.isSolid || !state.getCollisionShape(level, pos).isEmpty ||
+            map[BuiltInRegistries.BLOCK.getKey(state.block)]?.noCollision == true) return null
+        return state.getShape(level, pos)
+    }
+
     fun getBlockStateElasticity(blockState: BlockState): Double? =
         map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.elasticity
 
@@ -96,6 +102,15 @@ object MassDatapackResolver : BlockStateInfoProvider {
     override fun getBlockStateType(blockState: BlockState): VsiBlockType? {
         val vsState = mcBlockStateToVs[blockState] ?: return null
         return vsCore.blockTypes.getType(vsState)
+    }
+
+    internal fun shipAirCell(state: BlockState): Boolean? {
+        val solid = mcBlockStateToVs[state]?.solidState ?: return null
+        return when ((solid as? FluidBoundarySolidState)?.fluidBoundary) {
+            null, FluidBoundaryShape.CLOSED -> false
+            FluidBoundaryShape.OPEN -> true
+            else -> null
+        }
     }
 
     fun getLiquidStateId(blockState: BlockState): Int? =
@@ -367,6 +382,8 @@ object MassDatapackResolver : BlockStateInfoProvider {
             .build()
 
         // A dummy world used to get the VoxelShape for each block state
+        val cableBus = BuiltInRegistries.BLOCK.getOptional(ResourceLocation("ae2", "cable_bus")).orElse(null)
+        val cableShape = Block.box(6.0, 6.0, 6.0, 10.0, 10.0, 10.0)
         val dummyBlockGetter = object: BlockGetter {
             override fun getHeight(): Int = 255
 
@@ -430,12 +447,12 @@ object MassDatapackResolver : BlockStateInfoProvider {
                 vsBlockState = if (blockState.liquid()) { //TODO: This is also deprecated. I could check if the blockState is wet and not waterlogged but couldn't be sure if that's what this is for.
                     VsiBlockState(null, getFluidState(blockState.fluidState))
                 } else {
-                    val voxelShape: VoxelShape
-                    if (blockState.isSolid) {
-                        voxelShape = blockState.getShape(dummyBlockGetter, BlockPos.ZERO)
+                    val staticShape = if (blockState.isSolid) {
+                        blockState.getShape(dummyBlockGetter, BlockPos.ZERO)
                     } else {
-                        voxelShape = blockState.getCollisionShape(dummyBlockGetter, BlockPos.ZERO)
+                        blockState.getCollisionShape(dummyBlockGetter, BlockPos.ZERO)
                     }
+                    val voxelShape = if (staticShape.isEmpty && blockState.block === cableBus) cableShape else staticShape
 
                     var collisionShape: SolidBlockShape = if (voxelShapeToCollisionShapeMap.contains(voxelShape)) {
                         voxelShapeToCollisionShapeMap[voxelShape]!!

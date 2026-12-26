@@ -6,7 +6,6 @@
 #endif
 
 in vec4 v_Color;            // RGB = sodium-baked vertex color; .a = AO (decoded in VSH)
-in vec2 v_TexCoord;
 in float v_FragDistance;
 in float v_MaterialMipBias;
 in float v_MaterialAlphaCutoff;
@@ -39,7 +38,8 @@ uniform usamplerBuffer u_VsLightLut;
 #ifdef VS_SHIP_ON_SHIP
 // Use the shared shadow boxes when ships affect world lighting.
 #import <valkyrienskies:include/ship_shadows.glsl>
-#import <valkyrienskies:include/emitter_groups.glsl>
+#define VS_EMITTER_MANHATTAN
+#import <minecraft:include/vs_emitter_groups.glsl>
 // Per-frame ship-emitter list. TWO RGBA32F texels per emitter:
 //   texel 2i:   vec4(worldX, worldY, worldZ, lightLevel)
 //   texel 2i+1: vec4(qx, qy, qz, qw)   ship-to-world rotation quaternion
@@ -339,46 +339,7 @@ bool vs_lightSmooth(vec3 worldPos, vec3 normal, out VsLightAo lightAoOut) {
 #endif // VS_DYNAMIC_LIGHT
 
 #ifdef VS_SHIP_ON_SHIP
-// ===== Ship-on-ship: distance-attenuated emitter list ====================
-// Loop bounds for the per-fragment scans. Should be ≤ the corresponding
-// MAX_* constants in the Java lists; 128 covers most real ship setups.
-const int VS_SOS_EMITTER_LOOP_CAP = 128;
 const int VS_SOS_OCCLUDER_LOOP_CAP = 128;
-
-// Max distance-attenuated contribution from any ship emitter (incl. own
-// ship) at this fragment's world position. Manhattan falloff is taken in
-// the emitter's owning-ship frame so the octahedral light bubble rotates
-// with the hull.
-float vs_sosEmitterLight(vec3 worldPos) {
-    float maxLight = 0.0;
-    int n = min(u_VsShipEmitterCount, VS_SOS_EMITTER_LOOP_CAP);
-    if (n <= 0) return maxLight;
-    int mode = vs_emitterBoundsMode(u_VsShipEmitters, worldPos, n);
-    if (mode < 0) return maxLight;
-    if (mode == 0) {
-        for (int i = 0; i < n; i++) {
-            vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-            vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-            vec3 offset_ship = vs_sosQuatRotateInv(q, worldPos - e.xyz);
-            float dist = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-            float light = max(0.0, e.w - dist);
-            maxLight = max(maxLight, light);
-        }
-        return maxLight;
-    }
-    for (int first = 0; first < n; first += 8) {
-        if (vs_emitterGroupOutside(u_VsShipEmitters, worldPos, first / 8)) continue;
-        for (int i = first; i < min(first + 8, n); i++) {
-            vec4 e = texelFetch(u_VsShipEmitters, i * 2);
-            vec4 q = texelFetch(u_VsShipEmitters, i * 2 + 1);
-            vec3 offset_ship = vs_sosQuatRotateInv(q, worldPos - e.xyz);
-            float dist = abs(offset_ship.x) + abs(offset_ship.y) + abs(offset_ship.z);
-            float light = max(0.0, e.w - dist);
-            maxLight = max(maxLight, light);
-        }
-    }
-    return maxLight;
-}
 
 // Per-fragment ship-to-ship AO. Mirrors the world-FSH ws_shipAo: each
 // solid ship voxel projects an octagonal Manhattan tent on the face,
@@ -396,9 +357,10 @@ float vs_sosShipAo(vec3 worldPosWorld, vec3 nf) {
 
     for (int i = 0; i < n; i++) {
         vec4 voxel = texelFetch(u_VsShipOccluders, i * 2);
-        vec4 q = texelFetch(u_VsShipOccluders, i * 2 + 1);
-
         vec3 d_world = voxel.xyz - worldPosWorld;
+        if (voxel.w > 0.0 && dot(d_world, d_world) > voxel.w) continue;
+
+        vec4 q = texelFetch(u_VsShipOccluders, i * 2 + 1);
         vec3 d_ship = vs_sosQuatRotateInv(q, d_world);
         vec3 nf_ship = vs_sosQuatRotateInv(q, nf);
 
@@ -420,8 +382,8 @@ float vs_sosShipAo(vec3 worldPosWorld, vec3 nf) {
         float fV = clamp(1.0 - dV, 0.0, 1.0);
         float cornerExtra = max(0.0, fU * fV - manhattan);
 
-        occlusionManhattan += (1.0 / 3.0) * fn * manhattan;
-        float contribC = (1.0 / 3.0) * fn * cornerExtra;
+        occlusionManhattan += 0.25 * fn * manhattan;
+        float contribC = 0.25 * fn * cornerExtra;
         occlusionCorner += contribC;
         if (contribC > 0.0) {
             cornerContributors++;
@@ -441,6 +403,8 @@ float vs_sosShipAo(vec3 worldPosWorld, vec3 nf) {
 #ifdef VS_NATIVE_PIECE
 #import <minecraft:include/vs_native_piece.glsl>
 #endif
+
+in vec2 v_TexCoord;
 
 void main() {
 #ifdef VS_NATIVE_PIECE
@@ -470,7 +434,7 @@ void main() {
     vec3 worldN = v_WorldNormal;
 #endif
 
-    // Fullbright / emissive: the mesher mixin checks BakedQuad.getVertices()
+    // Fullbright / emissive: the mesher checks BakedQuad.getVertices()
     // at the LIGHT_INDEX offset and packs the FULLBRIGHT face slot if non-zero
     // (i.e. the source model JSON tagged the quad emissive). v_IsFullbright is
     // the decoded flag — no fragment-time heuristic.
@@ -496,7 +460,6 @@ void main() {
     } else if (vs_lightSmooth(worldPos, worldN, vsLight)) {
         // World-space lighting + AO at the ship's rendered location.
         // Block-light: max with baked so ship-internal torches still glow
-        //   (they live in shipyard, the world engine doesn't see them here).
         // Sky-light: take from world (baked sky is from shipyard, irrelevant
         //   to the ship's actual location).
         // AO: combine world-external AO with the ship-internal AO baked into
@@ -520,9 +483,6 @@ void main() {
         aoMultiplier = v_Color.a;
     }
 #else
-    // Dynamic lighting disabled: just use the shipyard-baked lightmap. Caves
-    // and torches in the world will not affect the ship; the shipyard's open-
-    // sky bake means everything looks brightly lit even underground.
     if (isFullbright) {
         lightCoord = vec2(VS_UV_MAX);
         aoMultiplier = 1.0;
@@ -533,9 +493,9 @@ void main() {
 #endif
 
     // BlockColors-baked vertex tint multiplied by the rasterizer-blended
-    // world-biome tint sampled per-vertex in the VSH. v_VertexBiomeTint is
+    // world-biome tint sampled by the VSH. v_VertexBiomeTint is
     // vec3(1.0) for non-biome quads, so this is a no-op there. For biome-
-    // tinted quads the mesher mixin already white-d out v_Color.rgb so the
+    // tinted quads the mesher sets v_Color.rgb to white so the
     // multiply yields just the world-biome color smoothly blended across the
     // quad's vertices.
     vec3 vertTint = v_Color.rgb * v_VertexBiomeTint;
@@ -553,50 +513,29 @@ void main() {
         // distance from each fragment varies continuously — the lit area
         // tracks ship motion without any block-grid quantization.
         vec3 sosWorldPos = v_CameraRelWorldPos + vec3(u_VsRenderOrigin);
-        float sosLight = vs_sosEmitterLight(sosWorldPos);
+        float sosLight = vs_emitterLight(u_VsShipEmitters, sosWorldPos, u_VsShipEmitterCount);
         if (sosLight > 0.0) {
             lightCoord.x = max(lightCoord.x, (sosLight + 0.5) / 16.0);
         }
 
         // Ship-to-ship AO: own ship's voxels casting shadows on this ship's
         // concave faces, plus any other ship's voxels that happen to be
-        // adjacent in world space. Both run through the same SDF, in each
-        // contributing voxel's ship-frame, so shadows track each hull's
-        // rotation independently.
+        // adjacent. Each voxel uses its own hull's coordinate frame.
         sosShipAo = vs_sosShipAo(sosWorldPos, worldN);
     }
 #endif
 
-    vec4 lightSample = texture(u_LightTex, lightCoord);
 #ifdef VS_SHIP_ON_SHIP
-    if (!isFullbright) {
-        lightSample = vs_shipShadowLight(u_LightTex, lightCoord,
-            v_CameraRelWorldPos + vec3(u_VsRenderOrigin) + worldN * 0.04, worldN);
-    }
+    vec3 lightSample = isFullbright ? texture(u_LightTex, lightCoord).rgb
+        : vs_shipSurfaceLight(u_LightTex, lightCoord, v_CameraRelWorldPos + vec3(u_VsRenderOrigin) + worldN * 0.04,
+            worldN, aoMultiplier, sosShipAo);
+#else
+    vec3 lightSample = texture(u_LightTex, lightCoord).rgb * aoMultiplier;
 #endif
-    diffuseColor.rgb *= vertTint * lightSample.rgb;
-
-#ifdef VS_SHIP_ON_SHIP
-    // Stack the ship-to-ship AO with the existing aoMultiplier additively
-    // (in occlusion-loss space) — same compounding rule the world FSH uses
-    // for vanilla×ship AO so two op cells at a corner sum to loss 0.4
-    // instead of 0.64. Floor at 0.2 matches sodium's deepest opaque AO.
-    aoMultiplier = max(0.2, aoMultiplier - (1.0 - sosShipAo));
-#endif
+    diffuseColor.rgb *= vertTint * lightSample;
 
 #ifdef VS_DYNAMIC_SHADE
-    // Directional shade (vanilla "side darkening"): applied only when the quad
-    // opted in (BakedQuad.isShade()) AND we didn't detect fullbright above.
-    // aoMultiplier is already 1.0 for fullbright so the else-branch is a no-op
-    // there too. Disabled: just AO-darken; ship sides won't have the vanilla
-    // direction-based brightness drop.
-    if (isShade && !isFullbright) {
-        diffuseColor.rgb *= vanillaShadeFromNormal(worldN) * aoMultiplier;
-    } else {
-        diffuseColor.rgb *= aoMultiplier;
-    }
-#else
-    diffuseColor.rgb *= aoMultiplier;
+    if (isShade && !isFullbright) diffuseColor.rgb *= vanillaShadeFromNormal(worldN);
 #endif
 #endif
 

@@ -89,6 +89,33 @@ class FractionalFluidSettlementTest {
         manager = WorldFluidOutflowManager(8, 8).also { it.load(parcelSave) }
     }
 
+    @Test fun `natural streams keep flowing after a spill while finite neighbors still accumulate`() {
+        val stream = Fluids.WATER.getFlowing(7, false).createLegacyBlock()
+        blocks[pos] = stream
+        blocks[pos.east()] = Blocks.WATER.defaultBlockState()
+        enqueue(0.5)
+        repeat(4) { manager.tick(levels) }
+        assertEquals(stream, blocks[pos])
+        assertNull(amount())
+        assertEquals(0, manager.activeParcelCount())
+
+        blocks.remove(pos.east())
+        blocks[pos.above()] = Fluids.WATER.getFlowing(8, true).createLegacyBlock()
+        enqueue(0.5)
+        repeat(4) { manager.tick(levels) }
+        assertEquals(stream, blocks[pos])
+        assertNull(amount())
+        assertEquals(0, manager.activeParcelCount())
+
+        blocks.remove(pos.above())
+        blocks[pos.east()] = Blocks.WATER.defaultBlockState()
+        assertTrue(sources.setAmount(DIMENSION, 1, 1, 0, WATER, BigDecimal(255)))
+        enqueue(0.125)
+        repeat(4) { manager.tick(levels) }
+        assertAmount("255")
+        assertAmount("255", pos.east())
+    }
+
     @Test fun `shallow water solidifies lava by exact target volume`() {
         every { level.levelEvent(any<Int>(), any<BlockPos>(), any<Int>()) } just Runs
         val target = pos.below()

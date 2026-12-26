@@ -17,6 +17,7 @@ import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.client.MountedCameraRotation;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.mixinducks.client.player.LocalPlayerDuck;
+import org.valkyrienskies.mod.mixinducks.world.entity.ShipLocalPassengerTurn;
 
 @Mixin(LocalPlayer.class)
 public abstract class MixinLocalPlayer extends LivingEntity implements LocalPlayerDuck {
@@ -85,6 +86,17 @@ public abstract class MixinLocalPlayer extends LivingEntity implements LocalPlay
             super.turn(yaw, pitch);
             return;
         }
+        if (this.getVehicle() instanceof ShipLocalPassengerTurn) {
+            final MountedCameraRotation rotation = this.vs$mountedCameraRotation;
+            this.vs$setViewAngles(rotation.getLocalYaw(), rotation.getLocalPitch());
+            try {
+                super.turn(yaw, pitch);
+                rotation.setLocalAngles(this.getYRot(), this.getXRot());
+            } finally {
+                this.vs$applyMountedCameraRotation();
+            }
+            return;
+        }
         this.vs$mountedCameraRotation.turn(yaw, pitch);
         this.vs$applyMountedCameraRotation();
         this.getVehicle().onPassengerTurned(this);
@@ -92,8 +104,14 @@ public abstract class MixinLocalPlayer extends LivingEntity implements LocalPlay
 
     @Unique
     private void vs$applyMountedCameraRotation() {
-        this.setYRot(vs$getMountedCameraRotation().getWorldYaw());
-        this.setXRot(vs$getMountedCameraRotation().getWorldPitch());
+        final MountedCameraRotation rotation = vs$getMountedCameraRotation();
+        this.vs$setViewAngles(rotation.getWorldYaw(), rotation.getWorldPitch());
+    }
+
+    @Unique
+    private void vs$setViewAngles(final float yaw, final float pitch) {
+        this.setYRot(yaw);
+        this.setXRot(pitch);
         this.yRotO = this.getYRot();
         this.xRotO = this.getXRot();
         this.yHeadRot = this.getYRot();

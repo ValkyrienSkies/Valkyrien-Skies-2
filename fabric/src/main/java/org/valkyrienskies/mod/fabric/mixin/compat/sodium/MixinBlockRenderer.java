@@ -20,9 +20,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import org.valkyrienskies.mod.common.config.VSGameConfig;
-import org.valkyrienskies.mod.compat.LoadedMods;
-import org.valkyrienskies.mod.compat.iris.IrisCompat;
+import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 import org.valkyrienskies.mod.compat.sodium.light.VsVertexFlagPacker;
 
 /**
@@ -46,23 +44,8 @@ public class MixinBlockRenderer {
     private void vs$captureFlags(BlockRenderContext ctx, ChunkModelBuilder builder, Vec3 origin,
                                  Material material, BakedQuadView quad, int[] colors, QuadLightData light,
                                  CallbackInfo ci) {
-        boolean anyShipFeature = VSGameConfig.CLIENT.getDynamicShipBiomeTinting()
-                || VSGameConfig.CLIENT.getDynamicShipLighting()
-                || VSGameConfig.CLIENT.getBetterVanillaShipShading();
-        boolean worldFromShip = VSGameConfig.CLIENT.isShipToWorldShaderEnabled();
-        if (!anyShipFeature && !worldFromShip) {
-            vs$shouldPack = false;
-            return;
-        }
-        if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) {
-            vs$shouldPack = false;
-            return;
-        }
-        boolean inShipyard = VsVertexFlagPacker.isShipyardBlock(ctx.pos());
-        // Pack for shipyard blocks when any ship feature is on, and for world
-        // blocks when ship-to-world lighting is on (the world FSH decodes the
-        // face slot to get an exact world normal for AO sampling).
-        vs$shouldPack = (inShipyard && anyShipFeature) || (!inShipyard && worldFromShip);
+        final boolean inShipyard = VsVertexFlagPacker.isShipyardBlock(ctx.pos());
+        vs$shouldPack = SodiumCompat.shouldPackVertexColor(inShipyard);
         if (!vs$shouldPack) return;
         // World blocks always get resolverType=0 — biome tinting on world
         // chunks goes through sodium's stock BlockColors path (already baked

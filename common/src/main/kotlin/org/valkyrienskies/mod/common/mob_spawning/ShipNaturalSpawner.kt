@@ -52,6 +52,8 @@ object ShipNaturalSpawner {
         spawnPassive: Boolean
     ) {
         if (!VSGameConfig.SERVER.allowMobSpawns) return
+        val ships = level.shipObjectWorld.loadedShips
+        if (ships.isEmpty()) return
 
         val invoker = spawnState as NaturalSpawnerSpawnStateInvoker
         val chunkPos = chunk.pos
@@ -93,7 +95,7 @@ object ShipNaturalSpawner {
         val spawnInterval = VSGameConfig.SERVER.Performance.shipMobSpawnIntervalTicks
         val gameTime = level.gameTime
 
-        for (ship in level.shipObjectWorld.loadedShips.getIntersecting(column, level.dimensionId)) {
+        for (ship in ships.getIntersecting(column, level.dimensionId)) {
             if (spawnInterval > 1 &&
                 Math.floorMod(gameTime + ship.id, spawnInterval.toLong()) != 0L
             ) continue
@@ -135,8 +137,8 @@ object ShipNaturalSpawner {
         val shipyardX = Math.floor(shipyardSeed.x).toInt()
         val shipyardZ = Math.floor(shipyardSeed.z).toInt()
 
-        if (shipyardX < shipAABB.minX() || shipyardX > shipAABB.maxX()
-            || shipyardZ < shipAABB.minZ() || shipyardZ > shipAABB.maxZ()
+        if (shipyardX < shipAABB.minX() || shipyardX >= shipAABB.maxX()
+            || shipyardZ < shipAABB.minZ() || shipyardZ >= shipAABB.maxZ()
         ) return
 
         if (level.chunkSource.getChunkNow(shipyardX shr 4, shipyardZ shr 4) == null) return
@@ -175,8 +177,8 @@ object ShipNaturalSpawner {
                     spawnX += random.nextInt(6) - random.nextInt(6)
                     spawnZ += random.nextInt(6) - random.nextInt(6)
 
-                    if (spawnX < shipAABB.minX() || spawnX > shipAABB.maxX()
-                        || spawnZ < shipAABB.minZ() || spawnZ > shipAABB.maxZ()
+                    if (spawnX < shipAABB.minX() || spawnX >= shipAABB.maxX()
+                        || spawnZ < shipAABB.minZ() || spawnZ >= shipAABB.maxZ()
                     ) continue@groupLoop
                     if (level.chunkSource.getChunkNow(spawnX shr 4, spawnZ shr 4) == null) continue@groupLoop
 

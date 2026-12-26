@@ -394,6 +394,9 @@ class RetainedFluidBlockInteractions {
 
         @JvmStatic fun onBlockChanged(level: Level, pos: BlockPos, previous: BlockState, current: BlockState) {
             if (level !is ServerLevel) return
+            val provider = level.server as? IShipObjectWorldServerProvider ?: return
+            val manager = provider.fluidBlockInteractions ?: return
+            val bodyId = level.getShipManagingPos(pos)?.id ?: return
             val farmland = isDryFarmland(previous) && !isDryFarmland(current)
             val wasReaction = RetainedWaterReactions.acceptsWater(previous)
             val isReaction = RetainedWaterReactions.acceptsWater(current)
@@ -403,9 +406,6 @@ class RetainedFluidBlockInteractions {
             val sponge = previous.`is`(Blocks.SPONGE) && !current.`is`(Blocks.SPONGE)
             val solidifiedCellChanged = previous.isAir && !current.isAir
             if (!farmland && !reaction && !newReaction && !sponge && !solidifiedCellChanged) return
-            val provider = level.server as? IShipObjectWorldServerProvider ?: return
-            val manager = provider.fluidBlockInteractions ?: return
-            val bodyId = level.getShipManagingPos(pos)?.id ?: return
             if (solidifiedCellChanged) for (kind in Solidification.entries) {
                 manager.targets[Target(level.dimensionId, bodyId, pos.x, pos.y, pos.z, solidification = kind)]
                     ?.let { manager.invalidated.add(it) }

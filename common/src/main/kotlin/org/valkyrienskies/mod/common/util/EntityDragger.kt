@@ -26,6 +26,7 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.api.toMinecraft
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.core.api.bodies.properties.BodyTransform
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece
 import org.valkyrienskies.mod.util.BugFixUtil
 import org.valkyrienskies.mod.mixinducks.server.ShipMovementListener
@@ -42,6 +43,8 @@ object EntityDragger {
     fun dragEntitiesWithShips(entities: Iterable<Entity>, preTick: Boolean = false) {
         for (entity in entities) {
             val info = (entity as? IEntityDraggingInformationProvider)?.draggingInformation ?: continue
+            val lastSupport = info.sneakingSupport
+            info.sneakingSupport = null
             info.presentedDragShip = null
             info.sweptContactTime = Double.NaN
             info.presentedPiece = null
@@ -127,11 +130,16 @@ object EntityDragger {
                     (entity.onGround() || entity.fallDistance < entity.maxUpStep()) &&
                     !entity.abilities.flying && !entity.noPhysics && entity.deltaMovement.y <= 0.0 && movement.isFinite
                 ) {
-                    movement = keepSneakingPlayerOnShip(entity, ship, movement, previous, piece)
+                    if (piece == null) info.sneakingSupport = ship.transform
+                    movement = keepSneakingPlayerOnShip(entity, ship, movement, previous, piece, lastSupport)
                 }
                 if (movement.isFinite) {
-                    val collision = if (entity.noPhysics) null else
+                    val collision = if (entity.noPhysics) null else try {
+                        info.dragStartTransform = previousToLocal
                         EntityShipCollisionUtils.adjustShipDraggingMovement(entity, ship.id, movement, piece)
+                    } finally {
+                        info.dragStartTransform = null
+                    }
                     val clipped = collision?.movement ?: movement
                     entity.setPos(entity.x + clipped.x(), entity.y + clipped.y(), entity.z + clipped.z())
                     val controllingPlayer = (entity as? ServerPlayer) ?: (entity.controllingPassenger as? ServerPlayer)
@@ -179,27 +187,30 @@ object EntityDragger {
             info.finishTick()
         }
     }
-    private fun keepSneakingPlayerOnShip(player: Player, ship: Ship, movement: Vector3dc,
-        oldPiece: ShipPhysicalPiece?, newPiece: ShipPhysicalPiece?): Vector3dc {
-        val previous = ship.prevTickTransform
+    internal fun keepSneakingPlayerOnShip(player: Player, ship: Ship, movement: Vector3dc,
+        oldPiece: ShipPhysicalPiece?, newPiece: ShipPhysicalPiece?, lastSupport: BodyTransform?): Vector3dc {
+        var previous: BodyTransform = ship.prevTickTransform
         val current = ship.transform
+        val stepHeight = player.maxUpStep().toDouble()
+        fun sameFootprint(frame: BodyTransform) = frame.rotation == current.rotation && frame.scaling == current.scaling
+
         // Translation preserves the footprint exactly. Only changing orientation
         // or scale needs another support check after vanilla's movement check.
-        if (oldPiece == null && newPiece == null && previous.shipToWorldRotation == current.shipToWorldRotation &&
-            previous.shipToWorldScaling == current.shipToWorldScaling
-        ) {
-            return movement
+        if (oldPiece == null && newPiece == null && sameFootprint(previous)) {
+            if (lastSupport == null || sameFootprint(lastSupport)) return movement
+            val carry = ShipDraggingMath.movement(player.position().toJOML(), lastSupport.toModel, current.toWorld)
+            if (!carry.isFinite || carry.distanceSquared(movement) > stepHeight * stepHeight) return movement
+            previous = lastSupport
         }
         val box = player.boundingBox
-        val oldBounds = box.inflate(0.0, 0.05, 0.0).expandTowards(0.0, -player.maxUpStep().toDouble(), 0.0)
-            .toJOML().transform(oldPiece?.worldToShip ?: previous.worldToShip)
-        val nextBounds = box.move(movement.toMinecraft()).expandTowards(0.0, -player.maxUpStep().toDouble(), 0.0)
+        val oldBounds = box.inflate(0.0, 0.05, 0.0).expandTowards(0.0, -stepHeight, 0.0)
+            .toJOML().transform(oldPiece?.worldToShip ?: previous.toModel)
+        val nextBounds = box.move(movement.toMinecraft()).expandTowards(0.0, -stepHeight, 0.0)
             .toJOML().transform(newPiece?.worldToShip ?: current.worldToShip)
-        val localBounds = AABBd(oldBounds).union(nextBounds).toMinecraft()
-        if (BugFixUtil.isCollisionBoxTooBig(localBounds)) {
-            return movement
-        }
-        val support = ShipSneakingDrag(oldPiece?.shipToWorld ?: previous.shipToWorld, newPiece?.shipToWorld ?: current.shipToWorld)
+        val localBounds = BugFixUtil.shipCollisionBounds(
+            AABBd(oldBounds).union(nextBounds).toMinecraft(), ship.shipAABB
+        ) ?: return movement
+        val support = ShipSneakingDrag(oldPiece?.shipToWorld ?: previous.toWorld, newPiece?.shipToWorld ?: current.shipToWorld)
         // One bounded shape scan on the carrying ship, shared by all fallback candidates.
         for (shape in player.level().getBlockCollisions(player, localBounds)) {
             if (oldPiece == null && newPiece == null) shape.forAllBoxes(support::addBox)
@@ -210,7 +221,7 @@ object EntityDragger {
                 support.addClipped(ClippedShipBox.clip(block, before), ClippedShipBox.clip(block, after))
             }
         }
-        val corrected = support.adjustDrag(box.toJOML(), movement, player.maxUpStep().toDouble())
+        val corrected = support.adjustDrag(box.toJOML(), movement, stepHeight)
         // Do not introduce a correction into stationary world blocks.
         return if (corrected === movement || player.level().noCollision(player, box.move(corrected.toMinecraft()))) {
             corrected
@@ -235,13 +246,13 @@ object EntityDragger {
      * Checks if the entity is a ServerPlayer and has a [serverRelativePlayerPosition] set. If it does, returns that, which is in ship space; otherwise, returns worldspace eye position.
      */
     fun Entity.serversideEyePosition(): Vec3 {
-        if (this is IEntityDraggingInformationProvider && this.draggingInformation.isEntityBeingDraggedByAShip()) {
-            if (this.draggingInformation.bestRelativeEntityPosition() != null) {
-                return this.draggingInformation.bestRelativeEntityPosition()!!.add(0.0, this.getEyeHeight(pose).toDouble(), 0.0,
-                    Vector3d())!!.toMinecraft()
-            }
-        }
-        return this.eyePosition
+        if (this !is IEntityDraggingInformationProvider) return eyePosition
+        val info = draggingInformation
+        if (!info.isEntityBeingDraggedByAShip()) return eyePosition
+        val feet = info.bestRelativeEntityPosition() ?: return eyePosition
+        val ship = info.lastShipStoodOn?.let { level().allShips.getById(it) } ?: return eyePosition
+        return info.worldToSupport(ship).transformDirection(0.0, eyeHeight.toDouble(), 0.0, Vector3d())
+            .add(feet).toMinecraft()
     }
 
     /**
@@ -324,9 +335,12 @@ object EntityDragger {
     private fun sweepPart(level: Level, ship: Ship, part: Part, candidates: MutableList<Entity>) {
         val shift = part.previous.transformPosition(part.pivot, Vector3d()).distance(part.current.transformPosition(part.pivot, Vector3d()))
         val turn = turn(part)
-        if (shift + turn * part.reach < MOVED_EPSILON) return
+        val travel = shift + turn * part.reach
+        if (!travel.isFinite() || travel < MOVED_EPSILON) return
         // A hull that moved far in one step can pass an entity that neither its old nor its new box holds
-        val area = part.box.toMinecraft().minmax(part.previousBox.toMinecraft()).inflate(turnBulge(part))
+        val area = BugFixUtil.sweepQueryBounds(
+            part.box.toMinecraft().minmax(part.previousBox.toMinecraft()).inflate(part.reach * (1.0 - cos(turn / 2.0)))
+        ) ?: return
         // Per metre from the turn's centre, the most an arc bows away from the straight way between two points a quarter of it apart
         val bow = 1.0 - cos(turn / 8.0)
         val centre = part.current.transformPosition(part.pivot, Vector3d())
@@ -371,7 +385,7 @@ object EntityDragger {
             info.sweptBy = ship.id
             info.sweptPiece = part.piece
             info.ticksSinceSwept = 0
-            info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()))
+            info.sweptElasticity = contactElasticity(entity, part.current.invert(Matrix4d()), ship)
             val normal = (if (depth > 0.0) inside else Vector3d(movement)).normalize()
             val contact = contactPoint(entity, normal)
             // A carried entity's motion is its own on the ship that carries it
@@ -477,9 +491,6 @@ object EntityDragger {
     private fun turn(part: Part) = part.previous.getUnnormalizedRotation(Quaterniond()).normalize()
         .difference(part.current.getUnnormalizedRotation(Quaterniond()).normalize(), Quaterniond()).angle().let { minOf(it, 2.0 * PI - it) }
 
-    /** How far a part turning this tick bulges past the boxes of its two poses, between them. */
-    private fun turnBulge(part: Part) = part.reach * (1.0 - cos(turn(part) / 2.0))
-
     /**
      * The share of this tick left after a hull that passed [box] first met it, or 0 if it never did. [box] moved by
      * [along] a share is the entity's place against the hull as it stood that share of the tick ago, so larger shares
@@ -537,9 +548,12 @@ object EntityDragger {
         entity.hasImpulse = true
     }
 
-    fun contactElasticity(entity: Entity, worldToShip: Matrix4dc): Double {
+    @JvmOverloads
+    fun contactElasticity(entity: Entity, worldToShip: Matrix4dc, ship: Ship? = null): Double {
         val level = entity.level()
-        val local = entity.boundingBox.inflate(TOUCH_MARGIN).toJOML().transform(worldToShip)
+        val local = BugFixUtil.shipCollisionBounds(
+            entity.boundingBox.inflate(TOUCH_MARGIN).toJOML().transform(worldToShip), ship?.shipAABB
+        ) ?: return 0.0
         var elasticity = 0.0
         for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
             Mth.floor(local.maxX), Mth.floor(local.maxY), Mth.floor(local.maxZ))) {

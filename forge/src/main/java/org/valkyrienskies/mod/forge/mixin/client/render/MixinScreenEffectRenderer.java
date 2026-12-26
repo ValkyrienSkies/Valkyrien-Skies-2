@@ -11,10 +11,22 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.valkyrienskies.core.api.ships.ClientShip;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
+import org.valkyrienskies.mod.common.VSGameUtilsKt;
 
 @Mixin(ScreenEffectRenderer.class)
 public class MixinScreenEffectRenderer {
+
+    @Inject(method = "getOverlayBlock", at = @At("HEAD"), cancellable = true, remap = false)
+    private static void viewBlockingWhileMounted(Player player, CallbackInfoReturnable<Pair<BlockState, BlockPos>> cir) {
+        if (player.level() instanceof ClientLevel level
+            && VSGameUtilsKt.getShipMountedTo(player) instanceof ClientShip ship) {
+            final BlockPos pos = VSClientGameUtils.mountedViewBlockingBlock(level, player, ship);
+            cir.setReturnValue(pos == null ? null : Pair.of(level.getBlockState(pos), pos));
+        }
+    }
+
     @Inject(
         method = "getOverlayBlock",
         at = @At(value = "INVOKE",

@@ -8,13 +8,13 @@ import net.minecraft.world.entity.projectile.AbstractArrow
 import net.minecraft.world.entity.projectile.AbstractHurtingProjectile
 import net.minecraft.world.entity.projectile.Projectile
 import net.minecraft.world.entity.projectile.ProjectileUtil
+import net.minecraft.world.entity.vehicle.MinecartFurnace
 import org.joml.Vector3d
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.util.component1
 import org.valkyrienskies.core.util.component2
 import org.valkyrienskies.core.util.component3
-import org.valkyrienskies.mod.common.applyShipVelocity
 import org.valkyrienskies.mod.common.getShipManaging
 import org.valkyrienskies.mod.common.isBlockInShipyard
 import org.valkyrienskies.mod.common.toWorldCoordinates
@@ -22,6 +22,7 @@ import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
+import org.valkyrienskies.mod.mixinducks.feature.thrown_velocity.ProjectileLaunch
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
@@ -87,8 +88,13 @@ object WorldEntityHandler : VSEntityHandler {
         val entityVelocity = ship.transform.shipToWorldRotation.transform(entity.deltaMovement.toJOML())
 
         entity.deltaMovement = entityVelocity.toMinecraft()
+        if (entity is MinecartFurnace) {
+            val push = ship.transform.shipToWorldRotation.transform(Vector3d(entity.xPush, 0.0, entity.zPush))
+            entity.xPush = push.x
+            entity.zPush = push.z
+        }
         if (entity is Projectile) {
-            entity.applyShipVelocity(ship)
+            (entity as ProjectileLaunch).`vs$launchFromShip`(ship)
         } else {
             (entity as IEntityDraggingInformationProvider).`vs$dragImmediately`(ship)
         }

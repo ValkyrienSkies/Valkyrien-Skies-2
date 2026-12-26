@@ -39,6 +39,7 @@ import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.mod.common.getShipsIntersecting
 import org.valkyrienskies.mod.common.getRenderShipsIntersecting
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.compat.powergrid.PowerGridWire
 
 class ShipRaycastTest {
     companion object {
@@ -53,7 +54,7 @@ class ShipRaycastTest {
     private var loaded = true
 
     @BeforeEach fun setup() {
-        mockkStatic("org.valkyrienskies.mod.common.VSGameUtilsKt")
+        mockkStatic(Level::squaredDistanceToUseHit)
         stubLevel()
     }
 
@@ -216,12 +217,39 @@ class ShipRaycastTest {
         assertEquals(121.0, hit.location.x, 1e-8)
     }
 
+    @Test fun `overhanging ship outlines preserve local hits and cannot hide a closer target`() {
+        val client = mockk<ClientLevel>(relaxed = true)
+        level = client
+        stubLevel(mockk<ClientChunkCache>())
+        val from = Vec3(100.5, 1.25, 4.0)
+        val to = Vec3(100.5, 1.25, -2.0)
+        val pos = BlockPos(15, 0, 0)
+        val local = BlockHitResult(Vec3(15.5, 1.25, 1.0), Direction.SOUTH, pos, false)
+        every { level.getShipsIntersecting(any<AABBdc>()) } answers {
+            if (secondArg<AABBdc>().intersectsAABB(AABBd(ship.worldAABB))) listOf(ship) else emptyList()
+        }
+
+        val hit = client.clipShipOutlines(from, to, null) { a, b ->
+            assertEquals(15.5, a.x)
+            assertEquals(15.5, b.x)
+            local
+        }
+        assertNotNull(hit)
+        assertEquals(Vec3(100.5, 1.25, 1.0), hit!!.location)
+        assertSame(local, client.blockHitForUse(hit))
+        val wall = BlockHitResult(Vec3(100.5, 1.25, 2.0), Direction.SOUTH, BlockPos(100, 1, 1), false)
+        assertNull(client.clipShipOutlines(from, to, wall) { _, _ -> local })
+        assertNull(client.clipShipOutlines(from, to, null) { _, _ -> null })
+    }
+
     @Test fun `client entity picks use rendered bounds and return a world hit`() {
         val client = mockk<ClientLevel>(relaxed = true)
         val ship = mockk<ClientShip>()
         val shooter = mockk<Entity>(relaxed = true)
         val target = mockk<Entity>(relaxed = true)
-        val filter = Predicate<Entity> { true }
+        val wire = mockk<Entity>(moreInterfaces = arrayOf(PowerGridWire::class))
+        every { wire.isSpectator } returns false
+        val filter = Predicate<Entity> { it === target }
         every { client.isClientSide() } returns true
         every { client.getRenderShipsIntersecting(any()) } returns listOf(ship)
         every { (client as Level).allShips.getSplitPieces(1L) } returns emptyList()
@@ -233,8 +261,11 @@ class ShipRaycastTest {
         every { target.pickRadius } returns 0f
         every { target.rootVehicle } returns target
         every { shooter.rootVehicle } returns shooter
-        every { client.getEntities(shooter, any(), filter) } answers {
-            if (secondArg<AABB>().contains(15.5, 0.5, 0.5)) listOf(target) else emptyList()
+        every { client.getEntities(shooter, any(), any<Predicate<Entity>>()) } answers {
+            val query = thirdArg<Predicate<Entity>>()
+            assertTrue(query.test(wire))
+            assertFalse(query.test(shooter))
+            if (secondArg<AABB>().contains(15.5, 0.5, 0.5) && query.test(target)) listOf(target) else emptyList()
         }
         val from = Vec3(125.0, 0.5, 0.5)
         val to = Vec3(116.0, 0.5, 0.5)

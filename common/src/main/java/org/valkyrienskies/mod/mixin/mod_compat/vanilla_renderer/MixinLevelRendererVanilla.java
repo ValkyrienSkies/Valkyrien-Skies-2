@@ -34,7 +34,9 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Matrix4d;
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
@@ -78,8 +80,11 @@ import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
 import org.valkyrienskies.mod.compat.VSRenderer;
+import org.valkyrienskies.mod.compat.lod.LodCompat;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 import org.valkyrienskies.mod.mixinducks.client.render.IVSViewAreaMethods;
+import org.valkyrienskies.mod.mixin.accessors.client.render.LightTextureAccessor;
+import org.valkyrienskies.mod.mixin.accessors.client.render.ViewAreaAccessor;
 import org.valkyrienskies.mod.mixin.mod_compat.optifine.RenderChunkInfoAccessorOptifine;
 import org.valkyrienskies.mod.mixinducks.mod_compat.vanilla_renderer.LevelRendererDuck;
 import org.valkyrienskies.mod.mixinducks.client.render.LevelRendererVanillaDuck;
@@ -143,11 +148,54 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     @Unique
     private boolean vs$renderableLayerCachesDirty = true;
     @Unique
+    private long vs$lastCompiledChunkSignature = Long.MIN_VALUE;
+    @Unique
+    private int vs$lastCompiledChunkCount = -1;
+    @Unique
     private int vs$shipSectionCacheGeneration = 1;
     // Most recent culling frustum, captured in postApplyFrustum, used for whole-ship culling of
     // BATCHED ships in the batched draw pass (redirectRenderChunkLayer has no frustum param).
     @Unique
     private Frustum vs$lastFrustum = null;
+    @Unique
+    private final WeakHashMap<ShaderInstance, LodCompat.ShipShaderUniforms> vs$lodShaderUniforms = new WeakHashMap<>();
+    @Unique
+    private final WeakHashMap<ShaderInstance, Integer> vs$disableShadeUniforms = new WeakHashMap<>();
+    @Unique
+    private final PoseStack vs$deferredPoseStack = new PoseStack();
+    @Unique
+    private double vs$deferredCamX, vs$deferredCamY, vs$deferredCamZ;
+    @Unique
+    private boolean vs$deferredPoseCaptured = false;
+    @Unique
+    private boolean vs$hasDeferredVanillaShips = false;
+    @Unique
+    private boolean vs$deferredVanillaShipsDrawn = false;
+    @Unique
+    private boolean vs$deferredLodDepthAvailable = false;
+    @Unique
+    private double vs$deferredLodNearClipSq = Double.POSITIVE_INFINITY;
+    @Unique
+    private double vs$deferredOverpaintSq = Double.POSITIVE_INFINITY;
+    @Unique
+    private final float[] vs$shipFog = new float[2];
+    @Unique
+    private boolean vs$shipFogFrameReady = false;
+    @Unique
+    private float vs$shipFogInputStart = Float.NaN;
+    @Unique
+    private float vs$shipFogInputEnd = Float.NaN;
+
+    @Unique
+    private void vs$resetLodFrameState() {
+        this.vs$deferredPoseCaptured = false;
+        this.vs$hasDeferredVanillaShips = false;
+        this.vs$deferredVanillaShipsDrawn = false;
+        this.vs$deferredLodDepthAvailable = false;
+        this.vs$deferredLodNearClipSq = Double.POSITIVE_INFINITY;
+        this.vs$deferredOverpaintSq = Double.POSITIVE_INFINITY;
+        this.vs$shipFogFrameReady = false;
+    }
 
     @Unique
     private static long vs$quantizeRenderCoord(final double value) {
@@ -287,6 +335,7 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         final boolean renderBlockOutline, final Camera camera, final GameRenderer gameRenderer,
         final LightTexture lightTexture, final Matrix4f projectionMatrix, final CallbackInfo ci) {
         this.vs$emittedShipsStartRenderingThisFrame = false;
+        this.vs$resetLodFrameState();
     }
 
     @Inject(
@@ -339,16 +388,31 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     @Inject(method = "allChanged", at = @At("HEAD"))
     private void vs$freeBatchedBuffersOnAllChanged(final CallbackInfo ci) {
         ShipBatchRenderer.INSTANCE.freeAll();
+        vs$clearShipRenderState();
+    }
+
+    @Inject(method = "setLevel", at = @At("HEAD"))
+    private void vs$detachShipChunks(final ClientLevel next, final CallbackInfo ci) {
+        if (next == null) vs$clearShipRenderState();
+    }
+
+    @Unique
+    private void vs$clearShipRenderState() {
         shipRenderChunks.clear();
         vs$shipSectionCaches.clear();
         vs$clearRenderableChunkCaches();
         vs$visibileShipChunks = new BlockPos2ByteOpenHashMap();
         vs$shipChunkVisibilityDirty = true;
         vs$renderableLayerCachesDirty = true;
+        vs$lastCompiledChunkSignature = Long.MIN_VALUE;
+        vs$lastCompiledChunkCount = -1;
         vs$lastShipFrustumTailCount = 0;
         vs$lastShipVisibilitySignature = Long.MIN_VALUE;
         vs$lastSetupShipVisibilitySignature = Long.MIN_VALUE;
         vs$lastFrustum = null;
+        vs$lodShaderUniforms.clear();
+        vs$disableShadeUniforms.clear();
+        vs$resetLodFrameState();
         needsFrustumUpdate.set(true);
     }
 
@@ -498,6 +562,17 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     }
 
     @Override
+    public @Nullable Object vs$worldGeometry(final int x, final int y, final int z) {
+        if (viewArea == null) return null;
+        final BlockPos origin = new BlockPos(x << 4, y << 4, z << 4);
+        if (vs$lastFrustum != null && !vs$lastFrustum.isVisible(new AABB(origin, origin.offset(16, 16, 16)))) return null;
+        final var chunk = ((ViewAreaAccessor) viewArea).callGetRenderChunkAt(origin);
+        if (chunk == null || !origin.equals(chunk.getOrigin())) return null;
+        final var geometry = chunk.getCompiledChunk();
+        return geometry.hasNoRenderableLayers() ? null : geometry;
+    }
+
+    @Override
     public boolean vs$isShipChunkVisible(final int chunkX, final int sectionY, final int chunkZ) {
         return vs$visibileShipChunks.contains(chunkX, sectionY, chunkZ);
     }
@@ -530,6 +605,7 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
 
         ShipBatchRenderer.INSTANCE.drawLayer(renderType, poseStack, camX, camY, camZ, matrix4f,
             this.vs$lastFrustum);
+        vs$prepareVanillaLodFrame(poseStack, camX, camY, camZ);
 
         if (renderType == RenderType.solid() && ShipRenderViews.hasOverlayListeners()) {
             ShipRenderViews.recordNativeTerrain(poseStack, matrix4f, camX, camY, camZ, (target, ship, terrain) -> {
@@ -539,6 +615,56 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
                 return target.render(terrain, ship.getRenderAABB(), () -> VanillaShipMask.draw(shader, terrain, ship, sections));
             });
         }
+        vs$drawVanillaShipLayer(receiver, renderType, poseStack, camX, camY, camZ, matrix4f, false);
+    }
+
+    @Unique
+    private void vs$prepareVanillaLodFrame(final PoseStack poseStack, final double camX, final double camY,
+        final double camZ) {
+        if (this.vs$deferredPoseCaptured) {
+            return;
+        }
+        this.vs$deferredPoseCaptured = true;
+        this.vs$deferredPoseStack.last().pose().set(poseStack.last().pose());
+        this.vs$deferredPoseStack.last().normal().set(poseStack.last().normal());
+        this.vs$deferredCamX = camX;
+        this.vs$deferredCamY = camY;
+        this.vs$deferredCamZ = camZ;
+
+        final boolean lodDepthAvailable = LodCompat.isDepthAvailableThisFrame();
+        final float lodNearClip = lodDepthAvailable
+            ? Math.max(0.0f, LodCompat.nearClipDistanceBlocks() - 2.0f)
+            : Float.POSITIVE_INFINITY;
+        this.vs$deferredLodDepthAvailable = lodDepthAvailable;
+        this.vs$deferredLodNearClipSq = Float.isFinite(lodNearClip)
+            ? (double) lodNearClip * lodNearClip
+            : Double.POSITIVE_INFINITY;
+        final float overpaint = LodCompat.overpaintDistanceBlocks();
+        this.vs$deferredOverpaintSq = Float.isFinite(overpaint)
+            ? (double) overpaint * overpaint
+            : Double.POSITIVE_INFINITY;
+    }
+
+    @Unique
+    private void vs$updateShipFog() {
+        final float start = RenderSystem.getShaderFogStart();
+        final float end = RenderSystem.getShaderFogEnd();
+        if (this.vs$shipFogFrameReady && start == this.vs$shipFogInputStart && end == this.vs$shipFogInputEnd) {
+            return;
+        }
+        this.vs$shipFogFrameReady = true;
+        this.vs$shipFogInputStart = start;
+        this.vs$shipFogInputEnd = end;
+        this.vs$shipFog[0] = start;
+        this.vs$shipFog[1] = end;
+        LodCompat.adjustShipFog(this.vs$shipFog);
+    }
+
+    @Unique
+    private void vs$drawVanillaShipLayer(final LevelRenderer receiver, final RenderType renderType,
+        final PoseStack poseStack, final double camX, final double camY, final double camZ, final Matrix4f matrix4f,
+        final boolean deferredPass) {
+        vs$syncRenderableChunkCachesIfCompiledChanged();
         if (this.vs$renderableLayerCachesDirty) {
             vs$rebuildRenderableChunkCaches();
         }
@@ -570,6 +696,22 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
             for (int i = 0; i < Math.max(1, pieces.size()); i++) {
                 final var piece = pieces.isEmpty() ? null : ShipPieceRenderFrames.rendered(pieces.get(i));
                 if (piece != null && vs$lastFrustum != null && !vs$lastFrustum.isVisible(VectorConversionsMCKt.toMinecraft(piece.getWorldBounds()))) continue;
+                final AABBdc worldAABB = piece == null ? ship.getRenderAABB() : piece.getWorldBounds();
+                if (!ShipRenderViews.isWithinShipRenderDistance(worldAABB, camX, camY, camZ)) continue;
+                final double farthestSq =
+                    this.vs$deferredOverpaintSq != Double.POSITIVE_INFINITY || this.vs$deferredLodNearClipSq != Double.POSITIVE_INFINITY
+                        ? VSClientGameUtils.farthestCornerDistanceSq(worldAABB, camX, camY, camZ)
+                        : 0.0;
+                final boolean deferred =
+                    this.vs$deferredOverpaintSq != Double.POSITIVE_INFINITY && farthestSq > this.vs$deferredOverpaintSq;
+                if (deferred && !deferredPass) {
+                    this.vs$hasDeferredVanillaShips = true;
+                    continue;
+                }
+                if (deferred != deferredPass) continue;
+                final boolean lodOcclusion =
+                    this.vs$deferredLodDepthAvailable && (deferred || farthestSq > this.vs$deferredLodNearClipSq);
+
                 final Vector3dc camera = (piece == null ? ship.getRenderTransform().getWorldToShip() : piece.getWorldToShip()).transformPosition(new Vector3d(camX, camY, camZ));
                 poseStack.pushPose();
                 try {
@@ -582,10 +724,10 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
                     if (translucent && materials != null && materials.getBlended()) {
                         for (final RenderType source : RenderType.chunkBufferLayers()) {
                             if (source == RenderType.tripwire() || source == renderType) continue;
-                            vs$drawShipSections(receiver, ship, source, renderType, materials, piece, camera, poseStack, matrix4f, camX, camY, camZ);
+                            vs$drawShipSections(receiver, ship, source, renderType, materials, piece, camera, poseStack, matrix4f, camX, camY, camZ, lodOcclusion);
                         }
                     }
-                    vs$drawShipSections(receiver, ship, renderType, renderType, materials, piece, camera, poseStack, matrix4f, camX, camY, camZ);
+                    vs$drawShipSections(receiver, ship, renderType, renderType, materials, piece, camera, poseStack, matrix4f, camX, camY, camZ, lodOcclusion);
                 } finally {
                     poseStack.popPose();
                 }
@@ -596,27 +738,53 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
     @Unique
     private void vs$drawShipSections(final LevelRenderer receiver, final ClientShip ship, final RenderType source,
         final RenderType pass, final ShipMaterialStack materials, final ShipPhysicalPiece piece, final Vector3dc camera, final PoseStack poseStack,
-        final Matrix4f projection, final double camX, final double camY, final double camZ) {
+        final Matrix4f projection, final double camX, final double camY, final double camZ, final boolean lodOcclusion) {
         final var chunks = vs$getRenderableChunkMap(source).get(ship);
         if (chunks == null || chunks.isEmpty()) return;
         final var event = new VSGameEvents.ShipRenderEvent(receiver, source, poseStack, camX, camY, camZ, projection, ship, chunks);
         VSGameEvents.INSTANCE.getRenderShip().emit(event);
         RenderSystem.setShaderTexture(2, 0);
-        renderChunkLayer(source, pass, materials, ship, poseStack, camera.x(), camera.y(), camera.z(), projection, chunks, piece, camX, camY, camZ);
+        renderChunkLayer(source, pass, materials, ship, poseStack, camera.x(), camera.y(), camera.z(), projection, chunks, piece, camX, camY, camZ, lodOcclusion);
         VSGameEvents.INSTANCE.getPostRenderShip().emit(event);
+    }
+
+    @Unique
+    private void vs$syncRenderableChunkCachesIfCompiledChanged() {
+        if (this.vs$renderableLayerCachesDirty) {
+            return;
+        }
+        long sig = 0L;
+        int count = 0;
+        for (final ObjectList<RenderChunkInfo> chunks : shipRenderChunks.values()) {
+            for (int i = 0; i < chunks.size(); i++) {
+                final ChunkRenderDispatcher.RenderChunk renderChunk =
+                    ((RenderChunkInfoAccessor) chunks.get(i)).getChunk();
+                sig = 31L * sig + System.identityHashCode(renderChunk.getCompiledChunk());
+                count++;
+            }
+        }
+        if (count != this.vs$lastCompiledChunkCount || sig != this.vs$lastCompiledChunkSignature) {
+            this.vs$renderableLayerCachesDirty = true;
+        }
     }
 
     @Unique
     private void vs$rebuildRenderableChunkCaches() {
         vs$clearRenderableChunkCaches();
+        final long[] sig = {0L};
+        final int[] count = {0};
         shipRenderChunks.forEach((ship, chunks) -> {
             for (int i = 0; i < chunks.size(); i++) {
                 final RenderChunkInfo chunkInfo = chunks.get(i);
                 final ChunkRenderDispatcher.RenderChunk renderChunk =
                     ((RenderChunkInfoAccessor) chunkInfo).getChunk();
+                sig[0] = 31L * sig[0] + System.identityHashCode(renderChunk.getCompiledChunk());
+                count[0]++;
                 vs$appendToLayerCaches(ship, chunkInfo, renderChunk);
             }
         });
+        this.vs$lastCompiledChunkSignature = sig[0];
+        this.vs$lastCompiledChunkCount = count[0];
         this.vs$renderableLayerCachesDirty = false;
     }
 
@@ -663,88 +831,101 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         final ClientShip ship, final PoseStack poseStack, final double d,
         final double e, final double f,
         final Matrix4f matrix4f, final ObjectList<RenderChunkInfo> chunksToRender, final ShipPhysicalPiece piece,
-        final double camX, final double camY, final double camZ) {
+        final double camX, final double camY, final double camZ, final boolean lodOcclusion) {
         RenderSystem.assertOnRenderThread();
         final boolean blended = materials != null && materials.getBlended();
         final boolean depthWrite = blended && GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
         pass.setupRenderState();
-        this.minecraft.getProfiler().push("filterempty");
-        this.minecraft.getProfiler().popPush(() -> {
-            return "render_" + renderType;
-        });
-        boolean bl = renderType != RenderType.translucent();
-        final ListIterator objectListIterator = chunksToRender.listIterator(bl ? 0 : chunksToRender.size());
-
-        // Use custom shader for existing render types
-        ShaderInstance shaderInstance = materials == null && piece == null ? null : VSRenderTypes.Companion.getShipMaterialShader();
-        if (shaderInstance == null && VSGameConfig.CLIENT.getBetterVanillaShipShading()) {
-            ShaderInstance shipShader = VSRenderTypes.Companion.shipShaderFor(renderType);
-            if (shipShader != null) shaderInstance = shipShader;
-        }
-        if (shaderInstance == null) shaderInstance = RenderSystem.getShader();
-
-        for(int k = 0; k < 12; ++k) {
-            int l = RenderSystem.getShaderTexture(k);
-            shaderInstance.setSampler("Sampler" + k, l);
-        }
-
-        if (shaderInstance.MODEL_VIEW_MATRIX != null) {
-            shaderInstance.MODEL_VIEW_MATRIX.set(poseStack.last().pose());
-        }
-
-        if (shaderInstance.PROJECTION_MATRIX != null) {
-            shaderInstance.PROJECTION_MATRIX.set(matrix4f);
-        }
-
-        // Custom
-        if (shaderInstance.INVERSE_VIEW_ROTATION_MATRIX != null) {
-            shaderInstance.INVERSE_VIEW_ROTATION_MATRIX.set(RenderSystem.getInverseViewRotationMatrix());
-        }
-
-        if (shaderInstance.COLOR_MODULATOR != null) {
-            shaderInstance.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
-        }
-
-        if (shaderInstance.FOG_START != null) {
-            shaderInstance.FOG_START.set(RenderSystem.getShaderFogStart());
-        }
-
-        if (shaderInstance.FOG_END != null) {
-            shaderInstance.FOG_END.set(RenderSystem.getShaderFogEnd());
-        }
-
-        if (shaderInstance.FOG_COLOR != null) {
-            shaderInstance.FOG_COLOR.set(RenderSystem.getShaderFogColor());
-        }
-
-        if (shaderInstance.FOG_SHAPE != null) {
-            shaderInstance.FOG_SHAPE.set(RenderSystem.getShaderFogShape().getIndex());
-        }
-
-        if (shaderInstance.TEXTURE_MATRIX != null) {
-            shaderInstance.TEXTURE_MATRIX.set(RenderSystem.getTextureMatrix());
-        }
-
-        if (shaderInstance.GAME_TIME != null) {
-            shaderInstance.GAME_TIME.set(RenderSystem.getShaderGameTime());
-        }
-
-        RenderSystem.setupShaderLights(shaderInstance);
-        shaderInstance.apply();
-        Uniform uniform = shaderInstance.CHUNK_OFFSET;
-
-        boolean pieceShader = shaderInstance == VSRenderTypes.Companion.getShipMaterialShader();
-        final int previousPlanes = pieceShader ? NativeShipPieces.bind(shaderInstance.getId(), piece, camX, camY, camZ) : -1;
-        if (pieceShader) {
-            GL20.glUniform1i(GL20.glGetUniformLocation(shaderInstance.getId(), "vs_PieceCutout"),
-                piece == null ? 0 : renderType == RenderType.cutout() ? 1 : renderType == RenderType.cutoutMipped() ? 2 : 0);
-            GL20.glUniform1i(GL20.glGetUniformLocation(shaderInstance.getId(), "vs_DisableShipShade"),
-                VSGameConfig.CLIENT.getBetterVanillaShipShading() ? 0 : 1);
-        }
-        final var uniforms = pieceShader ? ShipMaterialUniforms.forShader(shaderInstance) : null;
+        boolean profilerPushed = false;
+        ShaderInstance shaderInstance = null;
+        boolean shaderApplied = false;
+        Uniform uniform = null;
+        LodCompat.ShipShaderUniforms lodUniforms = null;
+        boolean lodBound = false;
+        int previousPlanes = -1;
+        ShipMaterialUniforms uniforms = null;
         final int unit = ShipMaterialUniforms.TERRAIN_TEXTURE_UNIT;
-        final int previous = uniforms == null ? -1 : uniforms.bindTable(materials == null ? null : materials.getTable(), unit);
+        int previous = -1;
         try {
+            this.minecraft.getProfiler().push("filterempty");
+            profilerPushed = true;
+            this.minecraft.getProfiler().popPush(() -> "render_" + renderType);
+            final boolean bl = renderType != RenderType.translucent();
+            final ListIterator objectListIterator = chunksToRender.listIterator(bl ? 0 : chunksToRender.size());
+
+            shaderInstance = materials == null && piece == null ? null : VSRenderTypes.Companion.getShipMaterialShader();
+            if (shaderInstance == null && (VSGameConfig.CLIENT.getBetterVanillaShipShading() || lodOcclusion)) {
+                final ShaderInstance shipShader = VSRenderTypes.Companion.shipShaderFor(renderType);
+                if (shipShader != null) shaderInstance = shipShader;
+            }
+            if (shaderInstance == null) shaderInstance = RenderSystem.getShader();
+
+            for (int k = 0; k < 12; ++k) {
+                final int l = RenderSystem.getShaderTexture(k);
+                shaderInstance.setSampler("Sampler" + k, l);
+            }
+
+            if (shaderInstance.MODEL_VIEW_MATRIX != null) {
+                shaderInstance.MODEL_VIEW_MATRIX.set(poseStack.last().pose());
+            }
+            if (shaderInstance.PROJECTION_MATRIX != null) {
+                shaderInstance.PROJECTION_MATRIX.set(matrix4f);
+            }
+            if (shaderInstance.INVERSE_VIEW_ROTATION_MATRIX != null) {
+                shaderInstance.INVERSE_VIEW_ROTATION_MATRIX.set(RenderSystem.getInverseViewRotationMatrix());
+            }
+            if (shaderInstance.COLOR_MODULATOR != null) {
+                shaderInstance.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
+            }
+
+            vs$updateShipFog();
+
+            if (shaderInstance.FOG_START != null) {
+                shaderInstance.FOG_START.set(this.vs$shipFog[0]);
+            }
+            if (shaderInstance.FOG_END != null) {
+                shaderInstance.FOG_END.set(this.vs$shipFog[1]);
+            }
+            if (shaderInstance.FOG_COLOR != null) {
+                shaderInstance.FOG_COLOR.set(RenderSystem.getShaderFogColor());
+            }
+            if (shaderInstance.FOG_SHAPE != null) {
+                shaderInstance.FOG_SHAPE.set(RenderSystem.getShaderFogShape().getIndex());
+            }
+            if (shaderInstance.TEXTURE_MATRIX != null) {
+                shaderInstance.TEXTURE_MATRIX.set(RenderSystem.getTextureMatrix());
+            }
+            if (shaderInstance.GAME_TIME != null) {
+                shaderInstance.GAME_TIME.set(RenderSystem.getShaderGameTime());
+            }
+
+            RenderSystem.setupShaderLights(shaderInstance);
+            shaderInstance.apply();
+            shaderApplied = true;
+            uniform = shaderInstance.CHUNK_OFFSET;
+
+            final int disableShadeLoc = this.vs$disableShadeUniforms.computeIfAbsent(
+                shaderInstance, s -> GL20.glGetUniformLocation(s.getId(), "vs_DisableShipShade"));
+            if (disableShadeLoc >= 0) {
+                GL20.glUniform1i(disableShadeLoc, VSGameConfig.CLIENT.getBetterVanillaShipShading() ? 0 : 1);
+            }
+            lodUniforms = this.vs$lodShaderUniforms.computeIfAbsent(
+                shaderInstance, s -> LodCompat.ShipShaderUniforms.lookup(s.getId()));
+            if (lodOcclusion) {
+                lodBound = true;
+                LodCompat.bindShipShader(lodUniforms);
+            } else {
+                LodCompat.disableShipShader(lodUniforms);
+            }
+
+            final boolean pieceShader = shaderInstance == VSRenderTypes.Companion.getShipMaterialShader();
+            previousPlanes = pieceShader ? NativeShipPieces.bind(shaderInstance.getId(), piece, camX, camY, camZ) : -1;
+            if (pieceShader) {
+                GL20.glUniform1i(GL20.glGetUniformLocation(shaderInstance.getId(), "vs_PieceCutout"),
+                    piece == null ? 0 : renderType == RenderType.cutout() ? 1 : renderType == RenderType.cutoutMipped() ? 2 : 0);
+            }
+            uniforms = pieceShader ? ShipMaterialUniforms.forShader(shaderInstance) : null;
+            previous = uniforms == null ? -1 : uniforms.bindTable(materials == null ? null : materials.getTable(), unit);
             if (uniforms != null) {
                 uniforms.select(materials);
                 uniforms.setDeferredLayer(renderType);
@@ -755,13 +936,13 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
                 RenderSystem.depthMask(false);
             }
             while (bl ? objectListIterator.hasNext() : objectListIterator.hasPrevious()) {
-                RenderChunkInfo renderChunkInfo2 = bl ? (RenderChunkInfo)objectListIterator.next() : (RenderChunkInfo)objectListIterator.previous();
-                ChunkRenderDispatcher.RenderChunk renderChunk = ((RenderChunkInfoAccessor) renderChunkInfo2).getChunk();
+                final RenderChunkInfo renderChunkInfo2 = bl ? (RenderChunkInfo) objectListIterator.next() : (RenderChunkInfo) objectListIterator.previous();
+                final ChunkRenderDispatcher.RenderChunk renderChunk = ((RenderChunkInfoAccessor) renderChunkInfo2).getChunk();
                 if (!renderChunk.getCompiledChunk().isEmpty(renderType)) {
-                    VertexBuffer vertexBuffer = renderChunk.getBuffer(renderType);
-                    BlockPos blockPos = renderChunk.getOrigin();
+                    final VertexBuffer vertexBuffer = renderChunk.getBuffer(renderType);
+                    final BlockPos blockPos = renderChunk.getOrigin();
                     if (uniform != null) {
-                        uniform.set((float)((double)blockPos.getX() - d), (float)((double)blockPos.getY() - e), (float)((double)blockPos.getZ() - f));
+                        uniform.set((float) ((double) blockPos.getX() - d), (float) ((double) blockPos.getY() - e), (float) ((double) blockPos.getZ() - f));
                         uniform.upload();
                     }
 
@@ -776,11 +957,102 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
             ShipMaterialUniforms.restoreTable(previous, unit);
             if (blended) RenderSystem.depthMask(depthWrite);
             if (uniform != null) uniform.set(new Vector3f());
-            shaderInstance.clear();
+            if (lodBound) {
+                LodCompat.disableShipShader(lodUniforms);
+                LodCompat.unbindShipShader();
+            }
+            if (shaderApplied) shaderInstance.clear();
             VertexBuffer.unbind();
-            this.minecraft.getProfiler().pop();
+            if (profilerPushed) this.minecraft.getProfiler().pop();
             pass.clearRenderState();
         }
+    }
+
+    @Unique
+    private boolean vs$hasAllActiveChunksLoaded(final ClientShip ship) {
+        if (level == null) {
+            return false;
+        }
+        final boolean[] anyActive = {false};
+        final boolean[] allLoaded = {true};
+        ship.getActiveChunksSet().forEach((x, z) -> {
+            anyActive[0] = true;
+            if (level.getChunkSource().getChunkNow(x, z) == null) {
+                allLoaded[0] = false;
+            }
+        });
+        return anyActive[0] && allLoaded[0];
+    }
+
+    @Override
+    public boolean vs$hasCompiledShipGeometry(final ClientShip ship) {
+        if (level == null || viewArea == null) {
+            return false;
+        }
+        final ObjectList<RenderChunkInfo> chunks = shipRenderChunks.get(ship);
+        if (chunks != null && !chunks.isEmpty()) {
+            boolean anyRenderable = false;
+            boolean allCompiled = true;
+            for (int i = 0; i < chunks.size(); i++) {
+                final ChunkRenderDispatcher.RenderChunk renderChunk =
+                    ((RenderChunkInfoAccessor) chunks.get(i)).getChunk();
+                final ChunkRenderDispatcher.CompiledChunk compiled = renderChunk.getCompiledChunk();
+                if (compiled == ChunkRenderDispatcher.CompiledChunk.UNCOMPILED) {
+                    allCompiled = false;
+                } else if (!compiled.hasNoRenderableLayers()) {
+                    anyRenderable = true;
+                }
+            }
+            if (anyRenderable && (allCompiled || !vs$hasAllActiveChunksLoaded(ship))) {
+                vs$syncRenderableChunkCachesIfCompiledChanged();
+                return true;
+            }
+            return false;
+        }
+        if (!vs$hasAllActiveChunksLoaded(ship)) {
+            return false;
+        }
+        final ShipSectionCache cache = vs$getShipSectionCache(ship);
+        if (cache.sections.isEmpty()) {
+            return false;
+        }
+        final IVSViewAreaMethods shipViewArea = (IVSViewAreaMethods) viewArea;
+        boolean anyRenderable = false;
+        for (int i = 0; i < cache.sections.size(); i++) {
+            final ShipSectionCandidate candidate = cache.sections.get(i);
+            final ChunkRenderDispatcher.RenderChunk renderChunk =
+                shipViewArea.vs$getShipRenderChunk(candidate.x, candidate.y, candidate.z);
+            if (renderChunk == null) {
+                return false;
+            }
+            final ChunkRenderDispatcher.CompiledChunk compiled = renderChunk.getCompiledChunk();
+            if (compiled == ChunkRenderDispatcher.CompiledChunk.UNCOMPILED) {
+                return false;
+            }
+            if (!compiled.hasNoRenderableLayers()) {
+                anyRenderable = true;
+            }
+        }
+        return anyRenderable;
+    }
+
+    @Override
+    public boolean vs$hasDeferredVanillaShips() {
+        return this.vs$hasDeferredVanillaShips && this.vs$deferredPoseCaptured && !this.vs$deferredVanillaShipsDrawn;
+    }
+
+    @Override
+    public void vs$drawDeferredVanillaShipLayer(final RenderType renderType, final Matrix4f projectionMatrix) {
+        if (!vs$hasDeferredVanillaShips()) {
+            return;
+        }
+        vs$drawVanillaShipLayer((LevelRenderer) (Object) this, renderType, this.vs$deferredPoseStack,
+            this.vs$deferredCamX, this.vs$deferredCamY, this.vs$deferredCamZ, projectionMatrix, true);
+    }
+
+    @Override
+    public void vs$finishDeferredVanillaShips() {
+        this.vs$deferredVanillaShipsDrawn = true;
     }
 
     @Override
@@ -790,7 +1062,24 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         final boolean started = vs$emittedShipsStartRenderingThisFrame;
         final int tail = vs$lastShipFrustumTailCount;
         final Frustum outerFrustum = vs$lastFrustum;
+        final Matrix4f outerDeferredPose = new Matrix4f(this.vs$deferredPoseStack.last().pose());
+        final Matrix3f outerDeferredNormal = new Matrix3f(this.vs$deferredPoseStack.last().normal());
+        final double outerDeferredCamX = this.vs$deferredCamX;
+        final double outerDeferredCamY = this.vs$deferredCamY;
+        final double outerDeferredCamZ = this.vs$deferredCamZ;
+        final boolean outerDeferredPoseCaptured = this.vs$deferredPoseCaptured;
+        final boolean outerHasDeferredVanillaShips = this.vs$hasDeferredVanillaShips;
+        final boolean outerDeferredVanillaShipsDrawn = this.vs$deferredVanillaShipsDrawn;
+        final boolean outerDeferredLodDepthAvailable = this.vs$deferredLodDepthAvailable;
+        final double outerDeferredLodNearClipSq = this.vs$deferredLodNearClipSq;
+        final double outerDeferredOverpaintSq = this.vs$deferredOverpaintSq;
+        final float outerShipFog0 = this.vs$shipFog[0];
+        final float outerShipFog1 = this.vs$shipFog[1];
+        final boolean outerShipFogFrameReady = this.vs$shipFogFrameReady;
+        final float outerShipFogInputStart = this.vs$shipFogInputStart;
+        final float outerShipFogInputEnd = this.vs$shipFogInputEnd;
         renderChunksInFrustum = new ObjectArrayList<>(outerChunks);
+        vs$resetLodFrameState();
         vs$setNeedsFrustumUpdate();
         try {
             draw.run();
@@ -800,6 +1089,22 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
             vs$lastShipFrustumTailCount = tail;
             vs$lastFrustum = outerFrustum;
             vs$emittedShipsStartRenderingThisFrame = started;
+            this.vs$deferredPoseStack.last().pose().set(outerDeferredPose);
+            this.vs$deferredPoseStack.last().normal().set(outerDeferredNormal);
+            this.vs$deferredCamX = outerDeferredCamX;
+            this.vs$deferredCamY = outerDeferredCamY;
+            this.vs$deferredCamZ = outerDeferredCamZ;
+            this.vs$deferredPoseCaptured = outerDeferredPoseCaptured;
+            this.vs$hasDeferredVanillaShips = outerHasDeferredVanillaShips;
+            this.vs$deferredVanillaShipsDrawn = outerDeferredVanillaShipsDrawn;
+            this.vs$deferredLodDepthAvailable = outerDeferredLodDepthAvailable;
+            this.vs$deferredLodNearClipSq = outerDeferredLodNearClipSq;
+            this.vs$deferredOverpaintSq = outerDeferredOverpaintSq;
+            this.vs$shipFog[0] = outerShipFog0;
+            this.vs$shipFog[1] = outerShipFog1;
+            this.vs$shipFogFrameReady = outerShipFogFrameReady;
+            this.vs$shipFogInputStart = outerShipFogInputStart;
+            this.vs$shipFogInputEnd = outerShipFogInputEnd;
             vs$setNeedsFrustumUpdate();
         }
     }
@@ -823,6 +1128,8 @@ public abstract class MixinLevelRendererVanilla implements LevelRendererDuck, Le
         this.shipRenderChunks.putAll(data.shipRenderChunks());
         this.vs$shipSectionCaches.clear();
         this.vs$renderableLayerCachesDirty = true;
+        this.vs$lastCompiledChunkSignature = Long.MIN_VALUE;
+        this.vs$lastCompiledChunkCount = -1;
     }
 
 }

@@ -109,6 +109,21 @@ public final class ShipShadowMap implements AutoCloseable {
                         layout.cascades[i], layout.cascades[i + 1], layout.cascades[i + 2]);
                     glDrawElementsInstanced(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0L, count);
                 }
+                glDepthFunc(GL_GREATER);
+                glClearDepth(0.0);
+                for (int layer = 0; layer < ShipShadowMapLayout.CASCADES; layer++) {
+                    if ((layers & (1 << layer)) == 0) continue;
+                    glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, texture, 0,
+                        layer + ShipShadowMapLayout.CASCADES);
+                    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                        throw new IllegalStateException("Ship shadow framebuffer is incomplete");
+                    }
+                    glClear(GL_DEPTH_BUFFER_BIT);
+                    final int i = layer * 4;
+                    glUniform3f(cascadeUniform,
+                        layout.cascades[i], layout.cascades[i + 1], layout.cascades[i + 2]);
+                    glDrawElementsInstanced(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0L, count);
+                }
             } finally {
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldDraw);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, oldRead);
@@ -132,22 +147,38 @@ public final class ShipShadowMap implements AutoCloseable {
     }
 
     public void bind(final int receiver, final ShipShadowMapLayout layout, final boolean enabled) {
-        final int sampler = glGetUniformLocation(receiver, "u_VsShipShadowMap");
-        if (sampler < 0) return;
-        final int active = glGetInteger(GL_ACTIVE_TEXTURE);
+        final int map = glGetUniformLocation(receiver, "u_VsShipShadowMap");
+        if (map < 0) return;
+        bindCached(layout, enabled, map,
+            glGetUniformLocation(receiver, "u_VsShipShadowCompare"),
+            glGetUniformLocation(receiver, "u_VsShipShadowMapEnabled"),
+            glGetUniformLocation(receiver, "u_VsShipShadowOrigin"),
+            glGetUniformLocation(receiver, "u_VsShipShadowHeight"),
+            glGetUniformLocation(receiver, "u_VsShipShadowCascades"),
+            -1);
+    }
+
+    public void bindCached(final ShipShadowMapLayout layout, final boolean enabled,
+        final int uMap, final int uCompare, final int uEnabled,
+        final int uOrigin, final int uHeight, final int uCascades,
+        final int knownActiveTextureUnit) {
+        if (uMap < 0) return;
+        final int restoreUnit = knownActiveTextureUnit >= 0
+            ? GL_TEXTURE0 + knownActiveTextureUnit
+            : glGetInteger(GL_ACTIVE_TEXTURE);
         glActiveTexture(GL_TEXTURE0 + TEXTURE_UNIT);
         glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
         glActiveTexture(GL_TEXTURE0 + COMPARISON_TEXTURE_UNIT);
         glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
         glBindSampler(COMPARISON_TEXTURE_UNIT, comparisonSampler);
-        glActiveTexture(active);
-        glUniform1i(sampler, TEXTURE_UNIT);
-        glUniform1i(glGetUniformLocation(receiver, "u_VsShipShadowCompare"), COMPARISON_TEXTURE_UNIT);
-        glUniform1i(glGetUniformLocation(receiver, "u_VsShipShadowMapEnabled"), enabled && texture != 0 ? 1 : 0);
-        glUniform3f(glGetUniformLocation(receiver, "u_VsShipShadowOrigin"),
+        glActiveTexture(restoreUnit);
+        glUniform1i(uMap, TEXTURE_UNIT);
+        if (uCompare >= 0) glUniform1i(uCompare, COMPARISON_TEXTURE_UNIT);
+        if (uEnabled >= 0) glUniform1i(uEnabled, enabled && texture != 0 ? 1 : 0);
+        if (uOrigin >= 0) glUniform3f(uOrigin,
             (float) layout.originX, (float) layout.originY, (float) layout.originZ);
-        glUniform2f(glGetUniformLocation(receiver, "u_VsShipShadowHeight"), layout.top, layout.range);
-        glUniform4fv(glGetUniformLocation(receiver, "u_VsShipShadowCascades"), layout.cascades);
+        if (uHeight >= 0) glUniform2f(uHeight, layout.top, layout.range);
+        if (uCascades >= 0) glUniform4fv(uCascades, layout.cascades);
     }
 
     private void ensureResources() {
@@ -185,7 +216,7 @@ public final class ShipShadowMap implements AutoCloseable {
         glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, transforms);
         glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
         glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT32F,
-            ShipShadowMapLayout.RESOLUTION, ShipShadowMapLayout.RESOLUTION, ShipShadowMapLayout.CASCADES,
+            ShipShadowMapLayout.RESOLUTION, ShipShadowMapLayout.RESOLUTION, ShipShadowMapLayout.CASCADES * 2,
             0, GL_DEPTH_COMPONENT, GL_FLOAT, 0L);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);

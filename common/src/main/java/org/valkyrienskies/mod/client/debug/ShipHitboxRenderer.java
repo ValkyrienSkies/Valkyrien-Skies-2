@@ -97,8 +97,9 @@ public final class ShipHitboxRenderer {
         LevelRenderer.renderLineBox(poses, buffers.getBuffer(lineType),
             AABB.ofSize(VectorConversionsMCKt.toMinecraft(center), 0.25, 0.25, 0.25), 250 / 255f, 194 / 255f, 19 / 255f, 1);
         renderGizmoInsideAABB(poses, buffers.getBuffer(lineType), localBounds, center.x, center.y, center.z, 1, 0.125f);
-        final var drag = DragInfoReporter.INSTANCE.getShipDragValues().get(ship.getId());
-        final var lift = DragInfoReporter.INSTANCE.getShipLiftValues().get(ship.getId());
+        final var forces = DragInfoReporter.INSTANCE.getSnapshot();
+        final var drag = forces.getDrag().get(ship.getId());
+        final var lift = forces.getLift().get(ship.getId());
         if (drag != null) renderForce(poses, buffers.getBuffer(RenderType.LINES), center,
             transform.getWorldToShip().transformDirection(drag, new Vector3d()), 0.01, 10, 0, 0.5f, 1, 1);
         if (lift != null) renderForce(poses, buffers.getBuffer(RenderType.LINES), center,

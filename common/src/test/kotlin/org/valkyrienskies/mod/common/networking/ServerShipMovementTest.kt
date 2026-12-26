@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.common.networking
 
 import io.mockk.*
 import net.minecraft.SharedConstants
+import net.minecraft.core.BlockPos
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket
 import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket
 import net.minecraft.server.Bootstrap
@@ -9,6 +10,7 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.server.network.ServerGamePacketListenerImpl
 import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.EntityType
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.border.WorldBorder
 import org.joml.Matrix4d
@@ -19,6 +21,8 @@ import org.junit.jupiter.api.Assertions.*
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
+import org.valkyrienskies.mod.common.isBlockInShipyard
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
@@ -45,6 +49,7 @@ class ServerShipMovementTest {
         every { player.level() } returns level
         every { level.shipObjectWorld } returns world
         every { (level as Level).shipObjectWorld } returns world
+        every { (level as Level).isBlockInShipyard(any<BlockPos>()) } returns false
         every { level.dimensionId } returns "test"
         every { level.gameTime } returns 100L
         every { level.getEntityCollisions(any(), any()) } returns emptyList()
@@ -99,6 +104,22 @@ class ServerShipMovementTest {
         every { player.rootVehicle } returns vehicle
         every { vehicle.id } returns 17
         every { vehicle.controllingPassenger } returns mockk<ServerPlayer>()
+        ServerShipMovement.handle(player, packet.copy(vehicleID = 17))
+        verify(exactly = 0) { connection.handleMoveVehicle(any()) }
+    }
+
+    private abstract class SeatEntity(level: Level) : Entity(EntityType.ARMOR_STAND, level)
+
+    @Test fun `a controlling passenger cannot send world movement for a shipyard seat`() {
+        val seat = mockk<SeatEntity>(relaxed = true)
+        every { player.rootVehicle } returns seat
+        every { seat.id } returns 17
+        every { seat.level() } returns level
+        every { seat.controllingPassenger } returns player
+        every { seat.blockPosition() } returns BlockPos(-28_000_000, 64, 12_000_000)
+        assertFalse(VSEntityManager.isShipyardSeat(seat))
+        every { (level as Level).isBlockInShipyard(seat.blockPosition()) } returns true
+        assertTrue(VSEntityManager.isShipyardSeat(seat))
         ServerShipMovement.handle(player, packet.copy(vehicleID = 17))
         verify(exactly = 0) { connection.handleMoveVehicle(any()) }
     }

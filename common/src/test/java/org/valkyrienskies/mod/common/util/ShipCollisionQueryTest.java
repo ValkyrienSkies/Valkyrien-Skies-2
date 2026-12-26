@@ -1,5 +1,6 @@
 package org.valkyrienskies.mod.common.util;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -9,9 +10,22 @@ import org.junit.jupiter.api.Test;
 
 class ShipCollisionQueryTest {
     @Test
+    void overheadProbeFindsTheNearestThinBarWithoutSlidingOff() {
+        final ShipCollisionQuery query = new ShipCollisionQuery();
+        final var shapes = query.addShip(new Matrix4d().translation(5.4, 2.0, 6.7).rotateY(Math.PI / 2));
+        shapes.addBox(-1, 0.8, -0.1, 1, 0.9, 0.1);
+        shapes.addBox(-1, 0.4, -0.1, 1, 0.6, 0.1);
+        assertEquals(2.4, query.ceilingHeight(5.1, 2.2, 6.4, 5.7, 3.2, 7.0), 1e-7);
+        assertTrue(Double.isNaN(query.ceilingHeight(5.6, 2.2, 6.4, 6.2, 3.2, 7.0)));
+        assertTrue(Double.isNaN(query.ceilingHeight(5.1, 2.1, 6.4, 5.7, 2.3, 7.0)));
+    }
+
+    @Test
     void groundingRequiresFootContactRatherThanANearbyBlock() {
         final ShipCollisionQuery query = unitBlock(new Matrix4d());
         assertTrue(query.hasStandingSupport(0.2, 1, 0.2, 0.8, 2.8, 0.8));
+        assertTrue(query.hasStandingSupport(0.2, 0.999999, 0.2, 0.8, 2.799999, 0.8));
+        assertFalse(query.hasStandingSupport(0.2, 0.9, 0.2, 0.8, 2.7, 0.8));
         assertFalse(query.hasStandingSupport(0.2, 1.1, 0.2, 0.8, 2.9, 0.8));
         assertFalse(query.hasStandingSupport(0.2, 2, 0.2, 0.8, 3.8, 0.8));
         assertFalse(query.hasStandingSupport(1.01, 0.5, 0.2, 1.61, 2.3, 0.8));
@@ -21,6 +35,17 @@ class ShipCollisionQueryTest {
         final ShipCollisionQuery query = new ShipCollisionQuery();
         query.addShip(transform).addBox(0, 0, 0, 1, 1, 1);
         return query;
+    }
+
+    @Test
+    void standingSupportMatchesTheWalkableSlopeToleranceOnBothSides() {
+        for (final double degrees : new double[]{-45.0001, -45, -44.9999, 44.9999, 45, 45.0001}) {
+            final double angle = Math.toRadians(degrees);
+            final ShipCollisionQuery query = new ShipCollisionQuery();
+            query.addShip(new Matrix4d().rotateZ(angle)).addBox(-6, -1, -3, 6, 0, 3);
+            final double y = 0.3 * Math.abs(Math.tan(angle));
+            assertTrue(query.hasStandingSupport(-0.3, y, -0.3, 0.3, y + 1.8, 0.3));
+        }
     }
 
     @Test

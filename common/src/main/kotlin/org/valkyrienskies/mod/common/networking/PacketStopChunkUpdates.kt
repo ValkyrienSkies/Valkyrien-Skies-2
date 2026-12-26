@@ -4,7 +4,9 @@ import org.joml.Vector2i
 import org.valkyrienskies.core.impl.networking.simple.SimplePacket
 import org.valkyrienskies.core.impl.networking.simple.SimplePacketNetworking
 import org.valkyrienskies.core.internal.world.VsiPlayer
+import org.valkyrienskies.mod.common.assembly.ShipModelOffset
 
+data class PacketShipModelOffset(val claim: Long, val offset: ShipModelOffset)
 data class PacketStopChunkUpdates(val chunks: List<Vector2i>) : SimplePacket
 data class PacketRestartChunkUpdates(val chunks: List<Vector2i>) : SimplePacket
 

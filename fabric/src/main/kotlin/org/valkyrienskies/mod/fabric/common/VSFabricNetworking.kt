@@ -66,10 +66,7 @@ class VSFabricNetworking(
         ServerLoginConnectionEvents.DISCONNECT.register { handler, _ -> pendingLogins.remove(handler) }
         ServerLoginNetworking.registerGlobalReceiver(VsNetworkPlatform.HANDSHAKE_ID) { _, handler, understood, buf, _, _ ->
             val handshake = pendingLogins.remove(handler) ?: return@registerGlobalReceiver
-            if (!understood) {
-                handler.disconnect(Component.literal(handshake.outdatedClientReason))
-                return@registerGlobalReceiver
-            }
+            if (!understood) return@registerGlobalReceiver
             val connection = (handler as ServerLoginPacketListenerImplAccessor).`valkyrienskies$getConnection`()
             VsNetworkPlatform.finishLogin(connection, handshake, buf)
                 ?.let { reason -> handler.disconnect(Component.literal(reason)) }

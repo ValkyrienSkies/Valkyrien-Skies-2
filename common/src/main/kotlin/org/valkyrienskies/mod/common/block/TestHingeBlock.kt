@@ -41,9 +41,11 @@ import org.valkyrienskies.mod.api.vsApi
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.assembly.ICopyableBlock
 import org.valkyrienskies.mod.common.blockentity.TestHingeBlockEntity
+import org.valkyrienskies.mod.common.debug.ShipDebugService
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.util.getVector3d
 import org.valkyrienskies.mod.util.putVector3d
@@ -104,7 +106,7 @@ object TestHingeBlock :
         val blockEntity = level.getBlockEntity(pos, ValkyrienSkiesMod.TEST_HINGE_BLOCK_ENTITY_TYPE)
 
         if (!blockEntity.isPresent) {return InteractionResult.CONSUME }
-        if (blockEntity.get().otherHingePos != null) { return InteractionResult.CONSUME }
+        if (blockEntity.get().hingeConstraint != null) { return InteractionResult.CONSUME }
 
         // The ship that owns [pos]
         val shipThisIsIn = level.getShipManagingPos(pos)
@@ -114,8 +116,8 @@ object TestHingeBlock :
             pos.offset(0, 1, 0).toJOML(), false, 1.0, level.dimensionId
         )
         // Mark as recently spawned so players aren't frozen while chunks load
-        org.valkyrienskies.mod.common.debug.ShipDebugService.markCreated(level.server, ship, null)
-        org.valkyrienskies.mod.common.util.EntityShipCollisionUtils.markShipAsRecentlySpawned(
+        ShipDebugService.markCreated(level.server, ship, null)
+        EntityShipCollisionUtils.markShipAsRecentlySpawned(
             ship.id, level.server.tickCount.toLong()
         )
         val shipCenterPos = BlockPos(
@@ -190,22 +192,10 @@ object TestHingeBlock :
             shipId1, VSJointPose(attachmentLocalPos1, hingeOrientation),
             maxForceTorque = null, driveFreeSpin = true
         )
-        ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId).addJoint(blockEntity.get().hingeConstraint!!, delay = 4) { t ->
-            blockEntity.get().constraintId = t
-        }
+        blockEntity.get().setChanged()
+        blockEntity.get().tick()
 
         return InteractionResult.CONSUME
-    }
-
-    override fun onRemove(
-        blockState: BlockState, level: Level, blockPos: BlockPos, blockState2: BlockState, bl: Boolean
-    ) {
-        if (level is ServerLevel) run {
-            val be = level.getBlockEntity(blockPos) as? TestHingeBlockEntity ?: return@run
-            ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId).removeJoint(be.constraintId ?: return@run)
-        }
-
-        super.onRemove(blockState, level, blockPos, blockState2, bl)
     }
 
     override fun newBlockEntity(blockPos: BlockPos, blockState: BlockState): TestHingeBlockEntity = TestHingeBlockEntity(blockPos, blockState)
@@ -228,11 +218,14 @@ object TestHingeBlock :
     ): CompoundTag? {
         val tag = tag ?: return null
 
-        tag.putVector3d("pos0", centerPositions[tag.getLong("shipId0")]!!.let { (old, new) -> tag.getVector3d("pos0")!!.sub(old).add(new) })
-        tag.putVector3d("pos1", centerPositions[tag.getLong("shipId1")]!!.let { (old, new) -> tag.getVector3d("pos1")!!.sub(old).add(new) })
-        tag.putLong("shipId0", oldShipIdToNewId[tag.getLong("shipId0")]!!)
-        tag.putLong("shipId1", oldShipIdToNewId[tag.getLong("shipId1")]!!)
-
+        for (index in 0..1) {
+            val oldId = tag.getLong("shipId$index")
+            val newId = oldShipIdToNewId[oldId] ?: return CompoundTag()
+            val (oldCenter, newCenter) = centerPositions[oldId] ?: return CompoundTag()
+            val anchor = tag.getVector3d("pos$index") ?: return CompoundTag()
+            tag.putVector3d("pos$index", anchor.sub(oldCenter).add(newCenter))
+            tag.putLong("shipId$index", newId)
+        }
         return tag
     }
 

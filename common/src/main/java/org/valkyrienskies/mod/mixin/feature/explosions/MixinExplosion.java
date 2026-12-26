@@ -2,20 +2,17 @@ package org.valkyrienskies.mod.mixin.feature.explosions;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult.Type;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
-import org.joml.primitives.AABBd;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
@@ -26,15 +23,17 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.LoadedServerShip;
 import org.valkyrienskies.core.api.ships.ServerShip;
-import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.core.impl.config.VSCoreConfig;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.util.GameToPhysicsAdapter;
+import org.valkyrienskies.mod.common.util.ShipExplosionForce;
+import org.valkyrienskies.mod.common.world.ExplosionBlockLookup;
+import org.valkyrienskies.mod.mixinducks.feature.explosions.ShipExplosion;
 
 @Mixin(Explosion.class)
-public abstract class MixinExplosion {
+public abstract class MixinExplosion implements ShipExplosion {
 
     @Shadow
     @Final
@@ -58,28 +57,16 @@ public abstract class MixinExplosion {
     private float radius;
 
     @Unique
-    private List<Ship> vs2$intersectingShips = Collections.emptyList();
-    @Unique
-    private final Vector3d vs2$tmpShipPos = new Vector3d();
+    private ExplosionBlockLookup vs2$blocks;
 
-    @Shadow
-    public abstract void explode();
+    @Override
+    public ExplosionBlockLookup vs$explosionBlocks() {
+        return new ExplosionBlockLookup(level, x, y, z, radius * 2.0);
+    }
 
     @Inject(method = "explode", at = @At("HEAD"))
     private void vs2$cacheIntersectingShips(final CallbackInfo ci) {
-        if (this.level == null || this.radius <= 0.0F) {
-            this.vs2$intersectingShips = Collections.emptyList();
-            return;
-        }
-        final AABBd aabb = new AABBd(
-            this.x - this.radius, this.y - this.radius, this.z - this.radius,
-            this.x + this.radius, this.y + this.radius, this.z + this.radius
-        );
-        final List<Ship> ships = new ArrayList<>();
-        for (final Ship ship : VSGameUtilsKt.getShipsIntersecting(this.level, aabb)) {
-            ships.add(ship);
-        }
-        this.vs2$intersectingShips = ships;
+        vs2$blocks = vs$explosionBlocks();
     }
 
     @WrapOperation(
@@ -91,39 +78,25 @@ public abstract class MixinExplosion {
     )
     private BlockPos vs2$frameAwareBlockPos(final double wx, final double wy, final double wz,
                                             final Operation<BlockPos> operation) {
-        for (int i = 0, n = this.vs2$intersectingShips.size(); i < n; i++) {
-            final Ship ship = this.vs2$intersectingShips.get(i);
-            if (!ship.getWorldAABB().containsPoint(wx, wy, wz)) {
-                continue;
-            }
-            this.vs2$tmpShipPos.set(wx, wy, wz);
-            ship.getWorldToShip().transformPosition(this.vs2$tmpShipPos);
-            final BlockPos shipBlockPos = BlockPos.containing(
-                this.vs2$tmpShipPos.x, this.vs2$tmpShipPos.y, this.vs2$tmpShipPos.z
-            );
-            if (!this.level.getBlockState(shipBlockPos).isAir()) {
-                return shipBlockPos;
-            }
-        }
-        return operation.call(wx, wy, wz);
+        final BlockPos pos = vs2$blocks.shipBlock(wx, wy, wz);
+        return pos != null ? pos : operation.call(wx, wy, wz);
     }
 
     @Inject(method = "explode", at = @At("TAIL"))
     private void vs2$afterExplode(final CallbackInfo ci) {
-        try {
-            vs2$doExplodeForce();
-        } finally {
-            this.vs2$intersectingShips = Collections.emptyList();
-        }
+        vs2$blocks = null;
+        vs$applyBlastForce();
     }
 
-    @Unique
-    private void vs2$doExplodeForce() {
+    @Override
+    public void vs$applyBlastForce() {
         if (this.level.isClientSide) {
             return;
         }
-        final Vec3 origin = new Vec3(this.x, this.y, this.z);
+        final Vec3 origin = VSGameUtilsKt.toWorldCoordinates(this.level, new Vec3(this.x, this.y, this.z));
         final int radius = (int) Math.ceil(this.radius);
+        if (radius <= 0 || !VSGameUtilsKt.getShipsIntersecting(level, new AABB(origin, origin).inflate(radius))
+            .iterator().hasNext()) return;
         final double blastForce = VSGameConfig.SERVER.getExplosionBlastForce();
         final int rayCount = (2 * radius + 1) * (2 * radius + 1) * (2 * radius + 1) - 1;
         final double rayDensityCorrection = 728.0 / rayCount;
@@ -136,7 +109,7 @@ public abstract class MixinExplosion {
                     }
                     final BlockHitResult result = this.level.clip(new ClipContext(
                         origin,
-                        new Vec3(this.x + x, this.y + y, this.z + z),
+                        origin.add(x, y, z),
                         ClipContext.Block.COLLIDER,
                         ClipContext.Fluid.NONE,
                         null));
@@ -151,20 +124,9 @@ public abstract class MixinExplosion {
 
                     // clipIncludeShips back-projects ship hits to world coordinates here.
                     final Vec3 hitWorld = result.getLocation();
-                    final double dx = hitWorld.x - this.x;
-                    final double dy = hitWorld.y - this.y;
-                    final double dz = hitWorld.z - this.z;
-                    final double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                    if (distance < 1.0e-9 || distance >= this.radius * 2.0) {
-                        continue;
-                    }
-                    // Vanilla's entity knockback falloff: linear from 1.0 at center to 0.0 at 2*radius.
-                    final double distanceMult = 1.0 - distance / (this.radius * 2.0);
-                    final double scale = blastForce * powerMult * distanceMult / distance;
-                    final Vector3d forceInWorld = new Vector3d(dx * scale, dy * scale, dz * scale);
-                    if (!forceInWorld.isFinite()) {
-                        continue;
-                    }
+                    final Vector3d forceInWorld = ShipExplosionForce.atWorldHit(origin, hitWorld, this.radius,
+                        blastForce * powerMult);
+                    if (forceInWorld == null) continue;
                     final Vector3d posInWorld = new Vector3d(hitWorld.x, hitWorld.y, hitWorld.z);
 
                     final GameToPhysicsAdapter forceApplier =

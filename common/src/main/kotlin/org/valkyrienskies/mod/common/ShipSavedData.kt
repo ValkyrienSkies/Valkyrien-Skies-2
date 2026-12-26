@@ -3,9 +3,11 @@ package org.valkyrienskies.mod.common
 import org.valkyrienskies.mod.common.fluid.RetainedFluidBlockInteractions
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.level.saveddata.SavedData
+import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.core.internal.world.VsiPipeline
 import org.valkyrienskies.mod.common.fluid.WorldFluidOutflowManager
 import org.valkyrienskies.mod.common.fluid.FractionalFluidSources
+import org.valkyrienskies.mod.common.util.SplittingDisablerAttachment
 
 /**
  * This class saves/loads ship data for a world.
@@ -58,6 +60,13 @@ class ShipSavedData : SavedData() {
                 } else {
                     throw IllegalStateException("Couldn't find serialized ship data")
                 }
+                val legacyShipData = !compoundTag.contains(FLUID_PARCELS_NBT_KEY) &&
+                    !compoundTag.contains(FRACTIONAL_SOURCES_NBT_KEY) && !compoundTag.contains(FLUID_BLOCK_INTERACTIONS_NBT_KEY)
+                if (legacyShipData) {
+                    for (ship in data.pipeline.shipWorld.allShips) {
+                        (ship as VsiServerShip).setAttachmentBeforeLoad(SplittingDisablerAttachment(true))
+                    }
+                }
             } catch (ex: Exception) {
                 logger.error(" ShipSavedData.load(): FAILED to load pipeline: {}", ex.message)
                 data.loadingException = ex
@@ -86,10 +95,5 @@ class ShipSavedData : SavedData() {
         return compoundTag
     }
 
-    /**
-     * Always report as dirty since ship physics transforms change every tick.
-     */
-    override fun isDirty(): Boolean {
-        return true
-    }
+    override fun isDirty(): Boolean = this::pipeline.isInitialized && loadingException == null
 }

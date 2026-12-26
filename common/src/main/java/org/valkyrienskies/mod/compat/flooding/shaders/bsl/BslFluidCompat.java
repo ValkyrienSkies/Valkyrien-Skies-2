@@ -2,6 +2,9 @@ package org.valkyrienskies.mod.compat.flooding.shaders.bsl;
 
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import net.irisshaders.iris.shaderpack.loading.ProgramArrayId;
+import net.irisshaders.iris.shaderpack.programs.ProgramSet;
+import net.irisshaders.iris.shaderpack.programs.ProgramSource;
 import org.valkyrienskies.mod.compat.flooding.shaders.NativeFluidCompat;
 import org.valkyrienskies.mod.compat.flooding.shaders.ShaderWaterVolume;
 
@@ -41,6 +44,20 @@ public final class BslFluidCompat {
             case "composite" -> exteriorShafts(source);
             default -> source;
         };
+    }
+
+    public static String compositeFragment(final ProgramSet programs) {
+        if (programs == null) return "";
+        ProgramSource[] composite;
+        try {
+            composite = (ProgramSource[]) ProgramSet.class.getMethod("getComposite").invoke(programs);
+        } catch (NoSuchMethodException ignored) {
+            composite = programs.getComposite(ProgramArrayId.Composite);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot read Oculus composite shaders", e);
+        }
+        if (composite == null || composite.length == 0 || composite[0] == null) return "";
+        return composite[0].getFragmentSource().orElse("");
     }
 
     private static boolean surface(final String name) {

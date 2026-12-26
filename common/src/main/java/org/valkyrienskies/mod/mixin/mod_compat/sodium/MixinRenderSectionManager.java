@@ -2,6 +2,7 @@ package org.valkyrienskies.mod.mixin.mod_compat.sodium;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -18,11 +19,13 @@ import me.jellysquid.mods.sodium.client.render.viewport.Viewport;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.SectionPos;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.joml.Matrix4dc;
+import org.jetbrains.annotations.Nullable;
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
 import org.valkyrienskies.mod.common.render.NativeShipPieces;
 import org.joml.primitives.AABBd;
@@ -76,6 +79,9 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
     @Unique
     private int vs$lastShipRenderListFrame = Integer.MIN_VALUE;
 
+    @Unique
+    private final LongOpenHashSet vs$visibleShipSections = new LongOpenHashSet();
+
     @Override
     public void vs$renderNestedShipView(final Runnable draw) {
         final var outer = shipRenderLists;
@@ -96,6 +102,21 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
     @Override
     public WeakHashMap<ClientShip, SortedRenderLists> vs_getShipRenderLists() {
         return shipRenderLists;
+    }
+
+    @Shadow
+    public abstract boolean isSectionVisible(int x, int y, int z);
+
+    @Override
+    public @Nullable Object vs$worldGeometry(final int x, final int y, final int z) {
+        final RenderSection section = getRenderSection(x, y, z);
+        if (section == null || section.getFlags() == 0 || !isSectionVisible(x, y, z)) return null;
+        return section.getLastBuiltFrame();
+    }
+
+    @Override
+    public boolean vs$isShipChunkVisible(final int x, final int y, final int z) {
+        return vs$visibleShipSections.contains(SectionPos.asLong(x, y, z));
     }
 
     @Override
@@ -145,6 +166,7 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
         try {
             final Iterable<ClientShip> loadedShips = VSGameUtilsKt.getShipObjectWorld(minecraft).getLoadedShips();
             shipRenderLists.clear();
+            if (!vs$nestedView) vs$visibleShipSections.clear();
             boolean mergedRebuilds = false;
 
             final boolean shadersActive = LoadedMods.getIris() && IrisCompat.isIrisShaderActive();
@@ -172,6 +194,7 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
                     if (!vs$isShipSectionVisible(visible, shipToWorld, pieces, tempAabb, imageBounds, candidate.x, candidate.y, candidate.z)) {
                         continue;
                     }
+                    if (!vs$nestedView) vs$visibleShipSections.add(SectionPos.asLong(candidate.x, candidate.y, candidate.z));
 
                     final RenderSection section = candidate.section;
 
@@ -290,6 +313,7 @@ public abstract class MixinRenderSectionManager implements RenderSectionManagerD
     private void afterResetLists(final CallbackInfo ci) {
         shipRenderLists.clear();
         vs$shipSectionCaches.clear();
+        vs$visibleShipSections.clear();
         vs$shipRenderListsDirty = true;
     }
 }

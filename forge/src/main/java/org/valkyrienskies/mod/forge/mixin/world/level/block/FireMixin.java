@@ -38,9 +38,9 @@ public abstract class FireMixin {
 
         isModifyingFireTick = true;
 
-        final double origX = pos.getX();
-        final double origY = pos.getY();
-        final double origZ = pos.getZ();
+        final double origX = pos.getX() + 0.5;
+        final double origY = pos.getY() + 0.5;
+        final double origZ = pos.getZ() + 0.5;
 
         VSGameUtilsKt.transformToNearbyShipsAndWorld(level, origX, origY, origZ, 3, (x, y, z) -> {
             final BlockPos newPos = BlockPos.containing(x, y, z);
@@ -53,12 +53,12 @@ public abstract class FireMixin {
 
             final boolean bl2 = level.isRainingAt(newPos);
             final int k = bl2 ? -50 : 0;
-            this.tryCatchFire(level, pos.east(), 300 + k, random, i, Direction.WEST);
-            this.tryCatchFire(level, pos.west(), 300 + k, random, i, Direction.EAST);
-            this.tryCatchFire(level, pos.below(), 250 + k, random, i, Direction.UP);
-            this.tryCatchFire(level, pos.above(), 250 + k, random, i, Direction.DOWN);
-            this.tryCatchFire(level, pos.north(), 300 + k, random, i, Direction.SOUTH);
-            this.tryCatchFire(level, pos.south(), 300 + k, random, i, Direction.NORTH);
+            this.tryCatchFire(level, newPos.east(), 300 + k, random, i, Direction.WEST);
+            this.tryCatchFire(level, newPos.west(), 300 + k, random, i, Direction.EAST);
+            this.tryCatchFire(level, newPos.below(), 250 + k, random, i, Direction.UP);
+            this.tryCatchFire(level, newPos.above(), 250 + k, random, i, Direction.DOWN);
+            this.tryCatchFire(level, newPos.north(), 300 + k, random, i, Direction.SOUTH);
+            this.tryCatchFire(level, newPos.south(), 300 + k, random, i, Direction.NORTH);
             final BlockPos.MutableBlockPos mutableBlockPos = new BlockPos.MutableBlockPos();
 
             for (int l = -1; l <= 1; ++l) {
@@ -98,9 +98,9 @@ public abstract class FireMixin {
     public void onPlaceMixin(final BlockState state, final Level level, final BlockPos pos, final BlockState oldState,
         final boolean isMoving,
         final CallbackInfo ci) {
-        final double origX = pos.getX();
-        final double origY = pos.getY();
-        final double origZ = pos.getZ();
+        final double origX = pos.getX() + 0.5;
+        final double origY = pos.getY() + 0.5;
+        final double origZ = pos.getZ() + 0.5;
 
         VSGameUtilsKt.transformToNearbyShipsAndWorld(level, origX, origY, origZ, 1, (x, y, z) -> {
 

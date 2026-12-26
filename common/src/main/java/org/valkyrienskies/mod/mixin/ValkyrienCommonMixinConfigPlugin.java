@@ -42,6 +42,10 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
     }
 
     private static boolean classExists(final String className) {
+        final ClassLoader loader = ValkyrienCommonMixinConfigPlugin.class.getClassLoader();
+        if (loader != null && loader.getResource(className.replace('.', '/') + ".class") != null) {
+            return true;
+        }
         try {
             Class.forName(className, false, ValkyrienCommonMixinConfigPlugin.class.getClassLoader());
             return true;
@@ -67,6 +71,9 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(final String s, final String mixinClassName) {
+        if (mixinClassName.contains(".mixin.feature.mixed_distances.")) {
+            return Boolean.getBoolean("vs.traceMixedDistances");
+        }
         final VSRenderer renderer = getVSRenderer();
 
         if (mixinClassName.endsWith(".fix_frustum_dead_loop.MixinFrustum") && LoadedMods.getImmersivePortals()) {
@@ -85,7 +92,10 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.iris")) {
             return renderer == VSRenderer.SODIUM && classExists("net.irisshaders.iris.pipeline.SodiumTerrainPipeline");
         }
-        if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.sodium")) {
+        if (mixinClassName.endsWith(".chunksfadein.MixinLegacyRenderSection")) {
+            return renderer == VSRenderer.SODIUM && classExists("com.koteinik.chunksfadein.extensions.RenderSectionExt");
+        }
+        if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.sodium.")) {
             return renderer == VSRenderer.SODIUM;
         }
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.optifine_vanilla")) {

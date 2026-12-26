@@ -41,7 +41,7 @@ public abstract class MixinDefaultChunkRenderer {
                 SodiumCompat.getShipEmitterList().bind(SodiumCompat.SHIP_EMITTER_LIST_TEXTURE_UNIT);
                 SodiumCompat.getShipOccluderList().bind(SodiumCompat.SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
             }
-            SodiumFluidOcclusion.begin();
+            SodiumFluidOcclusion.begin(((ShaderChunkRendererAccessor) instance).getActiveProgram().handle());
             return;
         }
         // World chunk path: when ship-to-world dynamic lighting is on AND
@@ -65,10 +65,17 @@ public abstract class MixinDefaultChunkRenderer {
                 // AO loop in the world FSH for rotation-aware shadow shape.
                 SodiumCompat.getShipOccluderList().bind(SodiumCompat.SHIP_OCCLUDER_LIST_TEXTURE_UNIT);
             }
-            SodiumFluidOcclusion.begin();
+            SodiumFluidOcclusion.begin(((ShaderChunkRendererAccessor) instance).getActiveProgram().handle());
             return;
         }
         ((ShaderChunkRendererAccessor) (Object) this).invokeBegin(renderPass);
+        if (!irisActive) {
+            final var activeProgram = ((ShaderChunkRendererAccessor) instance).getActiveProgram();
+            if (activeProgram != null) {
+                SodiumFluidOcclusion.begin(activeProgram.handle());
+                return;
+            }
+        }
         SodiumFluidOcclusion.begin();
     }
 

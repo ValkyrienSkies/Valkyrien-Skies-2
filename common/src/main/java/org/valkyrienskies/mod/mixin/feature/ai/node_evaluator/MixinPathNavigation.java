@@ -60,7 +60,7 @@ public class MixinPathNavigation {
         final Operation<Path> original,
         @Local(argsOnly = true, ordinal = 0) final int distance
     ) {
-        if (!VSGameConfig.SERVER.getAiOnShips()) {
+        if (!VSGameConfig.SERVER.getAiOnShips() || VSGameUtilsKt.getAllShips(level).isEmpty()) {
             return original.call(pathFinder, region, mob, targets, searchRange, accuracy, maxVisitedNodesMultiplier);
         }
 

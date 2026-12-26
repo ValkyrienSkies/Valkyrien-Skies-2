@@ -26,8 +26,12 @@ public final class DerivativeFluidCompat {
             return surface ? texelFetch(depthtex0, pixel, 0).x : texelFetch(depthtex1, pixel, 0).x;
         }
 
+        ivec2 vs_FogViewport() {
+            return %s;
+        }
+
         ivec2 vs_FogTileSize() {
-            return (ivec2(screenSize) + 1) / 2;
+            return (vs_FogViewport() + 1) / 2;
         }
         """;
 
@@ -74,6 +78,13 @@ public final class DerivativeFluidCompat {
             """);
     }
 
+    private static String fogDepth(final String source) {
+        final String size = source.contains("vec4 scaleClip(")
+            ? "ivec2(round(vec2(textureSize(depthtex0, 0)) * (0.5 * scaleClip(vec4(1.0)).xy + 0.5)))"
+            : "textureSize(depthtex0, 0)";
+        return FOG_DEPTH.formatted(size);
+    }
+
     private static String traceFog(final String source) {
         final int air = source.indexOf("vec4 CalculateVolumetricFog(");
         final int start = source.indexOf(WATER_LIGHT);
@@ -117,13 +128,13 @@ public final class DerivativeFluidCompat {
                 """);
         return source.substring(0, air) + ShaderWaterVolume.DECLARATIONS + WET_RANGE
             + "bool vs_MaskAir = false;\n" + airMarch + march + source.substring(start)
-                .replace(MAIN, FOG_DEPTH + "\n" + MAIN)
+                .replace(MAIN, fogDepth(source) + "\n" + MAIN)
                 .replace(FOG_REGION, """
                     ivec2 vs_Tile = vs_FogTileSize();
                     if (vs_ExteriorFogEnabled && isEyeInWater == 0 && texel.x >= vs_Tile.x && texel.y < vs_Tile.y) {
                         fogData = vec4(0.0);
                         ivec2 vs_Pixel = (texel - ivec2(vs_Tile.x, 0)) * 2;
-                        vec2 vs_Uv = (vec2(vs_Pixel) + 0.5) * screenPixelSize;
+                        vec2 vs_Uv = (vec2(vs_Pixel) + 0.5) / vec2(vs_FogViewport());
                         if (texture(vs_ExteriorWaterPath, vs_Uv).r > 0.001) {
                             float vs_Depth = vs_FogDepth(vs_Pixel, vs_SurfaceFog(vs_Pixel));
                             vec3 vs_View = ScreenToViewSpaceRaw(vec3(vs_Uv, vs_Depth));
@@ -149,23 +160,25 @@ public final class DerivativeFluidCompat {
             uniform bool vs_ExteriorFogEnabled;
             uniform sampler2D vs_ExteriorWaterPath;
             in vec2 screenCoord;
+            ivec2 vs_FogTileSize();
             """).replace("ivec2 sampleTexel = texel + offset[i];", """
                 ivec2 sampleTexel = texel + offset[i];
                 if (vs_ExteriorFogEnabled && isEyeInWater == 0) {
-                    sampleTexel = clamp(sampleTexel, ivec2(0), (ivec2(screenSize) + 1) / 2 - 1);
+                    sampleTexel = clamp(sampleTexel, ivec2(0), vs_FogTileSize() - 1);
                 }
-                """).replace(MAIN, WET_RANGE + FOG_DEPTH + """
+                """).replace(MAIN, WET_RANGE + fogDepth(source) + """
             vec3 vs_ApplyExteriorFog(vec3 color, ivec2 pixel, bool surface) {
                 if (!vs_ExteriorFogEnabled || isEyeInWater != 0) return color;
-                pixel = clamp(pixel, ivec2(0), ivec2(screenSize) - 1);
-                vec2 uv = (vec2(pixel) + 0.5) * screenPixelSize;
+                ivec2 viewport = vs_FogViewport();
+                pixel = clamp(pixel, ivec2(0), viewport - 1);
+                vec2 uv = (vec2(pixel) + 0.5) / vec2(viewport);
                 if (texture(vs_ExteriorWaterPath, uv).r <= 0.001 || surface != vs_SurfaceFog(pixel)) return color;
                 float depth = GetDepthLinear(vs_FogDepth(pixel, surface));
                 float tolerance = max(0.15, depth * 0.035);
                 ivec2 tile = vs_FogTileSize();
                 ivec2 first = pixel / 2;
                 vec2 fraction = fract(vec2(pixel) * 0.5);
-                ivec2 last = ivec2(screenSize.x, tile.y) - ivec2(tile.x, 0) - 1;
+                ivec2 last = ivec2(viewport.x, tile.y) - ivec2(tile.x, 0) - 1;
                 if (any(lessThan(last, ivec2(0)))) return color;
                 vec4 fog = vec4(0.0);
                 float totalWeight = 0.0;

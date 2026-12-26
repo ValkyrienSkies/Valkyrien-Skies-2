@@ -67,7 +67,9 @@ final class ShipFluidCandidates {
 
     static boolean containsRenderedDomain(final VsiShipWorld world, final ClientShip ship,
         final Vec3 position, final @Nullable VsiFluidGameplaySnapshot pair) {
-        final AABBdc bounds = domainBounds(world, ship.getId(), pair);
+        final VsiFluidTopologySnapshot topology = pair == null ? null : pair.getTopology();
+        if (topology == null || !topology.getEnabled() || !topology.getValid()) return false;
+        final AABBdc bounds = topologyBounds(world, ship.getId(), topology);
         if (bounds == null) return false;
         final Vector3d local = ship.getRenderTransform().getWorldToShip().transformPosition(
             position.x, position.y, position.z, new Vector3d());

@@ -3,6 +3,7 @@ package org.valkyrienskies.mod.common.fluid
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import net.minecraft.core.BlockPos
 import net.minecraft.core.SectionPos
+import net.minecraft.resources.ResourceKey
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
@@ -43,15 +44,22 @@ object VanillaFluidFlowWindProvider : WindProvider {
     private val queuedRefreshes = HashSet<ChunkRefreshKey>()
     private val dirtyChunks = HashSet<ChunkRefreshKey>()
 
+    private var lastMarkedDimension: ResourceKey<Level>? = null
+    private var lastMarkedChunk = 0L
+
     fun markDirty(level: Level, pos: BlockPos, previousState: BlockState?, newState: BlockState?) {
         if (level.isClientSide || level !is ServerLevel) return
         if (previousState != null && newState != null && previousState == newState) return
 
-        val dimensionId = level.dimensionId
         val chunkX = SectionPos.blockToSectionCoord(pos.x)
         val chunkZ = SectionPos.blockToSectionCoord(pos.z)
+        val chunk = ChunkPos.asLong(chunkX, chunkZ)
 
         synchronized(this) {
+            if (level.dimension() == lastMarkedDimension && chunk == lastMarkedChunk) return
+            lastMarkedDimension = level.dimension()
+            lastMarkedChunk = chunk
+            val dimensionId = level.dimensionId
             for (dx in -1..1) {
                 for (dz in -1..1) {
                     dirtyChunks.add(ChunkRefreshKey(dimensionId, ChunkPos.asLong(chunkX + dx, chunkZ + dz)))
@@ -157,7 +165,7 @@ object VanillaFluidFlowWindProvider : WindProvider {
         for ((chunkKey, yRange) in activeChunkRanges) {
             val refreshKey = ChunkRefreshKey(dimensionId, chunkKey)
             val needsInitialScan = previousSnapshot?.chunkFlows?.containsKey(chunkKey) != true
-            val isDirty = synchronized(this) { dirtyChunks.remove(refreshKey) }
+            val isDirty = synchronized(this) { dirtyChunks.remove(refreshKey).also { if (it) lastMarkedDimension = null } }
 
             if ((needsInitialScan || isDirty) && queuedRefreshes.add(refreshKey)) {
                 refreshQueue.addLast(ChunkScanRequest(dimensionId, chunkKey, yRange.first, yRange.last))
@@ -280,6 +288,7 @@ object VanillaFluidFlowWindProvider : WindProvider {
         }
         synchronized(this) {
             dirtyChunks.removeIf { it.dimensionId == dimensionId }
+            lastMarkedDimension = null
         }
     }
 

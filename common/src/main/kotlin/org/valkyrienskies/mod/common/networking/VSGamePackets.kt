@@ -11,6 +11,8 @@ import org.valkyrienskies.mod.api.SeatedControllingPlayer
 import org.valkyrienskies.mod.api.shipWorld
 import org.valkyrienskies.mod.client.ClientBlockStateInfo
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager
+import org.valkyrienskies.mod.common.distant.DistantShipServer
+import org.valkyrienskies.mod.common.render.batched.DistantShips
 import org.valkyrienskies.mod.common.entity.ShipMountingEntity
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.fluid.ClientFluidTypes
@@ -27,9 +29,22 @@ import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
  */
 object VSGamePackets {
 
-    fun register() = VsMessages.register(vsCore)
+    fun register() {
+        VsMessages.register(vsCore)
+    }
 
     fun registerHandlers() {
+        VsMessages.SHIP_RENDER_DISTANCE.onReceiveFromClient { packet, iPlayer ->
+            val player = (iPlayer as MinecraftPlayer).player as ServerPlayer
+            DistantShipServer.setRenderDistance(player, packet.viewDistance, packet.renderDistantShips, packet.dimension)
+        }
+        VsMessages.DISTANT_SHIP.onReceiveFromServer(DistantShips::onShip)
+        VsMessages.DISTANT_SHIP_SECTIONS.onReceiveFromServer(DistantShips::onSections)
+        VsMessages.DISTANT_SHIP_TRANSFORMS.onReceiveFromServer(DistantShips::onTransforms)
+        VsMessages.REMOVE_DISTANT_SHIPS.onReceiveFromServer {
+            SeamlessChunksManager.get()?.forgetDistantShips(it.shipIds)
+            DistantShips.onRemove(it)
+        }
         VsMessages.FLUID_PARCEL.onReceiveFromServer { packet ->
             Minecraft.getInstance().connection?.let { FluidParcelRenderer.enqueue(packet, it) }
         }
@@ -82,6 +97,7 @@ object VSGamePackets {
         VsMessages.ENTITY_SHIP_MOTION.onReceiveFromServer { motion -> ClientShipMovement.receive(motion) }
 
         VsMessages.SHIP_CORRECTION.onReceiveFromServer { ClientShipMovement.correct(it) }
+        VsMessages.RECONNECT_SHIP.onReceiveFromServer { ClientShipMovement.reconnect(it) }
         VsMessages.PLAYER_SHIP_MOTION.onReceiveFromClient { motion, iPlayer ->
             ServerShipMovement.handle((iPlayer as MinecraftPlayer).player as ServerPlayer, motion)
         }
@@ -100,6 +116,7 @@ object VSGamePackets {
         }
 
         // Seamless chunk copying: one handler for the whole game, forwarding to the current connection's manager.
+        VsMessages.SHIP_MODEL_OFFSET.onReceiveFromServer { SeamlessChunksManager.get()?.setModelOffset(it.claim, it.offset) }
         VsMessages.STOP_CHUNK_UPDATES.onReceiveFromServer { SeamlessChunksManager.get()?.onStopUpdates(it) }
         VsMessages.RESTART_CHUNK_UPDATES.onReceiveFromServer { SeamlessChunksManager.get()?.onRestartUpdates(it) }
     }

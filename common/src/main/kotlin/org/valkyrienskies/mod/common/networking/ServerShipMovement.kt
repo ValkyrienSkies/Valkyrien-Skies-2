@@ -12,6 +12,7 @@ import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.EntityDragger
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
@@ -35,7 +36,8 @@ object ServerShipMovement {
             player
         } else {
             player.rootVehicle.takeIf {
-                it !== player && it.id == packet.vehicleID && it.controllingPassenger === player
+                it !== player && it.id == packet.vehicleID && it.controllingPassenger === player &&
+                    !VSEntityManager.isShipyardSeat(it)
             } ?: return
         }
         val ship = player.serverLevel().shipObjectWorld.allShips.getById(packet.shipID) ?: return
@@ -131,7 +133,7 @@ object ServerShipMovement {
             sweptPiece = piece
             ticksSinceSwept = 0
             sweptPosition = Vector3d(position.x, position.y, position.z)
-            sweptElasticity = EntityDragger.contactElasticity(entity, worldToSwept(ship!!))
+            sweptElasticity = EntityDragger.contactElasticity(entity, worldToSwept(ship!!), ship)
         }
         VsMessages.SHIP_CORRECTION.sendToClient(player.playerWrapper,
             PacketShipCorrection(shipID, local.x, local.y, local.z, if (entity === player) -1 else entity.id, position.x, position.y, position.z))

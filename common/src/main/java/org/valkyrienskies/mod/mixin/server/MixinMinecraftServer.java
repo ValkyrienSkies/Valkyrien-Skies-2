@@ -1,5 +1,7 @@
 package org.valkyrienskies.mod.mixin.server;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.valkyrienskies.core.internal.physics.VsiFluidGameplaySnapshot;
 import org.valkyrienskies.mod.common.fluid.FractionalFluidLifecycle;
 import org.valkyrienskies.mod.common.fluid.FractionalFluidTransferScope;
@@ -12,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import kotlin.Unit;
 import net.minecraft.BlockUtil;
@@ -32,6 +35,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.portal.PortalInfo;
@@ -54,6 +58,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.LoadedServerShip;
 import org.valkyrienskies.core.api.ships.properties.IShipActiveChunksSet;
 import org.valkyrienskies.core.internal.VsiGameServer;
+import org.valkyrienskies.core.internal.VsiTerrainTransfer;
+import org.valkyrienskies.core.internal.VsiTerrainTransferException;
 import org.valkyrienskies.core.api.ships.ShipTeleportData;
 import org.valkyrienskies.core.internal.physics.VsiFluidOutflow;
 import org.valkyrienskies.core.internal.physics.VsiFluidOutflowResult;
@@ -70,6 +76,8 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver;
 import org.valkyrienskies.mod.common.config.MassDatapackResolver;
+import org.valkyrienskies.mod.common.assembly.ShipModelOffset;
+import org.valkyrienskies.mod.common.distant.DistantShipServer;
 import org.valkyrienskies.mod.common.fluid.VanillaFluidFlowWindProvider;
 import org.valkyrienskies.mod.common.fluid.FluidSourceWithdrawalHandler;
 import org.valkyrienskies.mod.common.fluid.FractionalFluidSources;
@@ -78,11 +86,13 @@ import org.valkyrienskies.mod.common.hooks.VSGameEvents;
 import org.valkyrienskies.mod.common.portals.ShipPortalRegistry;
 import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils;
+import org.valkyrienskies.mod.common.util.ShipChunkTransfer;
 import org.valkyrienskies.mod.common.util.ShipSettingsKt;
 import org.valkyrienskies.mod.common.util.VSLevelChunk;
 import org.valkyrienskies.mod.common.util.VSServerLevel;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.world.ChunkManagement;
+import org.valkyrienskies.mod.common.world.ServerPhysicsPause;
 import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.Weather2Compat;
 import org.valkyrienskies.mod.compat.immersiveportals.ImmersiveShipPortals;
@@ -105,6 +115,9 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
 
     @Unique
     private VsiPipeline vsPipeline;
+
+    @Unique
+    private ServerPhysicsPause vs$physicsPause;
 
     @Unique
     private Set<String> loadedLevels = new HashSet<>();
@@ -137,6 +150,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         org.valkyrienskies.mod.common.util.ShipShadows.clear();
         EntityShipCollisionUtils.clearSpawnGracePeriods();
         ShipPortalRegistry.clear();
+        DistantShipServer.clear();
         if (LoadedMods.getImmersivePortals()) ImmersiveShipPortals.clear();
         ValkyrienSkiesMod.setCurrentServer(null);
     }
@@ -188,6 +202,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
 
         // Create ship world and VS Pipeline
         vsPipeline = shipSavedData.getPipeline();
+        vs$physicsPause = new ServerPhysicsPause(!MinecraftServer.class.cast(this).isDedicatedServer());
         fluidOutflowManager = shipSavedData.getFluidOutflowManager();
         fractionalFluidSources = shipSavedData.getFractionalFluidSources();
         fluidBlockInteractions = shipSavedData.getFluidBlockInteractions();
@@ -228,43 +243,49 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         org.valkyrienskies.mod.common.networking.VsNetworkPlatform.flushAllServer();
     }
 
-    @Inject(
-        method = "tickServer",
-        at = @At("HEAD")
-    )
-    private void preTick(final CallbackInfo ci) {
+    @Inject(method = "runServer", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/MinecraftServer;tickServer(Ljava/util/function/BooleanSupplier;)V",
+        shift = Shift.AFTER))
+    private void vs$afterServerTick(final CallbackInfo ci) {
+        if (vsPipeline != null) {
+            vs$physicsPause.afterServerTick(vsPipeline);
+        }
+    }
+
+    @WrapOperation(method = "tickServer", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/MinecraftServer;tickChildren(Ljava/util/function/BooleanSupplier;)V"))
+    private void vs$tickWorlds(final MinecraftServer server, final BooleanSupplier hasTimeLeft, final Operation<Void> tick) {
+        vs$physicsPause.beforeWorldTick(vsPipeline);
+        vs$preTick();
+        tick.call(server, hasTimeLeft);
+        vs$postTick();
+    }
+
+    @Unique
+    private void vs$preTick() {
         final Set<VsiPlayer> vsPlayers = playerList.getPlayers().stream()
             .map(VSGameUtilsKt::getPlayerWrapper).collect(Collectors.toSet());
         shipWorld.setPlayers(vsPlayers);
 
-        // region Tell the VS world to load new levels
-        final Map<String, ServerLevel> newLoadedLevels = new HashMap<>();
+        final Set<String> newLoadedLevels = new HashSet<>();
         for (final ServerLevel level : getAllLevels()) {
             final String dimensionId = VSGameUtilsKt.getDimensionId(level);
-            newLoadedLevels.put(dimensionId, level);
+            if (!loadedLevels.contains(dimensionId)) DimensionParametersResolver.registerDimension(shipWorld, level);
+            newLoadedLevels.add(dimensionId);
             dimensionToLevelMap.put(dimensionId, level);
         }
-        /*
-        for (final var entry : newLoadedLevels.entrySet()) {
-            if (!loadedLevels.contains(entry.getKey())) {
-                final var yRange = VSGameUtilsKt.getYRange(entry.getValue());
-                shipWorld.addDimension(entry.getKey(), yRange);
-            }
-        }
-        */
-        // endregion
 
         vsPipeline.preTickGame();
 
         // region Tell VS to unload deleted levels and update the loaded level set.
         // VsiServerShipWorld::removeDimension must happen after the PRE_TICK stage, otherwise the game crashes.
         for (final String oldLoadedLevelId : loadedLevels) {
-            if (!newLoadedLevels.containsKey(oldLoadedLevelId)) {
+            if (!newLoadedLevels.contains(oldLoadedLevelId)) {
                 shipWorld.removeDimension(oldLoadedLevelId);
                 dimensionToLevelMap.remove(oldLoadedLevelId);
             }
         }
-        loadedLevels = newLoadedLevels.keySet();
+        loadedLevels = newLoadedLevels;
         // endregion
     }
 
@@ -289,17 +310,16 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     @Shadow
     public abstract boolean isNetherEnabled();
 
-    @Inject(
-        method = "tickServer",
-        at = @At("TAIL")
-    )
-    private void postTick(final CallbackInfo ci) {
+    @Unique
+    private void vs$postTick() {
         fractionalFluidSources.recoverTransfers(dimensionToLevelMap, fluidOutflowManager);
+        ValkyrienSkiesMod.finishGameTick(vsPipeline.getPhysicsTicks());
         vsPipeline.postTickGame();
         fluidBlockInteractions.tick(shipWorld, dimensionToLevelMap);
         ShipFluidInteraction.prune(shipWorld);
         org.valkyrienskies.mod.common.debug.ShipDebugService.tick((MinecraftServer) (Object) this);
         EntityShipCollisionUtils.cleanupExpiredGracePeriods(((MinecraftServer) (Object) this).getTickCount());
+        DistantShipServer.tick((MinecraftServer) (Object) this);
         fluidOutflowManager.tick(dimensionToLevelMap);
         fractionalFluidSources.tickSplashes(dimensionToLevelMap);
         // Only drag entities after we have updated the ship positions
@@ -507,6 +527,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         }
 
         ChunkManagement.clearPendingState();
+        DistantShipServer.clear();
     }
 
     // Only clear these after stopping the server so we can use them when saving
@@ -515,9 +536,11 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         at = @At("RETURN")
     )
     private void postStopServer(final CallbackInfo ci) {
+        if (shipWorld == null) return;
         ShipFluidInteraction.clear(shipWorld);
         fluidOutflowManager.clearVisuals(dimensionToLevelMap);
         dimensionToLevelMap.clear();
+        shipWorld.destroyWorld();
         shipWorld.setGameServer(null);
         shipWorld = null;
     }
@@ -583,6 +606,7 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     public void beforeShipDeletion(@NotNull final org.valkyrienskies.core.api.ships.ServerShip ship) {
         FractionalFluidLifecycle.releaseShip(
             fractionalFluidSources, dimensionToLevelMap, fluidOutflowManager, ship);
+        DistantShipServer.onShipDeleted(ship.getId());
     }
 
     @NotNull
@@ -597,37 +621,76 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
     }
 
     @Override
+    public void validateTerrainTransfer(
+        @NotNull final IShipActiveChunksSet shipChunks,
+        @NotNull final String srcDimension,
+        @NotNull final String destDimension
+    ) {
+        prepareTerrainTransfer(shipChunks, srcDimension, destDimension);
+    }
+
+    @Override
     public void moveTerrainAcrossDimensions(
+        @NotNull final IShipActiveChunksSet shipChunks,
+        @NotNull final String srcDimension,
+        @NotNull final String destDimension
+    ) {
+        prepareTerrainTransfer(shipChunks, srcDimension, destDimension).getMove().run();
+    }
+
+    @Override
+    public @NotNull VsiTerrainTransfer prepareTerrainTransfer(
         @NotNull final IShipActiveChunksSet shipChunks,
         @NotNull final String srcDimension,
         @NotNull final String destDimension
     ) {
         final ServerLevel srcLevel = getLevelFromDimensionId(srcDimension);
         final ServerLevel destLevel = getLevelFromDimensionId(destDimension);
-
-        try (final FractionalFluidTransferScope transfer =
-                 FractionalFluidLifecycle.beginDimensionMove(srcLevel, destLevel, shipChunks)) {
-        // Copy ship chunks from srcLevel to destLevel
-        shipChunks.forEach((final int x, final int z) -> {
-            final LevelChunk srcChunk = srcLevel.getChunk(x, z);
-
-            // This is a hack, but it fixes destLevel being in the wrong state
-            ((VSServerLevel) destLevel).removeChunk(x, z);
-
-            final LevelChunk destChunk = destLevel.getChunk(x, z);
-            ((VSLevelChunk) destChunk).copyChunkFromOtherDimension((VSLevelChunk) srcChunk);
-        });
-
-        // Delete ship chunks from srcLevel
-        shipChunks.forEach((final int x, final int z) -> {
-            final LevelChunk srcChunk = srcLevel.getChunk(x, z);
-            ((VSLevelChunk) srcChunk).clearChunk();
-
-            final ChunkPos chunkPos = srcChunk.getPos();
-            srcLevel.getChunkSource().updateChunkForced(chunkPos, false);
-            ((VSServerLevel) srcLevel).removeChunk(x, z);
-        });
-        if (transfer != null) transfer.complete();
+        if (srcLevel == null || destLevel == null) {
+            throw new VsiTerrainTransferException("Cannot transfer ship terrain from " + srcDimension + " to " + destDimension);
         }
+        final List<LevelChunk> sources = new ArrayList<>();
+        final List<ProtoChunk> copies = new ArrayList<>();
+        final int offsetY;
+        try {
+            shipChunks.forEach((final int x, final int z) -> sources.add(srcLevel.getChunk(x, z)));
+            offsetY = ShipChunkTransfer.offsetY(sources, destLevel);
+            for (final LevelChunk source : sources) {
+                copies.add(ShipChunkTransfer.copyAsProtoChunk(source, destLevel, offsetY));
+            }
+        } catch (final VsiTerrainTransferException ex) {
+            throw ex;
+        } catch (final RuntimeException ex) {
+            throw new VsiTerrainTransferException("Could not copy ship terrain to " + destDimension + ": " + ex.getMessage(), ex);
+        }
+        return new VsiTerrainTransfer(offsetY, () -> {
+            if (shipWorld != null) {
+                for (final LevelChunk source : sources) {
+                    final ChunkPos pos = source.getPos();
+                    final var ship = shipWorld.getAllShips().getByChunkPos(pos.x, pos.z, srcDimension);
+                    if (ship != null) {
+                        ShipModelOffset.shiftHeight(ship, offsetY);
+                        DistantShipServer.onShipDimensionChanged(ship.getId());
+                        break;
+                    }
+                }
+            }
+
+            try (final FractionalFluidTransferScope transfer =
+                     FractionalFluidLifecycle.beginDimensionMove(srcLevel, destLevel, shipChunks, offsetY)) {
+                for (final ProtoChunk copy : copies) {
+                    final ChunkPos pos = copy.getPos();
+                    ((VSServerLevel) destLevel).removeChunk(pos.x, pos.z);
+                    ((VSLevelChunk) destLevel.getChunk(pos.x, pos.z)).copyChunkFromOtherDimension(copy);
+                }
+                for (final LevelChunk source : sources) {
+                    final ChunkPos pos = source.getPos();
+                    ((VSLevelChunk) source).clearChunk();
+                    srcLevel.getChunkSource().updateChunkForced(pos, false);
+                    ((VSServerLevel) srcLevel).removeChunk(pos.x, pos.z);
+                }
+                if (transfer != null) transfer.complete();
+            }
+        });
     }
 }

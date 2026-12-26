@@ -77,7 +77,7 @@ internal fun chooseFluidParcelAction(
 internal fun worldVolumeToVisualLevel(worldVolume: Double): Int =
     ceil(worldVolume.coerceIn(0.0, 1.0) * 8).toInt().coerceIn(1, 8)
 
-private val MIN_SETTLED_UNITS = BigDecimal("31.875")
+internal val MIN_SETTLED_UNITS = BigDecimal("31.875")
 private val SPLASH_SPLIT_DIVISOR = BigDecimal.valueOf(2L)
 private val MIN_SPLIT_SPLASH_UNITS = MIN_SETTLED_UNITS * SPLASH_SPLIT_DIVISOR
 private val MAX_MERGED_PARCEL_UNITS = BigDecimal("63.75")
@@ -987,7 +987,7 @@ class WorldFluidOutflowManager @JvmOverloads constructor(
                 if (candidate.y < level.minBuildHeight || candidate.y >= level.maxBuildHeight
                     || !level.hasChunkAt(candidate)) continue
                 val state = level.getBlockState(candidate)
-                if (isOcean(level, parcel, candidate, state, fluid)) return ParcelUpdateResult.CONSUMED
+                if (isAmbientFluid(level, parcel, candidate, state, fluid)) return ParcelUpdateResult.CONSUMED
                 if (!canReceive(level, candidate, state, fluid)) continue
                 if (fluid.isSame(state.fluidState.type)) {
                     val units = sourceAmount(level, parcel, candidate)
@@ -1042,10 +1042,10 @@ class WorldFluidOutflowManager @JvmOverloads constructor(
         when (
             chooseFluidParcelAction(
                 currentReplaceable = canReceive(level, currentPos, currentState, fluid),
-                currentIsSameSource = isOcean(level, parcel, currentPos, currentState, fluid),
+                currentIsSameSource = isAmbientFluid(level, parcel, currentPos, currentState, fluid),
                 belowReplaceable =
                     belowState.fluidState.isEmpty && canReceive(level, belowPos, belowState, fluid),
-                belowIsSameSource = isOcean(level, parcel, belowPos, belowState, fluid),
+                belowIsSameSource = isAmbientFluid(level, parcel, belowPos, belowState, fluid),
             )
         ) {
             FluidParcelAction.FALL -> {
@@ -1062,7 +1062,7 @@ class WorldFluidOutflowManager @JvmOverloads constructor(
                     val adjacent = currentPos.relative(direction)
                     if (adjacent.y < level.minBuildHeight || adjacent.y >= level.maxBuildHeight ||
                         !level.hasChunkAt(adjacent)) continue
-                    if (isOcean(level, parcel, adjacent, level.getBlockState(adjacent), fluid)) {
+                    if (isAmbientFluid(level, parcel, adjacent, level.getBlockState(adjacent), fluid)) {
                         return ParcelUpdateResult.CONSUMED
                     }
                 }
@@ -1194,9 +1194,21 @@ class WorldFluidOutflowManager @JvmOverloads constructor(
         FractionalFluidSources.forLevel(level)?.amount(parcel.dimensionId, pos.x, pos.y, pos.z,
             FractionalFluidSources.fluidName(requireNotNull(parcel.fluid)))
 
-    private fun isOcean(level: ServerLevel, parcel: Parcel, pos: BlockPos, state: BlockState, fluid: FlowingFluid): Boolean =
-        fluid.isSame(state.fluidState.type) && state.fluidState.isSource
-            && parcel.settledSources?.contains(pos.asLong()) != true && sourceAmount(level, parcel, pos) == null
+    private fun isAmbientFluid(level: ServerLevel, parcel: Parcel, pos: BlockPos, state: BlockState, fluid: FlowingFluid): Boolean =
+        fluid.isSame(state.fluidState.type) && parcel.settledSources?.contains(pos.asLong()) != true &&
+            sourceAmount(level, parcel, pos) == null &&
+            (state.fluidState.isSource || hasVanillaInflow(level, pos, fluid, state.fluidState.amount))
+
+    private fun hasVanillaInflow(level: ServerLevel, pos: BlockPos, fluid: FlowingFluid, amount: Int): Boolean {
+        for (direction in INFLOW_DIRECTIONS) {
+            val neighbor = pos.relative(direction)
+            if (!level.hasChunkAt(neighbor)) continue
+            val upstream = level.getBlockState(neighbor).fluidState
+            if (fluid.isSame(upstream.type) && (direction == Direction.UP || upstream.amount > amount) &&
+                !FractionalFluidSources.owns(level, neighbor)) return true
+        }
+        return false
+    }
 
     private fun canReceive(level: ServerLevel, pos: BlockPos, state: BlockState, fluid: FlowingFluid): Boolean {
         if (isImpactWater(fluid) && !state.isAir && state.fluidState.isEmpty) return false
@@ -1579,7 +1591,7 @@ class WorldFluidOutflowManager @JvmOverloads constructor(
         fun blocked(position: BlockPos): Boolean {
             if (!level.hasChunkAt(position)) return true
             val state = level.getBlockState(position)
-            return isOcean(level, parcel, position, state, fluid) || !canReceive(level, position, state, fluid) ||
+            return isAmbientFluid(level, parcel, position, state, fluid) || !canReceive(level, position, state, fluid) ||
                 fluid.isSame(state.fluidState.type) && sourceAmount(level, parcel, position) != null
         }
         if (blocked(cell)) return 0.0
@@ -1688,7 +1700,7 @@ class WorldFluidOutflowManager @JvmOverloads constructor(
                 return ParcelMotionResult.BLOCKED
             }
             val sameFluid = fluid.isSame(sampleState.fluidState.type)
-            if (isOcean(level, parcel, sampleBlockPos, sampleState, fluid)) {
+            if (isAmbientFluid(level, parcel, sampleBlockPos, sampleState, fluid)) {
                 return ParcelMotionResult.CONSUMED
             }
             if (sameFluid && sourceAmount(level, parcel, sampleBlockPos) != null) {
@@ -2216,6 +2228,7 @@ class WorldFluidOutflowManager @JvmOverloads constructor(
         const val FLUID_PARCEL_TICK_NS = 50_000_000L
         const val VISUAL_RANGE_SQUARED = 128.0 * 128.0
         val RUNOFF_DIRECTIONS = arrayOf(Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST)
+        val INFLOW_DIRECTIONS = RUNOFF_DIRECTIONS + Direction.UP
         val SETTLEMENT_DIRECTIONS = listOf(Direction.DOWN, Direction.NORTH, Direction.SOUTH,
             Direction.WEST, Direction.EAST, Direction.UP)
     }

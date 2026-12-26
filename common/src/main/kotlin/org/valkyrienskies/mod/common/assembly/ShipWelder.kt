@@ -10,13 +10,13 @@ import net.minecraft.world.Clearable
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.Rotation
 import net.minecraft.world.level.block.state.BlockState
 import org.joml.Matrix4d
 import org.joml.Matrix3d
 import org.joml.Quaterniond
 import org.joml.Vector3d
 import org.joml.Vector3i
-import org.valkyrienskies.core.api.attachment.getAttachment
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.util.GameTickOnly
 import org.valkyrienskies.core.api.util.PhysTickOnly
@@ -32,8 +32,8 @@ import org.valkyrienskies.mod.common.networking.sendStopChunkUpdates
 import org.valkyrienskies.mod.common.playerWrapper
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.toDenseVoxelUpdate
-import org.valkyrienskies.mod.common.util.SplittingDisablerAttachment
 import org.valkyrienskies.mod.common.util.collectShipBlocks
+import org.valkyrienskies.mod.common.util.splitSettings
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.item.DebugGravitron
 import org.valkyrienskies.mod.common.getLoadedShipManagingPos
@@ -73,8 +73,7 @@ internal object ShipWelder {
         val sourceBlocks = collectShipBlocks(level, source) ?: return refuse("unloaded")
         val targetBlocks = collectShipBlocks(level, target) ?: return refuse("unloaded")
         if (sourcePos !in sourceBlocks || targetPos !in targetBlocks) return refuse("stale")
-        if (source.getAttachment<SplittingDisablerAttachment>()?.canSplit() == false ||
-            target.getAttachment<SplittingDisablerAttachment>()?.canSplit() == false) return refuse("busy")
+        if (source.splitSettings().isBusy || target.splitSettings().isBusy) return refuse("busy")
         val scale = target.transform.scaling
         if ((0..2).any { abs(scale.get(it) - source.transform.scaling.get(it)) > 1e-6 } ||
             abs(scale.x() - scale.y()) > 1e-6 || abs(scale.x() - scale.z()) > 1e-6) return refuse("scale")
@@ -94,7 +93,7 @@ internal object ShipWelder {
             for (pos in sourceBlocks) {
                 val state = level.getBlockState(pos)
                 if (rotation.yaw == null && state.hasBlockEntity() ||
-                    rotation.yaw != net.minecraft.world.level.block.Rotation.NONE && state.block is ICopyableBlock) break
+                    rotation.yaw != Rotation.NONE && state.block is ICopyableBlock) break
                 val newState = rotation.rotateState(state) ?: break
                 val destination = rotation.destination(pos, sourcePos, targetPos, targetFace)
                 candidate.add(Move(pos, destination, state, newState, null, null))
@@ -246,12 +245,10 @@ internal object ShipWelder {
         val oldOmega = Vector3d(target.angularVelocity)
         val oldRotation = Quaterniond(target.transform.rotation)
         val oldScale = Vector3d(target.transform.scaling)
-        val targetSplitting = target.getAttachment<SplittingDisablerAttachment>() ?: SplittingDisablerAttachment(true).also { target.setAttachment(it) }
-        val sourceSplitting = source.getAttachment<SplittingDisablerAttachment>() ?: SplittingDisablerAttachment(true).also { source.setAttachment(it) }
         val chunks = saved.flatMap { listOf(ChunkPos(it.from), ChunkPos(it.to)) }.toSet().toList()
         val chunkVectors = chunks.map { it.toJOML() }
-        targetSplitting.disableSplitting()
-        sourceSplitting.disableSplitting()
+        val targetHold = target.splitSettings().hold()
+        val sourceHold = source.splitSettings().hold()
         var removingSource = false
         var success = false
         try {
@@ -295,13 +292,13 @@ internal object ShipWelder {
                     try {
                         level.players().forEach { player -> with(vsCore.simplePacketNetworking) { sendRestartChunkUpdates(chunkVectors, player.playerWrapper) } }
                     } finally {
-                        targetSplitting.enableSplitting()
-                        sourceSplitting.enableSplitting()
+                        targetHold.close()
+                        sourceHold.close()
                     }
                 }
             } catch (exception: Exception) {
-                targetSplitting.enableSplitting()
-                sourceSplitting.enableSplitting()
+                targetHold.close()
+                sourceHold.close()
                 level.players().forEach { player -> with(vsCore.simplePacketNetworking) { sendRestartChunkUpdates(chunkVectors, player.playerWrapper) } }
                 throw exception
             }

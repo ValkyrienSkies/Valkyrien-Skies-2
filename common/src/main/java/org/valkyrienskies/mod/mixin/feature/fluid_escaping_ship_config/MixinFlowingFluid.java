@@ -19,6 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.Ship;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
+import org.valkyrienskies.mod.common.fluid.FractionalFluidLifecycle;
 import org.valkyrienskies.mod.common.fluid.FractionalFluidSources;
 
 @Mixin(FlowingFluid.class)
@@ -26,7 +27,10 @@ public class MixinFlowingFluid {
 
     @Inject(at = @At("HEAD"), method = "tick", cancellable = true)
     private void beforeTick(final Level level, final BlockPos pos, final FluidState state, final CallbackInfo ci) {
-        if (FractionalFluidSources.owns(level, pos)) ci.cancel();
+        if (FractionalFluidSources.owns(level, pos)) {
+            FractionalFluidLifecycle.tickSettled(level, pos);
+            ci.cancel();
+        }
     }
 
     @WrapOperation(method = "getNewLiquid", at = @At(value = "INVOKE",
