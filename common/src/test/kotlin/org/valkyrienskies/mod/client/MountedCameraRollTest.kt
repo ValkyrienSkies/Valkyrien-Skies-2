@@ -28,6 +28,7 @@ import org.valkyrienskies.mod.mixin.client.MixinCamera
 import org.valkyrienskies.mod.mixin.client.renderer.MixinGameRenderer
 import org.valkyrienskies.mod.mixinducks.client.player.LocalPlayerDuck
 import org.valkyrienskies.mod.mixinducks.mod_compat.vivecraft.XRCameraDuck
+import kotlin.math.abs
 
 class MountedCameraRollTest {
     companion object {
@@ -73,7 +74,7 @@ class MountedCameraRollTest {
     fun `inverted ship turns camera upside down without changing aim`() {
         shipRotation.rotateZ(Math.PI)
         applyRotation(35.0f, 20.0f)
-        assertEquals(180.0f, kotlin.math.abs(camera.getZrot()), 1e-4f)
+        assertEquals(180.0f, abs(camera.getZrot()), 1e-4f)
         assertTrue(up.y < 0.0f)
         assertAim(35.0f, 20.0f)
     }
@@ -89,7 +90,7 @@ class MountedCameraRollTest {
                 val direction = Vector3d(forwards)
                 expectedUp.sub(direction.mul(expectedUp.dot(direction))).normalize()
                 assertTrue(expectedUp.distance(Vector3d(up)) < 1e-5)
-                assertTrue(kotlin.math.abs(up.dot(left)) < 1e-5)
+                assertTrue(abs(up.dot(left)) < 1e-5)
             }
         }
     }
@@ -99,7 +100,7 @@ class MountedCameraRollTest {
         shipRotation.rotateZ(Math.PI / 4)
         applyRotation(0.0f, 0.0f)
         val desktop = camera.getZrot()
-        assertEquals(45.0f, kotlin.math.abs(desktop), 1e-4f)
+        assertEquals(45.0f, abs(desktop), 1e-4f)
 
         xrPass = true
         applyRotation(60.0f, 0.0f)
