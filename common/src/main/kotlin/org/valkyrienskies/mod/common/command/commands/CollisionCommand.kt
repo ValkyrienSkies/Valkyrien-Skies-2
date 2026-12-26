@@ -6,7 +6,7 @@ import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands.argument
 import net.minecraft.commands.Commands.literal
 import net.minecraft.network.chat.Component.translatable
-import org.valkyrienskies.core.api.ships.LoadedServerShip
+import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.mod.common.command.arguments.ShipArgument
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.util.CollisionDisablerAttachment
@@ -44,12 +44,10 @@ object CollisionCommand {
         val shipsA = ShipArgument.getShips(context, "shipsA")
         val shipsB = ShipArgument.getShips(context, "shipsB")
 
-        shipsA.forEach { shipA ->
-            if (shipA is LoadedServerShip) {
-                val attachment = shipA.getOrPutAttachment(CollisionDisablerAttachment::class.java) { CollisionDisablerAttachment() }
-                shipsB.forEach { shipB ->
-                    attachment.set(shipB.id, disable)
-                }
+        for (ship in shipsA) {
+            if (ship !is VsiServerShip) continue
+            for (other in shipsB) {
+                if (other is VsiServerShip) CollisionDisablerAttachment.setPair(ship, other, disable)
             }
         }
 
@@ -71,11 +69,8 @@ object CollisionCommand {
     private fun setCollisionWorld(context: CommandContext<CommandSourceStack>, disable: Boolean): Int {
         val shipsA = ShipArgument.getShips(context, "shipsA")
 
-        shipsA.forEach { shipA ->
-            if (shipA is LoadedServerShip) {
-                val attachment = shipA.getOrPutAttachment(CollisionDisablerAttachment::class.java) { CollisionDisablerAttachment() }
-                attachment.set(-1, disable)
-            }
+        for (ship in shipsA) {
+            if (ship is VsiServerShip) CollisionDisablerAttachment.setPair(ship, null, disable)
         }
 
         context.source.sendSuccess(

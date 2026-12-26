@@ -15,6 +15,7 @@ import org.valkyrienskies.core.api.util.PhysTickOnly
 import org.valkyrienskies.core.api.world.PhysLevel
 import org.valkyrienskies.core.api.world.properties.DimensionId
 import org.valkyrienskies.core.internal.hooks.VsiFrozenShipListener
+import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.mod.common.assembly.ICopyableAttachment
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
@@ -22,6 +23,26 @@ import java.util.concurrent.ConcurrentHashMap
 class CollisionDisablerAttachment : VsiFrozenShipListener, ICopyableAttachment {
     companion object GroundBodyIdHolder {
         var dimensionToGroundBodyIdImmutable: Map<DimensionId, ShipId> = mapOf()
+
+        internal fun setPair(ship: VsiServerShip, other: VsiServerShip?, disabled: Boolean) {
+            if (ship.id == other?.id) return
+            val id = other?.id ?: -1L
+            val type = CollisionDisablerAttachment::class.java
+            val saved = ship.getAttachmentBeforeLoad(type)
+            val reverse = other?.getAttachmentBeforeLoad(type)
+            if (reverse != null && reverse.state.containsKey(ship.id)) {
+                if (saved?.state?.containsKey(id) != true) {
+                    reverse.set(ship.id, disabled)
+                    return
+                }
+                reverse.state.remove(ship.id)
+                reverse.applied.remove(ship.id)
+            }
+            val owner = saved ?: CollisionDisablerAttachment().also {
+                if (ship is LoadedServerShip) ship.setAttachment(it) else ship.setAttachmentBeforeLoad(it)
+            }
+            owner.set(id, disabled)
+        }
     }
 
     private val state = ConcurrentHashMap<ShipId, Boolean>()
@@ -35,6 +56,7 @@ class CollisionDisablerAttachment : VsiFrozenShipListener, ICopyableAttachment {
 
     fun set(other: ShipId, disabled: Boolean) {
         state[other] = disabled
+        applied.remove(other)
     }
 
     fun markDirty() {

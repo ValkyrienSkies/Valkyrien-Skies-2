@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.valkyrienskies.core.api.bodies.PhysVsBody
 import org.valkyrienskies.core.api.ships.PhysShip
 import org.valkyrienskies.core.internal.joints.VSJoint
+import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.core.internal.world.VsiPhysLevel
 
 class GameToPhysicsJointSnapshotTest {
@@ -77,6 +78,65 @@ class GameToPhysicsJointSnapshotTest {
         other = mockk()
         repeat(3) { attachment.physTick(replacement, physics) }
         verify(exactly = 1) { physics.enableCollisionBetween(3L, id) }
+    }
+
+    @Test fun reversedCommandsUpdateTheSameSavedCollisionPairBeforeLoad() {
+        val type = CollisionDisablerAttachment::class.java
+        val first = mockk<VsiServerShip>()
+        val second = mockk<VsiServerShip>()
+        val owner = mockk<PhysShip>()
+        val physics = mockk<VsiPhysLevel>(relaxed = true)
+        val id: Long? = 4L
+        every { first.id } returns 3L
+        every { second.id } returns 4L
+        every { owner.id } returns 3L
+        every { physics.getBodyById(4L) } returns mockk<PhysVsBody>()
+        var saved: CollisionDisablerAttachment? = null
+        every { first.getAttachmentBeforeLoad(type) } answers { saved }
+        every { first.setAttachmentBeforeLoad(any<CollisionDisablerAttachment>()) } answers {
+            saved = firstArg()
+            null
+        }
+        every { second.getAttachmentBeforeLoad(type) } returns null
+        CollisionDisablerAttachment.setPair(first, second, true)
+        val attachment = checkNotNull(saved)
+        attachment.physTick(owner, physics)
+        CollisionDisablerAttachment.setPair(second, first, false)
+        attachment.physTick(owner, physics)
+        CollisionDisablerAttachment.setPair(first, second, true)
+        repeat(2) { attachment.physTick(owner, physics) }
+        verify(exactly = 2) { physics.disableCollisionBetween(3L, id) }
+        verify(exactly = 1) { physics.enableCollisionBetween(3L, id) }
+    }
+
+    @Test fun aCommandClearsAConflictingReverseEntryFromAnOlderSave() {
+        val type = CollisionDisablerAttachment::class.java
+        val first = mockk<VsiServerShip>()
+        val second = mockk<VsiServerShip>()
+        val a = mockk<PhysShip>()
+        val b = mockk<PhysShip>()
+        val physics = mockk<VsiPhysLevel>(relaxed = true)
+        every { first.id } returns 3L
+        every { second.id } returns 4L
+        every { a.id } returns 3L
+        every { b.id } returns 4L
+        every { physics.getBodyById(3L) } returns mockk<PhysVsBody>()
+        every { physics.getBodyById(4L) } returns mockk<PhysVsBody>()
+        val forward = CollisionDisablerAttachment().apply { set(4L, false) }
+        val reverse = CollisionDisablerAttachment().apply { set(3L, true) }
+        every { first.getAttachmentBeforeLoad(type) } returns forward
+        every { second.getAttachmentBeforeLoad(type) } returns reverse
+        CollisionDisablerAttachment.setPair(first, second, false)
+        repeat(2) {
+            forward.markDirty()
+            reverse.markDirty()
+            forward.physTick(a, physics)
+            reverse.physTick(b, physics)
+        }
+        val id: Long? = 4L
+        val other: Long? = 3L
+        verify(exactly = 2) { physics.enableCollisionBetween(3L, id) }
+        verify(exactly = 0) { physics.disableCollisionBetween(4L, other) }
     }
 
     @Test fun snapshotsOwnTheirIndexesAndConnectedShipTraversal() {
