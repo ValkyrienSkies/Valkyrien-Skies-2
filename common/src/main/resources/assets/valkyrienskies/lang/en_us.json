@@ -87,6 +87,7 @@
   "command.valkyrienskies.remass.success": "Recalculated masses for %d ships!",
   "command.valkyrienskies.remass.fail": "Failed to recalculate mass for %s!",
   "command.valkyrienskies.shipify.success_one": "Shipified to %s!",
+  "command.valkyrienskies.shipify.no_collision": "Ship %s is static because none of its blocks have ship collision. Add a solid block before unfreezing it.",
   "command.valkyrienskies.shipify.success": "Shipified to %d ships!",
   "command.valkyrienskies.set_static.success_one": "Set %s to be is-static=%s!",
   "command.valkyrienskies.set_static.success": "Set %d ships to be is-static=%s!",

@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.state.BlockState
 import org.valkyrienskies.core.util.datastructures.DenseBlockPosSet
 import org.valkyrienskies.mod.api.toBlockPos
 import org.valkyrienskies.mod.common.assembly.ShipAssembler
+import org.valkyrienskies.mod.common.assembly.finishPlayerAssembly
 import org.valkyrienskies.mod.common.isChunkInShipyard
 
 class ShipAssemblerItem(properties: Properties) : VSItem(properties) {
@@ -34,10 +35,8 @@ class ShipAssemblerItem(properties: Properties) : VSItem(properties) {
 
                 val blocks = set.map { it.toBlockPos() }.toSet()
                 if (blocks.any { ShipAssembler.isValidShipBlock(level.getBlockState(it)) }) {
-                    val shipData = ShipAssembler.assembleToShip(level, blocks, 1.0, true)
-                    ctx.player?.sendSystemMessage(
-                        Component.translatable("command.valkyrienskies.shipify.success_one", shipData.slug)
-                    )
+                    ShipAssembler.assembleToShipFull(level, blocks, 1.0, true)
+                        .finishPlayerAssembly(level, blocks, ctx.player)
                 }
             }
         }

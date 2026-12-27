@@ -1,11 +1,12 @@
 package org.valkyrienskies.mod.common.item
 
-import net.minecraft.network.chat.Component
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.InteractionResult
 import net.minecraft.world.item.context.UseOnContext
 import net.minecraft.world.level.block.state.BlockState
+import org.slf4j.LoggerFactory
 import org.valkyrienskies.mod.common.assembly.ShipAssembler
+import org.valkyrienskies.mod.common.assembly.finishPlayerAssembly
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
 import java.util.function.DoubleSupplier
@@ -29,14 +30,14 @@ class ShipCreatorItem(
                 val scale = scale.asDouble
                 val minScaling = minScaling.asDouble
 
-                org.slf4j.LoggerFactory.getLogger("VS2").info(" ShipCreatorItem: creating ship at $blockPos (block=$blockState, dim=$dimensionId, scale=$scale)")
+                LoggerFactory.getLogger("VS2").info(" ShipCreatorItem: creating ship at $blockPos (block=$blockState, dim=$dimensionId, scale=$scale)")
 
                 // A ship made on another ship is also scaled by that ship's scale, so the result must stay at least minScaling
                 val shipScale = if (parentShip == null) scale
                     else max(scale, minScaling / parentShip.transform.scaling.x())
-                val serverShip = ShipAssembler.assembleToShip(level, setOf(blockPos), shipScale)
-
-                ctx.player?.sendSystemMessage(Component.translatable("command.valkyrienskies.shipify.success_one", serverShip.slug))
+                val blocks = setOf(blockPos)
+                ShipAssembler.assembleToShipFull(level, blocks, shipScale)
+                    .finishPlayerAssembly(level, blocks, ctx.player)
             }
         }
 

@@ -380,7 +380,7 @@ object ShipAssembler {
             image.transform(splitVelocity(fromShip, fromCenter, posOffset)),
             image.transform(Vector3d(fromShip?.angularVelocity ?: Vector3d())),
             vsCore.newBodyTransform(
-                (sourceToWorld?.transformPosition(Vector3d(fromCenter)) ?: fromCenter).add(imagePosOffset),
+                (sourceToWorld?.transformPosition(Vector3d(fromCenter)) ?: Vector3d(fromCenter)).add(imagePosOffset),
                 rotation,
                 scaling,
                 // The position is the centre of mass in the world, so the origin must be too until physics takes over
