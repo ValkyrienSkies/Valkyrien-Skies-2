@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility
 import com.fasterxml.jackson.annotation.PropertyAccessor
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import net.minecraft.core.BlockPos
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -93,13 +94,16 @@ class SplittingDisablerAttachmentTest {
         for (enabled in listOf(false, true)) {
             val json = """{"splitt":$enabled}"""
             val settings = mapper.readValue<SplittingDisablerAttachment>(json)
+            val anchor = settings.retainOnSplit(BlockPos.ZERO)
             settings.hold().use {
                 val saved = mapper.writeValueAsString(settings)
                 assertEquals(mapper.readTree(json), mapper.readTree(saved))
                 val restored = mapper.readValue<SplittingDisablerAttachment>(saved)
                 assertFalse(restored.isBusy)
+                assertEquals(null, restored.retainedBlock)
                 assertEquals(enabled, restored.canSplit())
             }
+            anchor.close()
         }
     }
 }

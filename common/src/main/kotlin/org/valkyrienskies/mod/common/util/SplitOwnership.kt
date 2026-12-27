@@ -7,8 +7,12 @@ import kotlin.math.max
 internal object SplitOwnership {
     data class Anchor(val position: Vector3dc, val grounded: Boolean)
 
-    fun retainedComponent(components: List<Set<BlockPos>>, anchors: List<Anchor>): Int {
+    fun retainedComponent(components: List<Set<BlockPos>>, anchors: List<Anchor>, retainedBlock: BlockPos? = null): Int {
         require(components.isNotEmpty())
+        if (retainedBlock != null) {
+            val retained = components.indexOfFirst { retainedBlock in it }
+            if (retained >= 0) return retained
+        }
         val grounded = IntArray(components.size)
         val attached = IntArray(components.size)
         for (anchor in anchors) {

@@ -29,6 +29,20 @@ class SplitOwnershipTest {
     }
 
     @Test
+    fun activeMechanismKeepsItsConnectedPieceUntilReleased() {
+        val settings = SplittingDisablerAttachment(true)
+        val anchors = listOf(SplitOwnership.Anchor(Vector3d(10.5, 141.5, 10.5), true))
+        fun retained() = SplitOwnership.retainedComponent(listOf(tree, platform), anchors, settings.retainedBlock)
+        val first = settings.retainOnSplit(platform.first())
+        val replacement = settings.retainOnSplit(platform.first())
+        first.close()
+        assertEquals(1, retained())
+        replacement.close()
+        assertEquals(0, retained())
+        settings.retainOnSplit(BlockPos.ZERO).use { assertEquals(0, retained()) }
+    }
+
+    @Test
     fun groundedBearingTakesPriorityOverOtherAttachments() {
         val anchors = listOf(
             SplitOwnership.Anchor(Vector3d(10.5, 127.5, 10.5), true),

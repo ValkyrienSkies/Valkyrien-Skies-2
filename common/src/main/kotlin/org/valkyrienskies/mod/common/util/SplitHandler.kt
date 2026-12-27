@@ -115,7 +115,7 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
                     joint.shipId0 == null || level.shipObjectWorld.allShips.getById(joint.shipId0!!)?.isStatic == true))
             }
         }
-        val retained = SplitOwnership.retainedComponent(components, anchors)
+        val retained = SplitOwnership.retainedComponent(components, anchors, settings.retainedBlock)
         Collections.swap(components, 0, retained)
         settings.hold().use {
             for (i in 1 until components.size) {

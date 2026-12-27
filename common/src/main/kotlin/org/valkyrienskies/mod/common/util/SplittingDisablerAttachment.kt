@@ -1,6 +1,7 @@
 package org.valkyrienskies.mod.common.util
 
 import com.fasterxml.jackson.annotation.JsonInclude
+import net.minecraft.core.BlockPos
 import org.valkyrienskies.core.api.attachment.getOrPutAttachment
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 
@@ -13,6 +14,18 @@ data class SplittingDisablerAttachment(private var splitt: Boolean) {
 
     @Transient
     private var holds = 0
+
+    @Transient
+    internal var retainedBlock: BlockPos? = null
+        private set
+
+    fun retainOnSplit(block: BlockPos): AutoCloseable {
+        val anchor = BlockPos(block.x, block.y, block.z)
+        retainedBlock = anchor
+        return AutoCloseable {
+            if (retainedBlock === anchor) retainedBlock = null
+        }
+    }
 
     internal val isBusy get() = holds > 0
 
