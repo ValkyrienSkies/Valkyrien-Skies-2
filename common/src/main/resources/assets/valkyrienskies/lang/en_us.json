@@ -1,5 +1,10 @@
 {
   "itemGroup.valkyrienSkies": "Valkyrien Skies",
+  "message.valkyrienskies.spatial.boundary": "Spatial IO cancelled. Ship %s crosses the storage boundary.",
+  "message.valkyrienskies.spatial.occupied": "Spatial IO cancelled. Someone is aboard ship %s.",
+  "message.valkyrienskies.spatial.joint": "Spatial IO cancelled. Ship %s is connected outside the storage area.",
+  "message.valkyrienskies.spatial.blocked": "Spatial IO cancelled. The destination of ship %s is blocked.",
+  "message.valkyrienskies.spatial.unavailable": "Spatial IO cancelled. Ship %s could not be transferred safely.",
 
   "_comment_vs_core_startup_tab": "Override the STARTUP-typed vs-core config's button label and subpage title so the tab reads 'VSCore' instead of NeoForge's default 'Startup settings'. NeoForge's ConfigurationScreen.translatableConfig builds first-try keys as '<modid>.configuration.section.<sanitized-filename>[.title]' where the filename is sanitized by [^a-zA-Z0-9]+ -> '.'. The group section header above the button ('Startup Options') is NOT mod-scoped in NeoForge (it uses the global neoforge.configuration.uitext.<typename> key), so that's not customizable without overriding globally.",
   "valkyrienskies.configuration.section.valkyrienskies.core.server.toml": "VSCore Options",
