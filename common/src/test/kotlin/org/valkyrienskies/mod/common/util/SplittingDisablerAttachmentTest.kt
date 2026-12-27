@@ -56,6 +56,36 @@ class SplittingDisablerAttachmentTest {
     }
 
     @Test
+    fun pendingContraptionCheckSurvivesReloadWithoutPersistingAHold() {
+        val mapper = jacksonObjectMapper()
+            .setVisibility(PropertyAccessor.ALL, Visibility.NONE)
+            .setVisibility(PropertyAccessor.FIELD, Visibility.ANY)
+        val settings = SplittingDisablerAttachment(true)
+        val json = settings.hold().use {
+            settings.requestRecheck()
+            settings.requestRecheck()
+            mapper.writeValueAsString(settings)
+        }
+        val restored = mapper.readValue<SplittingDisablerAttachment>(json)
+        assertTrue(restored.canSplit())
+        assertTrue(restored.recheckOnLoad)
+        restored.completeRecheck()
+        assertFalse(restored.recheckOnLoad)
+        assertEquals(mapper.readTree("""{"splitt":true}"""), mapper.readTree(mapper.writeValueAsString(restored)))
+    }
+
+    @Test
+    fun deliberateLocksCancelPendingContraptionChecks() {
+        val settings = SplittingDisablerAttachment(true)
+        settings.requestRecheck()
+        settings.disableSplitting()
+        assertFalse(settings.recheckOnLoad)
+        settings.requestRecheck()
+        settings.enableSplitting()
+        assertFalse(settings.recheckOnLoad)
+    }
+
+    @Test
     fun legacySavesKeepOnlyTheSetting() {
         val mapper = jacksonObjectMapper()
             .setVisibility(PropertyAccessor.ALL, Visibility.NONE)

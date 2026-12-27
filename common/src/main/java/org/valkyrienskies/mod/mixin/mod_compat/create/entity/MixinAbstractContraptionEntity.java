@@ -57,6 +57,7 @@ import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.compat.CreateConversionsKt;
 import org.valkyrienskies.mod.compat.create.ContraptionSegmentHelper;
 import org.valkyrienskies.mod.mixinducks.mod_compat.create.MixinAbstractContraptionEntityDuck;
+import org.valkyrienskies.mod.mixinducks.mod_compat.create.MixinContraptionDuck;
 
 @Mixin(AbstractContraptionEntity.class)
 public abstract class MixinAbstractContraptionEntity extends Entity implements MixinAbstractContraptionEntityDuck,
@@ -425,9 +426,12 @@ public abstract class MixinAbstractContraptionEntity extends Entity implements M
     }
 
     @Inject(method = "remove", at = @At("HEAD"))
-    private void onRemove(RemovalReason p_146834_, CallbackInfo ci) {
+    private void onRemove(RemovalReason reason, CallbackInfo ci) {
         if (this.level() instanceof ServerLevel serverLevel) {
             ContraptionSegmentHelper.clearContraptionSegment(serverLevel, this);
+            if (reason.shouldDestroy() && contraption instanceof MixinContraptionDuck pending) {
+                pending.vs$finishSplitChecks(serverLevel);
+            }
         }
     }
 

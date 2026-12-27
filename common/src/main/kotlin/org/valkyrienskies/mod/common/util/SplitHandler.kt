@@ -9,10 +9,12 @@ import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
 import org.valkyrienskies.core.api.util.GameTickOnly
+import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.assembly.ShipAssembler
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.getLevelFromDimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.compat.LoadedMods
 import org.valkyrienskies.mod.compat.create.steamEngineConnections
@@ -42,6 +44,21 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
     }
 
     fun queueSplit(level: Level, shipId: ShipId?) = queueSplit(level, shipId, null)
+
+    fun recheckAfterContraption(level: ServerLevel, shipId: ShipId) {
+        val world = level.shipObjectWorld
+        val loaded = world.loadedShips.getById(shipId)
+        val settings = if (loaded != null) loaded.splitSettings() else {
+            val ship = world.allShips.getById(shipId) as? VsiServerShip ?: return
+            ship.getAttachmentBeforeLoad(SplittingDisablerAttachment::class.java)
+                ?: SplittingDisablerAttachment(true).also { ship.setAttachmentBeforeLoad(it) }
+        }
+        settings.requestRecheck()
+        if (loaded != null && settings.recheckOnLoad) {
+            val source = level.server.getLevelFromDimensionId(loaded.chunkClaimDimension) ?: return
+            queueSplit(source, shipId)
+        }
+    }
 
     internal fun queueSplit(level: Level, shipId: ShipId?, assemblyBounds: AABBic?) {
         if (shipId == null || shipsWithSuppressedSplitRequests[level]?.contains(shipId) == true) return
@@ -75,6 +92,7 @@ class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean)
             splitQueue.queue(level.dimensionId, shipId, maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer), bounds)
             return
         }
+        settings.completeRecheck()
         if (sections.areFaceConnected()) return
         val allBlocks = sections.collectBlocks(includeLight = false)
         if (allBlocks.size <= 1) return

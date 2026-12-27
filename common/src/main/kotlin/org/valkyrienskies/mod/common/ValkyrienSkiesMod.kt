@@ -196,7 +196,7 @@ object ValkyrienSkiesMod {
         core.registerAttachment(VoidAttachment::class.java)
 
         core.shipLoadEvent.on { event ->
-            event.ship.splitSettings()
+            val splitSettings = event.ship.splitSettings()
             event.ship.setAttachment(BuoyancyHandlerAttachment())
             event.ship.setAttachment(WorldBorderAttachment())
             event.ship.setAttachment(VoidAttachment())
@@ -204,6 +204,7 @@ object ValkyrienSkiesMod {
             val level = currentServer?.allLevels?.firstOrNull { it.dimensionId == event.ship.chunkClaimDimension }
             // Maybe we should perf test this?
             level?.let {
+                if (splitSettings.recheckOnLoad) splitHandler.queueSplit(it, event.ship.id)
                 CollisionDisablerAttachment.GroundBodyIdHolder.dimensionToGroundBodyIdImmutable = level.shipObjectWorld.dimensionToGroundBodyIdImmutable
                 event.ship.getAttachment(WorldBorderAttachment::class.java)!!.border = it.worldBorder
                 if (!(DimensionParametersResolver.dimensionMap[level.dimensionId]?.disableVoidSaving ?: false)) {
