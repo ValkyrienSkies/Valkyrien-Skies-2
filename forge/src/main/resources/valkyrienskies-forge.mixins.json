@@ -16,6 +16,7 @@
     "compat.connectiblechains.MixinChainKnotEntity",
     "compat.connectiblechains.MixinChainLink",
     "compat.create.MixinControlledContraptionEntity",
+    "compat.create.MixinHosePulleyFluidHandler",
     "compat.create.client.MixinBlockEntityRenderHelper66",
     "compat.create.client.MixinBlockEntityRenderHelper67",
     "compat.create.client.MixinSuperGlueSelectionHandler66",

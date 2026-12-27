@@ -9,6 +9,7 @@ import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.create.GlueHookVersions;
 
 /**
@@ -64,6 +65,7 @@ public class ValkyrienForgeMixinConfigPlugin implements IMixinConfigPlugin {
             return LoadingModList.get().getModFileById("enderio") != null;
         }
 
+        if (mixinClassName.endsWith(".MixinHosePulleyFluidHandler")) return createLoaded && LoadedMods.getCreate();
         if (mixinClassName.endsWith(".MixinSuperGlueSelectionHandler67")) return glueHooksEnabled && is607orAbove;
         if (mixinClassName.endsWith(".MixinSuperGlueSelectionHandler66")) return glueHooksEnabled && !is607orAbove;
         if (mixinClassName.endsWith(".MixinSuperGlueSelectionRay67")) return createLoaded && !glueHooksEnabled && is607orAbove;

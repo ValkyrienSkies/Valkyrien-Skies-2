@@ -19,9 +19,14 @@ import org.valkyrienskies.mod.compat.create.HosePulleyMode;
 import org.valkyrienskies.mod.compat.create.HoseTarget;
 
 @Mixin(HosePulleyBlockEntity.class)
-public class MixinHosePulleyBlockEntity extends KineticBlockEntity {
+public class MixinHosePulleyBlockEntity extends KineticBlockEntity implements HosePulleyMode.Provider {
     @Unique
     private ScrollOptionBehaviour<HosePulleyMode> vs$mode;
+
+    @Override
+    public HosePulleyMode vs$getHoseMode() {
+        return vs$mode != null && vs$mode.isActive() ? vs$mode.get() : HosePulleyMode.AUTOMATIC;
+    }
 
     @Inject(method = "addBehaviours", at = @At("RETURN"), remap = false)
     private void vs$addHoseMode(final List<BlockEntityBehaviour> behaviours, final CallbackInfo ci) {
@@ -35,8 +40,7 @@ public class MixinHosePulleyBlockEntity extends KineticBlockEntity {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;below(I)Lnet/minecraft/core/BlockPos;")
     )
     private BlockPos vs$fluidTarget(final BlockPos pos, final int distance) {
-        final HosePulleyMode mode = vs$mode.isActive() ? vs$mode.get() : HosePulleyMode.AUTOMATIC;
-        return mode.resolve(level, worldPosition, pos.below(distance));
+        return vs$getHoseMode().resolve(level, worldPosition, pos.below(distance));
     }
 
     @Redirect(

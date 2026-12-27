@@ -9,6 +9,7 @@
     "compat.connectiblechains.MixinChainable",
     "compat.connectiblechains.MixinChainCollisionEntity",
     "compat.create.MixinControlledContraptionEntity",
+    "compat.create.MixinHosePulleyFluidHandler",
     "entity.MixinBoat",
     "entity.MixinContainerEntity",
     "feature.explosions.ClipContextMixin",

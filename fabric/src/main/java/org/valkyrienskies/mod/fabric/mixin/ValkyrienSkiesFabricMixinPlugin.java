@@ -32,6 +32,7 @@ public class ValkyrienSkiesFabricMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(final String s, final String mixinClassName) {
+        if (mixinClassName.endsWith(".MixinHosePulleyFluidHandler")) return LoadedMods.getCreate();
         final boolean splitPieceGlue = mixinClassName.endsWith(".MixinSuperGlueSelectionHandler");
         if (splitPieceGlue || mixinClassName.endsWith(".MixinSuperGlueSelectionRay")) {
             return FabricLoader.getInstance().getModContainer("create")

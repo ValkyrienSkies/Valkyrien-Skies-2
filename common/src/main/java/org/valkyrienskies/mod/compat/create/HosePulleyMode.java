@@ -20,6 +20,10 @@ public enum HosePulleyMode implements INamedIconOptions {
     SHIP(AllIcons.I_MOVE_PLACE),
     WORLD(AllIcons.I_MOVE_PLACE_RETURNED);
 
+    public interface Provider {
+        HosePulleyMode vs$getHoseMode();
+    }
+
     private final AllIcons icon;
     private final String translationKey;
 
