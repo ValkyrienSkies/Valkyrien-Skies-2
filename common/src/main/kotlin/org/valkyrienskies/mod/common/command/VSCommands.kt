@@ -24,6 +24,7 @@ import org.valkyrienskies.mod.common.command.commands.GetAirCommand
 import org.valkyrienskies.mod.common.command.commands.GetGravityCommand
 import org.valkyrienskies.mod.common.command.commands.GetShipCommand
 import org.valkyrienskies.mod.common.command.commands.GravityCommand
+import org.valkyrienskies.mod.common.command.commands.RecoverCommand
 import org.valkyrienskies.mod.common.command.commands.RemassCommand
 import org.valkyrienskies.mod.common.command.commands.RenameCommand
 import org.valkyrienskies.mod.common.command.commands.ScaleCommand
@@ -55,6 +56,7 @@ object VSCommands {
         GetAirCommand.register(vs)
         GetGravityCommand.register(vs)
         GetShipCommand.register(vs)
+        RecoverCommand.register(vs)
         RemassCommand.register(vs)
         RenameCommand.register(vs)
         SchematicCommand.register(vs)
