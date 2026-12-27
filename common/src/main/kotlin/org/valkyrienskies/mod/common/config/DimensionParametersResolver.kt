@@ -1,8 +1,8 @@
 package org.valkyrienskies.mod.common.config
 
 import com.google.gson.Gson
-import com.google.gson.JsonArray
 import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.packs.resources.ResourceManager
@@ -20,64 +20,75 @@ import org.valkyrienskies.mod.util.logger
 object DimensionParametersResolver: SimpleJsonResourceReloadListener(Gson(), "vs_dimension_parameters") {
 
     val logger = logger("(Valkyrien Skies) Bloon Factory").logger
+    @Volatile
     var dimensionMap: Map<String, Parameters> = hashMapOf()
 
     @JvmStatic
     fun registerDimension(world: VsiServerShipWorld, level: ServerLevel) {
         val id = level.dimensionId
         if (id in world.dimensionToGroundBodyIdImmutable) return
-        val params = dimensionMap[id]
-        world.addDimension(
-            id, level.yRange, params?.gravity ?: DEFAULT_WORLD_GRAVITY,
-            params?.seaLevel ?: AerodynamicUtils.DEFAULT_SEA_LEVEL, params?.maxY ?: AerodynamicUtils.DEFAULT_MAX
-        )
+        val params = dimensionMap[id] ?: defaults(id)
+        world.addDimension(id, level.yRange, params.gravity, params.seaLevel, params.maxY)
+        world.updateAirResistance(id, params.airResistance)
     }
+
+    @JvmStatic
+    fun reloadDimension(world: VsiServerShipWorld, id: String, previous: Parameters?, next: Parameters?) {
+        if (previous == next && previous?.airResistance == next?.airResistance) return
+        val params = next ?: defaults(id)
+        world.updateDimension(id, params.gravity, params.seaLevel, params.maxY)
+        world.updateAirResistance(id, params.airResistance)
+    }
+
+    private fun defaults(id: String) = Parameters(AerodynamicUtils.DEFAULT_MAX,
+        if (id == "minecraft:dimension:minecraft:overworld") 63.0 else AerodynamicUtils.DEFAULT_SEA_LEVEL)
 
     override fun apply(
         objects: Map<ResourceLocation?, JsonElement?>,
         resourceManager: ResourceManager,
         profiler: ProfilerFiller
     ) {
-        val temp = hashMapOf<String, Parameters>()
-
-        objects.forEach { (key, value) ->
-            if (key == null || value == null) {return@forEach}
-            try {
-                if (value.isJsonArray) {
-                    value.asJsonArray.forEach { parse(it, temp) }
-                } else if (value.isJsonObject) {
-                    parse(value, temp)
-                } else throw IllegalArgumentException()
-            } catch (e: Exception) {
-                logger.error(e.stackTraceToString())
-            }
-        }
-
-        dimensionMap = temp
+        dimensionMap = resolve(objects)
     }
 
-    private fun parse(element: JsonElement, map: MutableMap<String, Parameters>) {
-        val maxYPos = element.asJsonObject["maxYPos"]?.asDouble ?: throw NoSuchElementException("Parameter \"maxYPos\" wasn't filled")
-        val seaLevel = element.asJsonObject["seaLevel"]?.asDouble ?: throw NoSuchElementException("Parameter \"seaLevel\" wasn't filled")
-        val gravity = element.asJsonObject["gravity"]?.asJsonArray ?: throw NoSuchElementException("Parameter \"gravity\" wasn't filled")
-        val dimensionId = element.asJsonObject["dimensionId"]?.asString ?: throw NoSuchElementException("Parameter \"dimensionId\" wasn't filled")
-        val disableVoidSaving = element.asJsonObject["disableVoidSaving"]?.asBoolean ?: false
-        val voidHeight = element.asJsonObject["voidHeight"]?.asInt ?: -64
-        val priority = element.asJsonObject["priority"]?.asInt ?: 0
-
-        fun JsonArray.toVector3d() : Vector3dc {
-            return Vector3d(
-                this[0].asDouble,
-                this[1].asDouble,
-                this[2].asDouble
-            )
-        }
-
-        map.getOrPut(dimensionId) { Parameters(maxYPos, seaLevel, gravity.toVector3d(), disableVoidSaving, voidHeight, priority) }.also {
-            if (it.priority < priority) {
-                map[dimensionId] = Parameters(maxYPos, seaLevel, gravity.toVector3d(), disableVoidSaving, voidHeight, priority)
+    internal fun resolve(objects: Map<ResourceLocation?, JsonElement?>): Map<String, Parameters> {
+        val entries = mutableListOf<Triple<ResourceLocation, Int, JsonObject>>()
+        for ((key, value) in objects) {
+            if (key == null || value == null) continue
+            for (element in if (value.isJsonArray) value.asJsonArray else listOf(value)) {
+                try {
+                    val json = element.asJsonObject
+                    entries.add(Triple(key, json["priority"]?.asInt ?: 0, json))
+                } catch (e: RuntimeException) {
+                    logger.error("Invalid dimension parameters in {}", key, e)
+                }
             }
         }
+        val settings = mutableMapOf<String, Parameters>()
+        for ((key, priority, json) in entries.asReversed().sortedBy { it.second }) {
+            try {
+                val name = requireNotNull(json["dimensionId"]) { "Missing dimensionId" }.asString
+                val id = if (name.startsWith("minecraft:dimension:")) name else "minecraft:dimension:${ResourceLocation(name)}"
+                val base = settings[id] ?: defaults(id)
+                val gravity = json["gravity"]?.asJsonArray?.let {
+                    require(it.size() == 3) { "Expected three gravity components" }
+                    Vector3d(it[0].asDouble, it[1].asDouble, it[2].asDouble)
+                } ?: base.gravity
+                val maxY = json["maxYPos"]?.asDouble ?: base.maxY
+                val seaLevel = json["seaLevel"]?.asDouble ?: base.seaLevel
+                val airResistance = json["airResistance"]?.asDouble ?: base.airResistance
+                require(gravity.isFinite) { "Gravity must be finite" }
+                require(maxY.isFinite() && seaLevel.isFinite() &&
+                    (maxY <= 0.0 || maxY > seaLevel && (maxY - seaLevel).isFinite())) { "Invalid atmosphere height" }
+                require(airResistance.isFinite() && airResistance >= 0.0) { "Invalid air resistance multiplier" }
+                settings[id] = Parameters(maxY, seaLevel, gravity,
+                    json["disableVoidSaving"]?.asBoolean ?: base.disableVoidSaving,
+                    json["voidHeight"]?.asInt ?: base.voidHeight, priority).also { it.airResistance = airResistance }
+            } catch (e: RuntimeException) {
+                logger.error("Invalid dimension parameters in {}", key, e)
+            }
+        }
+        return settings
     }
 
     /**
@@ -90,5 +101,11 @@ object DimensionParametersResolver: SimpleJsonResourceReloadListener(Gson(), "vs
      * @param disableVoidSaving if true, ships will fall into the void indefinitely
      * @param voidHeight the height at which the void death layer is. All vanilla dimensions use -64
      */
-    data class Parameters(val maxY: Double, val seaLevel: Double, var gravity: Vector3dc = DEFAULT_WORLD_GRAVITY, val disableVoidSaving: Boolean = false, val voidHeight: Int = -64, val priority: Int = -1)
+    data class Parameters(
+        val maxY: Double, val seaLevel: Double, var gravity: Vector3dc = DEFAULT_WORLD_GRAVITY,
+        val disableVoidSaving: Boolean = false, val voidHeight: Int = -64, val priority: Int = -1
+    ) {
+        var airResistance: Double = 1.0
+            internal set
+    }
 }

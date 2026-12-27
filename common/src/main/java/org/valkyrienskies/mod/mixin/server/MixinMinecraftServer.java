@@ -97,7 +97,6 @@ import org.valkyrienskies.mod.compat.LoadedMods;
 import org.valkyrienskies.mod.compat.Weather2Compat;
 import org.valkyrienskies.mod.compat.immersiveportals.ImmersiveShipPortals;
 import org.valkyrienskies.mod.util.KrunchSupport;
-import org.valkyrienskies.mod.util.McMathUtilKt;
 
 @Mixin(MinecraftServer.class)
 public abstract class MixinMinecraftServer implements IShipObjectWorldServerProvider, VsiGameServer {
@@ -121,6 +120,9 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
 
     @Unique
     private Set<String> loadedLevels = new HashSet<>();
+
+    @Unique
+    private Map<String, DimensionParametersResolver.Parameters> vs$dimensionSettings;
 
     @Unique
     private final Map<String, ServerLevel> dimensionToLevelMap = new HashMap<>();
@@ -214,25 +216,8 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
 
         VSGameEvents.INSTANCE.getRegistriesCompleted().emit(Unit.INSTANCE);
 
-        DimensionParametersResolver.Parameters params = DimensionParametersResolver.INSTANCE.getDimensionMap().get(VSGameUtilsKt.getDimensionId(overworld()));
-
-        if (params != null) {
-            getShipObjectWorld().addDimension(
-                VSGameUtilsKt.getDimensionId(overworld()),
-                VSGameUtilsKt.getYRange(overworld()),
-                params.getGravity(),
-                params.getSeaLevel(),
-                params.getMaxY()
-            );
-        } else {
-            getShipObjectWorld().addDimension(
-                VSGameUtilsKt.getDimensionId(overworld()),
-                VSGameUtilsKt.getYRange(overworld()),
-                McMathUtilKt.getDEFAULT_WORLD_GRAVITY(),
-                63.0,
-                962.0
-            );
-        }
+        vs$dimensionSettings = DimensionParametersResolver.INSTANCE.getDimensionMap();
+        DimensionParametersResolver.registerDimension(shipWorld, overworld());
     }
 
     @Inject(
@@ -268,12 +253,19 @@ public abstract class MixinMinecraftServer implements IShipObjectWorldServerProv
         shipWorld.setPlayers(vsPlayers);
 
         final Set<String> newLoadedLevels = new HashSet<>();
+        final Map<String, DimensionParametersResolver.Parameters> settings = DimensionParametersResolver.INSTANCE.getDimensionMap();
         for (final ServerLevel level : getAllLevels()) {
             final String dimensionId = VSGameUtilsKt.getDimensionId(level);
-            if (!loadedLevels.contains(dimensionId)) DimensionParametersResolver.registerDimension(shipWorld, level);
+            if (!loadedLevels.contains(dimensionId)) {
+                DimensionParametersResolver.registerDimension(shipWorld, level);
+            } else if (vs$dimensionSettings != settings) {
+                DimensionParametersResolver.reloadDimension(shipWorld, dimensionId, vs$dimensionSettings.get(dimensionId),
+                    settings.get(dimensionId));
+            }
             newLoadedLevels.add(dimensionId);
             dimensionToLevelMap.put(dimensionId, level);
         }
+        vs$dimensionSettings = settings;
 
         vsPipeline.preTickGame();
 

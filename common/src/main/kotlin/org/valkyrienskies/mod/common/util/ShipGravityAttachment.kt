@@ -4,6 +4,7 @@ import org.joml.Vector3d
 import org.valkyrienskies.core.api.ships.PhysShip
 import org.valkyrienskies.core.api.ships.ShipPhysicsListener
 import org.valkyrienskies.core.api.world.PhysLevel
+import org.valkyrienskies.core.internal.world.VsiPhysLevel
 import org.jetbrains.annotations.ApiStatus.*
 
 /**
@@ -28,13 +29,9 @@ class ShipGravityAttachment(@Volatile var gravityOverride: Double? = null): Ship
     override fun physTick(
         physShip: PhysShip, physLevel: PhysLevel
     ) {
-        gravityOverride ?: return
-
-        val gravity = physLevel.aerodynamicUtils.getAtmosphereForDimension(physLevel.dimension).third
-
-        // We check that gravityOverride is not null again because you can't trust concurrency
-        val newForce = (gravity) + (gravityOverride ?: return)
-
-        physShip.applyWorldForceToModelPos(Vector3d(0.0, newForce*physShip.mass, 0.0))
+        val acceleration = gravityOverride ?: return
+        val gravity = (physLevel as? VsiPhysLevel)?.getGravity()
+            ?: Vector3d(0.0, -physLevel.aerodynamicUtils.getAtmosphereForDimension(physLevel.dimension).third, 0.0)
+        physShip.applyWorldForceToModelPos(Vector3d(0.0, acceleration, 0.0).sub(gravity).mul(physShip.mass))
     }
 }
