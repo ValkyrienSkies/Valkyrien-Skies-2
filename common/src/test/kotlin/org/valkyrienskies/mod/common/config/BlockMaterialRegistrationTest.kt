@@ -36,8 +36,9 @@ class BlockMaterialRegistrationTest {
         val oldProviders = providers.get(BlockStateInfo)
         val registration = MassDatapackResolver::class.java.getDeclaredField("registeredBlocks").apply { isAccessible = true }
         val oldRegistration = registration.getBoolean(MassDatapackResolver)
+        val oldProperties = MassDatapackResolver.properties
         @Suppress("UNCHECKED_CAST")
-        val savedMaps = listOf("map", "mcBlockStateToVs", "liquidIdToFlowingFluid").map { name ->
+        val savedMaps = listOf("mcBlockStateToVs", "liquidIdToFlowingFluid").map { name ->
             val map = MassDatapackResolver::class.java.getDeclaredField(name).apply { isAccessible = true }
                 .get(MassDatapackResolver) as MutableMap<Any?, Any?>
             map to map.toMap()
@@ -172,6 +173,7 @@ class BlockMaterialRegistrationTest {
         } finally {
             unmockkAll()
             savedMaps.forEach { (map, saved) -> map.clear(); map.putAll(saved) }
+            MassDatapackResolver.properties = oldProperties
             registration.setBoolean(MassDatapackResolver, oldRegistration)
             providers.set(BlockStateInfo, oldProviders)
             BlockStateInfo.invalidateCache()

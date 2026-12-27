@@ -11,11 +11,19 @@ data class ClientBlockInfo(
     val elasticity: Double,
 )
 
+private const val STATE_PREFIX = "block_state/"
+
+internal fun stateInfoKey(state: BlockState, id: ResourceLocation): ResourceLocation {
+    val index = state.block.stateDefinition.possibleStates.indexOf(state)
+    return ResourceLocation("valkyrienskies", "$STATE_PREFIX${id.namespace}/${id.path}/$index")
+}
+
 /**
  * For getting block mass, friction, and elasticity on the client side
  */
 object ClientBlockStateInfo {
     private val idToBlockData: MutableMap<ResourceLocation, ClientBlockInfo> = HashMap()
+    private val states = hashMapOf<BlockState, ClientBlockInfo>()
 
     /**
      * True if mass gets synced to client.
@@ -28,10 +36,20 @@ object ClientBlockStateInfo {
      */
     @ApiStatus.Internal
     fun registerBlockInfo(id: ResourceLocation, clientBlockInfo: ClientBlockInfo) {
+        if (id.namespace == "valkyrienskies" && id.path.startsWith(STATE_PREFIX)) {
+            val key = id.path.removePrefix(STATE_PREFIX)
+            val index = key.substringAfterLast('/').toIntOrNull() ?: return
+            val blockId = ResourceLocation.tryParse(key.substringBeforeLast('/').replaceFirst('/', ':')) ?: return
+            val block = BuiltInRegistries.BLOCK.getOptional(blockId).orElse(null) ?: return
+            val state = block.stateDefinition.possibleStates.getOrNull(index) ?: return
+            states[state] = clientBlockInfo
+            return
+        }
         idToBlockData[id] = clientBlockInfo
     }
 
-    fun getBlockInfo(blockState: BlockState): ClientBlockInfo? = idToBlockData[BuiltInRegistries.BLOCK.getKey(blockState.block)]
+    fun getBlockInfo(blockState: BlockState): ClientBlockInfo? =
+        states[blockState] ?: idToBlockData[BuiltInRegistries.BLOCK.getKey(blockState.block)]
 
     fun getBlockInfo(id: ResourceLocation): ClientBlockInfo? = idToBlockData[id]
 
@@ -42,5 +60,6 @@ object ClientBlockStateInfo {
     fun disable() {
         clientHasMassInfo = false
         idToBlockData.clear()
+        states.clear()
     }
 }

@@ -125,9 +125,8 @@ object VSGamePackets {
     @JvmStatic
     fun applyBlockStateInfo(syncBsi: PacketSyncBlockStateInfo) {
         ClientFluidTypes.replace(syncBsi.liquidState2Fluid)
-        if (syncBsi.blockState2VS.isEmpty()) {
-            ClientBlockStateInfo.disable()
-        } else {
+        ClientBlockStateInfo.disable()
+        if (syncBsi.blockState2VS.isNotEmpty()) {
             ClientBlockStateInfo.clientHasMassInfo = true
             syncBsi.blockState2VS.forEach { (id, state) ->
                 ClientBlockStateInfo.registerBlockInfo(ResourceLocation.of(id, ':'), state)

@@ -3,13 +3,10 @@ package org.valkyrienskies.mod.common.config
 import com.google.gson.Gson
 import com.google.gson.JsonElement
 import net.minecraft.core.BlockPos
-import net.minecraft.core.HolderSet
 import net.minecraft.core.registries.BuiltInRegistries
-import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.packs.resources.ResourceManager
 import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener
-import net.minecraft.tags.TagKey
 import net.minecraft.util.profiling.ProfilerFiller
 import net.minecraft.world.level.BlockGetter
 import net.minecraft.world.level.EmptyBlockGetter
@@ -36,6 +33,7 @@ import org.valkyrienskies.core.internal.physics.blockstates.VsiBlockState
 import org.valkyrienskies.core.internal.world.chunks.VsiBlockType
 import org.valkyrienskies.mod.api_impl.events.RegisterBlockStateEventImpl
 import org.valkyrienskies.mod.client.ClientBlockInfo
+import org.valkyrienskies.mod.client.stateInfoKey
 import org.valkyrienskies.mod.common.BlockStateInfoProvider
 import org.valkyrienskies.mod.common.BlockStateInfo
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
@@ -43,28 +41,16 @@ import org.valkyrienskies.mod.common.hooks.VSGameEvents
 import org.valkyrienskies.mod.common.fluid.ClientFluidTypes
 import org.valkyrienskies.mod.common.networking.PacketSyncBlockStateInfo
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
+import org.valkyrienskies.mod.common.playerWrapper
 import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.mixin.accessors.world.level.block.SlabBlockAccessor
 import org.valkyrienskies.mod.mixin.accessors.world.level.block.StairBlockAccessor
 import org.valkyrienskies.mod.util.logger
-import java.util.Optional
 import kotlin.math.roundToInt
 
-private data class VSBlockStateInfo(
-    val id: ResourceLocation,
-    val priority: Int,
-    val mass: Double,
-    val friction: Double,
-    val elasticity: Double,
-    val hardness: Double?,
-    val type: VsiBlockType?,
-    val noCollision: Boolean?,
-    val fluidBoundary: String?,
-    val fluidMixingGroup: String?,
-)
-
 object MassDatapackResolver : BlockStateInfoProvider {
-    private val map = hashMapOf<ResourceLocation, VSBlockStateInfo>()
+    @Volatile
+    internal var properties = PhysicsProperties.load(emptyMap())
     private val mcBlockStateToVs: MutableMap<BlockState, VsiBlockState> = HashMap()
     private val liquidIdToFlowingFluid: MutableMap<Int, FlowingFluid?> = HashMap()
     private var cachedFluidTypes: Map<Int, String>? = null
@@ -77,22 +63,22 @@ object MassDatapackResolver : BlockStateInfoProvider {
         get() = 100
 
     override fun getBlockStateMass(blockState: BlockState): Double? =
-        map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.mass
+        properties[blockState]?.mass
 
     fun getBlockStateFriction(blockState: BlockState): Double? =
-        map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.friction
+        properties[blockState]?.friction
 
     internal fun physicsOnlyShape(state: BlockState, level: BlockGetter, pos: BlockPos): VoxelShape? {
         if (!state.isSolid || !state.getCollisionShape(level, pos).isEmpty ||
-            map[BuiltInRegistries.BLOCK.getKey(state.block)]?.noCollision == true) return null
+            properties[state]?.noCollision == true) return null
         return state.getShape(level, pos)
     }
 
     fun getBlockStateElasticity(blockState: BlockState): Double? =
-        map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.elasticity
+        properties[blockState]?.elasticity
 
     fun getBlockStateHardness(blockState: BlockState): Double? =
-        map[BuiltInRegistries.BLOCK.getKey(blockState.block)]?.hardness ?: try {
+        properties[blockState]?.hardness ?: try {
             blockState.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).toDouble()
         } catch (exception: Exception) {
             logger.warn("Could not read hardness for $blockState during block registration", exception)
@@ -151,99 +137,25 @@ object MassDatapackResolver : BlockStateInfoProvider {
     var registeredBlocks = false
         private set
 
-    class VSMassDataLoader : SimpleJsonResourceReloadListener(Gson(), "vs_mass") {
-        private val tags = mutableListOf<VSBlockStateInfo>()
+    init {
+        VSGameEvents.tagsAreLoaded.on { _, _ ->
+            properties = properties.withTags()
+            BlockStateInfo.invalidateCache()
+            val server = ValkyrienSkiesMod.currentServer
+            if (registeredBlocks && server != null && server.isSameThread && VSGameConfig.SERVER.allowBlockInfo) {
+                server.playerList.players.forEach { syncBlockStates(it.playerWrapper) }
+            }
+        }
+    }
 
+    class VSMassDataLoader : SimpleJsonResourceReloadListener(Gson(), "vs_mass") {
         override fun apply(
             objects: MutableMap<ResourceLocation, JsonElement>?,
             resourceManager: ResourceManager?,
             profiler: ProfilerFiller?
         ) {
-            map.clear()
-            tags.clear()
-            objects?.forEach { (location, element) ->
-                try {
-                    if (element.isJsonArray) {
-                        element.asJsonArray.forEach { element1: JsonElement ->
-                            parse(element1, location)
-                        }
-                    } else if (element.isJsonObject) {
-                        parse(element, location)
-                    } else throw IllegalArgumentException()
-                } catch (e: Exception) {
-                    logger.error(e)
-                }
-            }
-        }
-
-        init {
-            VSGameEvents.tagsAreLoaded.on { _, _ ->
-                tags.forEach { tagInfo ->
-                    val tag: Optional<HolderSet.Named<Block>>? =
-                        BuiltInRegistries.BLOCK.getTag(TagKey.create(Registries.BLOCK, tagInfo.id))
-                    if (tag != null) {
-
-                        if (!tag.isPresent) {
-                            logger.warn("No specified tag '${tagInfo.id}' doesn't exist!")
-                            return@forEach
-                        }
-
-                        tag.get().forEach {
-                            add(
-                                VSBlockStateInfo(
-                                    BuiltInRegistries.BLOCK.getKey(it.value()), tagInfo.priority, tagInfo.mass, tagInfo.friction,
-                                    tagInfo.elasticity, tagInfo.hardness, tagInfo.type, tagInfo.noCollision, tagInfo.fluidBoundary, tagInfo.fluidMixingGroup
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // so why does this exist? cus for some reason initializes their tags after all the other things
-        // idk why, so we note them down and use them later
-        private fun addToBeAddedTags(tag: VSBlockStateInfo) {
-            tags.add(tag)
-        }
-
-        private fun add(info: VSBlockStateInfo) {
-            if (map.containsKey(info.id)) {
-                if (map[info.id]!!.priority < info.priority) {
-                    map[info.id] = info
-                }
-            } else {
-                map[info.id] = info
-            }
-        }
-
-        private fun parse(element: JsonElement, origin: ResourceLocation) {
-            val tag = element.asJsonObject["tag"]?.asString
-            val weight = element.asJsonObject["mass"]?.asDouble ?: VSGameConfig.SERVER.defaultBlockMass
-            val friction = element.asJsonObject["friction"]?.asDouble ?: VSGameConfig.SERVER.defaultBlockFriction
-            val elasticity = element.asJsonObject["elasticity"]?.asDouble ?: VSGameConfig.SERVER.defaultBlockElasticity
-            val hardness = element.asJsonObject["hardness"]?.asDouble
-
-            val priority = element.asJsonObject["priority"]?.asInt ?: decideDefaultPriority(origin)
-
-            val noCollision = element.asJsonObject["no_collision"]?.asBoolean ?: false
-            val fluidBoundary = element.asJsonObject["fluid_boundary"]?.asString
-            require(fluidBoundary == null || fluidBoundary in setOf("shape", "open", "closed")) {
-                "fluid_boundary must be shape, open, or closed in $origin"
-            }
-            val fluidMixingGroup = element.asJsonObject["fluid_mixing_group"]?.asString?.let {
-                require(it.isNotBlank()) { "fluid_mixing_group must not be blank in $origin" }
-                ResourceLocation(it).toString()
-            }
-
-            if (tag != null) {
-                addToBeAddedTags(VSBlockStateInfo(ResourceLocation(tag), priority, weight, friction, elasticity, hardness, null, noCollision, fluidBoundary, fluidMixingGroup))
-            } else {
-                val block = element.asJsonObject["block"]?.asString
-                    ?: throw IllegalArgumentException("No block or tag in file $origin")
-
-                add(VSBlockStateInfo(ResourceLocation(block), priority, weight, friction, elasticity, hardness, null, noCollision, fluidBoundary, fluidMixingGroup))
-            }
+            properties = PhysicsProperties.load(objects.orEmpty())
+            BlockStateInfo.invalidateCache()
         }
     }
 
@@ -403,6 +315,7 @@ object MassDatapackResolver : BlockStateInfoProvider {
 
         val generatedCollisionShapesMap = HashMap<VoxelShape, SolidBlockShape?>()
         val fluidBoundaries = HashMap<VoxelShape, FluidBoundaryShape>()
+        val customShapes = hashMapOf<List<AABBi>, BoxesBlockShape?>()
         val liquidMaterialToDensityMap: HashMap<Fluid, Pair<Double, Double>> = hashMapOf(Fluids.WATER to Pair(1000.0, 0.3), Fluids.LAVA to Pair(10000.0, 1.0), Fluids.FLOWING_WATER to Pair(1000.0, 0.3), Fluids.FLOWING_LAVA to Pair(10000.0, 1.0))
 
         val fluidStateToBlockTypeMap = HashMap<FluidState, LiquidState>()
@@ -420,9 +333,9 @@ object MassDatapackResolver : BlockStateInfoProvider {
             val fluidBox = AABBi(0, 0, 0, 15, maxY, 15)
             val material = (fluidState.type as? FlowingFluid)?.source ?: fluidState.type
             val materialKey = BuiltInRegistries.FLUID.getKey(material).toString()
-            val materialBlock = BuiltInRegistries.BLOCK.getKey(material.defaultFluidState().createLegacyBlock().block)
-            val materialInfo = map[materialBlock]
-            val mixingGroup = materialInfo?.fluidMixingGroup ?: materialKey
+            val materialInfo = properties[material.defaultFluidState().createLegacyBlock()]
+            val fluidInfo = properties[fluidState]
+            val mixingGroup = fluidInfo?.mixingGroup ?: materialInfo?.fluidMixingGroup ?: materialKey
             val (density, dragCoefficient) = liquidMaterialToDensityMap[material] ?: Pair(
                 materialInfo?.mass ?: VSGameConfig.SERVER.defaultBlockMass,
                 materialInfo?.friction ?: VSGameConfig.SERVER.defaultBlockFriction
@@ -431,8 +344,8 @@ object MassDatapackResolver : BlockStateInfoProvider {
                 .materialKey(materialKey)
                 .mixingGroup(mixingGroup)
                 .boxShape(fluidBox)
-                .density(density)
-                .dragCoefficient(dragCoefficient)
+                .density(fluidInfo?.density ?: density)
+                .dragCoefficient(fluidInfo?.drag ?: dragCoefficient)
                 .velocity(Vector3d())
                 .build()
                 .also { fluidStateToBlockTypeMap[fluidState] = it }
@@ -454,7 +367,17 @@ object MassDatapackResolver : BlockStateInfoProvider {
                     }
                     val voxelShape = if (staticShape.isEmpty && blockState.block === cableBus) cableShape else staticShape
 
-                    var collisionShape: SolidBlockShape = if (voxelShapeToCollisionShapeMap.contains(voxelShape)) {
+                    val vsBlockStateInfo = properties[blockState]
+                    val boxes = vsBlockStateInfo?.shape
+                    val override = boxes?.let {
+                        customShapes.getOrPut(it) {
+                            vsCore.solidShapeUtils.generateShapeFromBoxes(it.toMutableList<AABBic>())
+                                .also { shape -> if (shape == null) logger.warn("Shape too complex for {}", blockState) }
+                        }
+                    }
+                    var collisionShape: SolidBlockShape = if (override != null) {
+                        override
+                    } else if (voxelShapeToCollisionShapeMap.contains(voxelShape)) {
                         voxelShapeToCollisionShapeMap[voxelShape]!!
                     } else if (generatedCollisionShapesMap.contains(voxelShape)) {
                         if (generatedCollisionShapesMap[voxelShape] != null) {
@@ -468,11 +391,10 @@ object MassDatapackResolver : BlockStateInfoProvider {
                         generated ?: fullBlockCollisionShape
                     }
 
-                    val vsBlockStateInfo = map[BuiltInRegistries.BLOCK.getKey(blockState.block)]
                     val fluidBoundary = when (vsBlockStateInfo?.fluidBoundary) {
                         "open" -> FluidBoundaryShape.OPEN
                         "closed" -> FluidBoundaryShape.CLOSED
-                        else -> try {
+                        else -> if (override != null && boxes != null) FluidBoundaryShape.fromBoxes(boxes) else try {
                             val shape = blockState.getShape(dummyBlockGetter, BlockPos.ZERO)
                             fluidBoundaries.getOrPut(shape) { FluidBoundaryRegistration.fromShape(shape) }
                         } catch (exception: Exception) {
@@ -523,20 +445,26 @@ object MassDatapackResolver : BlockStateInfoProvider {
     fun syncBlockStates(player: MinecraftPlayer) {
         logger.info("Syncing ${mcBlockStateToVs.size} blockstates to ${player.uuid}")
         with(vsCore.simplePacketNetworking) {
-            val resourceLoc2VS: Map<String, ClientBlockInfo> =
-                mcBlockStateToVs.entries.associate { (blockState, vsState) ->
-                    val id = BuiltInRegistries.BLOCK.getKey(blockState.block)
-                    val clientInfo = ClientBlockInfo(
-                        getBlockStateMass(blockState) ?: VSGameConfig.SERVER.defaultBlockMass,
-                        vsState.solidState?.friction ?: VSGameConfig.SERVER.defaultBlockFriction,
-                        vsState.solidState?.elasticity ?: VSGameConfig.SERVER.defaultBlockElasticity,
-                    )
-                    id.toString() to clientInfo
-                }.toMap()
-
-            PacketSyncBlockStateInfo(resourceLoc2VS, fluidTypesForClient()).sendToClient(player)
+            val data = hashMapOf<String, ClientBlockInfo>()
+            for ((state, vsState) in mcBlockStateToVs) {
+                if (state !== state.block.defaultBlockState()) continue
+                data[BuiltInRegistries.BLOCK.getKey(state.block).toString()] = clientInfo(state, vsState)
+            }
+            for ((state, vsState) in mcBlockStateToVs) {
+                if (state === state.block.defaultBlockState()) continue
+                val info = clientInfo(state, vsState)
+                val id = BuiltInRegistries.BLOCK.getKey(state.block)
+                if (info != data[id.toString()]) data[stateInfoKey(state, id).toString()] = info
+            }
+            PacketSyncBlockStateInfo(data, fluidTypesForClient()).sendToClient(player)
         }
     }
+
+    private fun clientInfo(state: BlockState, registered: VsiBlockState) = ClientBlockInfo(
+        getBlockStateMass(state) ?: VSGameConfig.SERVER.defaultBlockMass,
+        registered.solidState?.friction ?: VSGameConfig.SERVER.defaultBlockFriction,
+        registered.solidState?.elasticity ?: VSGameConfig.SERVER.defaultBlockElasticity
+    )
 
     @ApiStatus.Internal
     fun clearBlockStates(player: MinecraftPlayer) {

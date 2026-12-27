@@ -105,7 +105,7 @@ object BlockStateInfo {
         }
     }
 
-    private var _cache = ThreadLocal.withInitial { Cache() }
+    @Volatile private var _cache = ThreadLocal.withInitial { Cache() }
     val cache: Cache get() = _cache.get()
 
     internal fun invalidateCache() {

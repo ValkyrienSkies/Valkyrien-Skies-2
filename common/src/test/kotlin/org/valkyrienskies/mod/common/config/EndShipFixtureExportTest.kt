@@ -50,8 +50,9 @@ class EndShipFixtureExportTest {
         palette.addAll(terrain)
         val registration = MassDatapackResolver::class.java.getDeclaredField("registeredBlocks").apply { isAccessible = true }
         val oldRegistration = registration.getBoolean(MassDatapackResolver)
+        val oldProperties = MassDatapackResolver.properties
         @Suppress("UNCHECKED_CAST")
-        val savedMaps = listOf("map", "mcBlockStateToVs", "liquidIdToFlowingFluid").map { name ->
+        val savedMaps = listOf("mcBlockStateToVs", "liquidIdToFlowingFluid").map { name ->
             val map = MassDatapackResolver::class.java.getDeclaredField(name).apply { isAccessible = true }
                 .get(MassDatapackResolver) as MutableMap<Any?, Any?>
             map to map.toMap()
@@ -89,7 +90,7 @@ class EndShipFixtureExportTest {
                 .apply { isAccessible = true }.invoke(loader, resources, null, null)
             MassDatapackResolver.registerAllBlockStates(palette)
             @Suppress("UNCHECKED_CAST")
-            val registered = savedMaps[1].first as Map<BlockState, VsiBlockState>
+            val registered = savedMaps[0].first as Map<BlockState, VsiBlockState>
             val lines = mutableListOf("VS_END_SHIP 1", template.getList("size", 3).joinToString(" "), palette.size.toString())
             fun box(box: AABBic) = "${box.minX()} ${box.minY()} ${box.minZ()} ${box.maxX()} ${box.maxY()} ${box.maxZ()}"
             var partialStates = 0
@@ -130,6 +131,7 @@ class EndShipFixtureExportTest {
         } finally {
             unmockkAll()
             savedMaps.forEach { (map, saved) -> map.clear(); map.putAll(saved) }
+            MassDatapackResolver.properties = oldProperties
             registration.setBoolean(MassDatapackResolver, oldRegistration)
             BlockStateInfo.invalidateCache()
         }
