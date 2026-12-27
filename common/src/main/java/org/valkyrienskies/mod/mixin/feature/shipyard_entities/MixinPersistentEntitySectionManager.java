@@ -2,7 +2,10 @@ package org.valkyrienskies.mod.mixin.feature.shipyard_entities;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import net.minecraft.server.level.FullChunkStatus;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.entity.EntityAccess;
 import net.minecraft.world.level.entity.EntitySectionStorage;
@@ -57,6 +60,9 @@ public abstract class MixinPersistentEntitySectionManager implements OfLevel {
     private Long2ObjectMap<Visibility> chunkVisibility;
 
     @Shadow
+    public abstract void updateChunkStatus(ChunkPos pos, Visibility visibility);
+
+    @Shadow
     private boolean processChunkUnload(final long l) {
         throw new IllegalStateException("This should not be invoked");
     }
@@ -80,12 +86,21 @@ public abstract class MixinPersistentEntitySectionManager implements OfLevel {
             value = "HEAD"
         )
     )
-    <T extends EntityAccess> void preAddEntity(T entityAccess, boolean bl, CallbackInfoReturnable<Boolean> cir) {
+    <T extends EntityAccess> void preAddEntity(T entityAccess, boolean fromDisk, CallbackInfoReturnable<Boolean> cir) {
         if (entityAccess instanceof final Entity entity) {
             // Assembly can create ships that aren't loaded this tick.
             final Ship ship = VSGameUtilsKt.getShipManagingPos(entity.level(), VectorConversionsMCKt.toJOML(entity.position()));
             if (ship != null) {
                 VSEntityManager.INSTANCE.getHandler(entity).freshEntityInShipyard(entity, ship);
+                if (!fromDisk && entity.level() instanceof ServerLevel server
+                    && VSGameUtilsKt.isBlockInShipyard(server, entity.blockPosition())) {
+                    final ChunkPos chunk = entity.chunkPosition();
+                    if (chunkVisibility.get(chunk.toLong()) != Visibility.HIDDEN || chunksToUnload.contains(chunk.toLong())) return;
+                    final var loaded = server.getChunkSource().getChunkNow(chunk.x, chunk.z);
+                    if (loaded != null && loaded.getFullStatus().isOrAfter(FullChunkStatus.FULL)) {
+                        updateChunkStatus(chunk, Visibility.TRACKED);
+                    }
+                }
             }
         }
     }
