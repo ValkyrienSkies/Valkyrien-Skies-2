@@ -34,6 +34,7 @@ import org.valkyrienskies.mod.client.audio.CollisionSoundInstance
 import org.valkyrienskies.mod.common.BlockStateInfo
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.config.ImpactSoundResolver
+import org.valkyrienskies.mod.common.config.ImpactSoundResolver.SoundFamily
 import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
@@ -106,7 +107,7 @@ object CollisionSoundHandler {
      * Their [energy] adds up, as for unrelated sounds.
      * [position] and [pitch] are energy-weighted, and the largest [impulse] picks the sound.
      */
-    private class Merged(val type: SoundType, val sounds: ImpactSoundResolver.Sounds,
+    private class Merged(val family: SoundFamily, val sounds: ImpactSoundResolver.Sounds,
         val state: BlockState, val position: Vector3d, var energy: Double, var pitch: Double, var impulse: Double)
 
     /** The collision frames of one level, asked for again only when the physics engine changes. */
@@ -193,7 +194,7 @@ object CollisionSoundHandler {
             if (lastSound[pair]?.let { now - it.time < COOLDOWN_TICKS && hit.strength <= it.strength } == true) continue
             val struck = struckBlocks(level, hit)
             val states = struck.map(level::getBlockState)
-            val types = struck.mapIndexed { i, pos -> soundTypeAt(states[i], level, pos) }
+            val families = struck.mapIndexed { i, pos -> SoundFamily(soundTypeAt(states[i], level, pos)) }
             // The pair bounces with its blocks' average elasticity, so a perfectly elastic block still loses energy
             val restitution = if (states.isEmpty()) 0.0 else states.map {
                 MassDatapackResolver.getBlockStateElasticity(it) ?: VSGameConfig.SERVER.defaultBlockElasticity
@@ -207,7 +208,7 @@ object CollisionSoundHandler {
             val density = densities.sum()
             if (density <= 0.0) continue
             val sounds = struck.indices.map { i ->
-                val own = ImpactSoundResolver.sounds(states[i], types[i])
+                val own = ImpactSoundResolver.sounds(states[i], families[i])
                 val note = states.getOrNull(1 - i)?.let { other -> note(level, states[i], other, struck[1 - i]) }
                 if (note == null) own else own.copy(list = listOf(note))
             }
@@ -215,19 +216,21 @@ object CollisionSoundHandler {
                 energy * maxOf(densities[it] / density, LEAST_SHARE) * sounds[it].loudness
             }
             // An inaudible hit does not start the pair's cooldown
-            if (struck.indices.none { types[it].volume * sqrt(shares[it] / FULL_ENERGY) >= FAINTEST_VOLUME }) continue
+            if (struck.indices.none { families[it].volume * sqrt(shares[it] / FULL_ENERGY) >= FAINTEST_VOLUME }) {
+                continue
+            }
             lastSound[pair] = Sounded(now, hit.strength)
             for ((i, pos) in struck.withIndex()) {
                 val share = shares[i]
                 if (share <= 0.0) continue
-                val type = types[i]
+                val family = families[i]
                 val at = level.toWorldCoordinates(Vector3d(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5))
                 val group = merged.firstOrNull {
-                    soundsAlike(it.type, type) && it.sounds == sounds[i] &&
+                    it.family == family && it.sounds == sounds[i] &&
                         it.position.distanceSquared(at) < MERGE_DISTANCE * MERGE_DISTANCE
                 }
                 if (group == null) {
-                    merged.add(Merged(type, sounds[i], states[i], at, share, pitch, hit.impulse))
+                    merged.add(Merged(family, sounds[i], states[i], at, share, pitch, hit.impulse))
                 } else {
                     val total = group.energy + share
                     group.position.mul(group.energy / total).fma(share / total, at)
@@ -240,11 +243,6 @@ object CollisionSoundHandler {
         lastSound.values.removeIf { now - it.time >= COOLDOWN_TICKS }
         for (group in merged) play(level, group)
     }
-
-    // Mods may make a new sound type each time one is asked for
-    private fun soundsAlike(a: SoundType, b: SoundType) = a === b ||
-        a.volume == b.volume && a.fallSound == b.fallSound && a.placeSound == b.placeSound &&
-        a.stepSound == b.stepSound && a.hitSound == b.hitSound && a.breakSound == b.breakSound
 
     /** The note [state] would play with the block [other] at [otherPos] under it, or on it if that is a head. */
     private fun note(level: ServerLevel, state: BlockState, other: BlockState, otherPos: BlockPos): ImpactSoundResolver.Sound? {
@@ -304,11 +302,11 @@ object CollisionSoundHandler {
     }
 
     private fun play(level: ServerLevel, group: Merged) {
-        val volume = group.type.volume * sqrt(group.energy / FULL_ENERGY).toFloat()
+        val volume = group.family.volume * sqrt(group.energy / FULL_ENERGY).toFloat()
         if (volume < FAINTEST_VOLUME) return
         level.gameEvent(GameEvent.HIT_GROUND, group.position.toMinecraft(), GameEvent.Context.of(group.state))
         val played = group.sounds.at(group.impulse)
-        val event = ImpactSoundResolver.event(group.type, played.name)
+        val event = ImpactSoundResolver.event(group.family, played.name)
         val sound = PacketCollisionSound(event.toString(), group.position, volume,
             pitch(group.pitch, played.pitch, level.random), fadeDistance(volume, played.attenuation))
         val range = sound.distance.toDouble()

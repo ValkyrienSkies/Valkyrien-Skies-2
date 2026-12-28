@@ -54,13 +54,20 @@ object ImpactSoundResolver {
         fun at(impulse: Double): Sound = list.last { impulse >= it.from }
     }
 
-    private class Entry(val block: ResourceLocation?, val tag: TagKey<Block>?, val family: SoundType?, val priority: Int,
-        val sounds: List<Sound>?, val loudness: Double?) {
+    /** What a [SoundType] plays, compared instead of the type as mods may make a new one each time one is asked for. */
+    data class SoundFamily(val volume: Float, val fall: ResourceLocation, val place: ResourceLocation,
+        val step: ResourceLocation, val hit: ResourceLocation, val breaking: ResourceLocation) {
+        constructor(type: SoundType) : this(type.volume, type.fallSound.location, type.placeSound.location,
+            type.stepSound.location, type.hitSound.location, type.breakSound.location)
+    }
+
+    private class Entry(val block: ResourceLocation?, val tag: TagKey<Block>?, val family: SoundFamily?,
+        val priority: Int, val sounds: List<Sound>?, val loudness: Double?) {
         val specificity = if (block != null) 2 else if (tag != null) 1 else 0
     }
 
     private var entries = listOf<Entry>()
-    private val resolved = ConcurrentHashMap<Pair<BlockState, SoundType>, Sounds>()
+    private val resolved = ConcurrentHashMap<Pair<BlockState, SoundFamily>, Sounds>()
 
     /** The largest loudness any entry gives, and at least 1. */
     @Volatile
@@ -75,9 +82,9 @@ object ImpactSoundResolver {
 
     val loader get() = Loader()
 
-    fun sounds(state: BlockState, type: SoundType): Sounds = resolved.getOrPut(state to type) {
+    fun sounds(state: BlockState, family: SoundFamily): Sounds = resolved.getOrPut(state to family) {
         val id = BuiltInRegistries.BLOCK.getKey(state.block)
-        val matching = entries.filter { it.block == id || it.tag != null && state.`is`(it.tag) || it.family === type }
+        val matching = entries.filter { it.block == id || it.tag != null && state.`is`(it.tag) || it.family == family }
             .sortedWith(compareByDescending<Entry> { it.priority }.thenByDescending { it.specificity })
         Sounds(matching.firstNotNullOfOrNull { it.sounds } ?: DEFAULT_SOUNDS,
             matching.firstNotNullOfOrNull { it.loudness } ?: 1.0)
@@ -85,12 +92,12 @@ object ImpactSoundResolver {
 
     private val SLOTS = setOf("fall", "place", "step", "hit", "break")
 
-    fun event(type: SoundType, name: String): ResourceLocation = when (name) {
-        "fall" -> type.fallSound.location
-        "place" -> type.placeSound.location
-        "step" -> type.stepSound.location
-        "hit" -> type.hitSound.location
-        "break" -> type.breakSound.location
+    fun event(family: SoundFamily, name: String): ResourceLocation = when (name) {
+        "fall" -> family.fall
+        "place" -> family.place
+        "step" -> family.step
+        "hit" -> family.hit
+        "break" -> family.breaking
         else -> ResourceLocation(name)
     }
 
@@ -115,7 +122,7 @@ object ImpactSoundResolver {
             val block = json["block"]?.asString?.let(::ResourceLocation)
             val family = json["sound_family"]?.asString?.let { name ->
                 BuiltInRegistries.BLOCK.getOptional(ResourceLocation(name)).orElseThrow { IllegalArgumentException("No block $name") }
-                    .defaultBlockState().soundType
+                    .defaultBlockState().soundType.let(::SoundFamily)
             }
             require(tag != null || block != null || family != null) { "No block, tag or sound family" }
             return Entry(block, tag, family, json["priority"]?.asInt ?: MassDatapackResolver.decideDefaultPriority(origin),
