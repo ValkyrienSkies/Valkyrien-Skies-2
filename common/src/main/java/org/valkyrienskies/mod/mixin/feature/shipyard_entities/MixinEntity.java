@@ -41,6 +41,7 @@ import org.valkyrienskies.mod.common.entity.handling.WorldEntityHandler;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.util.WorldMountOffset;
+import org.jetbrains.annotations.Nullable;
 
 @Mixin(Entity.class)
 public abstract class MixinEntity {
@@ -85,7 +86,8 @@ public abstract class MixinEntity {
     private boolean isModifyingSetPos = false;
 
     @Unique
-    private Vec3 lastSafePosition = new Vec3(0.0, 0.0, 0.0);
+    @Nullable
+    private Vec3 lastSafePosition = null;
 
     /**
      * @author ewoudje
@@ -144,6 +146,8 @@ public abstract class MixinEntity {
      */
     @Unique
     private void valkyrienskies$resolveInvalidPosition(double x, double y, double z) {
+        // The entity spawned outside of bounds, so vanilla will deal with them
+        if (lastSafePosition == null) return;
         final Level level = level();
         LOGGER.error("[VS] Something went very wrong! Player and ship position have been rolled back. Please report this as a bug");
         LOGGER.error("newPos: {}", new Vec3(x, y, z));
