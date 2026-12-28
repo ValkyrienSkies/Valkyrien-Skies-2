@@ -21,6 +21,7 @@ import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.util.BugFixUtil
 
 /**
  * Damage to living entities from ship hulls: a strike hurts as falling at the speed at which hull and entity close on
@@ -54,7 +55,7 @@ object ShipCollisionDamage {
         private var vy = 0.0
         private var vz = 0.0
         private var fall = 0.0
-        private var fallAge = FALL_MOVES
+        private var fallAge = FALL_MOVES + 1
 
         fun accept(position: Vec3, now: Long, frame: ShipId?) {
             // A move into another frame is offset by the client's ship lag; bunched packets cover a client tick each
@@ -145,14 +146,12 @@ object ShipCollisionDamage {
         // A client's moves are in the world; a late player is at rest on its carrier
         val own = state.velocity(now)?.apply { carrier?.let { sub(it) } } ?: if (entity is ServerPlayer) Vector3d()
             else Vector3d(entity.deltaMovement.x, entity.deltaMovement.y, entity.deltaMovement.z)
-        // The sweep carries the entity along the hull's motion
-        val seen = Vector3d(hull).mul(pace)
-        val speed = if (seen.lengthSquared() > 0.0) Vector3d(seen).sub(own).dot(Vector3d(seen).normalize()) else 0.0
+        val speed = Vector3d(hull).mul(pace).sub(own).dot(normal)
         if (speed <= 0.0) return
         // A deck rising into the entity is a landing, not a strike
         val landing = normal.y() >= WALKABLE_NORMAL_Y
         if (!landing && !config.enabled) return
-        val block = struckBlock(entity, entity.boundingBox, worldToShip, point) ?: return
+        val block = struckBlock(entity, ship, entity.boundingBox, worldToShip, point) ?: return
         if ((hits[entity]?.speed ?: 0.0) < speed) hits[entity] = Hit(speed, block, landing)
     }
 
@@ -161,20 +160,26 @@ object ShipCollisionDamage {
         if (entity !is LivingEntity) return
         val feet = entity.boundingBox.let { AABB(it.minX, it.minY - 0.05, it.minZ, it.maxX, it.minY, it.maxZ) }
         val point = Vector3d(entity.x, entity.y, entity.z)
-        val block = struckBlock(entity, feet, piece?.worldToShip ?: ship.worldToShip, point) ?: return
+        val block = struckBlock(entity, ship, feet, piece?.worldToShip ?: ship.worldToShip, point) ?: return
         val fall = (entity as IEntityDraggingInformationProvider).draggingInformation.strikes.land() ?: return
         val speed = EntityDragger.hullVelocity(ship, piece, point).y - fall
         if (speed > 0.0 && (hits[entity]?.speed ?: 0.0) < speed) hits[entity] = Hit(speed, block, true)
     }
 
-    private fun struckBlock(entity: Entity, box: AABB, worldToShip: Matrix4dc, point: Vector3dc): BlockPos? {
-        val local = box.inflate(EntityDragger.TOUCH_MARGIN).toJOML().transform(worldToShip)
+    private fun struckBlock(entity: Entity, ship: Ship, box: AABB, worldToShip: Matrix4dc, point: Vector3dc): BlockPos? {
+        val touching = box.inflate(EntityDragger.TOUCH_MARGIN).toJOML().transform(worldToShip)
+        val local = BugFixUtil.shipCollisionBounds(touching, ship.shipAABB) ?: return null
         val at = worldToShip.transformPosition(point, Vector3d())
-        return BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
-            Mth.floor(local.maxX), Mth.floor(local.maxY), Mth.floor(local.maxZ))
-            .map { it.immutable() }
-            .filter { !entity.level().getBlockState(it).isAir }
-            .minByOrNull { at.distanceSquared(it.x + 0.5, it.y + 0.5, it.z + 0.5) }
+        var nearest: BlockPos? = null
+        var nearestDistance = Double.POSITIVE_INFINITY
+        for (pos in BlockPos.betweenClosed(Mth.floor(local.minX), Mth.floor(local.minY), Mth.floor(local.minZ),
+            Mth.floor(local.maxX), Mth.floor(local.maxY), Mth.floor(local.maxZ))) {
+            val distance = at.distanceSquared(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5)
+            if (distance >= nearestDistance || entity.level().getBlockState(pos).isAir) continue
+            nearest = pos.immutable()
+            nearestDistance = distance
+        }
+        return nearest
     }
 
     /** Hurts each entity struck this tick by its hardest strike, through the struck block's fall rule. */
