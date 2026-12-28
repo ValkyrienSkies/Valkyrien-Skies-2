@@ -105,7 +105,7 @@ public class MixinClientPacketListener {
     }
 
     @Inject(method = "handleMovePlayer", at = @At("RETURN"))
-    private void reseatAfterTeleport(final ClientboundPlayerPositionPacket packet, final CallbackInfo ci) {
-        VSGameUtilsKt.reseatAfterTeleport(Minecraft.getInstance().player);
+    private void leaveShipAfterTeleport(final ClientboundPlayerPositionPacket packet, final CallbackInfo ci) {
+        VSGameUtilsKt.leaveDistantShip(Minecraft.getInstance().player);
     }
 }
