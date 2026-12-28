@@ -38,9 +38,9 @@ public abstract class FireMixin {
 
         isModifyingFireTick = true;
 
-        final double origX = pos.getX();
-        final double origY = pos.getY();
-        final double origZ = pos.getZ();
+        final double origX = pos.getX() + 0.5;
+        final double origY = pos.getY() + 0.5;
+        final double origZ = pos.getZ() + 0.5;
 
         VSGameUtilsKt.transformToNearbyShipsAndWorld(level, origX, origY, origZ, 3, (x, y, z) -> {
 
@@ -99,9 +99,9 @@ public abstract class FireMixin {
     public void onPlaceMixin(final BlockState state, final Level level, final BlockPos pos, final BlockState oldState,
         final boolean isMoving,
         final CallbackInfo ci) {
-        final double origX = pos.getX();
-        final double origY = pos.getY();
-        final double origZ = pos.getZ();
+        final double origX = pos.getX() + 0.5;
+        final double origY = pos.getY() + 0.5;
+        final double origZ = pos.getZ() + 0.5;
 
         VSGameUtilsKt.transformToNearbyShipsAndWorld(level, origX, origY, origZ, 1, (x, y, z) -> {
 

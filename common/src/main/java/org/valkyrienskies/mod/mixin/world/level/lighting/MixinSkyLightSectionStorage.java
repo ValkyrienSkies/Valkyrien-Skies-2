@@ -1,13 +1,16 @@
 package org.valkyrienskies.mod.mixin.world.level.lighting;
 
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.lighting.LayerLightSectionStorage;
 import net.minecraft.world.level.lighting.SkyLightSectionStorage;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.valkyrienskies.mod.mixinducks.client.world.SkyLightStorageDuck;
 
 /**
  * Fixes a shared-reference bug in {@link SkyLightSectionStorage#createDataLayer(long)}.
@@ -31,11 +34,26 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * {@code updatingSectionData} and {@code queuedSections} never share the same object.
  */
 @Mixin(SkyLightSectionStorage.class)
-public abstract class MixinSkyLightSectionStorage extends LayerLightSectionStorage {
+public abstract class MixinSkyLightSectionStorage extends LayerLightSectionStorage implements SkyLightStorageDuck {
 
     // Dummy constructor to satisfy the compiler — never called.
     private MixinSkyLightSectionStorage() {
         super(null, null, null);
+    }
+
+    @Shadow protected abstract int getTopSectionY(long column);
+
+    @Shadow protected abstract int getBottomSectionY();
+
+    @Override
+    public void vs$fillOpenColumn(final ChunkPos column) {
+        final long node = SectionPos.getZeroNode(column.x, column.z);
+        setLightEnabled(node, true);
+        final int bottom = getBottomSectionY();
+        for (int y = getTopSectionY(node) - 1; y >= bottom; y--) {
+            final DataLayer layer = getDataLayerToWrite(SectionPos.asLong(column.x, y, column.z));
+            if (layer != null) layer.fill(15);
+        }
     }
 
     @Inject(method = "createDataLayer", at = @At("HEAD"), cancellable = true)

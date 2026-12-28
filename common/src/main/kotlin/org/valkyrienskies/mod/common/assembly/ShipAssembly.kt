@@ -1,13 +1,24 @@
 package org.valkyrienskies.mod.common.assembly
 
+import net.minecraft.ChatFormatting
 import net.minecraft.core.BlockPos
+import net.minecraft.network.chat.Component
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.entity.player.Player
 import net.minecraft.world.level.ChunkPos
 import org.joml.Vector3d
+import org.valkyrienskies.core.api.physics.blockstates.BoxesBlockShape
 import org.valkyrienskies.core.api.ships.ServerShip
+import org.valkyrienskies.core.api.util.GameTickOnly
+import org.valkyrienskies.core.api.util.PhysTickOnly
+import org.valkyrienskies.core.internal.ships.VsiServerShip
 import org.valkyrienskies.core.util.datastructures.DenseBlockPosSet
+import org.valkyrienskies.mod.common.BlockStateInfo
+import org.valkyrienskies.mod.common.assembly.ShipAssembler.AssembleContext
+import org.valkyrienskies.mod.common.debug.ShipDebugService
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.executeIf
+import org.valkyrienskies.mod.common.getShipManagingPos
 import org.valkyrienskies.mod.common.isChunkLoadedForVS
 import org.valkyrienskies.mod.common.isTickingChunk
 import org.valkyrienskies.mod.common.networking.PacketRestartChunkUpdates
@@ -17,16 +28,41 @@ import org.valkyrienskies.mod.common.networking.sendStopChunkUpdates
 import org.valkyrienskies.mod.common.playerWrapper
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.util.toJOML
+import org.valkyrienskies.mod.common.util.toJOMLD
 import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.util.relocateBlock
 import org.valkyrienskies.mod.util.updateBlock
 
+@OptIn(GameTickOnly::class, PhysTickOnly::class)
+internal fun AssembleContext.finishPlayerAssembly(level: ServerLevel, blocks: Iterable<BlockPos>, player: Player?) {
+    val offset = BlockPos.containing(toCenter.x - fromCenter.x, toCenter.y - fromCenter.y, toCenter.z - fromCenter.z)
+    val collides = blocks.any { pos ->
+        val state = level.getBlockState(pos.offset(offset))
+        if (state.isAir) return@any false
+        val type = BlockStateInfo.get(state)?.second ?: return@any false
+        val shape = vsCore.blockTypes.getState(type)?.solidState?.shape ?: return@any false
+        shape !is BoxesBlockShape || shape.positiveBoxes.isNotEmpty() || shape.collisionPoints.isNotEmpty()
+    }
+    if (collides) {
+        player?.sendSystemMessage(Component.translatable("command.valkyrienskies.shipify.success_one", ship.slug))
+    } else {
+        ship.isStatic = true
+        player?.sendSystemMessage(Component.translatable("command.valkyrienskies.shipify.no_collision", ship.slug)
+            .withStyle(ChatFormatting.YELLOW))
+    }
+}
+
 fun createNewShipWithBlocks(
     centerBlock: BlockPos, blocks: DenseBlockPosSet, level: ServerLevel
-): ServerShip {
+): ServerShip = assembleClassic(centerBlock, blocks, level).ship
+
+internal fun assembleClassic(
+    centerBlock: BlockPos, blocks: DenseBlockPosSet, level: ServerLevel
+): AssembleContext {
     if (blocks.isEmpty()) throw IllegalArgumentException()
 
     val ship = level.shipObjectWorld.createNewShipAtBlock(centerBlock.toJOML(), false, 1.0, level.dimensionId)
+    ShipDebugService.markCreated(level.server, ship, null)
 
     val shipChunkX = ship.chunkClaim.xMiddle
     val shipChunkZ = ship.chunkClaim.zMiddle
@@ -36,6 +72,10 @@ fun createNewShipWithBlocks(
 
     val deltaX = worldChunkX - shipChunkX
     val deltaZ = worldChunkZ - shipChunkZ
+    val destination = centerBlock.offset(-deltaX shl 4, 0, -deltaZ shl 4)
+    (ship as VsiServerShip).setAttachmentBeforeLoad(
+        ShipModelOffset.forMove(level.getShipManagingPos(centerBlock), centerBlock, destination)
+    )
 
     val chunksToBeUpdated = mutableMapOf<ChunkPos, Pair<ChunkPos, ChunkPos>>()
     blocks.forEachChunk { x, _, z, _ ->
@@ -110,5 +150,5 @@ fun createNewShipWithBlocks(
         }
     }
 
-    return ship
+    return AssembleContext(ship, centerBlock.toJOMLD().add(0.5, 0.5, 0.5), centerInShip)
 }

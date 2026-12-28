@@ -14,7 +14,8 @@ import org.valkyrienskies.core.util.datastructures.DenseBlockPosSet
 import org.valkyrienskies.mod.api.toJOMLd
 import org.valkyrienskies.mod.api.toMinecraft
 import org.valkyrienskies.mod.common.assembly.ShipAssembler
-import org.valkyrienskies.mod.common.assembly.createNewShipWithBlocks
+import org.valkyrienskies.mod.common.assembly.assembleClassic
+import org.valkyrienskies.mod.common.assembly.finishPlayerAssembly
 import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.getLoadedShipManagingPos
 import org.valkyrienskies.mod.common.shipObjectWorld
@@ -23,11 +24,7 @@ import java.util.function.DoubleSupplier
 
 class AreaAssemblerItem(
     properties: Properties, private val scale: DoubleSupplier, private val minScaling: DoubleSupplier, private val classicAssembler: Boolean = false
-) : Item(properties) {
-
-    override fun isFoil(stack: ItemStack): Boolean {
-        return true
-    }
+) : VSItem(properties) {
 
     override fun useOn(ctx: UseOnContext): InteractionResult {
         val level = ctx.level as? ServerLevel ?: return super.useOn(ctx)
@@ -58,17 +55,23 @@ class AreaAssemblerItem(
                         val lowerCorner = BlockPos(blockAABB.minX, blockAABB.minY, blockAABB.minZ)
                         val upperCorner = BlockPos(blockAABB.maxX, blockAABB.maxY, blockAABB.maxZ)
 
-                        val ship = if (classicAssembler) {
+                        val positions = BlockPos.betweenClosed(lowerCorner, upperCorner)
+                        val assembly = if (classicAssembler) {
                             val denseSet = DenseBlockPosSet()
-                            BlockPos.betweenClosed(lowerCorner, upperCorner).forEach{ denseSet.add(it.toJOML()) }
+                            positions.forEach { denseSet.add(it.toJOML()) }
                             val center = lowerCorner.toJOMLd().add(upperCorner.toJOMLd()).div(2.0)
-                            createNewShipWithBlocks(BlockPos.containing(center.toMinecraft()), denseSet, level)
-                        }
-                        else {
-                            ShipAssembler.assembleToShip(level, BlockPos.betweenClosed(lowerCorner, upperCorner).map{ it.mutable() }.toSet(), 1.0)
+                            assembleClassic(BlockPos.containing(center.toMinecraft()), denseSet, level)
+                        } else {
+                            val blocks = positions.map { it.immutable() }.toSet()
+                            if (blocks.none { ShipAssembler.isValidShipBlock(level.getBlockState(it)) }) {
+                                ctx.player?.sendSystemMessage(Component.translatable("item.valkyrienskies.area_assembler.no_valid_blocks"))
+                                null
+                            } else {
+                                ShipAssembler.assembleToShipFull(level, blocks, 1.0, true)
+                            }
                         }
 
-                        ctx.player?.sendSystemMessage(Component.translatable("command.valkyrienskies.shipify.success_one", ship.slug))
+                        assembly?.finishPlayerAssembly(level, positions, ctx.player)
 
                     }
                     item.tag!!.remove("firstPosX")

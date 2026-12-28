@@ -1,3 +1,5 @@
+import net.fabricmc.loom.build.nesting.IncludedJarFactory
+
 buildscript {
     repositories {
         mavenCentral()
@@ -32,7 +34,21 @@ sourceSets {
     }
 }
 
+// IntelliJ run configs only build `classes`, so refresh the Architectury transformer config here too. It names the
+// common dev jar by git hash; without this, IDE launches after a commit silently load an old jar.
+tasks.named("classes") { dependsOn("prepareArchitecturyTransformer") }
+
 loom {
+    runs {
+        gameTestServer {
+            environment "gameTestServer"
+            forgeTemplate("gameTestServer")
+            property "fabric.dli.env", "gameTestServer"
+            property "forge.enabledGameTestNamespaces", "valkyrienskies_tests"
+            runDir "build/gametest"
+        }
+    }
+
     accessWidenerPath = project(":common").loom.accessWidenerPath
 
     forge {
@@ -46,10 +62,22 @@ loom {
     }
 }
 
+apply from: '../gradle-scripts/gametest.gradle'
+
+tasks.named('runGameTestServer') {
+    doFirst {
+        copy {
+            from 'src/gametest/structures'
+            into layout.buildDirectory.dir('gametest/gameteststructures')
+        }
+    }
+}
+
 configurations {
     common
     shadowCommon // Don't use shadow from the shadow plugin because we don't want IDEA to index this.
     core
+    testImplementation.extendsFrom common, core
     compileClasspath.extendsFrom common
     runtimeClasspath.extendsFrom common
     developmentForge.extendsFrom common
@@ -58,9 +86,32 @@ configurations {
     shadowCommon.extendsFrom core
 }
 
+def includeJacksonExtension(String groupId, String artifact, String moduleName) {
+    def version = rootProject.jackson_version
+    def library = dependencies.create("$groupId:$artifact:$version") { transitive = false }
+    dependencies.add("forgeRuntimeLibrary", library)
+    def source = configurations.detachedConfiguration(library.copy())
+    def automaticModule = tasks.register("bundle" + artifact.split("-").collect { it.capitalize() }.join(), Jar) {
+        archiveFileName.set("${artifact}-${version}.jar")
+        destinationDirectory.set(layout.buildDirectory.dir("jackson"))
+        from({ zipTree(source.singleFile) }) {
+            exclude "META-INF/MANIFEST.MF", "**/module-info.class"
+        }
+        manifest.attributes("Automatic-Module-Name": moduleName, "Implementation-Version": version)
+    }
+    tasks.named("remapJar") {
+        forgeNestedJars.add(automaticModule.flatMap { it.archiveFile }.map {
+            new IncludedJarFactory.NestedFile(new IncludedJarFactory.Metadata(groupId, artifact, version, null), it.asFile)
+        })
+    }
+}
+
 dependencies {
-    implementation(annotationProcessor("io.github.llamalad7:mixinextras-common:0.4.1"))
-    implementation(include("io.github.llamalad7:mixinextras-forge:0.4.1"))
+    testImplementation "org.junit.jupiter:junit-jupiter-api:5.8.1"
+    testRuntimeOnly "org.junit.jupiter:junit-jupiter-engine:5.8.1"
+    testImplementation "io.mockk:mockk-jvm:1.13.13"
+    implementation(annotationProcessor("io.github.llamalad7:mixinextras-common:${rootProject.mixinextras_version}"))
+    implementation(include("io.github.llamalad7:mixinextras-forge:${rootProject.mixinextras_version}"))
     annotationProcessor("net.fabricmc:sponge-mixin:0.12.5+mixin.0.8.5") // use fabric mixin so we can write interface injectors (conditionally loaded if mixinbooster is enabled)
 
     forge "net.minecraftforge:forge:${rootProject.forge_version}"
@@ -72,13 +123,15 @@ dependencies {
         transitive = false
     }
 
-    //modCompileOnly("curse.maven:rubidium-574856:4024781")
     modCompileOnly("maven.modrinth:embeddium:${embeddium_version}")
+    //modRuntimeOnly("maven.modrinth:embeddium:${embeddium_version}")
+    modCompileOnly("maven.modrinth:oculus:${oculus_version}")
 
     modRuntimeOnly("maven.modrinth:forge-config-screens:v8.0.2-1.20.1-Forge")
 
     // Twilight Forest
-    modImplementation("teamtwilight:twilightforest:${twilightforest_version}:universal")
+    modCompileOnly("teamtwilight:twilightforest:${twilightforest_version}:universal")
+    //modRuntimeOnly("teamtwilight:twilightforest:${twilightforest_version}:universal")
 
     // CBC
     //modRuntimeOnly("com.rbasamoyai:createbigcannons:${createbigcannons_version}+mc.${minecraft_version}-forge-build.250") { transitive = false }
@@ -86,21 +139,26 @@ dependencies {
 
 
     // Create compat
-    modImplementation("com.simibubi.create:create-${minecraft_version}:${create_version}:slim") { transitive = false }
-    modImplementation("net.createmod.ponder:Ponder-Forge-${minecraft_version}:${ponder_version}")
-    modImplementation("curse.maven:vanillin-965702:6446560")
+    modCompileOnly("com.simibubi.create:create-${minecraft_version}:${create_version}:slim") { transitive = false }
+    modRuntimeOnly("com.simibubi.create:create-${minecraft_version}:${create_version}:slim") { transitive = false }
+    modCompileOnly("net.createmod.ponder:Ponder-Forge-${minecraft_version}:${ponder_version}")
+    modRuntimeOnly("net.createmod.ponder:Ponder-Forge-${minecraft_version}:${ponder_version}")
+    modCompileOnly("curse.maven:vanillin-965702:6446560")
+    modRuntimeOnly("curse.maven:vanillin-965702:6446560")
     modCompileOnly("dev.engine-room.flywheel:flywheel-forge-api-${minecraft_version}:${flywheel_version}")
     modRuntimeOnly("dev.engine-room.flywheel:flywheel-forge-${minecraft_version}:${flywheel_version}")
-    modImplementation("com.tterrag.registrate:Registrate:${registrate_version}")
+    modCompileOnly("com.tterrag.registrate:Registrate:${registrate_version}")
+    modRuntimeOnly("com.tterrag.registrate:Registrate:${registrate_version}")
 
     // Weather2 1.20.1
-    modImplementation("curse.maven:weather-storms-tornadoes-237746:5244118")
-    modImplementation("curse.maven:coroutil-237749:5096038")
+    //modRuntimeOnly("curse.maven:weather-storms-tornadoes-237746:5244118")
+    //modRuntimeOnly("curse.maven:coroutil-237749:5096038")
 
     // CC Tweaked
-    modRuntimeOnly("cc.tweaked:cc-tweaked-${minecraft_version}-forge:${cc_tweaked_version}")
+    //modRuntimeOnly("cc.tweaked:cc-tweaked-${minecraft_version}-forge:${cc_tweaked_version}")
 
-    //modImplementation("curse.maven:vmp-forge-892037:4657678")
+    // Etched
+    modCompileOnly("maven.modrinth:etched:3.0.4")
 
     // OpenComputers 2: Reimagined
     modCompileOnly("maven.modrinth:oc2r:${oc2r_version}")
@@ -111,9 +169,11 @@ dependencies {
     modCompileOnly("maven.modrinth:entitytexturefeatures:7.0.6-forge-1.20.1")
 
     modCompileOnly("curse.maven:vista-1368607:7929283")
+    modCompileOnly("maven.modrinth:B1CBVXHX:ZED9HBe4") { transitive = false }
+    modCompileOnly("curse.maven:codechicken-lib-1-8-242818:8491810") { transitive = false }
 
     modCompileOnly("maven.modrinth:create-utilities:0.2.0+1.20.1")
-    modImplementation("teamreborn:energy:${energy_version}") {
+    modCompileOnly("teamreborn:energy:${energy_version}") {
         transitive = false
     }
     // TIS-3d
@@ -127,6 +187,8 @@ dependencies {
 
     // Epic Fight
     modCompileOnly("maven.modrinth:epic-fight:20.10.3")
+
+    modCompileOnly("maven.modrinth:enderio:6.2.18-beta") { transitive = false }
 
     // Dynmap
     modCompileOnly("maven.modrinth:dynmap:${dynmap_version}")
@@ -152,16 +214,22 @@ dependencies {
     //modCompileOnly("maven.modrinth:vmp-forge:0.2.0+beta.7.101+1.20.1")
 
     // Mekanism
-    modImplementation ("maven.modrinth:mekanism:${mekanism_version}")
+    modCompileOnly("maven.modrinth:mekanism:${mekanism_version}")
+    //modRuntimeOnly("maven.modrinth:mekanism:${mekanism_version}")
+
+    // Spark Profiler
+    modRuntimeOnly ("maven.modrinth:spark:${spark_version}")
 
     // Connectible Chains [Forge]
-    modImplementation("curse.maven:connectible-chains-forge-418514:6142294")
+    modCompileOnly("curse.maven:connectible-chains-forge-418514:6142294")
+    //modRuntimeOnly("curse.maven:connectible-chains-forge-418514:6142294")
+
+    // TerraFirmaCraft
+    modCompileOnly("maven.modrinth:terrafirmacraft:3.2.23")
+
 
     // Add Kotlin for Forge (3.12.0)
     forgeRuntimeLibrary("maven.modrinth:kotlin-for-forge:${kotlin_version}")
-
-    // Cloth for config
-    include(modImplementation("me.shedaniel.cloth:cloth-config-forge:${cloth_config_version}"))
 
     // Shade vs-core
     implementation("org.valkyrienskies.core:util:${rootProject.vs_core_version}")
@@ -193,16 +261,6 @@ dependencies {
         transitive = false
     }
 
-    forgeRuntimeLibrary shadowCommon("org.valkyrienskies:physics_api_krunch:${rootProject.krunch_version}") {
-        exclude group: 'org.joml', module: 'joml'
-        transitive = false
-    }
-
-    forgeRuntimeLibrary shadowCommon("org.valkyrienskies:physics_api:${rootProject.krunch_api_version}") {
-        exclude group: 'org.joml', module: 'joml'
-        transitive = false
-    }
-
     forgeRuntimeLibrary include("javax.inject:javax.inject:1") { transitive = false }
 
     // JOML for Math
@@ -212,11 +270,11 @@ dependencies {
     forgeRuntimeLibrary include("org.apache.commons:commons-math3:3.6.1") { transitive = false }
 
     // Jackson Binary Dataformat for Object Serialization
-    def jacksonVersion = '2.14.0'
+    def jacksonVersion = rootProject.jackson_version
     // forked to remove module-info
     forgeRuntimeLibrary include("com.fasterxml.jackson.module:jackson-module-kotlin:$jacksonVersion-rubyfork") { transitive = false }
-    forgeRuntimeLibrary include("com.fasterxml.jackson.module:jackson-module-parameter-names:$jacksonVersion") { transitive = false }
-    forgeRuntimeLibrary include("com.fasterxml.jackson.dataformat:jackson-dataformat-cbor:$jacksonVersion") { transitive = false }
+    includeJacksonExtension("com.fasterxml.jackson.module", "jackson-module-parameter-names", "com.fasterxml.jackson.module.paramnames")
+    includeJacksonExtension("com.fasterxml.jackson.dataformat", "jackson-dataformat-cbor", "com.fasterxml.jackson.dataformat.cbor")
     forgeRuntimeLibrary include("com.fasterxml.jackson.core:jackson-databind:$jacksonVersion") { transitive = false }
     forgeRuntimeLibrary include("com.fasterxml.jackson.core:jackson-annotations:$jacksonVersion") { transitive = false }
     forgeRuntimeLibrary include("com.fasterxml.jackson.core:jackson-core:$jacksonVersion") { transitive = false }
@@ -234,6 +292,8 @@ dependencies {
 
     // endregion
 }
+
+tasks.named('test') { useJUnitPlatform() }
 
 // Copy the VS common access widener to the generated resources folder
 def generatedResourcesDir = layout.buildDirectory.dir("generated/resources")
@@ -263,6 +323,7 @@ shadowJar {
 }
 
 remapJar {
+    classpath.from(project(":common").sourceSets.main.compileClasspath.filter { it.name.startsWith("imm_ptl_core-") })
     input.set shadowJar.archiveFile
     dependsOn shadowJar
     archiveClassifier.set null

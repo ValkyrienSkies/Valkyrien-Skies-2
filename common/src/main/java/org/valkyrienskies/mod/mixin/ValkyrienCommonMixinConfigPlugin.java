@@ -17,8 +17,6 @@ import org.valkyrienskies.mod.compat.VSRenderer;
  */
 public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
 
-    private static final boolean PATH_FINDING_DEBUG =
-        "false".equals(System.getProperty("org.valkyrienskies.render_pathfinding"));
     private static VSRenderer vsRenderer = null;
 
     public static VSRenderer getVSRenderer() {
@@ -32,7 +30,11 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
         //TODO remove?
         if (classExists("optifine.OptiFineTransformationService")) {
             return VSRenderer.OPTIFINE;
-        } else if (classExists("me.jellysquid.mods.sodium.client.SodiumClientMod")) {
+        } else if (
+            classExists("net.caffeinemc.mods.sodium.client.SodiumClientMod") ||
+                classExists("me.jellysquid.mods.sodium.client.SodiumClientMod") ||
+                classExists("org.embeddedt.embeddium.impl.Embeddium")
+        ) {
             return VSRenderer.SODIUM;
         } else {
             return VSRenderer.VANILLA;
@@ -40,12 +42,20 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
     }
 
     private static boolean classExists(final String className) {
+        final ClassLoader loader = ValkyrienCommonMixinConfigPlugin.class.getClassLoader();
+        if (loader != null && loader.getResource(className.replace('.', '/') + ".class") != null) {
+            return true;
+        }
         try {
             Class.forName(className, false, ValkyrienCommonMixinConfigPlugin.class.getClassLoader());
             return true;
         } catch (final ClassNotFoundException ex) {
             return false;
         }
+    }
+
+    private static boolean supportsInterfaceInjections() {
+        return classExists("org.sinytra.mixinbooster.MixinTransformationService");
     }
 
     @Override
@@ -61,8 +71,14 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(final String s, final String mixinClassName) {
+        if (mixinClassName.contains(".mixin.feature.mixed_distances.")) {
+            return Boolean.getBoolean("vs.traceMixedDistances");
+        }
         final VSRenderer renderer = getVSRenderer();
 
+        if (mixinClassName.endsWith(".fix_frustum_dead_loop.MixinFrustum") && LoadedMods.getImmersivePortals()) {
+            return false;
+        }
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.immersive_portals")) {
             return LoadedMods.getImmersivePortals(); // Only load this mixin if immersive portals is present
         }
@@ -73,7 +89,13 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
             return !LoadedMods.getImmersivePortals(); // Only load this if immersive portals is NOT present
         }
 
-        if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.sodium")) {
+        if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.iris")) {
+            return renderer == VSRenderer.SODIUM && classExists("net.irisshaders.iris.pipeline.SodiumTerrainPipeline");
+        }
+        if (mixinClassName.endsWith(".chunksfadein.MixinLegacyRenderSection")) {
+            return renderer == VSRenderer.SODIUM && classExists("com.koteinik.chunksfadein.extensions.RenderSectionExt");
+        }
+        if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.sodium.")) {
             return renderer == VSRenderer.SODIUM;
         }
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.optifine_vanilla")) {
@@ -85,10 +107,9 @@ public class ValkyrienCommonMixinConfigPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.optifine")) {
             return renderer == VSRenderer.OPTIFINE;
         }
-        if (mixinClassName.contains("org.valkyrienskies.mod.mixin.feature.render_pathfinding")) {
-            return PATH_FINDING_DEBUG;
+        if (mixinClassName.equals("org.valkyrienskies.mod.mixin.feature.sculk.MixinVibrationSystemTicker")) {
+            return supportsInterfaceInjections();
         }
-
         if (mixinClassName.contains("org.valkyrienskies.mod.mixin.mod_compat.flywheel")) {
             // Only load this mixin if Flywheel v1 is present
             return LoadedMods.getFlywheel() == FlywheelVersion.V1;

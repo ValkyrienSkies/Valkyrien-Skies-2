@@ -1,153 +1,84 @@
 package org.valkyrienskies.mod.common.util
 
-import net.minecraft.util.Mth
 import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.LivingEntity
 import org.joml.Vector3d
-import org.joml.Vector3dc
+import org.joml.Quaterniondc
+import org.valkyrienskies.mod.mixinducks.client.ShipWalkAnimationDuck
+import kotlin.math.sqrt
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.Ship
-import org.valkyrienskies.mod.common.getLoadedShipManagingPos
-import org.valkyrienskies.mod.common.toWorldCoordinates
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
 
 object EntityLerper {
-
-    /**
-     * Called from preAiStep. This function lerps the entity's movement while keeping it locked relative to the ship.
-     */
-    fun lerpStep(dragInfo: EntityDraggingInformation, refship: Ship, entity: Entity) {
-        if (refship !is ClientShip || !dragInfo.isEntityBeingDraggedByAShip()) {
-            return
-        }
-        val ship = refship as ClientShip
-        dragInfo.ticksSinceLastServerPacket++
-        if (dragInfo.ticksSinceLastServerPacket > 19) {
-            // Ping server to ask for an update, we're probably stuck!
-
-        }
-        if (dragInfo.lerpSteps > 0) {
-            if (dragInfo.changedShipLastTick) {
-                //dragInfo.lerpSteps = 0
-                dragInfo.changedShipLastTick = false
-
-
-                // val transformed = if (dragInfo.lerpPositionOnShip != null) {
-                //      entity.level.toWorldCoordinates(Vector3d(dragInfo.lerpPositionOnShip))
-                // } else entity.position().toJOML()
-                // val transformedYaw = if (dragInfo.lerpYawOnShip != null) {
-                //     yawToWorld(ship, dragInfo.lerpYawOnShip!!)
-                // } else entity.yRot.toDouble()
-                //
-                // if (dragInfo.relativePositionOnShip != null) {
-                //     val newX: Double = dragInfo.relativePositionOnShip!!.x() + (dragInfo.lerpPositionOnShip - currentX) / dragInfo.lerpSteps
-                //     val newY: Double = currentY + (lerpY - currentY) / dragInfo.lerpSteps
-                //     val newZ: Double = currentZ + (lerpZ - currentZ) / dragInfo.lerpSteps
-                //
-                //     entity.setPos(transformed.x, transformed.y, transformed.z)
-                //     entity.yRot = transformedYaw.toFloat()
-                // }
-                //dragInfo.lerpSteps--
-                //return
-            }
-
-            val lerpship = entity.level().getLoadedShipManagingPos(dragInfo.lerpPositionOnShip!!)
-            val posship = entity.level().getLoadedShipManagingPos(dragInfo.relativePositionOnShip!!)
-            if (dragInfo.lerpPositionOnShip != null && lerpship != null && lerpship.id != ship.id) {
-                //transform it to the new ship
-                val worldPos = lerpship.transform.shipToWorld.transformPosition(Vector3d(dragInfo.lerpPositionOnShip), Vector3d())
-                dragInfo.lerpPositionOnShip = ship.transform.worldToShip.transformPosition(worldPos, Vector3d())
-
-            }
-            if (dragInfo.relativePositionOnShip != null && posship != null && posship.id != ship.id) {
-                val worldRelativePos = posship.shipToWorld.transformPosition(Vector3d(dragInfo.relativePositionOnShip), Vector3d())
-                dragInfo.relativePositionOnShip = ship.transform.worldToShip.transformPosition(worldRelativePos, Vector3d())
-            }
-
-            val currentX: Double = dragInfo.relativePositionOnShip?.x() ?: return
-            val currentY: Double = dragInfo.relativePositionOnShip!!.y()
-            val currentZ: Double = dragInfo.relativePositionOnShip!!.z()
-
-            val lerpX: Double = dragInfo.lerpPositionOnShip!!.x()
-            val lerpY: Double = dragInfo.lerpPositionOnShip!!.y()
-            val lerpZ: Double = dragInfo.lerpPositionOnShip!!.z()
-
-            val currentYaw: Double = dragInfo.relativeYawOnShip ?: return
-            val lerpYaw: Double = dragInfo.lerpYawOnShip ?: return
-
-            val newX: Double = currentX + (lerpX - currentX) / dragInfo.lerpSteps
-            val newY: Double = currentY + (lerpY - currentY) / dragInfo.lerpSteps
-            val newZ: Double = currentZ + (lerpZ - currentZ) / dragInfo.lerpSteps
-
-            val newPos = entity.level().toWorldCoordinates(newX, newY, newZ, Vector3d())
-
-            val currentYawWorld = yawToWorld(ship, currentYaw)
-            val lerpYawWorld = yawToWorld(ship, lerpYaw)
-
-            dragInfo.relativePositionOnShip = Vector3d(newX, newY, newZ)
-            entity.setPos(newPos.x(), newPos.y(), newPos.z())
-
-            val g = Mth.wrapDegrees(lerpYawWorld - currentYawWorld)
-            val newYaw = (currentYawWorld + g / dragInfo.lerpSteps).toFloat()
-
-            entity.yRot = newYaw
-            dragInfo.relativeYawOnShip = yawToShip(ship, newYaw.toDouble())
-
-            dragInfo.lerpSteps -= 1
-        }
+    fun prepareTick(entity: Entity) {
+        val info = (entity as? IEntityDraggingInformationProvider)?.draggingInformation ?: return
+        info.pendingWalkAnimation = null
+        info.pendingBodyRotation = false
+        if (!info.usesShipInterpolation || entity.isControlledByLocalInstance) return
+        entity.lerpTo(entity.x, entity.y, entity.z, entity.yRot, entity.xRot, 0, true)
+        entity.lerpHeadTo(entity.yHeadRot, 0)
     }
 
-    /**
-     * Additional function to lerp head separately, as it's a separate packet.
-     */
-    fun lerpHeadStep(dragInfo: EntityDraggingInformation, refship: Ship, entity: Entity) {
-        if (refship !is ClientShip) {
-            return
+    fun lerpStep(info: EntityDraggingInformation, ship: Ship, entity: Entity) {
+        if (ship !is ClientShip || !info.isEntityBeingDraggedByAShip()) return
+        val before = Vector3d(entity.x, entity.y, entity.z)
+        val position = ship.prevTickTransform.worldToShip.transformPosition(before, Vector3d())
+        val carried = ship.transform.shipToWorld.transformPosition(position, Vector3d())
+        if (info.lerpSteps > 0) info.lerpPositionOnShip?.let { position.lerp(it, 1.0 / info.lerpSteps) }
+        val next = ship.transform.shipToWorld.transformPosition(position, Vector3d())
+        entity.setPos(next.x, next.y, next.z)
+        info.pendingWalkAnimation?.let { includeVertical ->
+            // Exclude translation and rotation of the deck itself. Do not update twice:
+            // vanilla's earlier update was deferred, preserving its smoothing and phase.
+            val dx = next.x - carried.x
+            val dy = if (includeVertical) next.y - carried.y else 0.0
+            val dz = next.z - carried.z
+            (entity as? ShipWalkAnimationDuck)?.`vs$updateShipWalkAnimation`(sqrt(dx * dx + dy * dy + dz * dz).toFloat())
+            info.pendingWalkAnimation = null
         }
-        val ship = refship as ClientShip
-        if (dragInfo.headLerpSteps > 0) {
-            val currentHeadYaw: Double = dragInfo.relativeHeadYawOnShip ?: return
-            val lerpHeadYaw: Double = dragInfo.lerpHeadYawOnShip ?: return
-
-            val currentHeadYawWorld = yawToWorld(ship, currentHeadYaw)
-            val lerpHeadYawWorld = yawToWorld(ship, lerpHeadYaw)
-
-            val newHeadYaw = currentHeadYawWorld + Mth.wrapDegrees(lerpHeadYawWorld - currentHeadYawWorld) / dragInfo.headLerpSteps.toFloat()
-            entity.xRot += (dragInfo.lerpPitchOnShip!!.toFloat() - entity.xRot) / dragInfo.headLerpSteps.toFloat()
-            entity.yHeadRot = newHeadYaw.toFloat()
-            dragInfo.relativeHeadYawOnShip = yawToShip(ship, newHeadYaw.toDouble())
-
-            dragInfo.headLerpSteps--
+        info.relativePositionOnShip = position
+        lerpLookStep(info, ship, entity)
+        if (info.pendingBodyRotation) {
+            (entity as? ShipWalkAnimationDuck)?.`vs$updateShipBodyRotation`(next.x - carried.x, next.z - carried.z)
+            info.pendingBodyRotation = false
         }
+        info.addedMovementLastTick = carried.sub(before)
     }
 
-    /**
-     * Converts yaw to worldspace.
-     *
-     * Takes in radians, outputs degrees.
-     */
-    fun yawToWorld(ship: Ship, yaw: Double): Double {
-        val entityYawOnly: Vector3dc = Vector3d(sin(yaw), 0.0, cos(yaw))
-
-        val newLookIdeal = ship.transform.transformDirectionNoScalingFromShipToWorld(entityYawOnly, Vector3d())
-
-        val newYRot = atan2(newLookIdeal.x(), newLookIdeal.z())
-
-        return Mth.wrapDegrees(newYRot * 180.0 / Math.PI)
+    /** Seat position is owned by the mount, but the ship-relative look targets still advance. */
+    fun lerpLookStep(info: EntityDraggingInformation, ship: ClientShip, entity: Entity) {
+        val nextYaw = carriedLook(ship.prevTickTransform.shipToWorldRotation, ship.transform.shipToWorldRotation,
+            entity.yRot.toDouble(), info.lerpYawOnShip, info.lerpSteps)
+        if (info.lerpSteps > 0) {
+            info.lerpPitchOnShip?.let { entity.xRot += ((it - entity.xRot) / info.lerpSteps).toFloat() }
+            info.lerpSteps--
+        }
+        val yawChange = ShipDraggingMath.wrapDegrees(nextYaw - entity.yRot)
+        entity.yRot = nextYaw.toFloat()
+        if (entity is LivingEntity) entity.yBodyRot += yawChange.toFloat()
+        info.relativeYawOnShip = yawToShip(ship, nextYaw)
+        info.addedYawRotLastTick = yawChange
+        lerpHeadStep(info, ship, entity)
     }
 
-    /**
-     * Converts yaw to shipspace.
-     *
-     * Takes in degrees, outputs radians
-     */
-    fun yawToShip(ship: Ship, yaw: Double): Double {
-        val entityYawOnly: Vector3dc = Vector3d(sin(yaw * Math.PI / 180.0), 0.0, cos(yaw * Math.PI / 180.0))
-
-        val newLookIdeal = ship.transform.transformDirectionNoScalingFromWorldToShip(entityYawOnly, Vector3d())
-
-        val newYRot = atan2(newLookIdeal.x(), newLookIdeal.z())
-        return newYRot
+    fun lerpHeadStep(info: EntityDraggingInformation, ship: Ship, entity: Entity) {
+        if (ship !is ClientShip) return
+        val next = carriedLook(ship.prevTickTransform.shipToWorldRotation, ship.transform.shipToWorldRotation,
+            entity.yHeadRot.toDouble(), info.lerpHeadYawOnShip, info.headLerpSteps)
+        if (info.headLerpSteps > 0) info.headLerpSteps--
+        entity.yHeadRot = next.toFloat()
+        info.relativeHeadYawOnShip = yawToShip(ship, next)
     }
+
+    internal fun carriedLook(previous: Quaterniondc, current: Quaterniondc, worldYaw: Double, localTarget: Double?, steps: Int): Double {
+        val carried = ShipDraggingMath.yawToWorld(current, ShipDraggingMath.yawToShip(previous, worldYaw))
+        if (steps <= 0 || localTarget == null) return carried
+        return carried + ShipDraggingMath.wrapDegrees(ShipDraggingMath.yawToWorld(current, localTarget) - carried) / steps
+    }
+
+    fun yawToWorld(ship: Ship, yaw: Double): Double =
+        ShipDraggingMath.yawToWorld(ship.transform.shipToWorldRotation, yaw)
+
+    fun yawToShip(ship: Ship, yaw: Double): Double =
+        ShipDraggingMath.yawToShip(ship.transform.shipToWorldRotation, yaw)
 }

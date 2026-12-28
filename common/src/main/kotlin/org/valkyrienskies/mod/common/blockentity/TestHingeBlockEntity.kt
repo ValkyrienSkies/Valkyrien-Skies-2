@@ -15,6 +15,7 @@ import org.valkyrienskies.mod.util.getQuatd
 import org.valkyrienskies.mod.util.getVector3d
 import org.valkyrienskies.mod.util.putQuatd
 import org.valkyrienskies.mod.util.putVector3d
+import java.util.concurrent.CompletableFuture
 
 @OptIn(PhysTickOnly::class)
 class TestHingeBlockEntity(blockPos: BlockPos, blockState: BlockState) : BlockEntity(
@@ -26,7 +27,7 @@ class TestHingeBlockEntity(blockPos: BlockPos, blockState: BlockState) : BlockEn
 
     var hingeConstraint: VSRevoluteJoint? = null
 
-    private var makeConstraint = false
+    private var pending: CompletableFuture<Map<VSJointId, VSJointId>>? = null
 
     override fun saveAdditional(tag: CompoundTag) {
         val h = hingeConstraint ?: return
@@ -41,22 +42,35 @@ class TestHingeBlockEntity(blockPos: BlockPos, blockState: BlockState) : BlockEn
 
     override fun load(tag: CompoundTag) {
         hingeConstraint = VSRevoluteJoint(
-            tag.getLong("shipId0"), VSJointPose(tag.getVector3d("pos0") ?: return, tag.getQuatd("rot0") ?: return),
-            tag.getLong("shipId1"), VSJointPose(tag.getVector3d("pos1") ?: return, tag.getQuatd("rot1") ?: return),
+            tag.getLong("shipId0").takeUnless { it == -1L },
+            VSJointPose(tag.getVector3d("pos0") ?: return, tag.getQuatd("rot0") ?: return),
+            tag.getLong("shipId1").takeUnless { it == -1L },
+            VSJointPose(tag.getVector3d("pos1") ?: return, tag.getQuatd("rot1") ?: return),
             maxForceTorque = null, driveFreeSpin = true
         )
-        makeConstraint = true
     }
 
     fun tick() {
-        if (!makeConstraint) return
-        if (level !is ServerLevel) return
-        makeConstraint = false
+        val joint = hingeConstraint ?: return
+        if (constraintId != null) return
+        val level = level as? ServerLevel ?: return
+        val future = pending ?: ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId)
+            .addJointsWhenReady(mapOf(0 to joint)).also { pending = it }
+        val ids = future.getNow(null) ?: return
+        constraintId = ids[0]
+        pending = null
+        if (constraintId == null) hingeConstraint = null
+    }
 
-        val level = level as ServerLevel
-        ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId).addJoint(hingeConstraint!!, 4) {
-            constraintId = it
-        }
+    override fun setRemoved() {
+        super.setRemoved()
+        val future = pending
+        pending = null
+        if (future?.cancel(false) == true) return
+        val id = constraintId ?: future?.getNow(null)?.get(0) ?: return
+        constraintId = null
+        val level = level as? ServerLevel ?: return
+        ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId).removeJoint(id)
     }
 }
 

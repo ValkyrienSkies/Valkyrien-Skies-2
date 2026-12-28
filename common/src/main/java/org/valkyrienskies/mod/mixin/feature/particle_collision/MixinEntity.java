@@ -8,7 +8,9 @@ import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
-import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils;
+import org.valkyrienskies.core.api.ships.Ship;
+import org.valkyrienskies.mod.client.ParticleShipBoxes;
+import org.valkyrienskies.mod.client.ShipParticleCarry;
 
 @Mixin(Entity.class)
 public class MixinEntity {
@@ -29,9 +31,14 @@ public class MixinEntity {
         @Local(argsOnly = true) final AABB entityBoundingBox,
         @Local(argsOnly = true) final Level level
     ) {
-        if (entity != null || !level.isClientSide) {
+        if (entity != null || !level.isClientSide || ShipParticleCarry.inShipyard) {
             return movement;
         }
-        return EntityShipCollisionUtils.INSTANCE.adjustEntityMovementForShipCollisions(null, movement, entityBoundingBox, level);
+        if (!ShipParticleCarry.inShipCollisionRange(entityBoundingBox)) {
+            return movement;
+        }
+        final Ship carrier = ShipParticleCarry.colliding;
+        return ParticleShipBoxes.adjustParticleMovementForShips(movement, entityBoundingBox, level,
+            carrier == null ? null : carrier.getId());
     }
 }

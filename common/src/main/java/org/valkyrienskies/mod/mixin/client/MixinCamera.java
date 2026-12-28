@@ -1,11 +1,9 @@
 package org.valkyrienskies.mod.mixin.client;
 
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.Camera;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -14,13 +12,10 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.ClipContext.Block;
 import net.minecraft.world.level.ClipContext.Fluid;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.HitResult.Type;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.NotNull;
-import org.joml.Quaterniond;
-import org.joml.Quaterniondc;
 import org.joml.Quaternionf;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
@@ -34,16 +29,12 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.valkyrienskies.core.api.ships.ClientShip;
-import org.valkyrienskies.core.api.ships.properties.ShipTransform;
-import org.valkyrienskies.core.api.world.ClientShipWorld;
-import org.valkyrienskies.mod.api.ValkyrienSkies;
 import org.valkyrienskies.mod.client.IVSCamera;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
-import org.valkyrienskies.mod.common.config.VSGameConfig;
-import org.valkyrienskies.mod.common.util.EntityDragger;
-import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
+import org.valkyrienskies.mod.mixinducks.client.player.LocalPlayerDuck;
+import org.valkyrienskies.mod.mixinducks.mod_compat.vivecraft.XRCameraDuck;
 
 @Mixin(Camera.class)
 public abstract class MixinCamera implements IVSCamera {
@@ -85,12 +76,6 @@ public abstract class MixinCamera implements IVSCamera {
     @Shadow
     private BlockPos.MutableBlockPos blockPosition;
 
-    @Unique
-    private int vs$sealedGraceTicks = 0;
-
-    @Unique
-    private BlockPos vs$lastSealedCheckPos = BlockPos.ZERO;
-
     @Shadow
     protected abstract double getMaxZoom(double startingDistance);
 
@@ -101,66 +86,6 @@ public abstract class MixinCamera implements IVSCamera {
     protected abstract void setPosition(double x, double y, double z);
     // endregion
 
-    @Inject(method = "tick", at = @At("HEAD"))
-    private void onTick(CallbackInfo ci) {
-        if (!ValkyrienSkies.isConnectivityEnabled(true)) {
-            return;
-        }
-        LocalPlayer player = Minecraft.getInstance().player;
-        if (player != null && player.level() != null && player instanceof IEntityDraggingInformationProvider provider && initialized) {
-            Vec3 relativePosition = Vec3.ZERO;
-            if (provider.getDraggingInformation().isEntityBeingDraggedByAShip()) {
-                relativePosition = EntityDragger.INSTANCE.serversideEyePosition(player);
-            } else if (VSGameUtilsKt.getShipMountedTo(player) != null) {
-                relativePosition = VectorConversionsMCKt.toMinecraft(VSGameUtilsKt.getShipMountedToData(player, null).getMountPosInShip().add(0.0, (double) player.getEyeHeight(player.getPose()), 0.0, new Vector3d()));
-            }
-            boolean isInSealedArea = false;
-
-            if (!isInSealedArea) {
-                if (relativePosition != Vec3.ZERO && VSGameUtilsKt.isBlockInShipyard(player.level(), BlockPos.containing(relativePosition))) {
-                    if (BlockPos.containing(relativePosition).equals(vs$lastSealedCheckPos)) {
-                        isInSealedArea = provider.vs$isInSealedArea();
-                    } else {
-                        isInSealedArea = VSGameUtilsKt.isPositionSealed(player.level(),
-                            BlockPos.containing(relativePosition));
-                        vs$lastSealedCheckPos = BlockPos.containing(relativePosition);
-                    }
-                } else {
-                    if (!VSGameUtilsKt.isBlockInShipyard(player.level(), BlockPos.containing(relativePosition))) {
-                        // find overlapping ships
-                        ClientShipWorld shipWorld = VSGameUtilsKt.getShipObjectWorld(player.clientLevel);
-                        for (ClientShip ship : shipWorld.getAllShips().getIntersecting(VectorConversionsMCKt.toJOML(player.getBoundingBox().inflate(1.0)))) {
-                            relativePosition = VectorConversionsMCKt.toMinecraft(ship.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(player.position()), new Vector3d()));
-                            if (VSGameUtilsKt.isPositionSealed(player.level(), BlockPos.containing(relativePosition))) {
-                                vs$lastSealedCheckPos = BlockPos.containing(relativePosition);
-                                isInSealedArea = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (provider.vs$isInSealedArea()) {
-                vs$sealedGraceTicks = VSGameConfig.CLIENT.getSealedAreaCameraGracePeriod();
-            }
-
-            provider.vs$setInSealedArea(isInSealedArea);
-
-            if (vs$sealedGraceTicks > 0) vs$sealedGraceTicks--;
-        }
-    }
-
-    @WrapMethod(
-        method = "getFluidInCamera"
-    )
-    private FogType redirectGetFluidInCamera(Operation<FogType> original) {
-        if (vs$sealedGraceTicks > 0 && ValkyrienSkies.isConnectivityEnabled(true)) {
-            return FogType.NONE;
-        }
-        return original.call();
-    }
-
     /**
      * @author Bunting_chj
      * @reason This Injection will modify the Camera position to transform the eye offset with the ship player is mounted on.
@@ -170,13 +95,26 @@ public abstract class MixinCamera implements IVSCamera {
         method = "setup",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setPosition(DDD)V")
     )
-    private void setPosition(Camera camera, double d, double e, double f, Operation<Void> original){
+    private void setPosition(Camera camera, double d, double e, double f, Operation<Void> original,
+        @Local(argsOnly = true) float partialTicks){
         if(VSGameUtilsKt.getShipMountedTo(this.entity) instanceof ClientShip ship) {
-            double eyeHeight = Mth.lerp(f, this.eyeHeightOld, this.eyeHeight);
+            double eyeHeight = Mth.lerp(partialTicks, this.eyeHeightOld, this.eyeHeight);
             Vector3d eyeOffset = ship.getRenderTransform().getRotation().transform(new Vector3d(0, eyeHeight, 0));
             original.call(camera, d + eyeOffset.x, e - eyeHeight + eyeOffset.y, f + eyeOffset.z);
         }
         else original.call(camera, d, e, f);
+    }
+
+    // Ordinal 2 is the sleeping view; the bed's facing is ship-local
+    @WrapOperation(method = "setup", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setRotation(FF)V", ordinal = 2))
+    private void vs$turnSleepingView(final Camera camera, final float yaw, final float pitch, final Operation<Void> original) {
+        if (!(VSGameUtilsKt.getShipMountedTo(this.entity) instanceof ClientShip ship)) {
+            original.call(camera, yaw, pitch);
+            return;
+        }
+        final Vector3d look = ship.getRenderTransform().getShipToWorldRotation()
+            .transform(VectorConversionsMCKt.toJOML(Vec3.directionFromRotation(pitch, yaw)));
+        original.call(camera, (float) Math.toDegrees(Math.atan2(-look.x, look.z)), (float) Math.toDegrees(Math.asin(Mth.clamp(-look.y, -1.0, 1.0))));
     }
 
     @Override
@@ -204,21 +142,24 @@ public abstract class MixinCamera implements IVSCamera {
         }
     }
 
-    @Unique
-    private void setRotationWithShipTransform(final float yaw, final float pitch, final ShipTransform renderTransform) {
-        final Quaterniondc originalRotation =
-            new Quaterniond().rotateY(Math.toRadians(-yaw)).rotateX(Math.toRadians(pitch)).normalize();
-        final Quaterniondc newRotation =
-            renderTransform.getShipCoordinatesToWorldCoordinatesRotation().mul(originalRotation, new Quaterniond());
-        this.xRot = pitch;
-        this.yRot = yaw;
-        this.rotation.set(newRotation);
-        this.forwards.set(0.0F, 0.0F, 1.0F);
-        this.rotation.transform(this.forwards);
-        this.up.set(0.0F, 1.0F, 0.0F);
-        this.rotation.transform(this.up);
-        this.left.set(1.0F, 0.0F, 0.0F);
-        this.rotation.transform(this.left);
+    @Inject(method = "setRotation", at = @At("TAIL"))
+    private void vs$applyMountedRoll(final float yaw, final float pitch, final CallbackInfo ci) {
+        if (this.entity == null || (this instanceof XRCameraDuck camera && camera.vs$isXRPass())
+            || !(VSGameUtilsKt.getShipMountedTo(this.entity) instanceof ClientShip ship)) {
+            this.vs$zRot = 0.0F;
+            return;
+        }
+
+        final Vector3d shipUp = ship.getRenderTransform().getRotation().transform(new Vector3d(0.0, 1.0, 0.0));
+        if (this.entity instanceof LocalPlayerDuck player && player.vs$getMountedCameraRotation().isMounted()) {
+            player.vs$getMountedCameraRotation().getRotation().transform(shipUp.set(0.0, 1.0, 0.0));
+        }
+        final double up = shipUp.dot(this.up.x(), this.up.y(), this.up.z());
+        final double left = shipUp.dot(this.left.x(), this.left.y(), this.left.z());
+        if (up * up + left * left > 1.0E-12) {
+            this.vs$zRot = (float) Math.toDegrees(Math.atan2(-left, up));
+        }
+        this.setRotationVS(yaw, pitch, this.vs$zRot);
     }
 
     /**

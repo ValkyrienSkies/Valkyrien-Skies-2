@@ -7,6 +7,7 @@ import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.projectile.Projectile
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
+import org.valkyrienskies.mod.common.isBlockInShipyard
 import org.valkyrienskies.mod.common.networking.PacketSyncVSEntityTypes
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
 import org.valkyrienskies.mod.common.vsCore
@@ -70,12 +71,15 @@ object VSEntityManager {
 
     private val seatRegistryName = "(?<![a-z])(seat|chair)(?![a-z])".toRegex(IGNORE_CASE)
 
+    private fun isSeat(entity: Entity): Boolean = entity.javaClass.simpleName.contains("SeatEntity", true) ||
+        BuiltInRegistries.ENTITY_TYPE.getKey(entity.type).path.contains(seatRegistryName)
+
+    fun isShipyardSeat(entity: Entity): Boolean = entity.level().isBlockInShipyard(entity.blockPosition()) &&
+        isShipyardEntity(entity) && isSeat(entity)
+
     private fun determineDefaultHandler(entity: Entity): VSEntityHandler {
         try {
-            val className = entity::class.java.simpleName
-            val registryName = BuiltInRegistries.ENTITY_TYPE.getKey(entity.type)
-
-            if (entity is Projectile || className.contains("SeatEntity", true) || registryName.path.contains(seatRegistryName)) {
+            if (entity is Projectile || isSeat(entity)) {
                 return DefaultShipyardEntityHandler
             }
         } catch (ex: Exception) {

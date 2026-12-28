@@ -18,7 +18,7 @@ public class MixinGrowCropGoal {
     @WrapOperation(method = "tick", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/world/level/Level;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"))
     private BlockState onTick(Level instance, BlockPos blockPos, Operation<BlockState> original) {
-        List<Vector3d> possibleCandidates = VSGameUtilsKt.transformToNearbyShipsAndWorld(instance, blockPos.getX(), blockPos.getY(), blockPos.getZ(), 1.5);
+        List<Vector3d> possibleCandidates = VSGameUtilsKt.transformToNearbyShipsAndWorld(instance, blockPos.getX() + 0.5, blockPos.getY() + 0.5, blockPos.getZ() + 0.5, 1.5);
         for (Vector3d candidate : possibleCandidates) {
             BlockState blockState = instance.getBlockState(BlockPos.containing(candidate.x, candidate.y, candidate.z));
             if (blockState.is(BlockTags.BEE_GROWABLES)) {

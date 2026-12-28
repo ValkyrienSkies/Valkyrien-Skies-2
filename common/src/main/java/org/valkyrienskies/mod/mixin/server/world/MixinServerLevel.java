@@ -5,13 +5,13 @@ import static org.valkyrienskies.mod.common.ValkyrienSkiesMod.getVsCore;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
@@ -22,17 +22,22 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.joml.Vector3i;
 import org.joml.Vector3ic;
+import org.joml.primitives.AABBdc;
+import org.joml.primitives.AABBic;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -44,24 +49,32 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.LoadedServerShip;
 import org.valkyrienskies.core.api.ships.Wing;
 import org.valkyrienskies.core.api.ships.WingManager;
-import org.valkyrienskies.core.api.util.AerodynamicUtils;
+import org.valkyrienskies.core.impl.api_impl.config.ConfigFracturingMode;
+import org.valkyrienskies.core.impl.api_impl.config.ConfigPhysicsBackendType;
 import org.valkyrienskies.core.impl.config.VSCoreConfig;
 import org.valkyrienskies.core.internal.world.VsiServerShipWorld;
 import org.valkyrienskies.core.internal.world.chunks.VsiTerrainUpdate;
 import org.valkyrienskies.mod.common.VS2ChunkAllocator;
 import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider;
+import org.valkyrienskies.mod.common.BlockStateInfo;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.ShipEffectLocations;
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod;
+import org.valkyrienskies.mod.common.assembly.ShipWelder;
 import org.valkyrienskies.mod.common.block.WingBlock;
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver;
+import org.valkyrienskies.mod.common.config.VSGameConfig;
 import org.valkyrienskies.mod.common.util.DragInfoReporter;
+import org.valkyrienskies.mod.common.util.FractureEventHandler;
+import org.valkyrienskies.mod.common.util.ImpactFractureHandler;
 import org.valkyrienskies.mod.common.util.VSServerLevel;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
+import org.valkyrienskies.mod.common.world.TerrainIngestionPlanner;
 import org.valkyrienskies.mod.mixin.accessors.server.level.ChunkMapAccessor;
 import org.valkyrienskies.mod.mixin.accessors.server.level.DistanceManagerAccessor;
+import org.valkyrienskies.mod.mixinducks.server.TerrainCandidateSource;
 import org.valkyrienskies.mod.mixinducks.world.OfLevel;
 import org.valkyrienskies.mod.mixinducks.world.level.NoVSLevelDuck;
-import org.valkyrienskies.mod.util.McMathUtilKt;
 
 @Mixin(ServerLevel.class)
 public abstract class MixinServerLevel implements IShipObjectWorldServerProvider, VSServerLevel {
@@ -77,61 +90,39 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
     public abstract int sectionsToVillage(SectionPos arg);
 
 
-    /**
-     * Allow scheduled ticks and block entity ticking in shipyard chunks that were loaded only to
-     * FULL status through SHIP_CHUNK.
-     *
-     * Forge's Level.tickBlockEntities() calls shouldTickBlocksAt(BlockPos) before ticking each
-     * block entity. Ship chunks use level 33 (FULL) tickets to minimize neighbor loading, but
-     * shouldTickBlocksAt requires level ≤ 32. Without this override, furnaces/hoppers/etc won't
-     * tick on ships.
-     */
-    @Inject(method = "shouldTickBlocksAt(J)Z", at = @At("HEAD"), cancellable = true)
-    private void vs$allowShipyardBlockTicking(long packedPos, CallbackInfoReturnable<Boolean> cir) {
-        // Try both BlockPos and ChunkPos decodings since Forge may use either format
-        int chunkX, chunkZ;
-        // First try BlockPos encoding (used by tickBlockEntities)
-        chunkX = BlockPos.getX(packedPos) >> 4;
-        chunkZ = BlockPos.getZ(packedPos) >> 4;
-        if (org.valkyrienskies.mod.common.VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(chunkX, chunkZ)) {
-            if (chunkSource.getChunkNow(chunkX, chunkZ) != null) {
-                cir.setReturnValue(true);
-                return;
-            }
-        }
-        // Also try ChunkPos encoding (used by LevelTicks for scheduled ticks)
-        chunkX = ChunkPos.getX(packedPos);
-        chunkZ = ChunkPos.getZ(packedPos);
-        if (org.valkyrienskies.mod.common.VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(chunkX, chunkZ)) {
-            if (chunkSource.getChunkNow(chunkX, chunkZ) != null) {
-                cir.setReturnValue(true);
-            }
-        }
-    }
-
-    /**
-     * Allow FULL-only shipyard chunks to pass the LevelTicks tick-processing gate.
-     *
-     * LevelTicks uses isPositionTickingWithEntitiesLoaded as its tickCheck predicate.
-     * This method requires BOTH areEntitiesLoaded() AND isPositionTicking() to be true.
-     * Ship chunks may not have their entity sections loaded through the normal entity
-     * management pipeline, so areEntitiesLoaded() returns false, which prevents ALL
-     * scheduled ticks (repeaters, observers, torches, buttons) from being processed.
-     */
-    @Inject(method = "isPositionTickingWithEntitiesLoaded", at = @At("HEAD"), cancellable = true)
-    private void vs$allowShipyardPositionTicking(long packedPos, CallbackInfoReturnable<Boolean> cir) {
-        int chunkX = ChunkPos.getX(packedPos);
-        int chunkZ = ChunkPos.getZ(packedPos);
-        if (VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(chunkX, chunkZ)) {
-            if (chunkSource.getChunkNow(chunkX, chunkZ) != null) {
-                cir.setReturnValue(true);
-            }
-        }
-    }
+//    @Inject(method = "shouldTickBlocksAt(J)Z", at = @At("HEAD"), cancellable = true)
+//    private void vs$allowShipyardBlockTicking(long packedPos, CallbackInfoReturnable<Boolean> cir) {
+//        int chunkX, chunkZ;
+//        chunkX = BlockPos.getX(packedPos) >> 4;
+//        chunkZ = BlockPos.getZ(packedPos) >> 4;
+//        if (org.valkyrienskies.mod.common.VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(chunkX, chunkZ)) {
+//            if (chunkSource.getChunkNow(chunkX, chunkZ) != null) {
+//                cir.setReturnValue(true);
+//                return;
+//            }
+//        }
+//        // Also try ChunkPos encoding (used by LevelTicks for scheduled ticks)
+//        chunkX = ChunkPos.getX(packedPos);
+//        chunkZ = ChunkPos.getZ(packedPos);
+//        if (org.valkyrienskies.mod.common.VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(chunkX, chunkZ)) {
+//            if (chunkSource.getChunkNow(chunkX, chunkZ) != null) {
+//                cir.setReturnValue(true);
+//            }
+//        }
+//    }
+//
+//    @Inject(method = "isPositionTickingWithEntitiesLoaded", at = @At("HEAD"), cancellable = true)
+//    private void vs$allowShipyardPositionTicking(long packedPos, CallbackInfoReturnable<Boolean> cir) {
+//        int chunkX = ChunkPos.getX(packedPos);
+//        int chunkZ = ChunkPos.getZ(packedPos);
+//        if (VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(chunkX, chunkZ)) {
+//            cir.setReturnValue(true);
+//        }
+//    }
 
     // Map from ChunkPos to the list of voxel chunks that chunk owns
     @Unique
-    private final Map<ChunkPos, List<Vector3ic>> vs$knownChunks = new HashMap<>();
+    private final Long2ObjectOpenHashMap<List<Vector3ic>> vs$knownChunks = new Long2ObjectOpenHashMap<>();
 
     // Maps chunk pos to number of ticks we have considered unloading the chunk
     @Unique
@@ -149,32 +140,9 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
 
     @Inject(method = "<init>", at = @At("RETURN"))
     void onInit(final CallbackInfo ci) {
-        // Fake / wrapped ServerLevels are used by Create, Supplementaries and maybe others.
         if (this instanceof NoVSLevelDuck) return;
-
-        // This only happens when overworld gets loaded on startup, we have a mixin in MixinMinecraftServer for this specific case
-        if (getShipObjectWorld() != null) {
-            DimensionParametersResolver.Parameters params = DimensionParametersResolver.INSTANCE.getDimensionMap().get(
-                VSGameUtilsKt.getDimensionId((ServerLevel) (Object) this)
-            );
-            if (params != null) {
-                getShipObjectWorld().addDimension(
-                    VSGameUtilsKt.getDimensionId((ServerLevel) (Object) this),
-                    VSGameUtilsKt.getYRange((ServerLevel) (Object) this),
-                    params.getGravity(),
-                    params.getSeaLevel(),
-                    params.getMaxY()
-                );
-                return;
-            }
-            getShipObjectWorld().addDimension(
-                VSGameUtilsKt.getDimensionId((ServerLevel) (Object) this),
-                VSGameUtilsKt.getYRange((ServerLevel) (Object) this),
-                McMathUtilKt.getDEFAULT_WORLD_GRAVITY(),
-                AerodynamicUtils.DEFAULT_SEA_LEVEL,
-                AerodynamicUtils.DEFAULT_MAX
-            );
-        }
+        final VsiServerShipWorld world = getShipObjectWorld();
+        if (world != null) DimensionParametersResolver.registerDimension(world, ServerLevel.class.cast(this));
     }
 
     @Inject(method = "getPoiManager", at = @At("HEAD"))
@@ -188,7 +156,7 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
     void preIsCloseToVillage(BlockPos blockPos, int i, CallbackInfoReturnable<Boolean> cir) {
         if (i <= 6) {
             final boolean[] found = {false};
-            VSGameUtilsKt.transformToNearbyShipsAndWorld(ServerLevel.class.cast(this), blockPos.getX(), blockPos.getY(), blockPos.getZ(), i * 100.0, (double x, double y, double z) -> {
+            VSGameUtilsKt.transformToNearbyShipsAndWorld(ServerLevel.class.cast(this), blockPos.getX() + 0.5, blockPos.getY() + 0.5, blockPos.getZ() + 0.5, i * 100.0, (double x, double y, double z) -> {
                 found[0] = found[0] || this.sectionsToVillage(SectionPos.of(BlockPos.containing(x, y, z))) <= i;
             });
             if (found[0]) {
@@ -213,13 +181,21 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
 
         final ServerLevel self = ServerLevel.class.cast(this);
         final LoadedServerShip ship = VSGameUtilsKt.getLoadedShipManagingPos(
-            self, (int) particle.x() >> 4, (int) particle.z() >> 4);
+            self, BlockPos.containing(particle));
 
         if (ship == null) {
             // vanilla behaviour
             return closerToCenterThan.call(player, particle, distance);
         }
 
+        final var pieces = VSGameUtilsKt.getAllShips(self).getSplitPieces(ship.getId());
+        if (!pieces.isEmpty()) {
+            final var observer = Vec3.atCenterOf(player);
+            final var piece = ShipEffectLocations.point(pieces, particle.x(), particle.y(), particle.z(), observer);
+            if (piece == null) return false;
+            final var pos = piece.getShipToWorld().transformPosition(VectorConversionsMCKt.toJOML(particle));
+            return observer.distanceToSqr(pos.x, pos.y, pos.z) < distance * distance;
+        }
         // in-world position
         final Vector3d posInWorld = ship.getShipToWorld().transformPosition(VectorConversionsMCKt.toJOML(particle));
 
@@ -229,8 +205,9 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
     @Unique
     private void vs$loadChunk(@NotNull final ChunkAccess worldChunk, final List<VsiTerrainUpdate> voxelShapeUpdates) {
         // Remove the chunk pos from vs$chunksToUnload if its present
-        vs$chunksToUnload.remove(worldChunk.getPos().toLong());
-        if (!vs$knownChunks.containsKey(worldChunk.getPos())) {
+        final long chunkPosLong = worldChunk.getPos().toLong();
+        vs$chunksToUnload.remove(chunkPosLong);
+        if (!vs$knownChunks.containsKey(chunkPosLong)) {
             // FULL-only shipyard chunks never reach BLOCK_TICKING status in vanilla,
             // so two critical callbacks are missed:
             // 1. registerTickContainerInLevel() — adds tick containers to LevelTicks
@@ -253,6 +230,24 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
             final int chunkZ = worldChunk.getPos().z;
 
             final LevelChunkSection[] chunkSections = worldChunk.getSections();
+            final ServerLevel thisAsLevel = ServerLevel.class.cast(this);
+
+            final LoadedServerShip ship = VSGameUtilsKt.getLoadedShipManagingPos(thisAsLevel, chunkX, chunkZ);
+
+            if (VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(chunkX, chunkZ)) {
+                final var owner = ship != null ? ship : VSGameUtilsKt.getShipManagingPos(thisAsLevel, chunkX, chunkZ);
+                if (owner != null) BlockStateInfo.backfillShipMasses(thisAsLevel, owner, worldChunk);
+            }
+
+            int emptySectionEmitMinY = Integer.MIN_VALUE;
+            int emptySectionEmitMaxY = Integer.MAX_VALUE;
+            if (ship != null) {
+                final AABBic shipAABB = ship.getShipAABB();
+                if (shipAABB != null) {
+                    emptySectionEmitMinY = (shipAABB.minY() >> 4) - 1;
+                    emptySectionEmitMaxY = (shipAABB.maxY() >> 4) + 1;
+                }
+            }
 
             for (int sectionY = 0; sectionY < chunkSections.length; sectionY++) {
                 final LevelChunkSection chunkSection = chunkSections[sectionY];
@@ -263,13 +258,10 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
                 if (chunkSection != null && !chunkSection.hasOnlyAir()) {
                     // Add this chunk to the ground rigid body
                     final VsiTerrainUpdate voxelShapeUpdate =
-                        VSGameUtilsKt.toDenseVoxelUpdate(chunkSection, chunkPos);
+                        VSGameUtilsKt.toDenseVoxelUpdate(chunkSection, chunkPos, thisAsLevel);
                     voxelShapeUpdates.add(voxelShapeUpdate);
 
                     // region Detect wings
-                    final ServerLevel thisAsLevel = ServerLevel.class.cast(this);
-                    final LoadedServerShip
-                        ship = VSGameUtilsKt.getLoadedShipManagingPos(thisAsLevel, chunkX, chunkZ);
                     if (ship != null) {
                         // Sussy cast, but I don't want to expose this directly through the vs-core api
                         final WingManager shipAsWingManager = ship.getWingManager();
@@ -297,13 +289,57 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
                     }
                     // endregion
                 } else {
-                    final VsiTerrainUpdate emptyVoxelShapeUpdate = getVsCore()
-                        .newEmptyVoxelShapeUpdate(chunkPos.x(), chunkPos.y(), chunkPos.z(), true);
-                    voxelShapeUpdates.add(emptyVoxelShapeUpdate);
+                    final int sectionYCoord = chunkPos.y();
+                    if (sectionYCoord >= emptySectionEmitMinY && sectionYCoord <= emptySectionEmitMaxY) {
+                        final VsiTerrainUpdate emptyVoxelShapeUpdate = getVsCore()
+                            .newEmptyVoxelShapeUpdate(chunkPos.x(), chunkPos.y(), chunkPos.z(), true);
+                        voxelShapeUpdates.add(emptyVoxelShapeUpdate);
+                    }
                 }
             }
-            vs$knownChunks.put(worldChunk.getPos(), voxelChunkPositions);
+            vs$knownChunks.put(chunkPosLong, voxelChunkPositions);
         }
+    }
+
+    @Unique
+    private Optional<LevelChunk> vs$getLoadedChunkFromHolder(final ChunkHolder chunkHolder) {
+        Optional<LevelChunk> worldChunkOptional =
+            chunkHolder.getTickingChunkFuture().getNow(ChunkHolder.UNLOADED_LEVEL_CHUNK).left();
+        // FULL-only shipyard chunks don't complete tickingChunkFuture,
+        // so tickingChunkFuture is never completed. For these chunks, get the chunk
+        // directly from the chunk cache instead of relying on futures.
+        if (worldChunkOptional.isEmpty()) {
+            final ChunkPos cp = chunkHolder.getPos();
+            if (VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(cp.x, cp.z)) {
+                final LevelChunk cachedChunk = chunkSource.getChunkNow(cp.x, cp.z);
+                if (cachedChunk != null) {
+                    worldChunkOptional = Optional.of(cachedChunk);
+                }
+            }
+        }
+        return worldChunkOptional;
+    }
+
+    /**
+     * Prevent vanilla from unloading shipyard chunks whose ship is still alive.
+     *
+     * Active ship chunks are intentionally held with vanilla forced tickets on 1.20.1
+     * so their entities and blocks keep ticking. If another unload path reaches here
+     * while the ship still exists, keep the chunk resident and preserve scheduled ticks.
+     */
+    @Inject(method = "unload", at = @At("HEAD"), cancellable = true)
+    private void vs$keepActiveShipChunksLoaded(final LevelChunk chunk, final CallbackInfo ci) {
+        final ChunkPos pos = chunk.getPos();
+        if (!VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(pos.x, pos.z)) return;
+        final ServerLevel self = ServerLevel.class.cast(this);
+        if (VSGameUtilsKt.getShipManagingPos(self, pos.x, pos.z) != null) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "tick", at = @At("HEAD"))
+    private void vs$emitLevelTickStart(final BooleanSupplier shouldKeepTicking, final CallbackInfo ci) {
+        org.valkyrienskies.mod.common.hooks.VSGameEvents.INSTANCE.getLevelTickStart().emit((ServerLevel) (Object) this);
     }
 
     @Inject(method = "tick", at = @At("TAIL"))
@@ -317,39 +353,53 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
         // Also mark the chunks as loaded in the ship objects
         final List<VsiTerrainUpdate> voxelShapeUpdates = new ArrayList<>();
         final DistanceManagerAccessor distanceManagerAccessor = (DistanceManagerAccessor) chunkSource.chunkMap.getDistanceManager();
+        final int terrainChunkLoadsFloor =
+            Math.max(1, Math.min(4096, VSGameConfig.SERVER.getPerformance().getShipTerrainChunkLoadsPerTick()));
+        final long terrainChunkLoadNanosBudget = 1_000_000L
+            * Math.max(0, Math.min(100, VSGameConfig.SERVER.getPerformance().getShipTerrainChunkLoadMillisPerTick()));
+        final int maxTerrainChunkUnloads =
+            Math.max(1, Math.min(4096, VSGameConfig.SERVER.getPerformance().getShipTerrainChunkUnloadsPerTick()));
 
-        for (final ChunkHolder chunkHolder : chunkMapAccessor.callGetChunks()) {
-            // Only load chunks that haven't been loaded before, and have a ticket
-            if (!vs$knownChunks.containsKey(chunkHolder.getPos()) && distanceManagerAccessor.getTickets().containsKey(chunkHolder.getPos().toLong())) {
-                Optional<LevelChunk> worldChunkOptional =
-                    chunkHolder.getTickingChunkFuture().getNow(ChunkHolder.UNLOADED_LEVEL_CHUNK).left();
-                // FULL-only shipyard chunks don't complete tickingChunkFuture,
-                // so tickingChunkFuture is never completed. For these chunks, get the chunk
-                // directly from the chunk cache instead of relying on futures.
-                if (worldChunkOptional.isEmpty()) {
-                    final ChunkPos cp = chunkHolder.getPos();
-                    if (VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(cp.x, cp.z)) {
-                        final LevelChunk cachedChunk = chunkSource.getChunkNow(cp.x, cp.z);
-                        if (cachedChunk != null) {
-                            worldChunkOptional = Optional.of(cachedChunk);
-                        }
-                    }
-                }
-                if (worldChunkOptional.isPresent()) {
-                    final LevelChunk worldChunk = worldChunkOptional.get();
-                    vs$loadChunk(worldChunk, voxelShapeUpdates);
-                }
-            }
+        final long start = System.nanoTime();
+        vs$collectTerrainCandidates(chunkMapAccessor, distanceManagerAccessor);
+        if (!vs$terrainCandidates.isEmpty()) {
+            vs$addTerrainFocus(self, shipObjectWorld);
+            vs$terrainPlanner.plan(vs$terrainCandidates, pos -> {
+                if (!vs$knownChunks.containsKey(pos) && distanceManagerAccessor.getTickets().containsKey(pos)) return true;
+                vs$pendingForcedChunks.remove(pos);
+                return false;
+            }, pos -> {
+                final ChunkHolder holder = chunkMapAccessor.callGetVisibleChunkIfPresent(pos);
+                return holder == null ? null : vs$getLoadedChunkFromHolder(holder).orElse(null);
+            }, pos -> vs$pendingForcedChunks.contains(pos)
+                || VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(ChunkPos.getX(pos), ChunkPos.getZ(pos)),
+                self.getGameTime(), terrainChunkLoadsFloor, terrainChunkLoadNanosBudget, () -> System.nanoTime() - start);
         }
+        int ordinaryLoaded = 0;
+        for (int loaded = 0; ; loaded++) {
+            final var ready = vs$terrainPlanner.next(loaded, ordinaryLoaded, terrainChunkLoadsFloor,
+                System.nanoTime() - start, terrainChunkLoadNanosBudget);
+            if (ready == null) break;
+            if (ready.priority() != 0) ordinaryLoaded++;
+            vs$loadChunk(ready.payload(), voxelShapeUpdates);
+            vs$terrainCandidates.remove(ready.position());
+            vs$pendingForcedChunks.remove(ready.position());
+        }
+        vs$terrainPlanner.clear();
 
-        final Iterator<Entry<ChunkPos, List<Vector3ic>>> knownChunkPosIterator = vs$knownChunks.entrySet().iterator();
+        int unloadedChunksThisTick = 0;
+        final Iterator<Long2ObjectMap.Entry<List<Vector3ic>>> knownChunkPosIterator =
+            vs$knownChunks.long2ObjectEntrySet().fastIterator();
         while (knownChunkPosIterator.hasNext()) {
-            final Entry<ChunkPos, List<Vector3ic>> knownChunkPosEntry = knownChunkPosIterator.next();
-            final long chunkPos = knownChunkPosEntry.getKey().toLong();
+            final Long2ObjectMap.Entry<List<Vector3ic>> knownChunkPosEntry = knownChunkPosIterator.next();
+            final long chunkPos = knownChunkPosEntry.getLongKey();
             // Unload chunks if they don't have tickets or if they're not in the visible chunks
             if ((!distanceManagerAccessor.getTickets().containsKey(chunkPos) || chunkMapAccessor.callGetVisibleChunkIfPresent(chunkPos) == null)) {
                 final long ticksWaitingToUnload = vs$chunksToUnload.getOrDefault(chunkPos, 0L);
                 if (ticksWaitingToUnload > VS$CHUNK_UNLOAD_THRESHOLD) {
+                    if (unloadedChunksThisTick >= maxTerrainChunkUnloads) {
+                        continue;
+                    }
                     // Unload this chunk
                     for (final Vector3ic unloadedChunk : knownChunkPosEntry.getValue()) {
                         final VsiTerrainUpdate deleteVoxelShapeUpdate =
@@ -358,30 +408,141 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
                     }
                     knownChunkPosIterator.remove();
                     vs$chunksToUnload.remove(chunkPos);
+                    vs$terrainCandidates.add(chunkPos);
+                    unloadedChunksThisTick++;
                 } else {
                     vs$chunksToUnload.put(chunkPos, ticksWaitingToUnload + 1);
                 }
+            } else {
+                vs$chunksToUnload.remove(chunkPos);
+            }
+        }
+
+        if (!vs$terrainRefresh.isEmpty()) {
+            final var iterator = vs$terrainRefresh.iterator();
+            while (iterator.hasNext()) {
+                final long section = iterator.nextLong();
+                final int x = SectionPos.x(section);
+                final int y = SectionPos.y(section);
+                final int z = SectionPos.z(section);
+                if (vs$knownChunks.containsKey(ChunkPos.asLong(x, z))) {
+                    final LevelChunk chunk = chunkSource.getChunkNow(x, z);
+                    if (chunk == null) continue;
+                    final LevelChunkSection blocks = chunk.getSection(self.getSectionIndexFromSectionY(y));
+                    voxelShapeUpdates.add(blocks.hasOnlyAir() ? getVsCore().newEmptyVoxelShapeUpdate(x, y, z, true)
+                        : VSGameUtilsKt.toDenseVoxelUpdate(blocks, new Vector3i(x, y, z), self));
+                }
+                iterator.remove();
             }
         }
 
         // Send new loaded chunks updates to the ship world
-        shipObjectWorld.addTerrainUpdates(
-            VSGameUtilsKt.getDimensionId(self),
-            voxelShapeUpdates
-        );
+        if (!voxelShapeUpdates.isEmpty()) {
+            shipObjectWorld.addTerrainUpdates(
+                VSGameUtilsKt.getDimensionId(self),
+                voxelShapeUpdates
+            );
+        }
 
         if (VSCoreConfig.SERVER.getSp().getEnableSplitting()) {
             ValkyrienSkiesMod.splitHandler.tick(ServerLevel.class.cast(this));
         }
+        ShipWelder.tick(ServerLevel.class.cast(this));
+        org.valkyrienskies.mod.common.item.DebugGravitron.tick(ServerLevel.class.cast(this));
+        org.valkyrienskies.mod.common.hooks.VSGameEvents.INSTANCE.getLevelShipTickEnd().emit((ServerLevel) (Object) this);
+        final ConfigPhysicsBackendType backend = VSCoreConfig.SERVER.getPhysics().getPhysicsBackend();
+        final boolean isFracturingBackend = backend == ConfigPhysicsBackendType.KRUNCH_KONSTANT
+            || backend == ConfigPhysicsBackendType.KRUNCH_VOX3D;
+        if (isFracturingBackend && VSCoreConfig.SERVER.getPhysics().getFracturing() != ConfigFracturingMode.OFF) {
+            if (ImpactFractureHandler.INSTANCE.getEnabled()) {
+                ImpactFractureHandler.INSTANCE.tick(ServerLevel.class.cast(this));
+            }
+        }
+        FractureEventHandler.tick(ServerLevel.class.cast(this));
 
         DragInfoReporter.INSTANCE.tick((ServerLevel) (Object) this);
 
     }
 
+    @Unique
+    private static final int VS$TERRAIN_RESCAN_INTERVAL_TICKS = 40;
+
+    @Unique
+    private final LongLinkedOpenHashSet vs$terrainCandidates = new LongLinkedOpenHashSet();
+
+    @Unique
+    private final TerrainIngestionPlanner<LevelChunk> vs$terrainPlanner = new TerrainIngestionPlanner<>();
+
+    @Unique
+    private int vs$ticksUntilTerrainRescan;
+
+    @Unique
+    private void vs$collectTerrainCandidates(final ChunkMapAccessor chunkMapAccessor,
+        final DistanceManagerAccessor distanceManagerAccessor) {
+        boolean rescan = --vs$ticksUntilTerrainRescan <= 0;
+        rescan |= ((TerrainCandidateSource) chunkSource.chunkMap).vs$getTerrainCandidateQueue()
+            .drainTo(vs$terrainCandidates);
+        rescan |= ((TerrainCandidateSource) distanceManagerAccessor).vs$getTerrainCandidateQueue()
+            .drainTo(vs$terrainCandidates);
+        if (!rescan) {
+            return;
+        }
+        vs$ticksUntilTerrainRescan = VS$TERRAIN_RESCAN_INTERVAL_TICKS;
+        vs$terrainCandidates.addAll(vs$pendingForcedChunks);
+        for (final ChunkHolder chunkHolder : chunkMapAccessor.callGetChunks()) {
+            final long chunkPosLong = chunkHolder.getPos().toLong();
+            if (!vs$knownChunks.containsKey(chunkPosLong) && distanceManagerAccessor.getTickets().containsKey(chunkPosLong)) {
+                vs$terrainCandidates.add(chunkPosLong);
+            }
+        }
+    }
+
+    @Unique
+    private void vs$addTerrainFocus(final ServerLevel self, final VsiServerShipWorld shipObjectWorld) {
+        final String dimensionId = VSGameUtilsKt.getDimensionId(self);
+        for (final LoadedServerShip ship : shipObjectWorld.getLoadedShips()) {
+            final var pieces = shipObjectWorld.getAllShips().getSplitPieces(ship.getId());
+            if (!pieces.isEmpty()) {
+                for (final var piece : pieces) {
+                    if (dimensionId.equals(piece.getDimensionId())) {
+                        vs$terrainPlanner.addPiece(piece, ship.getWorldToShip(), ship.getVelocity(), !ship.isStatic());
+                    }
+                }
+                continue;
+            }
+            if (!dimensionId.equals(ship.getChunkClaimDimension())) {
+                continue;
+            }
+            final AABBdc worldAABB = ship.getWorldAABB();
+            final Vector3dc velocity = ship.getVelocity();
+            vs$terrainPlanner.addShip(worldAABB.minX(), worldAABB.minZ(), worldAABB.maxX(), worldAABB.maxZ(),
+                velocity.x(), velocity.z(), !ship.isStatic());
+        }
+        for (final ServerPlayer player : self.players()) {
+            vs$terrainPlanner.addPlayer(player.getX(), player.getZ());
+        }
+    }
+
+    @Unique
+    private final LongOpenHashSet vs$terrainRefresh = new LongOpenHashSet();
+
+    @Override
+    public void queueTerrainRefresh(final BlockPos min, final BlockPos max) {
+        final ServerLevel level = ServerLevel.class.cast(this);
+        final int firstY = Math.max(level.getMinSection(), min.getY() >> 4);
+        final int lastY = Math.min(level.getMaxSection() - 1, max.getY() >> 4);
+        for (int x = min.getX() >> 4; x <= max.getX() >> 4; x++) {
+            for (int z = min.getZ() >> 4; z <= max.getZ() >> 4; z++) {
+                if (!vs$knownChunks.containsKey(ChunkPos.asLong(x, z))) continue;
+                for (int y = firstY; y <= lastY; y++) vs$terrainRefresh.add(SectionPos.asLong(x, y, z));
+            }
+        }
+    }
+
     @Override
     public void removeChunk(final int chunkX, final int chunkZ) {
-        final ChunkPos chunkPos = new ChunkPos(chunkX, chunkZ);
-        vs$knownChunks.remove(chunkPos);
+        vs$knownChunks.remove(ChunkPos.asLong(chunkX, chunkZ));
+        vs$terrainCandidates.add(ChunkPos.asLong(chunkX, chunkZ));
     }
 
     @Unique
@@ -389,7 +550,9 @@ public abstract class MixinServerLevel implements IShipObjectWorldServerProvider
 
     @Override
     public void addPendingForcedChunk(final int chunkX, final int chunkZ) {
-        vs$pendingForcedChunks.add(ChunkPos.asLong(chunkX, chunkZ));
+        final long pos = ChunkPos.asLong(chunkX, chunkZ);
+        vs$pendingForcedChunks.add(pos);
+        vs$terrainCandidates.add(pos);
     }
 
     @NotNull

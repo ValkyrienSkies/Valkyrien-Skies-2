@@ -11,13 +11,10 @@ import net.minecraft.world.level.block.state.BlockState
 import org.valkyrienskies.core.util.datastructures.DenseBlockPosSet
 import org.valkyrienskies.mod.api.toBlockPos
 import org.valkyrienskies.mod.common.assembly.ShipAssembler
+import org.valkyrienskies.mod.common.assembly.finishPlayerAssembly
 import org.valkyrienskies.mod.common.isChunkInShipyard
 
-class ShipAssemblerItem(properties: Properties) : Item(properties) {
-
-    override fun isFoil(stack: ItemStack): Boolean {
-        return true
-    }
+class ShipAssemblerItem(properties: Properties) : VSItem(properties) {
 
     override fun useOn(ctx: UseOnContext): InteractionResult {
         val level = ctx.level as? ServerLevel ?: return super.useOn(ctx)
@@ -36,10 +33,11 @@ class ShipAssemblerItem(properties: Properties) : Item(properties) {
                     }
                 }
 
-                val shipData = ShipAssembler.assembleToShip(level, set.map { it.toBlockPos() }.toSet(), 1.0)
-                ctx.player?.sendSystemMessage(
-                    Component.translatable("command.valkyrienskies.shipify.success_one", shipData.slug)
-                )
+                val blocks = set.map { it.toBlockPos() }.toSet()
+                if (blocks.any { ShipAssembler.isValidShipBlock(level.getBlockState(it)) }) {
+                    ShipAssembler.assembleToShipFull(level, blocks, 1.0, true)
+                        .finishPlayerAssembly(level, blocks, ctx.player)
+                }
             }
         }
 

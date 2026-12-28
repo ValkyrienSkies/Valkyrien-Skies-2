@@ -1,10 +1,14 @@
 package org.valkyrienskies.mod.mixin.mod_compat.sodium;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.vertex.PoseStack;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.SortedSet;
 
+import me.jellysquid.mods.sodium.client.gl.device.CommandList;
 import net.minecraft.client.Minecraft;
 import me.jellysquid.mods.sodium.client.render.SodiumWorldRenderer;
 import me.jellysquid.mods.sodium.client.render.chunk.RenderSectionManager;
@@ -19,7 +23,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
 
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -29,13 +35,21 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.ClientShip;
+import org.valkyrienskies.mod.client.render.ShipRenderViews;
 import org.valkyrienskies.mod.common.VSClientGameUtils;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
+import org.valkyrienskies.mod.common.render.NativeShipPieces;
+import org.valkyrienskies.mod.common.render.batched.ShipPieceBuffers;
 import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager;
+import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
+import org.valkyrienskies.mod.compat.LoadedMods;
+import org.valkyrienskies.mod.compat.LoadedMods.FlywheelVersion;
+import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 import org.valkyrienskies.mod.mixinducks.mod_compat.sodium.RenderSectionManagerDuck;
+import org.valkyrienskies.mod.mixinducks.mod_compat.sodium.SodiumWorldRendererDuck;
 
 @Mixin(SodiumWorldRenderer.class)
-public abstract class MixinSodiumWorldRenderer {
+public abstract class MixinSodiumWorldRenderer implements SodiumWorldRendererDuck {
 
     @Shadow
     private ClientLevel world;
@@ -46,6 +60,45 @@ public abstract class MixinSodiumWorldRenderer {
     private SortedRenderLists currentRenderLists;
     @Unique
     private boolean vs$prevFrameHadShips;
+
+    @Override
+    public void vs$renderNestedShipView(final Runnable draw) {
+        final SortedRenderLists outer = currentRenderLists;
+        currentRenderLists = null;
+        try {
+            if (renderSectionManager instanceof RenderSectionManagerDuck duck) duck.vs$renderNestedShipView(draw);
+            else draw.run();
+        } finally {
+            currentRenderLists = outer;
+        }
+    }
+
+    @Override
+    public @Nullable Object vs$worldGeometry(final int x, final int y, final int z) {
+        return this.renderSectionManager instanceof RenderSectionManagerDuck duck ? duck.vs$worldGeometry(x, y, z) : null;
+    }
+
+    @Override
+    public boolean vs$isShipChunkVisible(final int x, final int y, final int z) {
+        return ((RenderSectionManagerDuck) this.renderSectionManager).vs$isShipChunkVisible(x, y, z);
+    }
+
+    @Override
+    public void vs$markShipRenderListsDirty() {
+        ((RenderSectionManagerDuck) this.renderSectionManager).vs$markShipRenderListsDirty();
+    }
+
+    @Override
+    public void vs$invalidateShipSectionCache(final ClientShip ship) {
+        ((RenderSectionManagerDuck) this.renderSectionManager).vs$invalidateShipSectionCache(ship);
+    }
+
+    @Override
+    public SortedRenderLists vs$getShipRenderList(final ClientShip ship) {
+        return this.renderSectionManager instanceof final RenderSectionManagerDuck duck
+            ? duck.vs_getShipRenderLists().get(ship)
+            : null;
+    }
 
     @Redirect(
         method = "renderBlockEntity",
@@ -65,17 +118,40 @@ public abstract class MixinSodiumWorldRenderer {
     ) {
         final BlockPos pos = entity.getBlockPos();
 
-        // fix for https://github.com/ValkyrienSkies/Valkyrien-Skies-2/issues/818
-        if(!(dispatcher.level instanceof ClientLevel)) return;
-
-        final ClientLevel level = (ClientLevel) dispatcher.level;
-        final ClientShip ship = VSGameUtilsKt.getLoadedShipManagingPos(level, pos);
+        // We don't use the level from the BlockEntityRenderDispatcher because it might not be a ClientLevel
+        // see https://github.com/maruohon/litematica/issues/937 for more info
+        final ClientShip ship = (ClientShip) VSGameUtilsKt.getShipManagingPos(Minecraft.getInstance().level, pos);
 
         if (ship == null) {
             instance.translate(x, y, z);
         } else {
             VSClientGameUtils.transformRenderWithShip(ship.getRenderTransform(), instance, pos, camX, camY, camZ);
         }
+    }
+
+    @WrapOperation(method = "renderBlockEntity", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;render(Lnet/minecraft/world/level/block/entity/BlockEntity;FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V"))
+    private static void vs$renderPieceBlockEntity(BlockEntityRenderDispatcher dispatcher, BlockEntity entity,
+        float tick, PoseStack pose, MultiBufferSource source, Operation<Void> original,
+        @Local(argsOnly = true, ordinal = 0) double x, @Local(argsOnly = true, ordinal = 1) double y,
+        @Local(argsOnly = true, ordinal = 2) double z) {
+        final var level = Minecraft.getInstance().level;
+        if (level != null && !VSGameUtilsKt.getAllShips(level).getSplitShipIds().isEmpty()) {
+            final var ship = VSGameUtilsKt.getLoadedShipManagingPos(level, entity.getBlockPos());
+            if (ship != null) {
+                final var pieces = NativeShipPieces.pieces(level, ship.getId());
+                if (!pieces.isEmpty()) {
+                    pose.popPose();
+                    pose.pushPose();
+                    if (ShipRenderViews.shouldRenderShip(ship)) {
+                        ShipPieceBuffers.draw(pieces, entity.getBlockPos(), pose, new Vec3(x, y, z), source,
+                            (piecePose, clipped) -> original.call(dispatcher, entity, tick, piecePose, clipped));
+                    }
+                    return;
+                }
+            }
+        }
+        original.call(dispatcher, entity, tick, pose, source);
     }
 
     @Shadow
@@ -93,15 +169,17 @@ public abstract class MixinSodiumWorldRenderer {
         final MultiBufferSource.BufferSource immediate, final double x, final double y, final double z,
         final BlockEntityRenderDispatcher blockEntityRenderer) {
 
-
         renderBlockEntities(matrices, bufferBuilders, blockBreakingProgressions, tickDelta, immediate, x, y, z, blockEntityRenderer);
 
-        for (final SortedRenderLists renderLists : ((RenderSectionManagerDuck) this.renderSectionManager).vs_getShipRenderLists().values()) {
-            this.currentRenderLists = renderLists;
-            renderBlockEntities(matrices, bufferBuilders, blockBreakingProgressions, tickDelta, immediate, x, y, z, blockEntityRenderer);
+        try {
+            for (final var entry : ((RenderSectionManagerDuck) this.renderSectionManager).vs_getShipRenderLists().entrySet()) {
+                if (!ShipRenderViews.shouldRenderShip(entry.getKey())) continue;
+                this.currentRenderLists = entry.getValue();
+                renderBlockEntities(matrices, bufferBuilders, blockBreakingProgressions, tickDelta, immediate, x, y, z, blockEntityRenderer);
+            }
+        } finally {
+            this.currentRenderLists = null;
         }
-
-        this.currentRenderLists = null;
     }
     
     @ModifyExpressionValue(
@@ -117,14 +195,33 @@ public abstract class MixinSodiumWorldRenderer {
         }
     }
 
+    @Inject(
+        method = "renderBlockEntities(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/RenderBuffers;Lit/unimi/dsi/fastutil/longs/Long2ObjectMap;Lnet/minecraft/client/Camera;F)V",
+        at = @At("TAIL")
+    )
+    private void vs$renderBatchedShipBlockEntities(final PoseStack matrices, final RenderBuffers bufferBuilders,
+        final Long2ObjectMap<SortedSet<BlockDestructionProgress>> blockBreakingProgressions, final Camera camera,
+        final float tickDelta, final CallbackInfo ci) {
+        ShipBatchRenderer.INSTANCE.renderBlockEntities(world, matrices, bufferBuilders.bufferSource(), camera,
+            tickDelta);
+    }
+
     @Inject(method = "setupTerrain", at = @At("HEAD"))
-    private void preUpdateChunks(final CallbackInfo callbackInfo) {
+    private void preUpdateChunks(final Camera camera, final Viewport viewport, final int frame,
+        final boolean spectator, final boolean updateChunksImmediately, final CallbackInfo callbackInfo) {
         final boolean curFrameHasShips =
             !VSGameUtilsKt.getShipObjectWorld(Minecraft.getInstance()).getLoadedShips().isEmpty();
-        if (vs$prevFrameHadShips || curFrameHasShips) {
-            this.renderSectionManager.markGraphDirty();
+        if (vs$prevFrameHadShips != curFrameHasShips) {
+            this.vs$markShipRenderListsDirty();
         }
         vs$prevFrameHadShips = curFrameHasShips;
+    }
+
+    @Inject(method = "setupTerrain", at = @At("TAIL"))
+    private void updateShipRenderLists(final Camera camera, final Viewport viewport, final int frame,
+        final boolean spectator, final boolean updateChunksImmediately, final CallbackInfo ci) {
+        ((RenderSectionManagerDuck) this.renderSectionManager).vs$updateShipRenderLists(camera, viewport, frame,
+            spectator);
     }
 
     /**
@@ -149,11 +246,36 @@ public abstract class MixinSodiumWorldRenderer {
     private void drainShipChunksBeforeLightUpdate(final Camera camera, final Viewport viewport, final int frame, final boolean spectator, final boolean updateChunksImmediately, final CallbackInfo ci) {
         final SeamlessChunksManager manager = SeamlessChunksManager.get();
         if (manager != null) {
+            if (LoadedMods.getFlywheel() == FlywheelVersion.V1) {
+                return;
+            }
             manager.drainDeferredBatch();
             // Drain all queued light updates so the light engine has the latest data
-            while (!world.isLightUpdateQueueEmpty()) {
+            if (!world.isLightUpdateQueueEmpty()) {
                 world.pollLightUpdates();
             }
         }
+    }
+
+    @Inject(
+        method = {"reload", "unloadWorld"},
+        at = @At("HEAD"),
+        remap = false
+    )
+    private void deleteStorages(CallbackInfo ci) {
+        ShipBatchRenderer.INSTANCE.freeAll();
+        SodiumCompat.deleteStorages();
+    }
+
+    @Inject(
+        method = "initRenderer",
+        at = @At("HEAD"),
+        remap = false
+    )
+    private void populateStorage(CommandList commandList, CallbackInfo ci){
+        SodiumCompat.populateWorldFromShipsForFrame(world);
+        SodiumCompat.populateLightSectionStorage(world);
+        SodiumCompat.populateBiomeSectionStorage(world);
+
     }
 }

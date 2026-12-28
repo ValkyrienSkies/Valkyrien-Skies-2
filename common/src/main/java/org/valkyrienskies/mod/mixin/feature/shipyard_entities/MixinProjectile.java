@@ -6,7 +6,6 @@ import net.minecraft.world.entity.TraceableEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
@@ -39,12 +38,16 @@ public abstract class MixinProjectile extends Entity implements TraceableEntity 
         at = @At("HEAD")
     )
     private void sendToShipyard(BlockHitResult blockHitResult, CallbackInfo ci) {
-        Ship ship;
-        if ((ship = VSGameUtilsKt.getShipManagingPos(level(), blockHitResult.getBlockPos())) != null) {
-            Vector3d hitLocation = ship.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(blockHitResult.location));
-            blockHitResult.location = VectorConversionsMCKt.toMinecraft(hitLocation);
-            DefaultShipyardEntityHandler.INSTANCE.moveEntityFromWorldToShipyard(this, ship);
+        final Ship target = VSGameUtilsKt.getShipManagingPos(level(), blockHitResult.getBlockPos());
+        if (target == null) return;
+        final Ship source = VSGameUtilsKt.getShipManaging(this);
+        if (source != null && source.getId() == target.getId()) return;
+        if (source != null) WorldEntityHandler.INSTANCE.moveEntityFromShipyardToWorld(this, source);
+        if (VSGameUtilsKt.getShipManagingPos(level(), blockHitResult.location) == null) {
+            final Vector3d hit = target.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(blockHitResult.location));
+            blockHitResult.location = VectorConversionsMCKt.toMinecraft(hit);
         }
+        DefaultShipyardEntityHandler.INSTANCE.moveEntityFromWorldToShipyard(this, target);
     }
 
     /**

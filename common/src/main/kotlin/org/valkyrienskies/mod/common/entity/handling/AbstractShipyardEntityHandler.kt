@@ -9,6 +9,7 @@ import net.minecraft.world.entity.projectile.AbstractArrow
 import net.minecraft.world.entity.projectile.AbstractHurtingProjectile
 import net.minecraft.world.entity.projectile.Projectile
 import net.minecraft.world.entity.projectile.ProjectileUtil
+import net.minecraft.world.entity.vehicle.MinecartFurnace
 import org.joml.Quaternionf
 import org.joml.Vector3d
 import org.valkyrienskies.core.api.ships.ClientShip
@@ -77,6 +78,11 @@ abstract class AbstractShipyardEntityHandler : VSEntityHandler {
         ship.worldToShip.transformDirection(relativeDeltaOnShip)
         entity.setPos(shipyardPos.x, shipyardPos.y, shipyardPos.z)
         entity.deltaMovement = relativeDeltaOnShip.toMinecraft()
+        if (entity is MinecartFurnace) {
+            val push = ship.transform.shipToWorldRotation.transformInverse(Vector3d(entity.xPush, 0.0, entity.zPush))
+            entity.xPush = push.x
+            entity.zPush = push.z
+        }
 
         entity.xo = shipyardPos.x
         entity.yo = shipyardPos.y
@@ -99,18 +105,10 @@ abstract class AbstractShipyardEntityHandler : VSEntityHandler {
 
         entity.yRot = (yaw * (180 / Math.PI)).toFloat()
         entity.xRot = (pitch * (180 / Math.PI)).toFloat()
-        LogUtils.getLogger().info("Yaw {}, Pitch {}", entity.yRot, entity.xRot)
         entity.yRotO = entity.yRot
         entity.xRotO = entity.xRot
 
         if (entity is AbstractHurtingProjectile) {
-            val power = Vector3d(entity.xPower, entity.yPower, entity.zPower)
-            ship.worldToShip.transformDirection(power)
-
-            entity.xPower = power.x
-            entity.yPower = power.y
-            entity.zPower = power.z
-
             ProjectileUtil.rotateTowardsMovement(entity, 1.0f)
         }
     }

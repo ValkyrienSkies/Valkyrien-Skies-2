@@ -14,7 +14,7 @@ import org.valkyrienskies.mod.common.VSGameUtilsKt;
 public class MixinVillageSiege {
     @WrapOperation(method = "tryToSetupSiege", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/ai/village/VillageSiege;findRandomSpawnPos(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/phys/Vec3;"))
     private Vec3 onFindRandomSpawnPos(VillageSiege instance, ServerLevel k, BlockPos l, Operation<Vec3> original) {
-        BlockPos transformedCenter = BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(k, l));
+        BlockPos transformedCenter = BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(k, Vec3.atCenterOf(l)));
         Vec3 result = original.call(instance, k, transformedCenter);
         if (result != null) {
             return result;
@@ -25,7 +25,7 @@ public class MixinVillageSiege {
 
     @WrapOperation(method = "trySpawn", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/ai/village/VillageSiege;findRandomSpawnPos(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/phys/Vec3;"))
     private Vec3 onFindRandomSpawnPos2(VillageSiege instance, ServerLevel k, BlockPos l, Operation<Vec3> original) {
-        BlockPos transformedCenter = BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(k, l));
+        BlockPos transformedCenter = BlockPos.containing(VSGameUtilsKt.toWorldCoordinates(k, Vec3.atCenterOf(l)));
         Vec3 result = original.call(instance, k, transformedCenter);
         if (result != null) {
             return result;

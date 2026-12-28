@@ -3,6 +3,7 @@ package org.valkyrienskies.mod.common
 import net.minecraft.core.BlockPos
 import net.minecraft.tags.BlockTags
 import net.minecraft.util.Mth
+import net.minecraft.world.entity.Entity
 import net.minecraft.world.level.ClipContext
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.LightLayer
@@ -12,8 +13,10 @@ import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
 import org.joml.Vector3d
 import org.joml.Vector3dc
+import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.mod.common.world.clipIncludeShips
+import org.valkyrienskies.mod.common.util.ShipShadows
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
 import org.valkyrienskies.mod.common.util.transformPosition
@@ -22,6 +25,19 @@ object CompatUtil {
     // Same method is repeated several times with different argument types, as nearly all of our compat code is in Java
     // which lacks type conversion sugar of Kotlin. This makes for cleaner code in mixins themselves because we avoid
     // many usages of VectorConversionUtilsKt just to deal with JOML types used in VS.
+
+    /** Presentation only: convert via world space using both ships' poses for this frame. */
+    fun toRenderSpaceOf(level: Level?, position: Vec3, targetShip: Ship?): Vec3 {
+        val source = level.getShipManagingPos(position)
+        if (source == targetShip) return position
+        val result = position.toJOML()
+        ((source as? ClientShip)?.renderTransform ?: source?.transform)?.shipToWorld?.transformPosition(result)
+        ((targetShip as? ClientShip)?.renderTransform ?: targetShip?.transform)?.worldToShip?.transformPosition(result)
+        return result.toMinecraft()
+    }
+
+    fun toRenderSpaceOf(level: Level?, position: Vec3, target: BlockPos): Vec3 =
+        toRenderSpaceOf(level, position, level.getShipManagingPos(target))
 
     /**
      * Transform an arbitrary position to shipspace of a set ship.
@@ -119,13 +135,13 @@ object CompatUtil {
         return getShipHeightmapHitAboveWorldHeight(level, types, worldHeight)?.blockPos?.immutable()
     }
 
-    fun getShipHeightmapHitAboveWorldHeight(level: Level, types: Types, worldHeight: BlockPos): BlockHitResult? {
-        if (worldHeight.y >= level.maxBuildHeight) {
-            return null
-        }
+    fun getShipHeightmapHitAboveWorldHeight(level: Level, types: Types, worldHeight: BlockPos): BlockHitResult? =
+        getShipHeightmapHitAboveWorldHeight(level, types, worldHeight.center)
 
-        val start = Vec3(worldHeight.x + 0.5, level.maxBuildHeight.toDouble(), worldHeight.z + 0.5)
-        val end = worldHeight.center
+    fun getShipHeightmapHitAboveWorldHeight(level: Level, types: Types, end: Vec3): BlockHitResult? {
+        val top = ShipShadows.skyTraceTop(level)
+        if (end.y >= top) return null
+        val start = Vec3(end.x, top, end.z)
         if (types == Types.MOTION_BLOCKING_NO_LEAVES) {
             return clipAboveWorldHeightIgnoringLeafHits(level, start, end)
         }
@@ -140,7 +156,7 @@ object CompatUtil {
             else -> ClipContext.Fluid.NONE
         }
         val hit = level.clipIncludeShips(
-            ClipContext(start, end, blockClip, fluidClip, null),
+            ClipContext(start, end, blockClip, fluidClip, null as Entity?),
             skipWorld = true
         )
         return if (hit.type == HitResult.Type.MISS) null else hit
@@ -156,7 +172,7 @@ object CompatUtil {
 
         while (true) {
             val hit = level.clipIncludeShips(
-                ClipContext(currentStart, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, null),
+                ClipContext(currentStart, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, null as Entity?),
                 skipWorld = true
             )
 

@@ -1,5 +1,9 @@
 package org.valkyrienskies.mod.common
 
+import net.minecraft.world.level.chunk.ChunkAccess
+import org.joml.Vector3ic
+import org.joml.Vector3i
+import org.valkyrienskies.core.internal.world.RootVoxelMassBackfill
 import com.mojang.serialization.Lifecycle
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap
 import net.minecraft.core.BlockPos
@@ -11,21 +15,27 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.block.state.BlockState
 import org.joml.Vector3d
 import org.joml.Vector3dc
 import org.valkyrienskies.core.api.ships.LoadedServerShip
+import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.api.ships.Wing
 import org.valkyrienskies.core.api.world.connectivity.ConnectionStatus
 import org.valkyrienskies.core.api.world.connectivity.SparseVoxelPosition
+import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.core.internal.world.chunks.VsiBlockType
+import org.valkyrienskies.core.internal.world.VsiServerShipWorld
+import org.valkyrienskies.mod.common.fluid.FractionalFluidSources
 import org.valkyrienskies.mod.common.block.WingBlock
 import org.valkyrienskies.mod.common.config.ConfigType
 import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
 import org.valkyrienskies.mod.common.util.BuoyancyHandlerAttachment
+import org.valkyrienskies.mod.common.world.ChunkManagement
 import java.util.function.IntFunction
 
 // Other mods can then provide weights and types based on their added content
@@ -82,6 +92,8 @@ object BlockStateInfo {
         private val blockStateCache: Int2ObjectOpenHashMap<Pair<Double, VsiBlockType>> =
             Int2ObjectOpenHashMap<Pair<Double, VsiBlockType>>(2048, 0.5f)
 
+        internal fun getById(id: Int): Pair<Double, VsiBlockType>? = blockStateCache.get(id) ?: get(Block.stateById(id))
+
         fun get(blockState: BlockState): Pair<Double, VsiBlockType>? {
             val blockId = Block.getId(blockState)
 
@@ -93,10 +105,10 @@ object BlockStateInfo {
         }
     }
 
-    private var _cache = ThreadLocal.withInitial { Cache() }
+    @Volatile private var _cache = ThreadLocal.withInitial { Cache() }
     val cache: Cache get() = _cache.get()
 
-    private fun invalidateCache() {
+    internal fun invalidateCache() {
         _cache = ThreadLocal.withInitial { Cache() }
     }
 
@@ -115,6 +127,64 @@ object BlockStateInfo {
             SORTED_REGISTRY.firstNotNullOf { it.getBlockStateType(blockState) },
         )
 
+    @JvmStatic
+    fun backfillShipMasses(level: ServerLevel, ship: Ship, loading: ChunkAccess) {
+        val world = level.shipObjectWorld as? RootVoxelMassBackfill ?: return
+        if (!world.needsRootVoxelMassBackfill(ship.id) || !::SORTED_REGISTRY.isInitialized) return
+        recoverShipMasses(level, ship, world, loading)
+    }
+
+    internal fun recoverShipMasses(
+        level: ServerLevel, ship: Ship, world: RootVoxelMassBackfill, loading: ChunkAccess?,
+        previous: Pair<Vector3ic, BlockState>? = null
+    ) {
+        val loadMissing: ((Int, Int) -> ChunkAccess)? = if (previous != null) level::getChunk else null
+        val blocks = rootVoxelBlocks(ship, loading, loadMissing) { x, z ->
+            level.chunkSource.getChunkNow(x, z)
+        } ?: return
+        if (previous != null) {
+            val (pos, state) = previous
+            if (state.isAir) blocks.remove(pos) else blocks[pos] = state
+        }
+        val cells = blocks.mapValues { (_, state) ->
+            val mass = get(state)?.first ?: return
+            if (!mass.isFinite() || mass < 0) return
+            mass
+        }
+        if (!world.supplyRootVoxelMasses(ship.id, cells) && ship is ServerShip) {
+            LegacyBlockMasses.recover(blocks, ship.inertiaData.mass) { world.supplyRootVoxelMasses(ship.id, it) }
+        }
+    }
+
+    internal fun rootVoxelBlocks(
+        ship: Ship, loading: ChunkAccess?, loadMissing: ((Int, Int) -> ChunkAccess)? = null,
+        loadedChunk: (Int, Int) -> ChunkAccess?
+    ): MutableMap<Vector3ic, BlockState>? {
+        val bounds = ship.shipAABB
+        val chunks = ArrayList<ChunkAccess>(ship.activeChunksSet.size)
+        var missing = false
+        ship.activeChunksSet.forEach { x, z ->
+            if (missing || !ChunkManagement.columnMayContainShipBlocks(x, z, bounds)) return@forEach
+            val chunk = if (loading != null && loading.pos.x == x && loading.pos.z == z) loading else {
+                loadedChunk(x, z) ?: if (loadMissing != null && bounds != null && ship.chunkClaim.contains(x, z)) {
+                    loadMissing(x, z)
+                } else null
+            }
+            if (chunk == null) missing = true else chunks.add(chunk)
+        }
+        if (missing || chunks.isEmpty()) return null
+        val blocks = HashMap<Vector3ic, BlockState>()
+        for (chunk in chunks) for ((index, section) in chunk.sections.withIndex()) {
+            if (section.hasOnlyAir()) continue
+            val y0 = chunk.getSectionYFromSectionIndex(index) shl 4
+            for (y in 0..15) for (z in 0..15) for (x in 0..15) {
+                val state = section.getBlockState(x, y, z)
+                if (!state.isAir) blocks[Vector3i(chunk.pos.minBlockX + x, y0 + y, chunk.pos.minBlockZ + z)] = state
+            }
+        }
+        return blocks
+    }
+
     // NOTE: this gets called irrelevant if the block is actually on a ship; so it needs to be changed that
     // shipObjectWorld only requests the data if needed (maybe supplier?)
     // NOTE2: spoken of in discord in the future well have prob block's in vs-core with id's and then
@@ -124,14 +194,41 @@ object BlockStateInfo {
     fun onSetBlock(level: Level, blockPos: BlockPos, prevBlockState: BlockState, newBlockState: BlockState) =
         onSetBlock(level, blockPos.x, blockPos.y, blockPos.z, prevBlockState, newBlockState)
 
+    fun onSourceAmountChanged(level: ServerLevel, pos: BlockPos, state: BlockState, amount: Int) {
+        require(amount in 0..255)
+        if (!::SORTED_REGISTRY.isInitialized) return
+        val (mass, type) = get(state) ?: return
+        (level.shipObjectWorld as VsiServerShipWorld).onSetBlock(
+            pos.x, pos.y, pos.z, level.dimensionId, type, type, mass, mass, amount)
+    }
+
     fun onSetBlock(level: Level, x: Int, y: Int, z: Int, prevBlockState: BlockState, newBlockState: BlockState) {
+        var sourceFillAmount: Int? = null
+        if (level is ServerLevel) {
+            FractionalFluidSources.forLevel(level)?.takeIf { it.size != 0 }?.let {
+                val fluid = FractionalFluidSources.fluidName(newBlockState)
+                val sourcePlaced = newBlockState.block is LiquidBlock && newBlockState.fluidState.isSource &&
+                    !prevBlockState.fluidState.isSource
+                it.reconcileFluid(level.dimensionId, x, y, z, fluid, sourcePlaced)
+                if (fluid != null) sourceFillAmount = it.amount(level.dimensionId, x, y, z, fluid)?.toInt()
+            }
+        }
         if (!::SORTED_REGISTRY.isInitialized) return
 
         val shipObjectWorld = level.shipObjectWorld
 
-        val (prevBlockMass, prevBlockType) = get(prevBlockState) ?: return
+        val (prevBlockMass, rawPrevBlockType) = get(prevBlockState) ?: return
 
-        val (newBlockMass, newBlockType) = get(newBlockState) ?: return
+        val (newBlockMass, rawNewBlockType) = get(newBlockState) ?: return
+
+        val prevBlockType = rawPrevBlockType
+        val newBlockType = rawNewBlockType
+
+        val ship = if (level is ServerLevel) level.getShipManagingPos(x shr 4, z shr 4) else null
+        if (level is ServerLevel && ship != null && prevBlockMass != newBlockMass &&
+            shipObjectWorld is RootVoxelMassBackfill && shipObjectWorld.needsRootVoxelMassBackfill(ship.id)) {
+            recoverShipMasses(level, ship, shipObjectWorld, null, Vector3i(x, y, z) to prevBlockState)
+        }
 
         // region Inject wings
         if (level is ServerLevel) {
@@ -155,10 +252,13 @@ object BlockStateInfo {
         }
         // endregion
 
-        shipObjectWorld.onSetBlock(
-            x, y, z, level.dimensionId, prevBlockType, newBlockType, prevBlockMass,
-            newBlockMass
-        )
+        if (sourceFillAmount != null && shipObjectWorld is VsiServerShipWorld) {
+            shipObjectWorld.onSetBlock(x, y, z, level.dimensionId, prevBlockType, newBlockType,
+                prevBlockMass, newBlockMass, sourceFillAmount!!)
+        } else {
+            shipObjectWorld.onSetBlock(x, y, z, level.dimensionId, prevBlockType, newBlockType,
+                prevBlockMass, newBlockMass)
+        }
 
         fun Set<SparseVoxelPosition>.centerFromVoxelSet() : Vector3dc {
             val center = Vector3d(0.0, 0.0, 0.0)
@@ -177,48 +277,8 @@ object BlockStateInfo {
         }
 
         if (level is ServerLevel) {
-            val loadedShip = level.getLoadedShipManagingPos(x shr 4, z shr 4)
-            if (loadedShip != null) {
-                if (VSGameConfig.SERVER.enablePocketBuoyancy) {
-                    val buoyancyHandler = loadedShip.getAttachment(BuoyancyHandlerAttachment::class.java)
-                    val dimension = loadedShip.chunkClaimDimension
-                    val allComponentsInClaim = level.shipObjectWorld.getAllAirComponentsFromClaim(dimension, loadedShip.chunkClaim)
-                    var newTotal = 0.0
-                    var centerSum = Vector3d(0.0, 0.0, 0.0)
-                    if (allComponentsInClaim.isNotEmpty()) {
-                        for (component in allComponentsInClaim) {
-                            if (level.shipObjectWorld.isIsolatedAir(
-                                    component.x(), component.y(), component.z(), dimension
-                                ) != ConnectionStatus.DISCONNECTED
-                            ) continue
-                            val componentSize = level.shipObjectWorld.getAirComponentSize(
-                                component.x(), component.y(), component.z(), dimension
-                            )
-                            val componentVoxels = level.shipObjectWorld.indexAirComponentVoxels(
-                                component.x(), component.y(), component.z(), dimension
-                            )
-                            val componentCenter = componentVoxels.centerFromVoxelSet()
-
-                            newTotal += componentSize
-                            centerSum.add(
-                                componentCenter.x() * componentSize,
-                                componentCenter.y() * componentSize,
-                                componentCenter.z() * componentSize
-                            )
-                        }
-                    }
-                    if (newTotal > 0.0) {
-                        centerSum.div(newTotal)
-                    } else {
-                        centerSum.set(0.0, 0.0, 0.0)
-                    }
-                    buoyancyHandler?.buoyancyData?.pocketVolumeTotal = newTotal.toDouble()
-                    if (loadedShip.shipAABB?.containsPoint(centerSum.x().toFloat(), centerSum.y().toFloat(), centerSum.z().toFloat()) != false) buoyancyHandler?.buoyancyData?.pocketCenterAverage = centerSum
-                    //println("is center sum contained within ship aabb?: ${loadedShip.shipAABB?.containsPoint(centerSum.x().toFloat(), centerSum.y().toFloat(), centerSum.z().toFloat())}")
-                }
-            }
-            if (ValkyrienSkiesMod.vsCore.hooks.enableConnectivity) {
-                ValkyrienSkiesMod.splitHandler.queueSplit(level, level.getShipManagingPos(x.toDouble(), y.toDouble(), z.toDouble())?.id)
+            if (VSCoreConfig.SERVER.sp.enableSplitting) {
+                ValkyrienSkiesMod.splitHandler.queueSplit(level, ship?.id)
             }
         }
 
@@ -277,6 +337,7 @@ object BlockStateInfo {
             ship.inertiaData.mass, 0.0
         )
         // Readding all blocks to ship's physics representation (mass, block type)
+        val sources = FractionalFluidSources.forLevel(level)?.takeIf { it.size != 0 }
         BlockPos.betweenClosed(
             aabb.minX(), aabb.minY(), aabb.minZ(), aabb.maxX(), aabb.maxY(),
             aabb.maxZ()
@@ -284,12 +345,15 @@ object BlockStateInfo {
             val state = level.getBlockState(it)
             val (realBlockMass, realBlockType) = get(state) ?: return false
             if (realBlockType != airBlockType) {
-                level.shipObjectWorld.onSetBlock(
-                    it.x, it.y, it.z,
-                    level.dimensionId,
-                    airBlockType, realBlockType,
-                    0.0, realBlockMass
-                )
+                val fluid = if (sources == null) null else FractionalFluidSources.fluidName(state)
+                val amount = fluid?.let { name -> sources!!.amount(level.dimensionId, it.x, it.y, it.z, name)?.toInt() }
+                if (amount == null) {
+                    level.shipObjectWorld.onSetBlock(it.x, it.y, it.z, level.dimensionId,
+                        airBlockType, realBlockType, 0.0, realBlockMass)
+                } else {
+                    level.shipObjectWorld.onSetBlock(it.x, it.y, it.z, level.dimensionId,
+                        airBlockType, realBlockType, 0.0, realBlockMass, amount)
+                }
             }
         }
         ship.isStatic = wasStatic

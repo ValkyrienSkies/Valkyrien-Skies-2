@@ -4,159 +4,160 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.Vec3i
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
-import org.joml.Vector3ic
-import org.valkyrienskies.core.api.attachment.getAttachment
+import org.joml.primitives.AABBic
 import org.valkyrienskies.core.api.ships.LoadedServerShip
 import org.valkyrienskies.core.api.ships.ServerShip
 import org.valkyrienskies.core.api.ships.properties.ShipId
-import org.valkyrienskies.core.api.world.connectivity.ConnectionStatus.CONNECTED
-import org.valkyrienskies.core.api.world.connectivity.ConnectionStatus.DISCONNECTED
-import org.valkyrienskies.core.api.world.connectivity.SparseVoxelPosition
-import org.valkyrienskies.core.api.world.properties.DimensionId
-import org.valkyrienskies.mod.api.getShipById
-import org.valkyrienskies.mod.api.toBlockPos
+import org.valkyrienskies.core.api.util.GameTickOnly
+import org.valkyrienskies.core.internal.ships.VsiServerShip
+import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.assembly.ShipAssembler
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.common.dimensionId
+import org.valkyrienskies.mod.common.getLevelFromDimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
+import org.valkyrienskies.mod.compat.LoadedMods
+import org.valkyrienskies.mod.compat.create.steamEngineConnections
 import org.valkyrienskies.mod.util.logger
+import java.util.Collections
 import java.util.function.Consumer
 
+@OptIn(GameTickOnly::class)
 class SplitHandler(private val doEdges: Boolean, private val doCorners: Boolean) {
 
-    private val splitQueue: HashMap<DimensionId, HashMap<ShipId, Int>> = hashMapOf()
+    private val splitQueue = SplitQueue()
+    private val shipsWithSuppressedSplitRequests = HashMap<Level, MutableSet<ShipId>>()
 
-    fun queueSplit(level: Level, shipId: ShipId?) {
-        splitQueue[level.dimensionId]?.put(shipId ?: -1, VSGameConfig.SERVER.defaultSplitGraceTimer) ?: run {
-            splitQueue[level.dimensionId] = hashMapOf((shipId ?: -1) to VSGameConfig.SERVER.defaultSplitGraceTimer)
+    fun withoutQueuingSplits(level: ServerLevel, shipIds: Set<ShipId>, action: Runnable) {
+        if (shipIds.isEmpty()) {
+            action.run()
+            return
+        }
+        val suppressed = shipsWithSuppressedSplitRequests.getOrPut(level) { HashSet() }
+        val added = shipIds.filterTo(HashSet()) { suppressed.add(it) }
+        try {
+            action.run()
+        } finally {
+            suppressed.removeAll(added)
+            if (suppressed.isEmpty()) shipsWithSuppressedSplitRequests.remove(level)
         }
     }
 
+    fun queueSplit(level: Level, shipId: ShipId?) = queueSplit(level, shipId, null)
+
+    fun recheckAfterContraption(level: ServerLevel, shipId: ShipId) {
+        val world = level.shipObjectWorld
+        val loaded = world.loadedShips.getById(shipId)
+        val settings = if (loaded != null) loaded.splitSettings() else {
+            val ship = world.allShips.getById(shipId) as? VsiServerShip ?: return
+            ship.getAttachmentBeforeLoad(SplittingDisablerAttachment::class.java)
+                ?: SplittingDisablerAttachment(true).also { ship.setAttachmentBeforeLoad(it) }
+        }
+        settings.requestRecheck()
+        if (loaded != null && settings.recheckOnLoad) {
+            val source = level.server.getLevelFromDimensionId(loaded.chunkClaimDimension) ?: return
+            queueSplit(source, shipId)
+        }
+    }
+
+    internal fun queueSplit(level: Level, shipId: ShipId?, assemblyBounds: AABBic?) {
+        if (shipId == null || shipsWithSuppressedSplitRequests[level]?.contains(shipId) == true) return
+        SPLITLOGGER.logger.debug("[split-debug] queueSplit requested: ship=$shipId dim=${level.dimensionId}")
+        val grace = VSGameConfig.SERVER.defaultSplitGraceTimer
+        val awaitingLoad = grace <= 0 && level is ServerLevel && level.shipObjectWorld.loadedShips.getById(shipId) == null
+        splitQueue.queue(level.dimensionId, shipId, if (awaitingLoad) 1 else grace, assemblyBounds)
+    }
+
     fun tick(level: ServerLevel) {
-        if (splitQueue[level.dimensionId] != null && splitQueue[level.dimensionId]!!.isNotEmpty()) {
-            val splitsToProcess = HashSet<ShipId>()
-            for (splitIndex in splitQueue[level.dimensionId]!!.keys) {
-                if (splitQueue[level.dimensionId]!![splitIndex]!! <= 0) {
-                    splitsToProcess.add(splitIndex)
-                } else {
-                    splitQueue[level.dimensionId]!![splitIndex] = splitQueue[level.dimensionId]!![splitIndex]!! - 1
-                }
-            }
-            splitsToProcess.forEach {
-                splitQueue[level.dimensionId]!!.remove(it)
-                split(level, it)
-            }
+        for ((shipId, request) in splitQueue.tick(level.dimensionId)) {
+            split(level, shipId, request.after, request.assemblyBounds)
         }
     }
 
     fun split(level: Level, shipId: ShipId, after: Consumer<ServerShip>? = null) {
-        if (level is ServerLevel) {
-            val loadedShip : LoadedServerShip? = level.shipObjectWorld.loadedShips.getById(shipId)
-            if ((loadedShip != null && loadedShip.getAttachment<SplittingDisablerAttachment>()?.canSplit() != false) || (loadedShip == null && VSGameConfig.SERVER.enableWorldSplitting)) {
-                if (true) {
+        if (level is ServerLevel) split(level, shipId, after, null)
+    }
 
-                    val blockNeighbors = HashSet(level.shipObjectWorld.getAllSolidComponentsFromClaim(loadedShip?.chunkClaimDimension ?: return, loadedShip?.chunkClaim ?: return))
+    private fun split(level: ServerLevel, shipId: ShipId, after: Consumer<ServerShip>?, assemblyBounds: AABBic?) {
+        val loadedShip: LoadedServerShip = level.shipObjectWorld.loadedShips.getById(shipId) ?: return
+        val settings = loadedShip.splitSettings()
+        if (!settings.canSplit()) {
+            if (settings.isBusy) splitQueue.queue(level.dimensionId, shipId, 0, assemblyBounds, after)
+            return
+        }
 
-                    if (blockNeighbors.isNotEmpty()) {
-                        //find largest remaining component
-                        var largestComponentNode: BlockPos = blockNeighbors.first().toBlockPos()
-                        var largestComponentSize: Long = -1
+        val bounds = assemblyBounds?.takeIf { it == loadedShip.shipAABB }
+        val sections = collectShipSections(level, loadedShip, bounds) ?: run {
+            // Give missing chunks time to load before the next scan.
+            splitQueue.queue(level.dimensionId, shipId, maxOf(20, VSGameConfig.SERVER.defaultSplitGraceTimer), bounds)
+            return
+        }
+        settings.completeRecheck()
+        if (sections.areFaceConnected()) return
+        val allBlocks = sections.collectBlocks(includeLight = false)
+        if (allBlocks.size <= 1) return
 
-                        for (neighborPos in blockNeighbors) {
-                            if (level.shipObjectWorld.isIsolatedSolid(neighborPos.x(), neighborPos.y(), neighborPos.z(), level.dimensionId) == DISCONNECTED) {
-                                val size = level.shipObjectWorld.getSolidComponentSize(neighborPos.x(), neighborPos.y(), neighborPos.z(), level.dimensionId)
-                                if (size > largestComponentSize) {
-                                    largestComponentNode = neighborPos.toBlockPos()
-                                    largestComponentSize = size
-                                }
-                            }
-                        }
+        val links = if (LoadedMods.create) steamEngineConnections(level, loadedShip, allBlocks) else emptyMap()
+        val components = connectedComponents(allBlocks, links)
+        SPLITLOGGER.logger.debug("[split-debug] BFS: ${components.size} component(s) from ${allBlocks.size} blocks")
+        if (components.size <= 1) return // still one connected piece -> no split
 
-                        if (largestComponentSize == -1L) {
-                            return
-                        }
+        components.sortByDescending { it.size }
+        val gtpa = ValkyrienSkiesMod.getOrCreateGTPA(level.dimensionId)
+        val joints = gtpa.getAllJoints().toMutableMap()
+        val persisted = level.shipObjectWorld.persistedJointStore
+        persisted.getJointIdsForShip(shipId).forEach { id -> persisted.getJoint(id)?.let { joints.putIfAbsent(id, it) } }
+        val anchors = joints.values.flatMap { joint ->
+            buildList {
+                if (joint.shipId0 == shipId) add(SplitOwnership.Anchor(joint.pose0.pos,
+                    joint.shipId1 == null || level.shipObjectWorld.allShips.getById(joint.shipId1!!)?.isStatic == true))
+                if (joint.shipId1 == shipId) add(SplitOwnership.Anchor(joint.pose1.pos,
+                    joint.shipId0 == null || level.shipObjectWorld.allShips.getById(joint.shipId0!!)?.isStatic == true))
+            }
+        }
+        val retained = SplitOwnership.retainedComponent(components, anchors, settings.retainedBlock)
+        Collections.swap(components, 0, retained)
+        settings.hold().use {
+            for (i in 1 until components.size) {
+                val comp = components[i]
+                if (comp.isEmpty()) continue
+                val newShip = ShipAssembler.assembleToShip(level, comp, 1.0)
+                SPLITLOGGER.logger.debug("[split-debug] split off new ship ${newShip.id} (${comp.size} blocks)")
+                after?.accept(newShip)
+            }
+        }
+    }
 
-                        blockNeighbors.remove(largestComponentNode.toJOML())
-
-                        // use largest as base
-
-                        //find all disconnected components
-
-                        val disconnected = HashSet<BlockPos>()
-                        for (neighborPos in blockNeighbors) {
-                            if (level.shipObjectWorld.isIsolatedSolid(neighborPos.x(), neighborPos.y(), neighborPos.z(), level.dimensionId) == DISCONNECTED) {
-                                if (neighborPos != largestComponentNode) {
-                                    if (level.shipObjectWorld.isConnectedBySolid(largestComponentNode.x, largestComponentNode.y, largestComponentNode.z, neighborPos.x(), neighborPos.y(), neighborPos.z(), level.dimensionId) == DISCONNECTED) {
-                                        disconnected.add(neighborPos.toBlockPos())
-                                    }
-                                }
-                            }
-                        }
-
-                        //check if any disconnected components are connected
-                        val toIgnore: HashSet<BlockPos> = HashSet()
-                        //toIgnore.add(BlockPos(x, y, z))
-                        for (component in disconnected) {
-                            for (otherComponent in disconnected) {
-                                if (component == otherComponent) {
-                                    continue
-                                }
-                                if (level.shipObjectWorld.isConnectedBySolid(component.x, component.y, component.z, otherComponent.x, otherComponent.y, otherComponent.z, level.dimensionId) == CONNECTED) {
-                                    if (!toIgnore.contains(otherComponent) && !toIgnore.contains(component)) {
-                                        toIgnore.add(component)
-                                    }
-                                }
-                                if (level.shipObjectWorld.isIsolatedSolid(otherComponent.x, otherComponent.y, otherComponent.z, level.dimensionId) == CONNECTED) {
-                                    if (!toIgnore.contains(otherComponent) && !toIgnore.contains(component)) {
-                                        toIgnore.add(component)
-                                    }
-                                }
-                            }
-                        }
-
-                        disconnected.removeAll(toIgnore)
-
-                        if (disconnected.isEmpty()) {
-                            return
-                        } else {
-                            loadedShip?.getAttachment(SplittingDisablerAttachment::class.java)?.disableSplitting()
-                        }
-
-                        //begin the DFSing
-
-                        val toAssemble = HashSet<Set<BlockPos>>()
-
-                        fun getAllBlocksFromSparseVoxelSet(set: Set<SparseVoxelPosition>): Set<BlockPos> {
-                            val blocks = HashSet<BlockPos>()
-                            for (voxel in set) {
-                                blocks.addAll(voxel.getContaining().map(Vector3ic::toBlockPos))
-                            }
-                            return blocks
-                        }
-
-                        for (starter in disconnected) {
-                            if (level.shipObjectWorld.isIsolatedSolid(starter.x, starter.y, starter.z, level.dimensionId) == DISCONNECTED) {
-                                val component = level.shipObjectWorld.indexSolidComponentVoxels(starter.x, starter.y, starter.z, level.dimensionId)
-                                toAssemble.add(getAllBlocksFromSparseVoxelSet(component))
-                            }
-                        }
-
-                        if (toAssemble.isEmpty()) {
-                            loadedShip?.getAttachment(SplittingDisablerAttachment::class.java)?.enableSplitting()
-                            return
-                        }
-
-                        for (component in toAssemble) {
-                            if (component.isEmpty()) continue
-                            val newShip = ShipAssembler.assembleToShip(level, component, 1.0)
-                            if (after != null) after.accept(newShip)
-                        }
-
-                        loadedShip?.getAttachment(SplittingDisablerAttachment::class.java)?.enableSplitting()
+    internal fun connectedComponents(
+        blocks: Set<BlockPos>, links: Map<BlockPos, List<BlockPos>>
+    ): MutableList<MutableSet<BlockPos>> {
+        val offsets = getOffsets(doEdges, doCorners)
+        val remaining = HashSet(blocks)
+        val components = ArrayList<MutableSet<BlockPos>>()
+        while (remaining.isNotEmpty()) {
+            val start = remaining.iterator().next()
+            remaining.remove(start)
+            val comp = HashSet<BlockPos>().apply { add(start) }
+            val stack = ArrayDeque<BlockPos>().apply { addLast(start) }
+            while (stack.isNotEmpty()) {
+                val cur = stack.removeLast()
+                for (off in offsets) {
+                    val nb = cur.offset(off.x, off.y, off.z)
+                    if (remaining.remove(nb)) {
+                        comp.add(nb)
+                        stack.addLast(nb)
+                    }
+                }
+                for (linked in links[cur].orEmpty()) {
+                    if (remaining.remove(linked)) {
+                        comp.add(linked)
+                        stack.addLast(linked)
                     }
                 }
             }
+            components.add(comp)
         }
+        return components
     }
 
     companion object {

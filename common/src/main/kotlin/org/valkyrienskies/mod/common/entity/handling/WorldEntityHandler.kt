@@ -8,25 +8,30 @@ import net.minecraft.world.entity.projectile.AbstractArrow
 import net.minecraft.world.entity.projectile.AbstractHurtingProjectile
 import net.minecraft.world.entity.projectile.Projectile
 import net.minecraft.world.entity.projectile.ProjectileUtil
+import net.minecraft.world.entity.vehicle.MinecartFurnace
 import org.joml.Vector3d
 import org.valkyrienskies.core.api.ships.ClientShip
 import org.valkyrienskies.core.api.ships.Ship
 import org.valkyrienskies.core.util.component1
 import org.valkyrienskies.core.util.component2
 import org.valkyrienskies.core.util.component3
-import org.valkyrienskies.mod.common.applyShipVelocity
 import org.valkyrienskies.mod.common.getShipManaging
 import org.valkyrienskies.mod.common.isBlockInShipyard
 import org.valkyrienskies.mod.common.toWorldCoordinates
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider
+import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils
 import org.valkyrienskies.mod.common.util.toJOML
 import org.valkyrienskies.mod.common.util.toMinecraft
+import org.valkyrienskies.mod.mixinducks.feature.thrown_velocity.ProjectileLaunch
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
 object WorldEntityHandler : VSEntityHandler {
     override fun freshEntityInShipyard(entity: Entity, ship: Ship) {
         moveEntityFromShipyardToWorld(entity, ship)
+        if (entity !is Projectile && entity.deltaMovement.y <= 0.0) {
+            entity.setOnGround(EntityShipCollisionUtils.findSupportingShip(entity) != null)
+        }
     }
 
     override fun entityRemovedFromShipyard(entity: Entity, ship: Ship) {
@@ -45,7 +50,14 @@ object WorldEntityHandler : VSEntityHandler {
 
     override fun positionSetFromVehicle(self: Entity, vehicle: Entity, x: Double, y: Double, z: Double) {
         if (self.level().isBlockInShipyard(vehicle.position()) && vehicle.getShipManaging() == null) {
-            self.stopRiding()
+            // No ship owns the vehicle's place in the shipyard. On the server that means the ship is gone, so the
+            // rider is put off rather than left in the shipyard. On a client it can also mean the ship hasn't arrived
+            // yet: after a ship changes dimension, a seat on it reaches the client before the ship does. Dismounting
+            // there would desync the client, as the server still has the rider seated and so never tells it to mount
+            // again. Leave the rider where it is, and leave dismounting to the server.
+            if (!self.level().isClientSide) {
+                self.stopRiding()
+            }
             return
         }
         val (wx, wy, wz) = self.level().toWorldCoordinates(x, y, z)
@@ -76,8 +88,13 @@ object WorldEntityHandler : VSEntityHandler {
         val entityVelocity = ship.transform.shipToWorldRotation.transform(entity.deltaMovement.toJOML())
 
         entity.deltaMovement = entityVelocity.toMinecraft()
+        if (entity is MinecartFurnace) {
+            val push = ship.transform.shipToWorldRotation.transform(Vector3d(entity.xPush, 0.0, entity.zPush))
+            entity.xPush = push.x
+            entity.zPush = push.z
+        }
         if (entity is Projectile) {
-            entity.applyShipVelocity(ship)
+            (entity as ProjectileLaunch).`vs$launchFromShip`(ship)
         } else {
             (entity as IEntityDraggingInformationProvider).`vs$dragImmediately`(ship)
         }
@@ -102,14 +119,6 @@ object WorldEntityHandler : VSEntityHandler {
         entity.xRotO = entity.xRot
 
         if (entity is AbstractHurtingProjectile) {
-            val power = Vector3d(entity.xPower, entity.yPower, entity.zPower)
-
-            ship.shipToWorld.transformDirection(power)
-
-            entity.xPower = power.x
-            entity.yPower = power.y
-            entity.zPower = power.z
-
             ProjectileUtil.rotateTowardsMovement(entity, 1.0f)
         }
     }

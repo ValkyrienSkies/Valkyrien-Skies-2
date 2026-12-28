@@ -13,7 +13,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 
-@Mixin(targets = "cofh.core.block.entity.TileCoFH", remap = false)
+@Mixin(targets = {
+    "cofh.core.block.entity.TileCoFH",
+    "cofh.core.common.block.entity.BlockEntityCoFH"
+}, remap = false)
 @Pseudo
 public abstract class MixinTileCoFH extends BlockEntity {
 
@@ -30,14 +33,12 @@ public abstract class MixinTileCoFH extends BlockEntity {
     private void prePlayerWithinDistance(final Player player, final double distanceSq,
         final CallbackInfoReturnable<Boolean> ci) {
         final Level level = getLevel();
-        // Sanity check
-        if (level == null) {
+        final BlockPos pos = getBlockPos();
+        if (level == null || !VSGameUtilsKt.isBlockInShipyard(level, pos)) {
             return;
         }
-        final BlockPos worldPos = getBlockPos();
-        final double squareDistance =
-            VSGameUtilsKt.squaredDistanceToInclShips(player, worldPos.getX(), worldPos.getY(), worldPos.getZ());
-        final boolean isPlayerWithinDistance = !isRemoved() && squareDistance <= distanceSq;
-        ci.setReturnValue(isPlayerWithinDistance);
+        ci.setReturnValue(!isRemoved() && VSGameUtilsKt.squaredDistanceToInclShips(
+            player, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5
+        ) <= distanceSq);
     }
 }

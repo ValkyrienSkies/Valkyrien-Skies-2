@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.valkyrienskies.core.api.ships.ClientShip;
-import org.valkyrienskies.mod.common.VSClientGameUtils;
+import org.valkyrienskies.mod.api.ValkyrienSkies;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 
 @Mixin(ViewFinderController.class)
@@ -31,10 +31,10 @@ public class ViewFinderControllerMixin {
     private static void cameraRotSetup(Camera camera, float yaw, float pitch, Operation<Void> original){
         ClientLevel level = Minecraft.getInstance().level;
         Vec3 pos = access.getCannonGlobalPosition(0.0f);
-        if(VSGameUtilsKt.isBlockInShipyard(level, pos)) {
-            ClientShip ship = VSClientGameUtils.getClientShip(pos.x, pos.y, pos.z);
+        final ClientShip ship = VSGameUtilsKt.getLoadedShipManagingPos(level, pos);
+        if (ship != null) {
             Quaternionf rotation = new Quaternionf().rotationYXZ(-yaw * ((float) Math.PI / 180.0f), pitch * ((float) Math.PI / 180.0f), 0.0f);
-            rotation = ship.getRenderTransform().getShipToWorld().getNormalizedRotation(new Quaternionf()).mul(rotation);
+            rotation = new Quaternionf(ship.getRenderTransform().getRotation()).mul(rotation);
             Vector3f eulerDegrees = rotation.getEulerAnglesYXZ(new Vector3f()).mul(180.0f / (float) Math.PI);
             original.call(camera, -eulerDegrees.y, eulerDegrees.x);
         } else original.call(camera, yaw, pitch);
@@ -47,10 +47,8 @@ public class ViewFinderControllerMixin {
     )
     private static void cameraPosToWorld(Camera camera, Vec3 pos, Operation<Void> original, @Share("ship")LocalRef<ClientShip> ship){
         ClientLevel level = Minecraft.getInstance().level;
-        if(VSGameUtilsKt.isBlockInShipyard(level, pos)) {
-            original.call(camera, VSGameUtilsKt.toWorldCoordinates(level, pos));
-            ship.set(VSClientGameUtils.getClientShip(pos.x, pos.y, pos.z));
-        } else original.call(camera, pos);
+        ship.set(VSGameUtilsKt.getLoadedShipManagingPos(level, pos));
+        original.call(camera, ship.get() == null ? pos : ValkyrienSkies.positionToWorld(ship.get().getRenderTransform(), pos));
     }
 
     @WrapOperation(
@@ -62,7 +60,7 @@ public class ViewFinderControllerMixin {
         @Share("ship")LocalRef<ClientShip> ship, @Share("eulerDegrees")LocalRef<Vector3f> eulerAngles){
         if (ship.get() != null) {
             Quaternionf rotation = new Quaternionf().rotationYXZ(-yaw * (float) Math.PI / 180.0f, pitch * (float) Math.PI / 180.0f, 0.0f);
-            rotation = ship.get().getRenderTransform().getWorldToShip().getNormalizedRotation(new Quaternionf()).mul(rotation);
+            rotation = new Quaternionf(ship.get().getRenderTransform().getRotation()).invert().mul(rotation);
             eulerAngles.set(rotation.getEulerAnglesYXZ(new Vector3f()).mul(180.0f / (float) Math.PI));
         }
         original.call(camera, yaw, pitch);

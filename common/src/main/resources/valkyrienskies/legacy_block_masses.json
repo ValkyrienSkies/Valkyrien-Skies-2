@@ -1,0 +1,554 @@
+[
+  {"v240": 0, "v242": 0, "v246": 0, "blocks": ["mffs:force_field"]},
+  {"v240": 0.01, "v242": 0.1, "v246": 0.1, "blocks": [
+    "#minecraft:fire", "#minecraft:portals", "minecraft:barrier", "minecraft:chain_command_block",
+    "minecraft:cobweb", "minecraft:command_block", "minecraft:light", "minecraft:repeating_command_block",
+    "minecraft:structure_block"
+  ]},
+  {"v240": 0.1, "v242": 1, "v246": 1, "blocks": [
+    "minecraft:glow_lichen", "minecraft:moving_piston", "minecraft:pink_petals", "minecraft:piston_head",
+    "minecraft:tripwire"
+  ]},
+  {"v240": 0.2, "v242": 2, "v246": 2, "blocks": [
+    "minecraft:black_candle", "minecraft:blue_candle", "minecraft:brown_candle", "minecraft:candle",
+    "minecraft:cyan_candle", "minecraft:gray_candle", "minecraft:green_candle", "minecraft:light_blue_candle",
+    "minecraft:light_gray_candle", "minecraft:lime_candle", "minecraft:magenta_candle", "minecraft:orange_candle",
+    "minecraft:pink_candle", "minecraft:purple_candle", "minecraft:red_candle", "minecraft:white_candle",
+    "minecraft:yellow_candle"
+  ]},
+  {"v240": 0.25, "v242": 2.5, "v246": 2.5, "blocks": ["#minecraft:wooden_buttons"]},
+  {"v240": 0.3, "v242": 3, "v246": 3, "blocks": ["minecraft:small_dripleaf"]},
+  {"v240": 0.4, "v242": 4, "v246": 4, "blocks": ["minecraft:big_dripleaf_stem", "minecraft:hanging_roots"]},
+  {"v240": 0.5, "v242": 5, "v246": 5, "blocks": [
+    "minecraft:redstone_torch", "minecraft:redstone_wire", "minecraft:soul_torch", "minecraft:soul_wall_torch",
+    "minecraft:torch", "minecraft:tripwire_hook", "minecraft:wall_torch"
+  ]},
+  {"v240": 0.5, "v242": 30, "v246": 30, "blocks": ["minecraft:stone_button"]},
+  {"v240": 0.5, "v242": 50, "v246": 50, "blocks": ["minecraft:piglin_head", "minecraft:piglin_wall_head"]},
+  {"v240": 0.8, "v242": 8, "v246": 8, "blocks": ["minecraft:big_dripleaf"]},
+  {"v240": 1, "v242": 10, "v246": 10, "blocks": [
+    "#minecraft:small_flowers", "create:analog_lever", "minecraft:brown_mushroom", "minecraft:frogspawn",
+    "minecraft:lever", "minecraft:nether_sprouts", "minecraft:red_mushroom", "minecraft:turtle_egg"
+  ]},
+  {"v240": 1.2, "v242": 12, "v246": 12, "blocks": ["minecraft:spore_blossom"]},
+  {"v240": 1.5, "v242": 15, "v246": 15, "blocks": ["minecraft:moss_carpet"]},
+  {"v240": 2, "v242": 20, "v246": 20, "blocks": [
+    "#minecraft:carpets", "#minecraft:tall_flowers", "minecraft:attached_melon_stem",
+    "minecraft:attached_pumpkin_stem", "minecraft:bamboo_sapling", "minecraft:beetroots", "minecraft:carrots",
+    "minecraft:cave_vines", "minecraft:cave_vines_plant", "minecraft:crimson_fungus", "minecraft:crimson_roots",
+    "minecraft:fern", "minecraft:grass", "minecraft:kelp", "minecraft:large_fern", "minecraft:lily_pad",
+    "minecraft:melon_stem", "minecraft:nether_wart", "minecraft:pitcher_crop", "minecraft:potatoes",
+    "minecraft:pumpkin_stem", "minecraft:sea_pickle", "minecraft:tall_grass", "minecraft:torchflower_crop",
+    "minecraft:vine", "minecraft:warped_fungus", "minecraft:warped_roots", "minecraft:weeping_vines",
+    "minecraft:wheat"
+  ]},
+  {"v240": 2.5, "v242": 25, "v246": 25, "blocks": [
+    "minecraft:lantern", "minecraft:skeleton_skull", "minecraft:skeleton_wall_skull", "minecraft:snow",
+    "minecraft:soul_lantern", "minecraft:wither_skeleton_skull", "minecraft:wither_skeleton_wall_skull"
+  ]},
+  {"v240": 2.5, "v242": 25, "v246": 50, "blocks": ["create:copycat_panel"]},
+  {"v240": 3, "v242": 30, "v246": 30, "blocks": ["#minecraft:banners"]},
+  {"v240": 5, "v242": 40, "v246": 40, "blocks": ["minecraft:polished_blackstone_button"]},
+  {"v240": 5, "v242": 50, "v246": 50, "blocks": [
+    "#create:windmill_sails", "#minecraft:corals", "#minecraft:flower_pots", "#minecraft:signs",
+    "#minecraft:wooden_pressure_plates", "create:belt", "create:copper_backtank", "create:copycat_step",
+    "minecraft:bamboo", "minecraft:cake", "minecraft:chain", "minecraft:cocoa", "minecraft:creeper_head",
+    "minecraft:creeper_wall_head", "minecraft:kelp_plant", "minecraft:ladder", "minecraft:player_head",
+    "minecraft:player_wall_head", "minecraft:purpur_slab", "minecraft:scaffolding", "minecraft:sculk_vein",
+    "minecraft:seagrass", "minecraft:sweet_berry_bush", "minecraft:twisting_vines", "minecraft:twisting_vines_plant",
+    "minecraft:weeping_vines_plant", "minecraft:zombie_head", "minecraft:zombie_wall_head"
+  ]},
+  {"v240": 5, "v242": 100, "v246": 100, "blocks": ["#minecraft:fence_gates"]},
+  {"v240": 6, "v242": 60, "v246": 60, "blocks": ["#minecraft:candle_cakes"]},
+  {"v240": 7.5, "v242": 75, "v246": 75, "blocks": [
+    "minecraft:dragon_head", "minecraft:dragon_wall_head", "minecraft:purpur_stairs"
+  ]},
+  {"v240": 8, "v242": 80, "v246": 80, "blocks": ["create:rope"]},
+  {"v240": 10, "v242": 100, "v246": 100, "blocks": [
+    "#minecraft:wooden_doors", "create:creative_motor", "create:display_board", "create:nozzle",
+    "create:piston_extension_pole", "create:redstone_link", "create:turntable", "minecraft:carved_pumpkin",
+    "minecraft:dead_bush", "minecraft:end_rod", "minecraft:purpur_block", "minecraft:purpur_pillar",
+    "minecraft:small_amethyst_bud", "minecraft:stone_pressure_plate", "minecraft:sugar_cane"
+  ]},
+  {"v240": 10, "v242": 105, "v246": 105, "blocks": ["minecraft:jack_o_lantern"]},
+  {"v240": 12, "v242": 120, "v246": 120, "blocks": ["minecraft:azalea", "minecraft:flowering_azalea"]},
+  {"v240": 15, "v242": 150, "v246": 150, "blocks": [
+    "#minecraft:coral_blocks", "#minecraft:saplings", "computercraft:cable", "create:haunted_bell",
+    "create:lectern_controller", "create:nixie_tube", "create:peculiar_bell", "create:powered_shaft", "create:shaft",
+    "create:toolbox", "create_tweaked_controllers:tweaked_lectern_controller", "minecraft:lectern",
+    "minecraft:mangrove_propagule", "minecraft:sponge"
+  ]},
+  {"v240": 20, "v242": 100, "v246": 100, "blocks": ["#minecraft:all_hanging_signs"]},
+  {"v240": 20, "v242": 200, "v246": 200, "blocks": [
+    "#minecraft:leaves", "create:andesite_funnel", "create:steam_whistle", "create:steam_whistle_extension",
+    "minecraft:bamboo_mosaic_slab", "minecraft:bamboo_slab", "minecraft:comparator", "minecraft:hay_block",
+    "minecraft:polished_blackstone_pressure_plate", "minecraft:repeater", "minecraft:target"
+  ]},
+  {"v240": 25, "v242": 250, "v246": 250, "blocks": [
+    "#minecraft:beds", "#minecraft:wooden_slabs", "create:andesite_belt_funnel", "create:andesite_tunnel",
+    "create:display_link", "create:gantry_shaft", "create:track_signal", "minecraft:acacia_slab",
+    "minecraft:birch_slab", "minecraft:black_stained_glass_pane", "minecraft:blue_stained_glass_pane",
+    "minecraft:brown_stained_glass_pane", "minecraft:calibrated_sculk_sensor", "minecraft:cherry_slab",
+    "minecraft:crimson_slab", "minecraft:cyan_stained_glass_pane", "minecraft:dark_oak_slab",
+    "minecraft:decorated_pot", "minecraft:glass_pane", "minecraft:gray_stained_glass_pane",
+    "minecraft:green_stained_glass_pane", "minecraft:iron_bars", "minecraft:jungle_slab",
+    "minecraft:light_blue_stained_glass_pane", "minecraft:light_gray_stained_glass_pane",
+    "minecraft:lime_stained_glass_pane", "minecraft:magenta_stained_glass_pane", "minecraft:mangrove_slab",
+    "minecraft:moss_block", "minecraft:oak_slab", "minecraft:orange_stained_glass_pane",
+    "minecraft:pink_stained_glass_pane", "minecraft:purple_stained_glass_pane", "minecraft:red_stained_glass_pane",
+    "minecraft:sculk", "minecraft:snow_block", "minecraft:spruce_slab", "minecraft:warped_slab",
+    "minecraft:white_stained_glass_pane", "minecraft:yellow_stained_glass_pane"
+  ]},
+  {"v240": 30, "v242": 300, "v246": 300, "blocks": [
+    "create:depot", "create:powered_latch", "create:powered_toggle_latch", "create:pulse_extender",
+    "create:pulse_repeater", "minecraft:bamboo_mosaic_stairs", "minecraft:bamboo_stairs", "minecraft:chorus_plant",
+    "minecraft:medium_amethyst_bud"
+  ]},
+  {"v240": 35, "v242": 350, "v246": 350, "blocks": [
+    "create:cogwheel", "create:mechanical_piston_head", "minecraft:activator_rail", "minecraft:composter",
+    "minecraft:rail"
+  ]},
+  {"v240": 37.5, "v242": 375, "v246": 375, "blocks": [
+    "#minecraft:wooden_stairs", "minecraft:acacia_stairs", "minecraft:birch_stairs", "minecraft:cherry_stairs",
+    "minecraft:crimson_stairs", "minecraft:dark_oak_stairs", "minecraft:jungle_stairs", "minecraft:mangrove_stairs",
+    "minecraft:oak_stairs", "minecraft:spruce_stairs", "minecraft:warped_stairs"
+  ]},
+  {"v240": 40, "v242": 400, "v246": 400, "blocks": [
+    "create:brass_funnel", "minecraft:bamboo_mosaic", "minecraft:bamboo_planks", "minecraft:barrel",
+    "minecraft:bee_nest", "minecraft:beehive", "minecraft:brown_mushroom_block", "minecraft:detector_rail",
+    "minecraft:dried_kelp_block", "minecraft:loom", "minecraft:red_mushroom_block"
+  ]},
+  {"v240": 42, "v242": 420, "v246": 420, "blocks": ["create:hose_pulley"]},
+  {"v240": 45, "v242": 450, "v246": 450, "blocks": ["create:placard"]},
+  {"v240": 50, "v242": 100, "v246": 100, "blocks": ["#minecraft:fences", "#minecraft:wooden_trapdoors"]},
+  {"v240": 50, "v242": 500, "v246": 50, "blocks": [
+    "copiescats:copycat_four", "copiescats:copycat_fourteen", "copiescats:copycat_six", "copiescats:copycat_sixteen",
+    "copiescats:copycat_slab", "copiescats:copycat_ten", "copiescats:copycat_twelve", "copiescats:copycat_two",
+    "copycats:copycat_beam", "copycats:copycat_block", "copycats:copycat_board", "copycats:copycat_box",
+    "copycats:copycat_byte", "copycats:copycat_catwalk", "copycats:copycat_fence", "copycats:copycat_fence_gate",
+    "copycats:copycat_half_layer", "copycats:copycat_half_panel", "copycats:copycat_heavy_weighted_pressure_plate",
+    "copycats:copycat_layer", "copycats:copycat_light_weighted_pressure_plate", "copycats:copycat_slab",
+    "copycats:copycat_slice", "copycats:copycat_stairs", "copycats:copycat_stone_button",
+    "copycats:copycat_stone_pressure_plate", "copycats:copycat_trapdoor", "copycats:copycat_vertical_slice",
+    "copycats:copycat_vertical_step", "copycats:copycat_wall", "copycats:copycat_wooden_button",
+    "copycats:copycat_wooden_pressure_plate"
+  ]},
+  {"v240": 50, "v242": 500, "v246": 500, "blocks": [
+    "#minecraft:planks", "#minecraft:shulker_boxes", "#minecraft:wool", "create:brass_belt_funnel",
+    "create:brass_tunnel", "create:contraption_controls", "create:controls", "create:seat", "create:speedometer",
+    "create:stressometer", "minecraft:acacia_planks", "minecraft:bell", "minecraft:birch_planks",
+    "minecraft:cherry_planks", "minecraft:chorus_flower", "minecraft:crimson_planks", "minecraft:dark_oak_planks",
+    "minecraft:end_stone_brick_slab", "minecraft:end_stone_brick_wall", "minecraft:heavy_weighted_pressure_plate",
+    "minecraft:honey_block", "minecraft:jungle_planks", "minecraft:mangrove_planks", "minecraft:mangrove_roots",
+    "minecraft:nether_brick_fence", "minecraft:oak_planks", "minecraft:sculk_catalyst", "minecraft:sculk_shrieker",
+    "minecraft:slime_block", "minecraft:spruce_planks", "minecraft:warped_planks"
+  ]},
+  {"v240": 55, "v242": 550, "v246": 550, "blocks": ["create:large_cogwheel", "create:train_trapdoor"]},
+  {"v240": 60, "v242": 600, "v246": 600, "blocks": [
+    "#minecraft:campfires", "#minecraft:wart_blocks", "minecraft:cactus", "minecraft:large_amethyst_bud",
+    "minecraft:mushroom_stem"
+  ]},
+  {"v240": 65, "v242": 650, "v246": 650, "blocks": ["create:fluid_valve"]},
+  {"v240": 75, "v242": 750, "v246": 750, "blocks": [
+    "create:andesite_casing", "create:fake_track", "create:fluid_pipe", "create:glass_fluid_pipe",
+    "create:mechanical_arm", "create:mechanical_drill", "create:mechanical_harvester", "create:mechanical_plough",
+    "create:mechanical_saw", "create:track_observer", "create:track_station", "minecraft:conduit",
+    "minecraft:end_stone_brick_stairs", "minecraft:iron_door", "minecraft:mud_brick_slab",
+    "minecraft:mud_brick_wall"
+  ]},
+  {"v240": 80, "v242": 800, "v246": 800, "blocks": [
+    "#minecraft:logs", "create:item_drain", "create:smart_fluid_pipe", "minecraft:acacia_log",
+    "minecraft:acacia_wood", "minecraft:bamboo_block", "minecraft:birch_log", "minecraft:birch_wood",
+    "minecraft:bookshelf", "minecraft:brewing_stand", "minecraft:cartography_table", "minecraft:cherry_log",
+    "minecraft:cherry_wood", "minecraft:chiseled_bookshelf", "minecraft:crafting_table", "minecraft:crimson_hyphae",
+    "minecraft:crimson_stem", "minecraft:dark_oak_log", "minecraft:dark_oak_wood", "minecraft:ice",
+    "minecraft:jukebox", "minecraft:jungle_log", "minecraft:jungle_wood", "minecraft:mangrove_log",
+    "minecraft:mangrove_wood", "minecraft:oak_log", "minecraft:oak_wood", "minecraft:ochre_froglight",
+    "minecraft:pearlescent_froglight", "minecraft:powered_rail", "minecraft:pumpkin", "minecraft:shroomlight",
+    "minecraft:spruce_log", "minecraft:spruce_wood", "minecraft:stripped_acacia_log",
+    "minecraft:stripped_acacia_wood", "minecraft:stripped_bamboo_block", "minecraft:stripped_birch_log",
+    "minecraft:stripped_birch_wood", "minecraft:stripped_cherry_log", "minecraft:stripped_cherry_wood",
+    "minecraft:stripped_crimson_hyphae", "minecraft:stripped_crimson_stem", "minecraft:stripped_dark_oak_log",
+    "minecraft:stripped_dark_oak_wood", "minecraft:stripped_jungle_log", "minecraft:stripped_jungle_wood",
+    "minecraft:stripped_mangrove_log", "minecraft:stripped_mangrove_wood", "minecraft:stripped_oak_log",
+    "minecraft:stripped_oak_wood", "minecraft:stripped_spruce_log", "minecraft:stripped_spruce_wood",
+    "minecraft:stripped_warped_hyphae", "minecraft:stripped_warped_stem", "minecraft:verdant_froglight",
+    "minecraft:warped_hyphae", "minecraft:warped_stem"
+  ]},
+  {"v240": 84, "v242": 840, "v246": 840, "blocks": ["create:controller_rail"]},
+  {"v240": 85, "v242": 850, "v246": 850, "blocks": ["create:mechanical_pump"]},
+  {"v240": 89, "v242": 890, "v246": 890, "blocks": ["create:pulley_magnet"]},
+  {"v240": 90, "v242": 900, "v246": 900, "blocks": [
+    "create:andesite_encased_shaft", "create:linear_chassis", "create:radial_chassis",
+    "create:secondary_linear_chassis", "create:small_bogey", "minecraft:amethyst_cluster",
+    "minecraft:fletching_table", "minecraft:honeycomb_block", "minecraft:packed_ice"
+  ]},
+  {"v240": 95, "v242": 950, "v246": 950, "blocks": ["minecraft:sniffer_egg"]},
+  {"v240": 100, "v242": 1000, "v246": 1000, "blocks": [
+    "minecraft:blue_ice", "minecraft:brick_slab", "minecraft:brick_wall", "minecraft:chest", "minecraft:end_stone",
+    "minecraft:end_stone_bricks", "minecraft:ender_chest", "minecraft:glowstone", "minecraft:hopper",
+    "minecraft:iron_trapdoor", "minecraft:light_weighted_pressure_plate", "minecraft:melon",
+    "minecraft:nether_brick_slab", "minecraft:nether_brick_wall", "minecraft:netherrack", "minecraft:note_block",
+    "minecraft:prismarine_slab", "minecraft:prismarine_wall", "minecraft:red_nether_brick_slab",
+    "minecraft:red_nether_brick_wall", "minecraft:soul_sand", "minecraft:soul_soil"
+  ]},
+  {"v240": 105, "v242": 1050, "v246": 1050, "blocks": [
+    "create:content_observer", "create:item_vault", "create:stockpile_switch", "create:train_door",
+    "minecraft:trapped_chest"
+  ]},
+  {"v240": 110, "v242": 1100, "v246": 1100, "blocks": [
+    "create:andesite_encased_cogwheel", "create:clutch", "create:gearshift", "create:mechanical_mixer",
+    "create:mechanical_press"
+  ]},
+  {"v240": 112.5, "v242": 1120.5, "v246": 1120.5, "blocks": ["minecraft:mud_brick_stairs"]},
+  {"v240": 112.5, "v242": 1125, "v246": 1125, "blocks": [
+    "minecraft:cut_copper_slab", "minecraft:exposed_cut_copper_slab", "minecraft:oxidized_cut_copper_slab",
+    "minecraft:waxed_cut_copper_slab", "minecraft:waxed_exposed_cut_copper_slab",
+    "minecraft:waxed_oxidized_cut_copper_slab", "minecraft:waxed_weathered_cut_copper_slab",
+    "minecraft:weathered_cut_copper_slab"
+  ]},
+  {"v240": 115, "v242": 1150, "v246": 1150, "blocks": ["create:sticker", "minecraft:dirt_path", "minecraft:wet_sponge"]},
+  {"v240": 118, "v242": 1180, "v246": 1180, "blocks": [
+    "#minecraft:nylium", "minecraft:crimson_nylium", "minecraft:warped_nylium"
+  ]},
+  {"v240": 120, "v242": 1200, "v246": 1200, "blocks": [
+    "minecraft:cobblestone_slab", "minecraft:cobblestone_wall", "minecraft:cut_red_sandstone_slab",
+    "minecraft:cut_sandstone_slab", "minecraft:mossy_cobblestone_slab", "minecraft:mossy_cobblestone_wall",
+    "minecraft:quartz_slab", "minecraft:red_sandstone_slab", "minecraft:red_sandstone_wall", "minecraft:rooted_dirt",
+    "minecraft:sandstone_slab", "minecraft:sandstone_wall", "minecraft:smooth_quartz_slab",
+    "minecraft:smooth_red_sandstone_slab", "minecraft:smooth_sandstone_slab"
+  ]},
+  {"v240": 121, "v242": 1210, "v246": 1210, "blocks": ["create:gearbox"]},
+  {"v240": 125, "v242": 1250, "v246": 1250, "blocks": [
+    "create:encased_chain_drive", "create:mechanical_piston", "create:portable_fluid_interface",
+    "create:portable_item_interface", "create:sticky_mechanical_piston", "minecraft:andesite_slab",
+    "minecraft:andesite_wall", "minecraft:daylight_detector", "minecraft:diorite_slab", "minecraft:diorite_wall",
+    "minecraft:dirt", "minecraft:farmland", "minecraft:granite_slab", "minecraft:granite_wall",
+    "minecraft:grass_block", "minecraft:mossy_stone_brick_slab", "minecraft:mossy_stone_brick_wall", "minecraft:mud",
+    "minecraft:mycelium", "minecraft:podzol", "minecraft:polished_andesite_slab", "minecraft:polished_diorite_slab",
+    "minecraft:polished_granite_slab", "minecraft:redstone_lamp", "minecraft:smooth_stone_slab",
+    "minecraft:stone_brick_slab", "minecraft:stone_brick_wall", "minecraft:stone_slab", "minecraft:tnt"
+  ]},
+  {"v240": 130, "v242": 1300, "v246": 1300, "blocks": ["create:andesite_encased_large_cogwheel"]},
+  {"v240": 135, "v242": 1350, "v246": 1350, "blocks": [
+    "minecraft:cobbled_deepslate_wall", "minecraft:deepslate_brick_wall", "minecraft:deepslate_tile_wall",
+    "minecraft:polished_deepslate_wall"
+  ]},
+  {"v240": 137.5, "v242": 1375, "v246": 1375, "blocks": [
+    "minecraft:cobbled_deepslate_slab", "minecraft:deepslate_brick_slab", "minecraft:deepslate_tile_slab",
+    "minecraft:polished_deepslate_slab"
+  ]},
+  {"v240": 145, "v242": 1450, "v246": 1450, "blocks": [
+    "create:brass_casing", "create:cart_assembler", "create:minecart_anchor", "create:rope_pulley"
+  ]},
+  {"v240": 150, "v242": 1500, "v246": 1500, "blocks": [
+    "#minecraft:sand", "create:mechanical_crafter", "create:metal_girder", "create:redstone_contact",
+    "create:sequenced_gearshift", "create:track", "create:train_casing", "minecraft:brick_stairs", "minecraft:clay",
+    "minecraft:coal_block", "minecraft:coarse_dirt", "minecraft:dark_prismarine_slab", "minecraft:gravel",
+    "minecraft:grindstone", "minecraft:mud_bricks", "minecraft:muddy_mangrove_roots",
+    "minecraft:nether_brick_stairs", "minecraft:nether_quartz_ore", "minecraft:packed_mud",
+    "minecraft:prismarine_brick_slab", "minecraft:prismarine_stairs", "minecraft:red_nether_brick_stairs"
+  ]},
+  {"v240": 155, "v242": 1550, "v246": 1550, "blocks": ["create:mechanical_bearing"]},
+  {"v240": 160, "v242": 1600, "v246": 1600, "blocks": [
+    "create:brass_encased_shaft", "create:gantry_carriage", "minecraft:enchanting_table",
+    "minecraft:suspicious_gravel", "minecraft:suspicious_sand"
+  ]},
+  {"v240": 168.75, "v242": 1687.5, "v246": 1687.5, "blocks": [
+    "minecraft:cut_copper_stairs", "minecraft:exposed_cut_copper_stairs", "minecraft:oxidized_cut_copper_stairs",
+    "minecraft:waxed_cut_copper_stairs", "minecraft:waxed_exposed_cut_copper_stairs",
+    "minecraft:waxed_oxidized_cut_copper_stairs", "minecraft:waxed_weathered_cut_copper_stairs",
+    "minecraft:weathered_cut_copper_stairs"
+  ]},
+  {"v240": 175, "v242": 1750, "v246": 1750, "blocks": [
+    "create:copper_casing", "minecraft:blackstone_slab", "minecraft:blackstone_wall",
+    "minecraft:polished_blackstone_brick_slab", "minecraft:polished_blackstone_brick_wall",
+    "minecraft:polished_blackstone_slab", "minecraft:polished_blackstone_wall"
+  ]},
+  {"v240": 180, "v242": 1800, "v246": 1800, "blocks": [
+    "create:brass_encased_cogwheel", "create:large_bogey", "minecraft:cobblestone_stairs", "minecraft:lightning_rod",
+    "minecraft:mossy_cobblestone_stairs", "minecraft:quartz_stairs", "minecraft:red_sandstone_stairs",
+    "minecraft:sandstone_stairs", "minecraft:smithing_table", "minecraft:smooth_quartz_stairs",
+    "minecraft:smooth_red_sandstone_stairs", "minecraft:smooth_sandstone_stairs", "minecraft:tuff"
+  ]},
+  {"v240": 185, "v242": 1850, "v246": 1850, "blocks": ["create:deployer"]},
+  {"v240": 187.5, "v242": 1875, "v246": 1875, "blocks": [
+    "minecraft:andesite_stairs", "minecraft:diorite_stairs", "minecraft:granite_stairs",
+    "minecraft:mossy_stone_brick_stairs", "minecraft:polished_andesite_stairs", "minecraft:polished_diorite_stairs",
+    "minecraft:polished_granite_stairs", "minecraft:stone_brick_stairs", "minecraft:stone_stairs"
+  ]},
+  {"v240": 190, "v242": 1900, "v246": 1900, "blocks": ["minecraft:pointed_dripstone"]},
+  {"v240": 195, "v242": 1950, "v246": 1950, "blocks": ["create:clockwork_bearing", "minecraft:redstone_ore"]},
+  {"v240": 196, "v242": 1960, "v246": 1960, "blocks": [
+    "s_a_b:blacklightsteelslab", "s_a_b:blacklightsteelvslab", "s_a_b:bluelightsteelslab",
+    "s_a_b:bluelightsteelvslab", "s_a_b:brownlightsteelslab", "s_a_b:brownlightsteelvslab",
+    "s_a_b:cyanlightsteelslab", "s_a_b:cyanlightsteelvslab", "s_a_b:graylightsteelslab", "s_a_b:graylightsteelvslab",
+    "s_a_b:greenlightsteelslab", "s_a_b:greenlightsteelvslab", "s_a_b:iightsteelcamodesertslab",
+    "s_a_b:iightsteelcamodesertvslab", "s_a_b:iightsteelcamoforestslab", "s_a_b:iightsteelcamoforestvslab",
+    "s_a_b:iightsteelcamojungleslab", "s_a_b:iightsteelcamojunglevslab", "s_a_b:iightsteelcamomesaslab",
+    "s_a_b:iightsteelcamomesavslab", "s_a_b:iightsteelcamoplainsslab", "s_a_b:iightsteelcamoplainsvslab",
+    "s_a_b:iightsteelcamosnowslab", "s_a_b:iightsteelcamosnowvslab", "s_a_b:iightsteelcamoswampslab",
+    "s_a_b:iightsteelcamoswampvslab", "s_a_b:iightsteelcamotaigaslab", "s_a_b:iightsteelcamotaigavslab",
+    "s_a_b:lightbluelightsteelslab", "s_a_b:lightbluelightsteelvslab", "s_a_b:lightgraylightsteelslab",
+    "s_a_b:lightgraylightsteelvslab", "s_a_b:lightsteelslab", "s_a_b:lightsteelslab_4bo",
+    "s_a_b:lightsteelslabcolored_29", "s_a_b:lightsteelslabcolored_31", "s_a_b:lightsteelslabcolored_32",
+    "s_a_b:lightsteelslabcolored_33", "s_a_b:lightsteelslabcoloredparade", "s_a_b:lightsteelslabgelb",
+    "s_a_b:lightsteelslabpanzergrau", "s_a_b:lightsteelslabrotbraun", "s_a_b:lightsteelslabshipbottom",
+    "s_a_b:lightsteelvslab", "s_a_b:lightsteelvslab_4bo", "s_a_b:lightsteelvslabcolored_29",
+    "s_a_b:lightsteelvslabcolored_31", "s_a_b:lightsteelvslabcolored_32", "s_a_b:lightsteelvslabcolored_33",
+    "s_a_b:lightsteelvslabcoloredparade", "s_a_b:lightsteelvslabgelb", "s_a_b:lightsteelvslabpanzergrau",
+    "s_a_b:lightsteelvslabrotbraun", "s_a_b:lightsteelvslabshipbottom", "s_a_b:limelightsteelslab",
+    "s_a_b:limelightsteelvslab", "s_a_b:magentalightsteelslab", "s_a_b:magentalightsteelvslab",
+    "s_a_b:orangelightsteelslab", "s_a_b:orangelightsteelvslab", "s_a_b:pinklightsteelslab",
+    "s_a_b:pinklightsteelvslab", "s_a_b:purplelightsteelslab", "s_a_b:purplelightsteelvslab",
+    "s_a_b:redlightsteelslab", "s_a_b:redlightsteelvslab", "s_a_b:whitelightsteelslab", "s_a_b:whitelightsteelvslab",
+    "s_a_b:yellowlightsteelslab", "s_a_b:yellowlightsteelvslab"
+  ]},
+  {"v240": 200, "v242": 2000, "v246": 2000, "blocks": [
+    "#minecraft:terracotta", "computercraft:speaker", "create:basin", "create:brass_encased_large_cogwheel",
+    "create:metal_girder_encased_shaft", "minecraft:black_glazed_terracotta", "minecraft:black_stained_glass",
+    "minecraft:blue_glazed_terracotta", "minecraft:blue_stained_glass", "minecraft:bone_block", "minecraft:bricks",
+    "minecraft:brown_glazed_terracotta", "minecraft:brown_stained_glass", "minecraft:chiseled_nether_bricks",
+    "minecraft:cracked_nether_bricks", "minecraft:cyan_glazed_terracotta", "minecraft:cyan_stained_glass",
+    "minecraft:glass", "minecraft:gray_glazed_terracotta", "minecraft:gray_stained_glass",
+    "minecraft:green_glazed_terracotta", "minecraft:green_stained_glass", "minecraft:light_blue_glazed_terracotta",
+    "minecraft:light_blue_stained_glass", "minecraft:light_gray_glazed_terracotta",
+    "minecraft:light_gray_stained_glass", "minecraft:lime_glazed_terracotta", "minecraft:lime_stained_glass",
+    "minecraft:magenta_glazed_terracotta", "minecraft:magenta_stained_glass", "minecraft:nether_bricks",
+    "minecraft:orange_glazed_terracotta", "minecraft:orange_stained_glass", "minecraft:pink_glazed_terracotta",
+    "minecraft:pink_stained_glass", "minecraft:prismarine", "minecraft:purple_glazed_terracotta",
+    "minecraft:purple_stained_glass", "minecraft:red_glazed_terracotta", "minecraft:red_nether_bricks",
+    "minecraft:red_stained_glass", "minecraft:respawn_anchor", "minecraft:stonecutter",
+    "minecraft:white_glazed_terracotta", "minecraft:white_stained_glass", "minecraft:yellow_glazed_terracotta",
+    "minecraft:yellow_stained_glass"
+  ]},
+  {"v240": 206.25, "v242": 2060.25, "v246": 2060.25, "blocks": ["minecraft:cobbled_deepslate_stairs"]},
+  {"v240": 206.25, "v242": 2062.5, "v246": 2062.5, "blocks": [
+    "minecraft:deepslate_brick_stairs", "minecraft:deepslate_tile_stairs", "minecraft:polished_deepslate_stairs"
+  ]},
+  {"v240": 220, "v242": 2200, "v246": 2200, "blocks": [
+    "minecraft:black_concrete_powder", "minecraft:blue_concrete_powder", "minecraft:brown_concrete_powder",
+    "minecraft:cyan_concrete_powder", "minecraft:gray_concrete_powder", "minecraft:green_concrete_powder",
+    "minecraft:light_blue_concrete_powder", "minecraft:light_gray_concrete_powder", "minecraft:lime_concrete_powder",
+    "minecraft:magenta_concrete_powder", "minecraft:orange_concrete_powder", "minecraft:pink_concrete_powder",
+    "minecraft:purple_concrete_powder", "minecraft:red_concrete_powder", "minecraft:tinted_glass",
+    "minecraft:white_concrete_powder", "minecraft:yellow_concrete_powder"
+  ]},
+  {"v240": 222.5, "v242": 2225, "v246": 2225, "blocks": ["minecraft:deepslate_redstone_ore"]},
+  {"v240": 225, "v242": 2250, "v246": 2250, "blocks": [
+    "create:blaze_burner", "create:encased_fluid_pipe", "minecraft:cut_copper", "minecraft:dark_prismarine_stairs",
+    "minecraft:exposed_cut_copper", "minecraft:nether_gold_ore", "minecraft:oxidized_cut_copper",
+    "minecraft:prismarine_brick_stairs", "minecraft:waxed_cut_copper", "minecraft:waxed_exposed_cut_copper",
+    "minecraft:waxed_oxidized_cut_copper", "minecraft:waxed_weathered_cut_copper", "minecraft:weathered_cut_copper"
+  ]},
+  {"v240": 235, "v242": 2350, "v246": 2350, "blocks": ["create:encased_fan"]},
+  {"v240": 240, "v242": 2400, "v246": 2400, "blocks": [
+    "minecraft:black_concrete", "minecraft:blue_concrete", "minecraft:brown_concrete",
+    "minecraft:chiseled_quartz_block", "minecraft:chiseled_red_sandstone", "minecraft:chiseled_sandstone",
+    "minecraft:cobblestone", "minecraft:cut_red_sandstone", "minecraft:cut_sandstone", "minecraft:cyan_concrete",
+    "minecraft:gray_concrete", "minecraft:green_concrete", "minecraft:light_blue_concrete",
+    "minecraft:light_gray_concrete", "minecraft:lime_concrete", "minecraft:magenta_concrete",
+    "minecraft:mossy_cobblestone", "minecraft:orange_concrete", "minecraft:pink_concrete",
+    "minecraft:purple_concrete", "minecraft:quartz_block", "minecraft:quartz_bricks", "minecraft:quartz_pillar",
+    "minecraft:red_concrete", "minecraft:red_sandstone", "minecraft:sandstone", "minecraft:smooth_quartz",
+    "minecraft:smooth_red_sandstone", "minecraft:smooth_sandstone", "minecraft:white_concrete",
+    "minecraft:yellow_concrete"
+  ]},
+  {"v240": 245, "v242": 2450, "v246": 2450, "blocks": ["create:chute", "minecraft:coal_ore"]},
+  {"v240": 250, "v242": 2500, "v246": 2500, "blocks": [
+    "create:smart_chute", "create:spout", "minecraft:andesite", "minecraft:chiseled_stone_bricks",
+    "minecraft:cracked_polished_blackstone_bricks", "minecraft:cracked_stone_bricks", "minecraft:diorite",
+    "minecraft:dispenser", "minecraft:dropper", "minecraft:granite", "minecraft:mossy_stone_bricks",
+    "minecraft:observer", "minecraft:piston", "minecraft:polished_andesite", "minecraft:polished_blackstone_bricks",
+    "minecraft:polished_diorite", "minecraft:polished_granite", "minecraft:sea_lantern", "minecraft:smooth_stone",
+    "minecraft:sticky_piston", "minecraft:stone", "minecraft:stone_bricks"
+  ]},
+  {"v240": 255, "v242": 2550, "v246": 2550, "blocks": ["create:windmill_bearing"]},
+  {"v240": 260, "v242": 2600, "v246": 2600, "blocks": ["minecraft:emerald_ore"]},
+  {"v240": 262.5, "v242": 2625, "v246": 2625, "blocks": [
+    "minecraft:blackstone_stairs", "minecraft:polished_blackstone_brick_stairs",
+    "minecraft:polished_blackstone_stairs"
+  ]},
+  {"v240": 265, "v242": 2650, "v246": 2650, "blocks": ["minecraft:amethyst_block", "minecraft:budding_amethyst"]},
+  {"v240": 270, "v242": 2700, "v246": 2700, "blocks": [
+    "minecraft:calcite", "minecraft:diamond_ore", "minecraft:dripstone_block", "minecraft:lapis_ore"
+  ]},
+  {"v240": 271.5, "v242": 2715, "v246": 2715, "blocks": ["minecraft:deepslate_coal_ore"]},
+  {"v240": 275, "v242": 2750, "v246": 2750, "blocks": [
+    "minecraft:chiseled_deepslate", "minecraft:cobbled_deepslate", "minecraft:cracked_deepslate_bricks",
+    "minecraft:cracked_deepslate_tiles", "minecraft:deepslate_bricks", "minecraft:deepslate_tiles",
+    "minecraft:emerald_block", "minecraft:infested_chiseled_stone_bricks", "minecraft:infested_cobblestone",
+    "minecraft:infested_cracked_stone_bricks", "minecraft:infested_mossy_stone_bricks", "minecraft:infested_stone",
+    "minecraft:infested_stone_bricks", "minecraft:lapis_block", "minecraft:polished_deepslate"
+  ]},
+  {"v240": 280, "v242": 2800, "v246": 2800, "blocks": ["minecraft:furnace", "minecraft:smoker"]},
+  {"v240": 285.5, "v242": 2855, "v246": 2855, "blocks": ["minecraft:deepslate_emerald_ore"]},
+  {"v240": 290, "v242": 2900, "v246": 2900, "blocks": ["minecraft:deepslate"]},
+  {"v240": 294, "v242": 2940, "v246": 2940, "blocks": [
+    "s_a_b:blacklightsteelstairs", "s_a_b:bluelightsteelstairs", "s_a_b:brownlightsteelstairs",
+    "s_a_b:cyanlightsteelstairs", "s_a_b:graylightsteelstairs", "s_a_b:greenlightsteelstairs",
+    "s_a_b:iightsteelcamodesertstairs", "s_a_b:iightsteelcamoforeststairs", "s_a_b:iightsteelcamojunglestairs",
+    "s_a_b:iightsteelcamomesastairs", "s_a_b:iightsteelcamoplainsstairs", "s_a_b:iightsteelcamosnowstairs",
+    "s_a_b:iightsteelcamoswampstairs", "s_a_b:iightsteelcamotaigastairs", "s_a_b:lghtsteelstairscolored_31",
+    "s_a_b:lghtsteelstairscolored_32", "s_a_b:lghtsteelstairscolored_33", "s_a_b:lightbluelightsteelstairs",
+    "s_a_b:lightgraylightsteelstairs", "s_a_b:lightsteelstairs", "s_a_b:lightsteelstairs_4bo",
+    "s_a_b:lightsteelstairscolored_29", "s_a_b:lightsteelstairsgelb", "s_a_b:lightsteelstairspanzergrau",
+    "s_a_b:lightsteelstairsrotbraun", "s_a_b:lightsteelstairsshipbottom", "s_a_b:limelightsteelstairs",
+    "s_a_b:magentalightsteelstairs", "s_a_b:orangelightsteelstairs", "s_a_b:pinklightsteelstairs",
+    "s_a_b:purplelightsteelstairs", "s_a_b:redlightsteelstairs", "s_a_b:whitelightsteelstairs",
+    "s_a_b:yellowlightsteelstairs"
+  ]},
+  {"v240": 295, "v242": 2950, "v246": 2950, "blocks": [
+    "minecraft:deepslate_diamond_ore", "minecraft:deepslate_lapis_ore"
+  ]},
+  {"v240": 300, "v242": 3000, "v246": 3000, "blocks": [
+    "create:steam_engine", "minecraft:basalt", "minecraft:blast_furnace", "minecraft:dark_prismarine",
+    "minecraft:end_portal_frame", "minecraft:magma_block", "minecraft:polished_basalt",
+    "minecraft:prismarine_bricks", "minecraft:redstone_block", "minecraft:smooth_basalt"
+  ]},
+  {"v240": 305, "v242": 3050, "v246": 3050, "blocks": ["minecraft:infested_deepslate"]},
+  {"v240": 315, "v242": 3150, "v246": 3150, "blocks": [
+    "computercraft:computer_normal", "computercraft:printer", "minecraft:ancient_debris", "minecraft:iron_ore"
+  ]},
+  {"v240": 320, "v242": 3200, "v246": 3200, "blocks": ["computercraft:monitor_normal"]},
+  {"v240": 325, "v242": 3250, "v246": 3250, "blocks": ["minecraft:copper_ore"]},
+  {"v240": 330, "v242": 3300, "v246": 3300, "blocks": ["computercraft:disk_drive", "computercraft:wired_modem_full"]},
+  {"v240": 345, "v242": 3450, "v246": 3450, "blocks": ["minecraft:deepslate_iron_ore"]},
+  {"v240": 350, "v242": 3500, "v246": 3500, "blocks": [
+    "create:weighted_ejector", "minecraft:blackstone", "minecraft:chiseled_polished_blackstone",
+    "minecraft:diamond_block", "minecraft:polished_blackstone"
+  ]},
+  {"v240": 355, "v242": 3550, "v246": 3550, "blocks": ["minecraft:deepslate_copper_ore"]},
+  {"v240": 360, "v242": 3600, "v246": 3600, "blocks": ["computercraft:turtle_normal", "minecraft:gilded_blackstone"]},
+  {"v240": 380, "v242": 3800, "v246": 3800, "blocks": ["create:rotation_speed_controller"]},
+  {"v240": 392, "v242": 3920, "v246": 3920, "blocks": [
+    "s_a_b:blacklightsteelblock", "s_a_b:bluelightsteelblock", "s_a_b:brownlightsteelblock",
+    "s_a_b:cyanlightsteelblock", "s_a_b:graylightsteelblock", "s_a_b:greenlightsteelblock",
+    "s_a_b:lightbluelightsteelblock", "s_a_b:lightgraylightsteelblock", "s_a_b:lightsteelblock",
+    "s_a_b:lightsteelblock_4bo", "s_a_b:lightsteelblockcamoplains", "s_a_b:lightsteelblockcolored_29",
+    "s_a_b:lightsteelblockcolored_31", "s_a_b:lightsteelblockcolored_32", "s_a_b:lightsteelblockcolored_33",
+    "s_a_b:lightsteelblockcoloredparade", "s_a_b:lightsteelblockgelb", "s_a_b:lightsteelblockpanzergrau",
+    "s_a_b:lightsteelblockrotbraun", "s_a_b:lightsteelblockshipbottom", "s_a_b:lightsteelcamodesert",
+    "s_a_b:lightsteelcamoforest", "s_a_b:lightsteelcamojungle", "s_a_b:lightsteelcamomesa",
+    "s_a_b:lightsteelcamosnow", "s_a_b:lightsteelcamoswamp", "s_a_b:lightsteelcamotaiga", "s_a_b:lightwl_29",
+    "s_a_b:lightwl_31", "s_a_b:lightwl_32", "s_a_b:lightwl_33", "s_a_b:lightwlblack", "s_a_b:lightwlgray",
+    "s_a_b:limelightsteelblock", "s_a_b:magentalightsteelblock", "s_a_b:orangelightsteelblock",
+    "s_a_b:pinklightsteelblock", "s_a_b:purplelightsteelblock", "s_a_b:redlightsteelblock",
+    "s_a_b:whitelightsteelblock", "s_a_b:yellowlightsteelblock"
+  ]},
+  {"v240": 400, "v242": 4000, "v246": 4000, "blocks": [
+    "create:millstone", "minecraft:beacon", "minecraft:reinforced_deepslate"
+  ]},
+  {"v240": 430, "v242": 4300, "v246": 4300, "blocks": ["create:zinc_ore"]},
+  {"v240": 437.5, "v242": 4375, "v246": 4375, "blocks": ["create:water_wheel"]},
+  {"v240": 445, "v242": 4450, "v246": 4450, "blocks": ["minecraft:gold_ore", "minecraft:lodestone"]},
+  {"v240": 450, "v242": 4500, "v246": 4500, "blocks": ["create:deepslate_zinc_ore"]},
+  {"v240": 470, "v242": 4700, "v246": 4700, "blocks": ["minecraft:deepslate_gold_ore"]},
+  {"v240": 500, "v242": 5000, "v246": 5000, "blocks": [
+    "create:creative_fluid_tank", "create:crushing_wheel", "create:fluid_tank", "minecraft:crying_obsidian",
+    "minecraft:dragon_egg", "minecraft:obsidian"
+  ]},
+  {"v240": 540, "v242": 5400, "v246": 5400, "blocks": ["minecraft:cauldron"]},
+  {"v240": 588, "v242": 5880, "v246": 5880, "blocks": [
+    "s_a_b:blacksteelslab", "s_a_b:blacksteelvslab", "s_a_b:bluesteelslab", "s_a_b:bluesteelvslab",
+    "s_a_b:brownsteelslab", "s_a_b:brownsteelvslab", "s_a_b:cyansteelslab", "s_a_b:cyansteelvslab",
+    "s_a_b:graysteelslab", "s_a_b:graysteelvslab", "s_a_b:greensteelslab", "s_a_b:greensteelvslab",
+    "s_a_b:lightbluesteelslab", "s_a_b:lightbluesteelvslab", "s_a_b:lightgraysteelslab", "s_a_b:lightgraysteelvslab",
+    "s_a_b:limesteelslab", "s_a_b:limesteelvslab", "s_a_b:magentasteelslab", "s_a_b:magentasteelvslab",
+    "s_a_b:orangesteelslab", "s_a_b:orangesteelvslab", "s_a_b:pinksteelslab", "s_a_b:pinksteelvslab",
+    "s_a_b:purplesteelslab", "s_a_b:purplesteelvslab", "s_a_b:redsteelslab", "s_a_b:redsteelvslab",
+    "s_a_b:steelcamodesertslab", "s_a_b:steelcamodesertvslab", "s_a_b:steelcamoforestslab",
+    "s_a_b:steelcamoforestvslab", "s_a_b:steelcamojungleslab", "s_a_b:steelcamojunglevslab",
+    "s_a_b:steelcamomesaslab", "s_a_b:steelcamomesavslab", "s_a_b:steelcamoplainsslab", "s_a_b:steelcamoplainsvslab",
+    "s_a_b:steelcamosnowslab", "s_a_b:steelcamosnowvslab", "s_a_b:steelcamoswampslab", "s_a_b:steelcamoswampvslab",
+    "s_a_b:steelcamotaigaslab", "s_a_b:steelcamotaigavslab", "s_a_b:steelslab", "s_a_b:steelslab_4bo",
+    "s_a_b:steelslabcolored_29", "s_a_b:steelslabcolored_31", "s_a_b:steelslabcolored_32",
+    "s_a_b:steelslabcolored_33", "s_a_b:steelslabcoloredparade", "s_a_b:steelslabgelb", "s_a_b:steelslabpanzergrau",
+    "s_a_b:steelslabrotbraun", "s_a_b:steelslabshipbottom", "s_a_b:steelvslab", "s_a_b:steelvslab_4bo",
+    "s_a_b:steelvslabcolored_29", "s_a_b:steelvslabcolored_31", "s_a_b:steelvslabcolored_32",
+    "s_a_b:steelvslabcolored_33", "s_a_b:steelvslabcoloredparade", "s_a_b:steelvslabgelb",
+    "s_a_b:steelvslabpanzergrau", "s_a_b:steelvslabrotbraun", "s_a_b:steelvslabshipbottom", "s_a_b:whitesteelslab",
+    "s_a_b:whitesteelvslab", "s_a_b:yellowsteelslab", "s_a_b:yellowsteelvslab"
+  ]},
+  {"v240": 590, "v242": 5900, "v246": 5900, "blocks": ["minecraft:water_cauldron"]},
+  {"v240": 624, "v242": 6240, "v246": 6240, "blocks": ["s_a_b:sandbag"]},
+  {"v240": 700, "v242": 7000, "v246": 7000, "blocks": ["#minecraft:anvil"]},
+  {"v240": 715, "v242": 7150, "v246": 7150, "blocks": ["create:raw_zinc_block", "create:zinc_block"]},
+  {"v240": 785, "v242": 7850, "v246": 7850, "blocks": [
+    "create:flywheel", "minecraft:iron_block", "minecraft:raw_iron_block"
+  ]},
+  {"v240": 860, "v242": 8600, "v246": 8600, "blocks": ["create:brass_block"]},
+  {"v240": 882, "v242": 8820, "v246": 8820, "blocks": [
+    "s_a_b:blacksteelstairs", "s_a_b:bluesteelstairs", "s_a_b:brownsteelstairs", "s_a_b:cyansteelstairs",
+    "s_a_b:graysteelstairs", "s_a_b:greensteelstairs", "s_a_b:lightbluesteelstairs", "s_a_b:lightgraysteelstairs",
+    "s_a_b:limesteelstairs", "s_a_b:magentasteelstairs", "s_a_b:orangesteelstairs", "s_a_b:pinksteelstairs",
+    "s_a_b:purplesteelstairs", "s_a_b:redsteelstairs", "s_a_b:steelarmorstairs", "s_a_b:steelcamodesertstairs",
+    "s_a_b:steelcamoforeststairs", "s_a_b:steelcamojunglestairs", "s_a_b:steelcamomesastairs",
+    "s_a_b:steelcamoplainsstairs", "s_a_b:steelcamosnowstairs", "s_a_b:steelcamoswampstairs",
+    "s_a_b:steelcamotaigastairs", "s_a_b:steelstairs_4bo", "s_a_b:steelstairscolored_29",
+    "s_a_b:steelstairscolored_31", "s_a_b:steelstairscolored_32", "s_a_b:steelstairscolored_33",
+    "s_a_b:steelstairscoloredparade", "s_a_b:steelstairsgelb", "s_a_b:steelstairspanzergrau",
+    "s_a_b:steelstairsrotbraun", "s_a_b:steelstairsshipbottom", "s_a_b:whitesteelstairs", "s_a_b:yellowsteelstairs"
+  ]},
+  {"v240": 900, "v242": 9000, "v246": 9000, "blocks": [
+    "minecraft:copper_block", "minecraft:exposed_copper", "minecraft:oxidized_copper", "minecraft:raw_copper_block",
+    "minecraft:waxed_copper_block", "minecraft:waxed_exposed_copper", "minecraft:waxed_oxidized_copper",
+    "minecraft:waxed_weathered_copper", "minecraft:weathered_copper"
+  ]},
+  {"v240": 1176, "v242": 11760, "v246": 11760, "blocks": [
+    "s_a_b:blacksteelblock", "s_a_b:bluesteelblock", "s_a_b:brownsteelblock", "s_a_b:cyansteelblock",
+    "s_a_b:graysteelblock", "s_a_b:greensteelblock", "s_a_b:lightbluesteelblock", "s_a_b:lightgraysteelblock",
+    "s_a_b:limesteelblock", "s_a_b:magentasteelblock", "s_a_b:orangesteelblock", "s_a_b:pinksteelblock",
+    "s_a_b:purplesteelblock", "s_a_b:redsteelblock", "s_a_b:steelblock", "s_a_b:steelblock_4bo",
+    "s_a_b:steelblockcamodesert", "s_a_b:steelblockcamoforest", "s_a_b:steelblockcamojungle",
+    "s_a_b:steelblockcamomesa", "s_a_b:steelblockcamoplains", "s_a_b:steelblockcamosnow",
+    "s_a_b:steelblockcamoswamp", "s_a_b:steelblockcamotaiga", "s_a_b:steelblockcolored_29",
+    "s_a_b:steelblockcolored_31", "s_a_b:steelblockcolored_32", "s_a_b:steelblockcolored_33",
+    "s_a_b:steelblockcoloredparade", "s_a_b:steelblockgelb", "s_a_b:steelblockpanzergrau",
+    "s_a_b:steelblockrotbraun", "s_a_b:steelblockshipbottom", "s_a_b:steelwl", "s_a_b:steelwl_29",
+    "s_a_b:steelwl_31", "s_a_b:steelwl_32", "s_a_b:steelwl_33", "s_a_b:steelwlblack", "s_a_b:steelwlgray",
+    "s_a_b:whitesteelblock", "s_a_b:yellowsteelblock"
+  ]},
+  {"v240": 1525, "v242": 15250, "v246": 15250, "blocks": [
+    "computercraft:monitor_advanced", "computercraft:wireless_modem_advanced"
+  ]},
+  {"v240": 1535, "v242": 15350, "v246": 15350, "blocks": ["computercraft:computer_advanced"]},
+  {"v240": 1575, "v242": 15750, "v246": 15750, "blocks": ["computercraft:turtle_advanced"]},
+  {"v240": 1930, "v242": 19300, "v246": 19300, "blocks": ["minecraft:gold_block", "minecraft:raw_gold_block"]},
+  {"v240": 2744, "v242": 27440, "v246": 27440, "blocks": [
+    "s_a_b:blackdoublesteelblock", "s_a_b:bluedoublesteelblock", "s_a_b:browndoublesteelblock",
+    "s_a_b:cyandoublesteelblock", "s_a_b:doublesteelblock", "s_a_b:doublesteelblock_4bo",
+    "s_a_b:doublesteelblockcamodesert", "s_a_b:doublesteelblockcamoforest", "s_a_b:doublesteelblockcamojungle",
+    "s_a_b:doublesteelblockcamomesa", "s_a_b:doublesteelblockcamoplains", "s_a_b:doublesteelblockcamosnow",
+    "s_a_b:doublesteelblockcamoswamp", "s_a_b:doublesteelblockcamotaiga", "s_a_b:doublesteelblockcolored_29",
+    "s_a_b:doublesteelblockcolored_31", "s_a_b:doublesteelblockcolored_32", "s_a_b:doublesteelblockcolored_33",
+    "s_a_b:doublesteelblockcoloredparade", "s_a_b:doublesteelblockgelb", "s_a_b:doublesteelblockpanzergrau",
+    "s_a_b:doublesteelblockrotbraun", "s_a_b:doublesteelblockshipbottom", "s_a_b:graydoublesteelblock",
+    "s_a_b:greendoublesteelblock", "s_a_b:lightbluedoublesteelblock", "s_a_b:lightgraydoublesteelblock",
+    "s_a_b:limedoublesteelblock", "s_a_b:magentadoublesteelblock", "s_a_b:orangedoublesteelblock",
+    "s_a_b:pinkdoublesteelblock", "s_a_b:purpledoublesteelblock", "s_a_b:reddoublesteelblock",
+    "s_a_b:whitedoublesteelblock", "s_a_b:yellowdoublesteelblock"
+  ]},
+  {"v240": 3000, "v242": 3000, "v246": 3000, "blocks": ["minecraft:bedrock"]},
+  {"v240": 3234, "v242": 32340, "v246": 32340, "blocks": ["s_a_b:lghtsteelstairscoloredparade"]},
+  {"v240": 3920, "v242": 3920, "v246": 3920, "blocks": [
+    "mffs:biometric_identifier", "mffs:coercion_deriver", "mffs:forton_capacitor", "mffs:interdiction_matrix",
+    "mffs:projector"
+  ]},
+  {"v240": 4312, "v242": 43120, "v246": 43120, "blocks": [
+    "s_a_b:armorwl", "s_a_b:armorwl_29", "s_a_b:armorwl_31", "s_a_b:armorwl_32", "s_a_b:armorwl_33",
+    "s_a_b:armorwlblack", "s_a_b:armorwlgray", "s_a_b:blackhardsteelblock", "s_a_b:bluehardsteelblock",
+    "s_a_b:brownhardsteelblock", "s_a_b:cyanhardsteelblock", "s_a_b:grayhardsteelblock", "s_a_b:greenhardsteelblock",
+    "s_a_b:hardsteelblock", "s_a_b:hardsteelblock_4bo", "s_a_b:hardsteelblockcamodesert",
+    "s_a_b:hardsteelblockcamoforest", "s_a_b:hardsteelblockcamojungle", "s_a_b:hardsteelblockcamomesa",
+    "s_a_b:hardsteelblockcamoplains", "s_a_b:hardsteelblockcamosnow", "s_a_b:hardsteelblockcamoswamp",
+    "s_a_b:hardsteelblockcamotaiga", "s_a_b:hardsteelblockcolored_29", "s_a_b:hardsteelblockcolored_31",
+    "s_a_b:hardsteelblockcolored_32", "s_a_b:hardsteelblockcolored_33", "s_a_b:hardsteelblockcoloredparade",
+    "s_a_b:hardsteelblockgelb", "s_a_b:hardsteelblockpanzergrau", "s_a_b:hardsteelblockrotbraun",
+    "s_a_b:hardsteelblockshipbottom", "s_a_b:lightbluehardsteelblock", "s_a_b:lightgrayhardsteelblock",
+    "s_a_b:limehardsteelblock", "s_a_b:magentahardsteelblock", "s_a_b:orangehardsteelblock",
+    "s_a_b:pinkhardsteelblock", "s_a_b:purplehardsteelblock", "s_a_b:redhardsteelblock", "s_a_b:whitehardsteelblock",
+    "s_a_b:yellowhardsteelblock"
+  ]},
+  {"v240": 8968, "v242": 89680, "v246": 89680, "blocks": ["minecraft:netherite_block"]}
+]

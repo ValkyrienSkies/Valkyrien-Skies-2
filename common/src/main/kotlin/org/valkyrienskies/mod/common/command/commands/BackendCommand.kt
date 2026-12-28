@@ -12,12 +12,14 @@ import org.valkyrienskies.core.impl.api_impl.config.ConfigPhysicsBackendType
 import org.valkyrienskies.core.impl.config.VSCoreConfig
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.vsPipeline
 
 object BackendCommand {
     private const val LOD_CURRENT_MESSAGE = "command.valkyrienskies.lod.current"
     private const val LOD_SET_MESSAGE = "command.valkyrienskies.lod.set"
     private const val BACKEND_CURRENT_MESSAGE = "command.valkyrienskies.backend.current"
     private const val BACKEND_SET_MESSAGE = "command.valkyrienskies.backend.set"
+    private const val BACKEND_EOL_MESSAGE = "command.valkyrienskies.backend.eol"
     private const val LOD_DISABLED_MESSAGE = "command.valkyrienskies.lod.disabled"
 
     fun register(vs: LiteralArgumentBuilder<CommandSourceStack>) {
@@ -26,51 +28,29 @@ object BackendCommand {
             .then(literal("engine")
                 .then(literal("krunch")
                     .executes {
-                        VSCoreConfig.SERVER.physics.physicsBackend = ConfigPhysicsBackendType.KRUNCH_CLASSIC
-                        (VSConfigUpdater.forgeConfigValuesMap.get("physicsBackend") as ForgeConfigSpec.ConfigValue<String>).set(ConfigPhysicsBackendType.KRUNCH_CLASSIC.name)
-
-                        it.source.sendSuccess(
-                            {
-                                translatable(BACKEND_SET_MESSAGE, VSCoreConfig.SERVER.physics.physicsBackend.name)
-                            }, true
-                        )
-
-                        1
+                        setBackend(it.source, ConfigPhysicsBackendType.KRUNCH_CLASSIC)
                     }
                 ).then(literal("DEFAULT")
                     .executes {
-                        VSCoreConfig.SERVER.physics.physicsBackend = ConfigPhysicsBackendType.KRUNCH_CLASSIC
-                        (VSConfigUpdater.forgeConfigValuesMap.get("physicsBackend") as ForgeConfigSpec.ConfigValue<String>).set(ConfigPhysicsBackendType.KRUNCH_CLASSIC.name)
-
-                        it.source.sendSuccess(
-                            {
-                                translatable(BACKEND_SET_MESSAGE, VSCoreConfig.SERVER.physics.physicsBackend.name)
-                            }, true
-                        )
-
-                        1
+                        setBackend(it.source, ConfigPhysicsBackendType.KRUNCH_CLASSIC)
                     }
                 ).then(literal("physx")
                     .executes {
-                        VSCoreConfig.SERVER.physics.physicsBackend = ConfigPhysicsBackendType.KRUNCH_PHYSX
-                        (VSConfigUpdater.forgeConfigValuesMap.get("physicsBackend") as ForgeConfigSpec.ConfigValue<String>).set(ConfigPhysicsBackendType.KRUNCH_PHYSX.name)
-
-                        it.source.sendSuccess(
-                            {
-                                translatable(BACKEND_SET_MESSAGE, VSCoreConfig.SERVER.physics.physicsBackend.name)
-                            }, true
-                        )
-
-                        1
+                        setBackend(it.source, ConfigPhysicsBackendType.KRUNCH_PHYSX)
+                    }
+                ).then(literal("konstant")
+                    .executes {
+                        setBackend(it.source, ConfigPhysicsBackendType.KRUNCH_KONSTANT)
+                    }
+                ).then(literal("vox3d")
+                    .executes {
+                        setBackend(it.source, ConfigPhysicsBackendType.KRUNCH_VOX3D)
                     }
                 ).then(literal("jolt")
                     .executes {
-                        VSCoreConfig.SERVER.physics.physicsBackend = ConfigPhysicsBackendType.KRUNCH_JOLT
-                        (VSConfigUpdater.forgeConfigValuesMap.get("physicsBackend") as ForgeConfigSpec.ConfigValue<String>).set(ConfigPhysicsBackendType.KRUNCH_JOLT.name)
-
                         it.source.sendSuccess(
                             {
-                                translatable(BACKEND_SET_MESSAGE, VSCoreConfig.SERVER.physics.physicsBackend.name)
+                                translatable(BACKEND_EOL_MESSAGE, "Jolt")
                             }, true
                         )
 
@@ -127,5 +107,32 @@ object BackendCommand {
                 }
             )
         )
+    }
+
+    internal fun canSwitch(source: CommandSourceStack, backend: ConfigPhysicsBackendType): Boolean {
+        if (!source.hasPermission(VSGameConfig.SERVER.Commands.changeBackendCommandPerms)) {
+            source.sendFailure(translatable("command.valkyrienskies.backend.permission"))
+            return false
+        }
+        val blocker = source.server.vsPipeline.backendSwitchBlocker(backend)
+        if (blocker != null) {
+            source.sendFailure(translatable("command.valkyrienskies.backend.blocked.${blocker.name.lowercase()}", backend.name))
+            return false
+        }
+        return true
+    }
+
+    private fun setBackend(source: CommandSourceStack, backend: ConfigPhysicsBackendType): Int {
+        if (!canSwitch(source, backend)) return 0
+        VSCoreConfig.SERVER.physics.physicsBackend = backend
+        (VSConfigUpdater.forgeConfigValuesMap["physicsBackend"] as ForgeConfigSpec.ConfigValue<ConfigPhysicsBackendType>).set(backend)
+
+        source.sendSuccess(
+            {
+                translatable(BACKEND_SET_MESSAGE, VSCoreConfig.SERVER.physics.physicsBackend.name)
+            }, true
+        )
+
+        return 1
     }
 }

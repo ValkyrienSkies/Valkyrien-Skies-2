@@ -2,10 +2,13 @@ package org.valkyrienskies.mod.mixin.client.world;
 
 import static org.valkyrienskies.mod.common.BlockStateInfo.isSortedRegistryInitialized;
 import static org.valkyrienskies.mod.common.ValkyrienSkiesMod.getApi;
+import static org.valkyrienskies.mod.common.ValkyrienSkiesMod.getPlatformUtils;
 import static org.valkyrienskies.mod.common.ValkyrienSkiesMod.getVsCore;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
@@ -22,9 +25,11 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.lighting.ChunkSkyLightSources;
 import net.minecraft.world.level.lighting.LevelLightEngine;
+import net.minecraft.world.level.lighting.SkyLightEngine;
 import org.joml.Vector3i;
-import org.joml.Vector3ic;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -34,19 +39,26 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.valkyrienskies.core.api.ships.ClientShip;
-import org.valkyrienskies.core.api.ships.properties.ChunkClaim;
 import org.valkyrienskies.core.internal.world.VsiClientShipWorld;
 import org.valkyrienskies.core.internal.world.chunks.VsiTerrainUpdate;
+import org.valkyrienskies.mod.client.ShipChunkUnloadQueue;
+import org.valkyrienskies.mod.client.ShipParticleShelter;
+import org.valkyrienskies.mod.common.assembly.SeamlessChunksManager;
 import org.valkyrienskies.mod.common.VS2ChunkAllocator;
 import org.valkyrienskies.mod.common.VSGameUtilsKt;
 import org.valkyrienskies.mod.common.config.VSGameConfig;
-import org.valkyrienskies.mod.compat.SodiumCompat;
+import org.valkyrienskies.mod.common.render.batched.ShipBatchRenderer;
+import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
+import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.compat.VSRenderer;
+import org.valkyrienskies.mod.compat.sodium.SodiumCompat;
 import org.valkyrienskies.mod.mixin.ValkyrienCommonMixinConfigPlugin;
 import org.valkyrienskies.mod.mixin.accessors.client.multiplayer.ClientLevelAccessor;
 import org.valkyrienskies.mod.mixin.accessors.client.render.LevelRendererAccessor;
+import org.valkyrienskies.mod.mixin.world.level.lighting.LightEngineStorageAccessor;
 import org.valkyrienskies.mod.mixinducks.client.render.IVSViewAreaMethods;
 import org.valkyrienskies.mod.mixinducks.client.world.ClientChunkCacheDuck;
+import org.valkyrienskies.mod.mixinducks.client.world.SkyLightStorageDuck;
 import org.valkyrienskies.mod.mixinducks.mod_compat.vanilla_renderer.LevelRendererDuck;
 import org.valkyrienskies.mod.util.ClientConnectivityUpdateQueue;
 
@@ -76,9 +88,40 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
     @Unique
     private final Long2ObjectMap<LevelChunk> emptyShipChunks = new Long2ObjectOpenHashMap<>();
 
+    @Unique
+    private final LongSet vs$litOnce = new LongOpenHashSet();
+
+    @Unique
+    private final ShipChunkUnloadQueue vs$unloads = new ShipChunkUnloadQueue();
+
     @Override
     public Long2ObjectMap<LevelChunk> vs$getShipChunks() {
         return this.shipChunks;
+    }
+
+    /**
+     * Notify the VS sodium light storage when the world's light engine reports a
+     * section update. Without this hook, freshly placed torches / sky changes
+     * near an already-tracked ship section are never reflected in the GPU light
+     * buffer used by the ship shader.
+     */
+    @Inject(method = "onLightUpdate", at = @At("HEAD"))
+    private void vs_sodium$onLightUpdate(LightLayer layer, SectionPos pos, CallbackInfo ci) {
+        VsDynamicLight.invalidateLightSection(pos.asLong());
+        // Batched ships bake light into their meshes. A light change can spread up to 15 blocks
+        // from the block that caused it, so rebuild every section whose light changed, plus its
+        // neighbors (their smooth lighting samples across the section edge), like vanilla's
+        // setSectionDirtyWithNeighbors. On Sodium nothing else forwards these updates.
+        if (VSGameUtilsKt.getShipManagingPos(this.level, pos.getX(), pos.getZ()) instanceof final ClientShip ship
+            && ShipBatchRenderer.meshesShip(this.level, ship)) {
+            for (int x = pos.getX() - 1; x <= pos.getX() + 1; x++) {
+                for (int y = pos.getY() - 1; y <= pos.getY() + 1; y++) {
+                    for (int z = pos.getZ() - 1; z <= pos.getZ() + 1; z++) {
+                        ShipBatchRenderer.INSTANCE.markSectionLightDirty(ship.getId(), x, y, z);
+                    }
+                }
+            }
+        }
     }
 
     @Inject(method = "replaceWithPacketData", at = @At("HEAD"), cancellable = true)
@@ -90,6 +133,7 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         final Consumer<BlockEntityTagOutput> consumer,
         final CallbackInfoReturnable<LevelChunk> cir
     ) {
+        VsDynamicLight.invalidateLightingRevision();
         if (!VS2ChunkAllocator.INSTANCE.isChunkInShipyardCompanion(x, z)) {
             return;
         }
@@ -98,7 +142,9 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         }
         final ChunkPos pos = new ChunkPos(x, z);
         final long chunkPosLong = pos.toLong();
+        this.vs$unloads.track(x, z);
         final LevelChunk oldChunk = this.shipChunks.get(chunkPosLong);
+        this.vs$litOnce.remove(chunkPosLong);
         // When real data arrives from server, remove the empty placeholder from VS cache
         final LevelChunk oldEmptyChunk = this.emptyShipChunks.remove(chunkPosLong);
         final LevelChunk worldChunk;
@@ -114,36 +160,39 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
             ((ClientChunkCacheDuck.StorageDuck) ((Object) (this.storage))).vs$incChunkCount();
         }
 
+        final boolean connectivityEnabled = VSGameConfig.CLIENT.getConnectivity().getEnableClientConnectivity();
         boolean shouldDefer = !isSortedRegistryInitialized();
-        if (shouldDefer) {
-            ClientConnectivityUpdateQueue.queueChunkForInitialization(pos, shouldForce);
-        } else {
-            final VsiClientShipWorld clientShipWorld = VSGameUtilsKt.getShipObjectWorld(level);
-            if (clientShipWorld != null && VSGameConfig.CLIENT.getConnectivity().getEnableClientConnectivity()) {
-                final LevelChunkSection[] chunkSections = worldChunk.getSections();
-                final ArrayList<VsiTerrainUpdate> voxelShapeUpdates = new ArrayList<>(chunkSections.length);
-                for (int i = 0; i < chunkSections.length; i++) {
-                    final LevelChunkSection chunkSection = chunkSections[i];
-                    final int sectionY = worldChunk.getSectionYFromSectionIndex(i);
-                    voxelShapeUpdates.add(
-                        chunkSection != null && !chunkSection.hasOnlyAir()
-                            ? VSGameUtilsKt.toDenseVoxelUpdate(chunkSection, new Vector3i(pos.x, sectionY, pos.z))
-                            : getVsCore().newEmptyVoxelShapeUpdate(pos.x, sectionY, pos.z, true)
-                    );
-                }
-                final String dimensionId = getApi().getDimensionId(level);
-                if (shouldForce) {
-                    for (VsiTerrainUpdate update : voxelShapeUpdates) {
-                        clientShipWorld.forceUpdateConnectivityChunk(
-                            dimensionId,
-                            update.getChunkX(),
-                            update.getChunkY(),
-                            update.getChunkZ(),
-                            update
+        if (connectivityEnabled) {
+            if (shouldDefer) {
+                ClientConnectivityUpdateQueue.queueChunkForInitialization(pos, shouldForce);
+            } else {
+                final VsiClientShipWorld clientShipWorld = VSGameUtilsKt.getShipObjectWorld(level);
+                if (clientShipWorld != null) {
+                    final LevelChunkSection[] chunkSections = worldChunk.getSections();
+                    final ArrayList<VsiTerrainUpdate> voxelShapeUpdates = new ArrayList<>(chunkSections.length);
+                    for (int i = 0; i < chunkSections.length; i++) {
+                        final LevelChunkSection chunkSection = chunkSections[i];
+                        final int sectionY = worldChunk.getSectionYFromSectionIndex(i);
+                        voxelShapeUpdates.add(
+                            chunkSection != null && !chunkSection.hasOnlyAir()
+                                ? VSGameUtilsKt.toDenseVoxelUpdate(chunkSection, new Vector3i(pos.x, sectionY, pos.z))
+                                : getVsCore().newEmptyVoxelShapeUpdate(pos.x, sectionY, pos.z, true)
                         );
                     }
-                } else {
-                    clientShipWorld.addTerrainUpdates(dimensionId, voxelShapeUpdates);
+                    final String dimensionId = getApi().getDimensionId(level);
+                    if (shouldForce) {
+                        for (VsiTerrainUpdate update : voxelShapeUpdates) {
+                            clientShipWorld.forceUpdateConnectivityChunk(
+                                dimensionId,
+                                update.getChunkX(),
+                                update.getChunkY(),
+                                update.getChunkZ(),
+                                update
+                            );
+                        }
+                    } else {
+                        clientShipWorld.addTerrainUpdates(dimensionId, voxelShapeUpdates);
+                    }
                 }
             }
         }
@@ -157,9 +206,13 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         // below, they recompile with correct light data. Without this, there's a race
         // condition (~5% on Fabric) where render chunks compile before light is ready.
         // Loop because cascading propagation may queue additional work.
-        while (this.level.getLightEngine().runLightUpdates() > 0) {
-            // keep flushing
+        final SeamlessChunksManager manager = SeamlessChunksManager.get();
+        if (manager == null || !manager.inBulkDrain) {
+            while (this.level.getLightEngine().runLightUpdates() > 0) {
+                // keep flushing
+            }
         }
+        this.vs$markLitOnce(x, z);
 
         // Mark render chunks dirty AFTER relighting so they recompile with correct
         // light data. Include neighbors — light propagates across chunk boundaries.
@@ -179,34 +232,100 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         }
 
         this.level.onChunkLoaded(pos);
+        getPlatformUtils().onClientChunkLoad(worldChunk);
+        final ClientShip loadedShip = VSGameUtilsKt.getLoadedShipManagingPos(this.level, x, z);
+        if (loadedShip != null) {
+            VsDynamicLight.invalidateShipEmitters(loadedShip.getId());
+            ShipParticleShelter.invalidate(loadedShip.getId());
+            FluidOcclusionRenderer.invalidateHull(loadedShip.getId());
+        }
         if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() == VSRenderer.SODIUM) {
             // getVSRenderer() only returns SODIUM if the mod is installed.
             // Methods of SodiumCompat check if Sodium is present but calling them
             // is not safe anyway as the class references Sodium classes so the game
             // crashes with NoClassDefFoundError.
             SodiumCompat.onChunkAdded(this.level, x, z);
+        } else if (loadedShip != null && ShipBatchRenderer.meshesShip(this.level, loadedShip)) {
+            for (int sy = level.getMinSection(); sy < level.getMaxSection(); sy++) {
+                ShipBatchRenderer.INSTANCE.markSectionDirty(loadedShip.getId(), x, sy, z);
+            }
         }
         cir.setReturnValue(worldChunk);
     }
 
+    @Inject(method = "drop", at = @At("HEAD"))
+    private void vs$invalidateWorldLightOnChunkDrop(final int x, final int z, final CallbackInfo ci) {
+        VsDynamicLight.invalidateLightingRevision();
+    }
+
+    @Inject(method = "updateViewCenter", at = @At("HEAD"))
+    private void vs$invalidateWorldLightOnViewCenter(final int x, final int z, final CallbackInfo ci) {
+        VsDynamicLight.invalidateLightingRevision();
+    }
+
+    @Inject(method = "updateViewRadius", at = @At("HEAD"))
+    private void vs$invalidateWorldLightOnViewRadius(final int radius, final CallbackInfo ci) {
+        VsDynamicLight.invalidateLightingRevision();
+    }
+
     @Override
     public void vs$removeShip(final ClientShip ship) {
-        final ChunkClaim chunks = ship.getChunkClaim();
-        for (int x = chunks.getXStart(); x <= chunks.getXEnd(); x++) {
-            for (int z = chunks.getZStart(); z <= chunks.getZEnd(); z++) {
-                this.removeShipChunk(x, z);
+        VsDynamicLight.invalidateShipEmitters(ship.getId());
+        this.vs$unloads.unload(ship.getChunkClaim().toLong());
+    }
+
+    @Inject(method = "tick", at = @At("HEAD"))
+    private void vs$unloadDepartedShipChunks(final CallbackInfo ci) {
+        vs$drainShipChunkUnloadQueue();
+    }
+
+    @Override
+    public void vs$drainShipChunkUnloadQueue() {
+        if (this.vs$unloads.isEmpty()) {
+            return;
+        }
+
+        final VsiClientShipWorld clientShipWorld = VSGameUtilsKt.getShipObjectWorld(level);
+        final boolean updateConnectivity =
+            clientShipWorld != null && VSGameConfig.CLIENT.getConnectivity().getEnableClientConnectivity();
+        final ArrayList<VsiTerrainUpdate> voxelShapeUpdates = updateConnectivity ? new ArrayList<>() : null;
+
+        final int maxRemovedChunks =
+            Math.max(1, Math.min(1024, VSGameConfig.CLIENT.getPerformance().getShipChunkUnloadBatchSize()));
+        for (int i = 0; i < maxRemovedChunks && !this.vs$unloads.isEmpty(); i++) {
+            final long chunkPos = this.vs$unloads.removeFirst();
+            final int chunkX = ChunkPos.getX(chunkPos);
+            final int chunkZ = ChunkPos.getZ(chunkPos);
+            if (VSGameUtilsKt.getLoadedShipManagingPos(this.level, chunkX, chunkZ) != null) {
+                this.vs$unloads.track(chunkX, chunkZ);
+                continue;
             }
+            final LevelChunk removedChunk = this.removeShipChunk(chunkX, chunkZ);
+            if (removedChunk == null) {
+                continue;
+            }
+            if (voxelShapeUpdates != null) {
+                for (int sectionY = removedChunk.getMinSection(); sectionY < removedChunk.getMaxSection(); sectionY++) {
+                    voxelShapeUpdates.add(getVsCore().newDeleteTerrainUpdate(chunkX, sectionY, chunkZ));
+                }
+            }
+        }
+
+        if (voxelShapeUpdates != null && !voxelShapeUpdates.isEmpty()) {
+            clientShipWorld.addTerrainUpdates(getApi().getDimensionId(level), voxelShapeUpdates);
         }
     }
 
     @Unique
-    private void removeShipChunk(final int chunkX, final int chunkZ) {
+    private LevelChunk removeShipChunk(final int chunkX, final int chunkZ) {
         final LevelChunk chunk = this.shipChunks.remove(ChunkPos.asLong(chunkX, chunkZ));
         this.emptyShipChunks.remove(ChunkPos.asLong(chunkX, chunkZ));
+        this.vs$litOnce.remove(ChunkPos.asLong(chunkX, chunkZ));
         if (chunk == null) {
-            return;
+            return null;
         }
         ((ClientChunkCacheDuck.StorageDuck) ((Object) (this.storage))).vs$decChunkCount();
+        getPlatformUtils().onClientChunkUnload(chunk);
         this.level.unload(chunk);
         if (ValkyrienCommonMixinConfigPlugin.getVSRenderer() != VSRenderer.SODIUM) {
             ((IVSViewAreaMethods) ((LevelRendererAccessor) ((ClientLevelAccessor) level).getLevelRenderer()).getViewArea())
@@ -214,14 +333,7 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         } else {
             SodiumCompat.onChunkRemoved(this.level, chunkX, chunkZ);
         }
-        VsiClientShipWorld clientShipWorld = VSGameUtilsKt.getShipObjectWorld(level);
-        if (clientShipWorld != null && VSGameConfig.CLIENT.getConnectivity().getEnableClientConnectivity()) {
-            ArrayList<VsiTerrainUpdate> voxelShapeUpdates = new ArrayList<>(chunk.getSectionsCount());
-            for (int sectionY = chunk.getMinSection(); sectionY < chunk.getMaxSection(); sectionY++) {
-                voxelShapeUpdates.add(getVsCore().newDeleteTerrainUpdate(chunkX, sectionY, chunkZ));
-            }
-            clientShipWorld.addTerrainUpdates(getApi().getDimensionId(level), voxelShapeUpdates);
-        }
+        return chunk;
     }
 
     @Inject(
@@ -259,6 +371,52 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
      */
     @Unique
     private void relightChunk(LevelChunk chunk) {
+        relightChunk(chunk, false);
+    }
+
+    @Override
+    public void vs$relightShipChunk(final int chunkX, final int chunkZ) {
+        this.vs$relightShipChunk(chunkX, chunkZ, false);
+    }
+
+    @Override
+    public void vs$relightShipChunk(final int chunkX, final int chunkZ, final boolean sweepAirCells) {
+        final LevelChunk chunk = this.shipChunks.get(ChunkPos.asLong(chunkX, chunkZ));
+        if (chunk == null) {
+            return;
+        }
+        relightChunk(chunk, sweepAirCells);
+        while (this.level.getLightEngine().runLightUpdates() > 0) {
+            // keep flushing
+        }
+    }
+
+    @Override
+    public void vs$preEnableShipChunkNeighborhood(final int chunkX, final int chunkZ) {
+        final LevelLightEngine lightEngine = this.level.getLightEngine();
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                final int ncx = chunkX + dx;
+                final int ncz = chunkZ + dz;
+                if (VSGameUtilsKt.isChunkInShipyard(this.level, ncx, ncz)) {
+                    lightEngine.setLightEnabled(new ChunkPos(ncx, ncz), true);
+                }
+            }
+        }
+    }
+
+    @Override
+    public boolean vs$hasBeenLitOnce(final int chunkX, final int chunkZ) {
+        return this.vs$litOnce.contains(ChunkPos.asLong(chunkX, chunkZ));
+    }
+
+    @Override
+    public void vs$markLitOnce(final int chunkX, final int chunkZ) {
+        this.vs$litOnce.add(ChunkPos.asLong(chunkX, chunkZ));
+    }
+
+    @Unique
+    private void relightChunk(LevelChunk chunk, final boolean sweepAirCells) {
         try {
             final LevelLightEngine lightEngine = this.level.getLightEngine();
             final ChunkPos cp = chunk.getPos();
@@ -266,6 +424,8 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
             final int baseZ = cp.getMinBlockZ();
 
             final LevelChunkSection[] sections = chunk.getSections();
+
+            lightEngine.setLightEnabled(cp, true);
 
             // Step 1: Tell the light engine about non-empty sections (mirrors server's updateSectionStatus)
             for (int sIdx = 0; sIdx < sections.length; sIdx++) {
@@ -276,10 +436,19 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
                 }
             }
 
-            // Step 2: Propagate light sources for this chunk and neighbors (mirrors server)
+            final var sky = lightEngine.getLayerListener(LightLayer.SKY);
+            final SkyLightStorageDuck openSky = sky instanceof SkyLightEngine
+                && sky instanceof LightEngineStorageAccessor accessor
+                && accessor.vs$getStorage() instanceof SkyLightStorageDuck storage ? storage : null;
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
-                    lightEngine.propagateLightSources(new ChunkPos(cp.x + dx, cp.z + dz));
+                    final ChunkPos column = new ChunkPos(cp.x + dx, cp.z + dz);
+                    if (openSky != null && vs$openSkyColumn(column.x, column.z)) {
+                        lightEngine.getLayerListener(LightLayer.BLOCK).propagateLightSources(column);
+                        openSky.vs$fillOpenColumn(column);
+                    } else {
+                        lightEngine.propagateLightSources(column);
+                    }
                 }
             }
 
@@ -292,7 +461,7 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
                 for (int lx = 0; lx < 16; lx++) {
                     for (int ly = 0; ly < 16; ly++) {
                         for (int lz = 0; lz < 16; lz++) {
-                            if (!section.getBlockState(lx, ly, lz).is(Blocks.AIR)) {
+                            if (sweepAirCells || !section.getBlockState(lx, ly, lz).is(Blocks.AIR)) {
                                 lightEngine.checkBlock(new BlockPos(baseX + lx, baseY + ly, baseZ + lz));
                             }
                         }
@@ -310,6 +479,27 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
      * replaceWithPacketData and is stored in shipChunks.
      */
     @Unique
+    private boolean vs$openSkyColumn(final int x, final int z) {
+        final long pos = ChunkPos.asLong(x, z);
+        final LevelChunk chunk = this.shipChunks.getOrDefault(pos, this.emptyShipChunks.get(pos));
+        if (chunk != null && chunk.getSkyLightSources().getHighestLowestSourceY() != Integer.MIN_VALUE) return false;
+        return vs$openSkyEdge(x - 1, z, true, 15) && vs$openSkyEdge(x + 1, z, true, 0)
+            && vs$openSkyEdge(x, z - 1, false, 15) && vs$openSkyEdge(x, z + 1, false, 0);
+    }
+
+    @Unique
+    private boolean vs$openSkyEdge(final int x, final int z, final boolean fixedX, final int edge) {
+        final long pos = ChunkPos.asLong(x, z);
+        final LevelChunk chunk = this.shipChunks.getOrDefault(pos, this.emptyShipChunks.get(pos));
+        if (chunk == null) return true;
+        final ChunkSkyLightSources sources = chunk.getSkyLightSources();
+        for (int i = 0; i < 16; i++) {
+            if (sources.getLowestSourceY(fixedX ? edge : i, fixedX ? i : edge) != Integer.MIN_VALUE) return false;
+        }
+        return true;
+    }
+
+    @Unique
     private LevelChunk getOrCreateEmptyChunk(int x, int z) {
         final long posLong = ChunkPos.asLong(x, z);
         LevelChunk cached = this.emptyShipChunks.get(posLong);
@@ -318,6 +508,7 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         }
         // Create empty chunk — no blocks, just a container
         LevelChunk chunk = new LevelChunk(this.level, new ChunkPos(x, z));
+        this.vs$unloads.track(x, z);
         this.emptyShipChunks.put(posLong, chunk);
         return chunk;
     }

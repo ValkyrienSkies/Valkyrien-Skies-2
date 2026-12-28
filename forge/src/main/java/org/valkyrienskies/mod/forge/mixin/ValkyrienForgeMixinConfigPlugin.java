@@ -9,28 +9,29 @@ import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+import org.valkyrienskies.mod.compat.LoadedMods;
+import org.valkyrienskies.mod.compat.create.GlueHookVersions;
 
 /**
  * Used to fix interact distance on forge 47.4.2 but also not break forge 47.4.0
  */
 public class ValkyrienForgeMixinConfigPlugin implements IMixinConfigPlugin {
 
+    private boolean createLoaded;
+    private boolean glueHooksEnabled;
     static boolean is607orAbove = false;
 
     @Override
     public void onLoad(final String s) {
 
-        if (LoadingModList.get().getModFileById("create") != null) {
+        createLoaded = LoadingModList.get().getModFileById("create") != null;
+        if (createLoaded) {
             final DefaultArtifactVersion createVersion =
                 new DefaultArtifactVersion(LoadingModList.get().getModFileById("create").versionString());
             final DefaultArtifactVersion createNewer = new DefaultArtifactVersion("6.0.7");
 
+            glueHooksEnabled = GlueHookVersions.enabled(createVersion.toString(), false);
             is607orAbove = createVersion.compareTo(createNewer) >= 0;
-
-            // Just in case, for debugging
-            // Also its amusing
-            System.out.println("six-seven:");
-            System.out.println(is607orAbove);
         }
 
         MixinExtrasBootstrap.init();
@@ -48,23 +49,29 @@ public class ValkyrienForgeMixinConfigPlugin implements IMixinConfigPlugin {
 
         // MixinIForge2Player is the mixin for forge >=47.4.2
         // MixinIForgePlayer is the original mixin, for forge <47.4.2
-        if (mixinClassName.contains("MixinIForge2Player")) {
+        if (mixinClassName.contains("MixinIForge2Player") || mixinClassName.endsWith(".MixinContainerReach")) {
             return forgeVersion.compareTo(forgeNewer) >= 0;
         }
-        if (mixinClassName.contains("MixinIForgePlayer")) {
+        if (mixinClassName.contains("MixinIForgePlayer") || mixinClassName.endsWith(".MixinContainer")) {
             return forgeVersion.compareTo(forgeNewer) < 0;
         }
+        if (mixinClassName.contains("MixinEmbeddiumShaderModBridge")) {
+            return LoadingModList.get().getModFileById("embeddium") != null;
+        }
+        if (mixinClassName.contains(".compat.outofsight.")) {
+            return LoadingModList.get().getModFileById("out_of_sight") != null;
+        }
+        if (mixinClassName.endsWith(".MixinConduitShape")) {
+            return LoadingModList.get().getModFileById("enderio") != null;
+        }
 
-        // Create changed on 6.0.7 so we have some duplicate mixins
-        // This only applies on forge, because fabric create is only 6.0.7+
+        if (mixinClassName.endsWith(".MixinHosePulleyFluidHandler")) return createLoaded && LoadedMods.getCreate();
+        if (mixinClassName.endsWith(".MixinSuperGlueSelectionHandler67")) return glueHooksEnabled && is607orAbove;
+        if (mixinClassName.endsWith(".MixinSuperGlueSelectionHandler66")) return glueHooksEnabled && !is607orAbove;
+        if (mixinClassName.endsWith(".MixinSuperGlueSelectionRay67")) return createLoaded && !glueHooksEnabled && is607orAbove;
+        if (mixinClassName.endsWith(".MixinSuperGlueSelectionRay66")) return createLoaded && !glueHooksEnabled && !is607orAbove;
+
         if (LoadingModList.get().getModFileById("create") != null) {
-            if (mixinClassName.contains("MixinSuperGlueSelectionHandler67")) {
-                return is607orAbove;
-            }
-            if (mixinClassName.contains("MixinSuperGlueSelectionHandler66")) {
-                return !is607orAbove;
-            }
-
             if (mixinClassName.contains("MixinBlockEntityRenderHelper67")) {
                 return is607orAbove;
             }

@@ -1,0 +1,8 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "See LICENSE"
+
+[[mods]]
+modId = "valkyrienskies_tests"
+version = "1.0.0"
+displayName = "Valkyrien Skies GameTests"

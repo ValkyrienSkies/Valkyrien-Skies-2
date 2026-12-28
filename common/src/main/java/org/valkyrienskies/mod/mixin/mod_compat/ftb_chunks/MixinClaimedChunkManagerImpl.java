@@ -46,7 +46,7 @@ public abstract class MixinClaimedChunkManagerImpl {
             return pos;
         }
 
-        final Vector3d vec = ship.getShipToWorld().transformPosition(new Vector3d(pos.getX(), pos.getY(), pos.getZ()));
+        final Vector3d vec = ship.getShipToWorld().transformPosition(new Vector3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
         final BlockPos newPos = BlockPos.containing(VectorConversionsMCKt.toMinecraft(vec));
 
         if (

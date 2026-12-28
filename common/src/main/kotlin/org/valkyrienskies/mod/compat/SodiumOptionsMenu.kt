@@ -13,8 +13,10 @@ import net.minecraftforge.common.ForgeConfigSpec
 import org.valkyrienskies.core.internal.config.VsiConfigModelCategory
 import org.valkyrienskies.core.internal.config.VsiConfigModelEntry
 import org.valkyrienskies.mod.api.config.VSConfigApi
+import org.valkyrienskies.mod.common.config.ConfigType
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
 import org.valkyrienskies.mod.common.config.VSGameConfig
+import org.valkyrienskies.mod.common.hooks.VSGameEvents
 
 object SodiumOptionsMenu {
     // We ignore this storage, but we have to pass _something_
@@ -32,6 +34,7 @@ object SodiumOptionsMenu {
 
     fun buildSodiumConfigSpec(configCategory: VsiConfigModelCategory, groups: MutableList<OptionGroup>) {
         val currentBuilder = OptionGroup.createBuilder()
+        var hasOptions = false
 
         for (node in configCategory.children) {
             val entry = node.value
@@ -41,10 +44,13 @@ object SodiumOptionsMenu {
                 val definedNode = defineNode(entry)
                 definedNode?.let {
                     currentBuilder.add(it.build())
+                    hasOptions = true
                 }
             }
         }
-        groups.add(currentBuilder.build())
+        if (hasOptions) {
+            groups.add(currentBuilder.build())
+        }
     }
 
     private fun defineNode(
@@ -59,7 +65,7 @@ object SodiumOptionsMenu {
                 .setName(Component.literal(entry.fancyName))
                 .setTooltip(Component.literal(entry.description ?: ""))
                 .setBinding(
-                    { _, value -> setConfigOption(entry.name, value) },
+                    { _, value -> setConfigOption(entry, value) },
                     { entry.getValue.invoke() as T? }
                 ).setControl { option ->
                     CyclingControl(option, enumClass)
@@ -72,7 +78,7 @@ object SodiumOptionsMenu {
                 .setName(Component.literal(entry.fancyName))
                 .setTooltip(Component.literal(entry.description ?: ""))
                 .setBinding(
-                    { _, value -> setConfigOption(entry.name, value) },
+                    { _, value -> setConfigOption(entry, value) },
                     { entry.getValue.invoke() as Boolean }
                 )
                 .setControl(::TickBoxControl)
@@ -84,7 +90,7 @@ object SodiumOptionsMenu {
                 .setName(Component.literal(entry.fancyName))
                 .setTooltip(Component.literal(entry.description ?: ""))
                 .setBinding(
-                    { _, value -> setConfigOption(entry.name, value) },
+                    { _, value -> setConfigOption(entry, value) },
                     { entry.getValue.invoke() as Int }
                 )
                 .setControl { option ->
@@ -107,8 +113,24 @@ object SodiumOptionsMenu {
         }
     }
 
-    fun <T> setConfigOption(key: String, value: T) {
-        (VSConfigUpdater.forgeConfigValuesMap.get(key) as ForgeConfigSpec.ConfigValue<T>).set(value)
+    @Suppress("UNCHECKED_CAST")
+    fun <T> setConfigOption(entry: VsiConfigModelEntry<*>, value: T) {
+        // Write to the forge config
+        val configValue = VSConfigUpdater.forgeConfigValuesMap.get(entry.name) as ForgeConfigSpec.ConfigValue<T>
+        configValue.set(value)
+        try {
+            configValue.save()
+        } catch (_: Exception) {
+        }
+
+        // Write to the in-memory config to avoid race conditions with the forge config reloaded event
+        val previous = entry.getValue()
+        (entry as VsiConfigModelEntry<T>).setValue.invoke(value)
+        if (previous != value) {
+            VSGameEvents.configUpdated.emit(
+                setOf(VSGameEvents.ConfigUpdateEntry(ConfigType.CLIENT, configValue.path.dropLast(1), entry.name))
+            )
+        }
     }
 }
 

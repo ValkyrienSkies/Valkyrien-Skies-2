@@ -48,17 +48,6 @@ public abstract class MixinChainConveyorVisual {
 
     @WrapOperation(
         method = "setupBoxVisual",
-        at = @At(value = "INVOKE", target = "Lnet/minecraft/util/Mth;clamp(FFF)F", remap = true)
-    )
-    private float disableClampIfOnShip(float f, float g, float h, Operation<Float> original){
-        //Let's disable the dangling clamping on ship, for more visual effect.
-        if (vs$ship != null) {
-            return original.call(f, -180f, 180f);
-        } else return original.call(f, g, h);
-    }
-
-    @WrapOperation(
-        method = "setupBoxVisual",
         at = @At(value = "INVOKE", target = "Ldev/engine_room/flywheel/lib/instance/TransformedInstance;rotateYDegrees(F)Ldev/engine_room/flywheel/lib/transform/Rotate;", ordinal = 0)
     )
     private Rotate wrapRotateYaw(TransformedInstance instance, float yaw, Operation<Rotate> original) {
