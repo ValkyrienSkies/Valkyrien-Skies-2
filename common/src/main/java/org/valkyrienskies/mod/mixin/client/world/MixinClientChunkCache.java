@@ -17,6 +17,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.chunk.ChunkRenderDispatcher;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData.BlockEntityTagOutput;
@@ -90,7 +91,7 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
     private final Long2ObjectMap<LevelChunk> emptyShipChunks = new Long2ObjectOpenHashMap<>();
 
     @Unique
-    private LevelChunkSection[] vs$airSections;
+    private LevelChunkSection vs$airSection;
 
     @Unique
     private final LongSet vs$litOnce = new LongOpenHashSet();
@@ -510,10 +511,10 @@ public abstract class MixinClientChunkCache implements ClientChunkCacheDuck {
         if (cached != null) {
             return cached;
         }
-        if (this.vs$airSections == null) {
-            this.vs$airSections = new LevelChunk(this.level, new ChunkPos(x, z)).getSections();
+        if (this.vs$airSection == null) {
+            this.vs$airSection = new LevelChunkSection(this.level.registryAccess().registryOrThrow(Registries.BIOME));
         }
-        LevelChunk chunk = new EmptyShipChunk(this.level, new ChunkPos(x, z), this.vs$airSections);
+        LevelChunk chunk = new EmptyShipChunk(this.level, new ChunkPos(x, z), this.vs$airSection);
         this.vs$unloads.track(x, z);
         this.emptyShipChunks.put(posLong, chunk);
         return chunk;
