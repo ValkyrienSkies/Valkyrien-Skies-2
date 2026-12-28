@@ -20,6 +20,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.joml.primitives.AABBic;
 import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.Final;
@@ -87,9 +88,9 @@ public abstract class MixinEntity {
         final Entity vehicle = rider.getVehicle();
         if (vehicle == null || VSGameUtilsKt.isBlockInShipyard(level(), rider.position())) return;
         final Ship ship =
-            VSGameUtilsKt.getLoadedShipManagingPos(level(), VectorConversionsMCKt.toJOML(vehicle.position()));
+            VSGameUtilsKt.getLoadedShipManagingPos(level(), vehicle.getX(), vehicle.getY(), vehicle.getZ());
         if (ship == null) return;
-        final Vector3d point = ship.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(rider.position()));
+        final Vector3dc point = ship.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(rider.position()));
         WorldMountOffset.record(vehicle, rider, VectorConversionsMCKt.toMinecraft(point));
     }
 

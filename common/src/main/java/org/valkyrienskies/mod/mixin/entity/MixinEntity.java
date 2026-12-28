@@ -257,8 +257,9 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
             VSGameUtilsKt.getLoadedShipManagingPos(level, vehicle.getX(), vehicle.getY(), vehicle.getZ());
         if (ship == null) return;
         draggingInformation.setMountedToEntity(false);
-        // MixinServerPlayer.beforeDismountTo drags players who dismount onto a ship
-        if (!(rider instanceof ServerPlayer)) vs$dragImmediately(ship);
+        // MixinServerPlayer.beforeDismountTo drags players unless their seat was removed
+        if (!(rider instanceof ServerPlayer) || vehicle.isRemoved()) vs$dragImmediately(ship);
+        VSGameUtilsKt.leaveDistantShip(rider);
     }
 
     // region shadow functions and fields

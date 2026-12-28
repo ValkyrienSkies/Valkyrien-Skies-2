@@ -973,8 +973,16 @@ fun getShipMountedTo(entity: Entity): LoadedShip? {
 
 // The ship may have moved since the teleport position was taken
 fun reseatAfterTeleport(rider: Entity) {
-    val vehicle = rider.vehicle ?: return
+    val vehicle = rider.vehicle ?: return leaveDistantShip(rider)
     if (getShipMountedTo(rider) != null) vehicle.positionRider(rider)
+}
+
+fun leaveDistantShip(entity: Entity) {
+    val info = (entity as IEntityDraggingInformationProvider).draggingInformation
+    val ship = info.lastShipStoodOn?.let { entity.level().allShips.getById(it) }
+    if (ship != null && ship.worldAABB.toMinecraft().inflate(2.0).intersects(entity.boundingBox)) return
+    info.lastShipStoodOn = null
+    info.addedMovementLastTick = Vector3d()
 }
 
 fun Level.isPositionSealed(pos: BlockPos): Boolean {
