@@ -59,7 +59,6 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
     private val pending = LinkedHashMap<RowId, String>()
     private var awaitingServer = false
     private var awaitingSince = 0L
-    private var sent: Map<RowId, String> = emptyMap()
 
     private var closeAfterSave = false
 
@@ -290,7 +289,12 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
             val apply = Supplier { VSConfigEdits.applyText(id.file, id.key, text, save = true) }
             // Singleplayer's server shares the common config so change it on the server's thread
             val applied = if (id.file.type == ModConfig.Type.COMMON && server != null) server.submit(apply).join() else apply.get()
-            if (applied != null) pending.remove(id)
+            if (applied == null) {
+                closeAfterSave = false
+                toast(tr("status.save_failed", id.file.label), failed = true)
+                return
+            }
+            pending.remove(id)
         }
         val remote = edits.filterKeys { it.file.type == ModConfig.Type.SERVER }
         if (remote.isNotEmpty() && noWorld) {
@@ -305,7 +309,6 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
         }
         awaitingServer = true
         awaitingSince = Util.getMillis()
-        sent = remote
         VsMessages.CONFIG_EDITS.sendToServer(PacketConfigEdits(remote.map { (id, v) -> ConfigEditEntry(id.file.reference, id.key, v) }))
     }
 
@@ -359,7 +362,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
         open(tr("dialog.leave.title"), tr("dialog.world.text", changes(unsaved.size), mod.name), listOf(
             DialogAction(tr("cancel")) {},
             DialogAction(tr("discard")) { unsaved.keys.forEach(pending::remove); switch() },
-            DialogAction(tr("save"), null, enabled = unsaved.all { (id, v) -> valid(id, v) }) { saveNow(unsaved); switch() },
+            DialogAction(tr("save"), null, enabled = !awaitingServer && unsaved.all { (id, v) -> valid(id, v) }) { saveNow(unsaved); switch() },
         ))
     }
 
@@ -405,11 +408,12 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
         // An edit made again while the server answered is newer than the one it saved and stays
         for (edit in result.applied) {
             val id = RowId(VSConfigScreens.file(edit.file) ?: continue, edit.key)
-            if (pending[id] == sent[id]) pending.remove(id)
+            if (pending[id] == edit.value) pending.remove(id)
         }
         if (result.rejected > 0) toast(tr("status.server_rejected", changes(result.rejected)), failed = true)
         else toast(tr("status.server_saved", changes(result.applied.size)))
-        if (result.rejected > 0) closeAfterSave = false else if (closeAfterSave) minecraft!!.setScreen(parent)
+        if (closeAfterSave && result.rejected == 0 && pending.isEmpty()) minecraft!!.setScreen(parent)
+        closeAfterSave = false
     }
 
     override fun onClose() {
@@ -420,7 +424,7 @@ class VSConfigScreen @JvmOverloads constructor(private val parent: Screen?, modI
         open(tr("dialog.leave.title"), tr("dialog.leave.text", changes(pending.size)), listOf(
             DialogAction(tr("cancel")) {},
             DialogAction(tr("discard")) { pending.clear(); minecraft!!.setScreen(parent) },
-            DialogAction(tr("save_and_exit"), null, enabled = pending.all { (id, v) -> valid(id, v) }) {
+            DialogAction(tr("save_and_exit"), null, enabled = !awaitingServer && pending.all { (id, v) -> valid(id, v) }) {
                 closeAfterSave = true; saveNow(pending.toMap())
             },
         ))

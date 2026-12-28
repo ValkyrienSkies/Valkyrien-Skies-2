@@ -102,6 +102,7 @@
   "command.valkyrienskies.config.result": "%s is currently set to %s",
   "command.valkyrienskies.config.set": "Set %s value: %s -> %s",
   "command.valkyrienskies.config.invalid": "%s is not a valid value for %s",
+  "command.valkyrienskies.config.save_failed": "Could not save %s as the value for %s",
   "command.valkyrienskies.backend.set": "Backend set to %s",
   "command.valkyrienskies.backend.invalid": "Unknown physics backend %s",
   "command.valkyrienskies.backend.permission": "You do not have permission to change the physics backend.",

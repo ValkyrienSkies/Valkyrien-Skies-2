@@ -75,10 +75,10 @@ object VSGamePackets {
                 val file = VSConfigScreens.file(edit.file)?.takeIf { it.type == ModConfig.Type.SERVER } ?: return@mapNotNull null
                 val backend = VSConfigEdits.parse(file, edit.key, edit.value) as? ConfigPhysicsBackendType
                 if (backend != null && !BackendCommand.canSwitch(source, backend)) return@mapNotNull null
-                VSConfigEdits.applyText(file, edit.key, edit.value, save = true)?.let { edit.copy(value = it) }
+                VSConfigEdits.applyText(file, edit.key, edit.value, save = true)?.let { edit to edit.copy(value = it) }
             }
-            VSConfigEdits.broadcast(player.server, applied)
-            VsMessages.CONFIG_EDIT_RESULT.sendToClient(iPlayer, PacketConfigEditResult(applied, packet.edits.size - applied.size))
+            VSConfigEdits.broadcast(player.server, applied.map { it.second })
+            VsMessages.CONFIG_EDIT_RESULT.sendToClient(iPlayer, PacketConfigEditResult(applied.map { it.first }, packet.edits.size - applied.size))
         }
         VsMessages.CONFIG_SYNC.onReceiveFromServer { packet ->
             if (!Minecraft.getInstance().hasSingleplayerServer()) {

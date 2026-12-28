@@ -1,6 +1,7 @@
 package org.valkyrienskies.mod.common.config
 
 import com.electronwill.nightconfig.core.UnmodifiableConfig
+import com.electronwill.nightconfig.core.io.WritingException
 import net.minecraft.server.MinecraftServer
 import net.minecraftforge.common.ForgeConfigSpec
 import net.minecraftforge.fml.config.ModConfig
@@ -14,6 +15,7 @@ import org.valkyrienskies.mod.common.networking.ConfigEditEntry
 import org.valkyrienskies.mod.common.networking.PacketConfigEdits
 import org.valkyrienskies.mod.common.networking.VsMessages
 import org.valkyrienskies.mod.common.playerWrapper
+import org.valkyrienskies.mod.util.logger
 import java.io.InputStream
 import java.nio.file.Path
 import java.util.IdentityHashMap
@@ -43,6 +45,8 @@ object VSConfigEdits {
     class Entry(
         val spec: ForgeConfigSpec.ValueSpec, val configValue: ForgeConfigSpec.ConfigValue<*>, val model: VsiConfigModelEntry<*>?
     )
+
+    private val logger by logger()
 
     private val entriesByFile = IdentityHashMap<VSConfigFile, Map<String, Entry>>()
 
@@ -87,23 +91,31 @@ object VSConfigEdits {
         return parsed?.takeIf { entry.spec.test(it) }
     }
 
-    // Returns the applied value as text or null if [text] is not a valid value for [key].
+    // Returns the applied value as text, or null if [text] is not a valid value for [key] or could not be saved.
     fun applyText(file: VSConfigFile, key: String, text: String, save: Boolean): String? {
         val entry = entries(file)[key] ?: return null
         val value = parse(file, entry, text) ?: return null
-        setValue(entry.configValue, value, save)
-        entry.model?.let { updateModel(file, it, entry.configValue, value) }
-        return ConfigCommand.formatValue(value)
+        val saved = setValue(entry.configValue, value, save)
+        // A config reload on another thread may have given the model a value that failed to save
+        entry.model?.let { updateModel(file, it, entry.configValue, if (saved) value else entry.configValue.get()) }
+        return if (saved) ConfigCommand.formatValue(value) else null
     }
 
-    private fun setValue(configValue: ForgeConfigSpec.ConfigValue<*>, value: Any, save: Boolean) {
+    private fun setValue(configValue: ForgeConfigSpec.ConfigValue<*>, value: Any, save: Boolean): Boolean {
         @Suppress("UNCHECKED_CAST")
-        (configValue as ForgeConfigSpec.ConfigValue<Any>).set(value)
-        if (save) {
+        configValue as ForgeConfigSpec.ConfigValue<Any>
+        val previous = configValue.get()
+        try {
+            configValue.set(value)
+            if (save) configValue.save()
+            return true
+        } catch (e: WritingException) {
+            logger.error("Could not save config value ${configValue.path}", e)
             try {
-                configValue.save()
-            } catch (_: Exception) {
+                configValue.set(previous)
+            } catch (_: WritingException) {
             }
+            return false
         }
     }
 

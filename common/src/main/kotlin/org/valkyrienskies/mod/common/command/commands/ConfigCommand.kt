@@ -24,6 +24,7 @@ object ConfigCommand {
     const val CONFIG_PROP_RESULT = "command.valkyrienskies.config.result"
     const val CONFIG_PROP_SET = "command.valkyrienskies.config.set"
     const val CONFIG_PROP_INVALID = "command.valkyrienskies.config.invalid"
+    const val CONFIG_PROP_SAVE_FAILED = "command.valkyrienskies.config.save_failed"
 
     private val CONFIG_TYPES = linkedMapOf(
         "core" to ConfigType.CORE_SERVER,
@@ -134,7 +135,9 @@ object ConfigCommand {
                             val key = resultEntry.path.joinToString(".")
                             val applied = VSConfigEdits.applyText(file, key, formatValue(value), save = true)
                             if (applied == null) {
-                                it.source.sendFailure(translatable(CONFIG_PROP_INVALID, formatValue(value), input))
+                                val valid = VSConfigEdits.parse(file, key, formatValue(value)) != null
+                                val message = if (valid) CONFIG_PROP_SAVE_FAILED else CONFIG_PROP_INVALID
+                                it.source.sendFailure(translatable(message, formatValue(value), input))
                                 return@executes 0
                             }
                             if (file.type == ModConfig.Type.SERVER) {
