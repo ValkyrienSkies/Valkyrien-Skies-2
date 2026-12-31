@@ -15,6 +15,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -22,6 +23,7 @@ import org.jetbrains.annotations.NotNull;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.joml.primitives.AABBd;
+import org.joml.primitives.AABBic;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -44,8 +46,10 @@ import org.valkyrienskies.mod.common.util.EntityDragger;
 import org.valkyrienskies.mod.common.util.EntityDraggingInformation;
 import org.valkyrienskies.mod.common.util.EntityShipCollisionUtils;
 import org.valkyrienskies.mod.common.util.IEntityDraggingInformationProvider;
+import org.valkyrienskies.mod.common.util.ShipBoxOverlap;
 import org.valkyrienskies.mod.common.util.VectorConversionsMCKt;
 import org.valkyrienskies.mod.common.world.RaycastUtilsKt;
+import org.valkyrienskies.mod.mixinducks.world.level.block.ShipTouchableBlock;
 import org.valkyrienskies.mod.util.BugFixUtil;
 
 @Mixin(Entity.class)
@@ -93,28 +97,56 @@ public abstract class MixinEntity implements IEntityDraggingInformationProvider 
     private void afterCheckInside(final CallbackInfo ci) {
         final AABBd boundingBox = toJOML(getBoundingBox());
         final AABBd temp = new AABBd();
-        for (final Ship ship : VSGameUtilsKt.getShipsIntersecting(level, boundingBox)) {
-            final AABBd inShipBB = boundingBox.transform(ship.getShipTransform().getWorldToShipMatrix(), temp);
-            final AABB clipped = BugFixUtil.shipCollisionBounds(inShipBB, ship.getShipAABB());
-            if (clipped == null || !EntityShipCollisionUtils.mayShipIntersectLocalAabb(ship, inShipBB)) {
+        final boolean airborne = !Entity.class.cast(this).onGround();
+        final AABB reach = airborne ? getBoundingBox().inflate(EntityShipCollisionUtils.TOUCHING) : getBoundingBox();
+        for (final Ship ship : VSGameUtilsKt.getShipsIntersecting(level, reach)) {
+            final AABBd reachInShip = toJOML(reach).transform(ship.getShipTransform().getWorldToShipMatrix());
+            if (BugFixUtil.shipCollisionBounds(reachInShip, ship.getShipAABB()) == null
+                || !EntityShipCollisionUtils.mayShipIntersectLocalAabb(ship, reachInShip)) {
                 continue;
             }
-            originalCheckInside(clipped);
+            final AABBd inShipBB = boundingBox.transform(ship.getShipTransform().getWorldToShipMatrix(), temp);
+            vs$checkInside(ship, inShipBB, reachInShip, airborne);
         }
     }
 
+    /**
+     * Tells ship blocks this entity is inside them, or touches them from outside their block space while airborne.
+     * Its box in the ship is {@code box}, and {@code reach} holds every block it can touch.
+     */
     @Unique
-    private void originalCheckInside(final AABB aABB) {
+    private void vs$checkInside(final Ship ship, final AABBd box, final AABBd reach, final boolean airborne) {
         final Entity self = Entity.class.cast(this);
-        final BlockPos blockPos = BlockPos.containing(aABB.minX + 0.001, aABB.minY + 0.001, aABB.minZ + 0.001);
-        final BlockPos blockPos2 = BlockPos.containing(aABB.maxX - 0.001, aABB.maxY - 0.001, aABB.maxZ - 0.001);
+        final AABBic blocks = ship.getShipAABB();
+        final BlockPos blockPos = BlockPos.containing(Math.max(reach.minX, blocks.minX()),
+            Math.max(reach.minY, blocks.minY()), Math.max(reach.minZ, blocks.minZ()));
+        final BlockPos blockPos2 = BlockPos.containing(Math.min(reach.maxX, blocks.maxX() - 1),
+            Math.min(reach.maxY, blocks.maxY() - 1), Math.min(reach.maxZ, blocks.maxZ() - 1));
+        final BoundingBox inside = BoundingBox.fromCorners(
+            BlockPos.containing(box.minX + 0.001, box.minY + 0.001, box.minZ + 0.001),
+            BlockPos.containing(box.maxX - 0.001, box.maxY - 0.001, box.maxZ - 0.001));
         final BlockPos.MutableBlockPos mutableBlockPos = new BlockPos.MutableBlockPos();
         if (this.level.hasChunksAt(blockPos, blockPos2)) {
+            ShipBoxOverlap overlap = null;
             for (int i = blockPos.getX(); i <= blockPos2.getX(); ++i) {
                 for (int j = blockPos.getY(); j <= blockPos2.getY(); ++j) {
                     for (int k = blockPos.getZ(); k <= blockPos2.getZ(); ++k) {
                         mutableBlockPos.set(i, j, k);
                         final BlockState blockState = this.level.getBlockState(mutableBlockPos);
+                        boolean isInside = inside.isInside(mutableBlockPos);
+                        // On a rotated ship box is larger than the entity and can hold blocks it does not touch
+                        if (isInside && !blockState.isAir()) {
+                            if (overlap == null) overlap = new ShipBoxOverlap(ship, getBoundingBox());
+                            isInside = overlap.overlaps(i, j, k, i + 1, j + 1, k + 1);
+                        }
+                        if (!isInside) {
+                            if (airborne && blockState.getBlock() instanceof final ShipTouchableBlock block
+                                && EntityShipCollisionUtils.INSTANCE.isTouchingBlock(
+                                    self, ship, blockState, mutableBlockPos)) {
+                                block.vs$touchedOnShip(blockState, level, mutableBlockPos, self);
+                            }
+                            continue;
+                        }
 
                         try {
                             blockState.entityInside(this.level, mutableBlockPos, self);
