@@ -26,7 +26,13 @@ uniform vec3 u_VsShipLightCameraPos;
 
 out vec4 fragColor;
 
+#define VS_FLUID_ATLAS_ONLY
+#moj_import <vs_fluid_occlusion.glsl>
+
 void main() {
+    if (VsFluidOcclusionEnabled > 0.5 && vs_isFluidSprite(texCoord0)
+        && vs_shouldCullOverflow(VsFluidOverflowDescriptors)) discard;
+
     vec4 color = texture(Sampler0, texCoord0) * vertexColor * ColorModulator;
     if (u_VsShipGlowEnabled != 0 || u_VsShipShadowStrength > 0.0) {
         vec3 vsWorldPos = valkyrienair_CamRelPos + u_VsShipLightCameraPos;

@@ -57,6 +57,7 @@ import org.valkyrienskies.mod.common.ShipEffectLocations;
 import org.valkyrienskies.mod.common.util.ClippedShipBox;
 import org.valkyrienskies.core.api.ships.ShipPhysicalPiece;
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver;
+import org.valkyrienskies.mod.common.fluid.ExteriorFluidFog;
 import org.valkyrienskies.mod.common.fluid.FluidOcclusionRenderer;
 import org.valkyrienskies.mod.common.render.light.VsDynamicLight;
 import org.valkyrienskies.mod.common.util.EntityLerper;
@@ -117,6 +118,9 @@ public abstract class MixinClientLevel implements IShipObjectWorldClientProvider
             if (oldState.blocksMotion() != newState.blocksMotion()) {
                 ShipParticleShelter.invalidate(ship.getId());
             }
+        } else if (oldState.getFluidState() != newState.getFluidState()) {
+            ExteriorFluidFog.dirtySection(SectionPos.blockToSectionCoord(pos.getX()),
+                SectionPos.blockToSectionCoord(pos.getY()), SectionPos.blockToSectionCoord(pos.getZ()));
         }
     }
 

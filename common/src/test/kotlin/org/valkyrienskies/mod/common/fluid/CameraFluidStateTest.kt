@@ -355,6 +355,38 @@ class CameraFluidStateTest {
     }
 
     @Test
+    fun `a dry raft keeps biome fog while looking across the lava surface`() {
+        ship()
+        flood = floodingSnapshot()
+        mockkStatic(CameraFluidState::class)
+        every { CameraFluidState.sample(level, any(), any(), any()) } answers {
+            CameraFluidState.sample(level, world, secondArg(), thirdArg(), arg(3))
+        }
+        val lava = Operation<FluidState> { Fluids.LAVA.defaultFluidState() }
+        val surface = 8.0 / 9.0
+        var eye = Vec3(0.5, surface, 0.5)
+        val camera = object : MixinCamera() {
+            override fun getPosition() = eye
+        }
+        fun fog(dy: Double): Any? = invoke(camera, "vs\$cameraGrace", Operation<FogType> {
+            invoke(camera, "vs\$centerFluid", level, BlockPos.containing(eye), lava)
+            val point = eye.add(0.0, dy, 0.0)
+            val near = invoke(camera, "vs\$nearPlaneFluid", level, BlockPos.containing(point), lava, point) as FluidState
+            if (near.type == Fluids.LAVA && point.y <= surface) FogType.LAVA else FogType.NONE
+        })
+        for (grace in listOf(0, 2)) {
+            VSGameConfig.CLIENT.sealedAreaCameraGracePeriod = grace
+            for (offset in listOf(0.025, 0.0, -0.025)) {
+                eye = Vec3(0.5, surface + offset, 0.5)
+                for (dy in listOf(-0.05, 0.0, 0.05, -0.05)) assertEquals(FogType.NONE, fog(dy))
+            }
+            tick += 3
+            eye = Vec3(2.5, surface - 0.1, 0.5)
+            assertEquals(FogType.LAVA, fog(0.0))
+        }
+    }
+
+    @Test
     fun `mounted eye interpolation uses partial ticks independently of world Z`() {
         val mountedShip = ship()
         val rotation = Quaterniond().rotateX(Math.PI / 3)

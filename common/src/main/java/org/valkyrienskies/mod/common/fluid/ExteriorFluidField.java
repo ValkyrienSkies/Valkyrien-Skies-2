@@ -3,8 +3,10 @@ package org.valkyrienskies.mod.common.fluid;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
@@ -18,11 +20,12 @@ import org.lwjgl.opengl.GL30;
 final class ExteriorFluidField implements AutoCloseable {
     static final int SIZE = 128;
     private static final int SECTIONS = SIZE / 16;
-    private static final byte[] EMPTY = new byte[4096];
+    private static final byte[] EMPTY = new byte[4096 * 2];
+    private final Set<BlockPos> lavaSections = new HashSet<>();
     private final Map<BlockPos, byte[]> sections = new HashMap<>();
     private final Map<Long, LevelChunk> chunks = new HashMap<>();
     private final LinkedHashSet<BlockPos> pending = new LinkedHashSet<>();
-    private final ByteBuffer upload = BufferUtils.createByteBuffer(4096);
+    private final ByteBuffer upload = BufferUtils.createByteBuffer(EMPTY.length);
     private BlockPos minimum;
     private ClientLevel level;
     private int texture;
@@ -30,6 +33,7 @@ final class ExteriorFluidField implements AutoCloseable {
 
     BlockPos minimum() { return minimum; }
     int texture() { return texture; }
+    boolean hasLava() { return !lavaSections.isEmpty(); }
 
     void dirty(final int x, final int y, final int z) {
         if (minimum == null) return;
@@ -54,6 +58,7 @@ final class ExteriorFluidField implements AutoCloseable {
             if (texture != 0) GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
             sections.entrySet().removeIf(entry -> {
                 if (inside(entry.getKey())) return false;
+                lavaSections.remove(entry.getKey());
                 if (entry.getValue() != EMPTY) upload(entry.getKey(), EMPTY);
                 return true;
             });
@@ -67,8 +72,8 @@ final class ExteriorFluidField implements AutoCloseable {
                 GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
                 GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
                 GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-                GL12.glTexImage3D(GL12.GL_TEXTURE_3D, 0, GL30.GL_R8, SIZE, SIZE, SIZE, 0,
-                    GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+                GL12.glTexImage3D(GL12.GL_TEXTURE_3D, 0, GL30.GL_RG8, SIZE, SIZE, SIZE, 0,
+                    GL30.GL_RG, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
             }
             for (int z = 0; z < SECTIONS; z++) for (int y = 0; y < SECTIONS; y++) for (int x = 0; x < SECTIONS; x++) {
                 final var section = minimum.offset(x, y, z);
@@ -108,29 +113,39 @@ final class ExteriorFluidField implements AutoCloseable {
         upload.clear(); upload.put(data).flip();
         GL12.glTexSubImage3D(GL12.GL_TEXTURE_3D, 0,
             Math.floorMod(section.getX(), SECTIONS) * 16, Math.floorMod(section.getY(), SECTIONS) * 16,
-            Math.floorMod(section.getZ(), SECTIONS) * 16, 16, 16, 16, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, upload);
+            Math.floorMod(section.getZ(), SECTIONS) * 16, 16, 16, 16, GL30.GL_RG, GL11.GL_UNSIGNED_BYTE, upload);
     }
 
     private byte[] sample(final BlockPos section) {
+        lavaSections.remove(section);
         final var chunk = level.getChunkSource().getChunk(section.getX(), section.getZ(), ChunkStatus.FULL, false);
         final int baseY = section.getY() * 16;
         if (chunk == null || level.isOutsideBuildHeight(baseY)) return EMPTY;
         final var data = chunk.getSection(level.getSectionIndex(baseY));
-        if (data.hasOnlyAir() || !data.getStates().maybeHas(state -> state.getFluidState().is(FluidTags.WATER))) return EMPTY;
-        final byte[] values = new byte[4096];
+        if (data.hasOnlyAir() || !data.getStates().maybeHas(state -> {
+            final var fluid = state.getFluidState();
+            return fluid.is(FluidTags.WATER) || fluid.is(FluidTags.LAVA);
+        })) return EMPTY;
+        final byte[] values = new byte[EMPTY.length];
+        boolean hasLava = false;
         final var pos = new BlockPos.MutableBlockPos();
         for (int z = 0; z < 16; z++) for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
             final var fluid = data.getFluidState(x, y, z);
-            if (!fluid.is(FluidTags.WATER)) continue;
+            if (fluid.isEmpty()) continue;
+            final boolean lava = fluid.is(FluidTags.LAVA);
+            if (!lava && !fluid.is(FluidTags.WATER)) continue;
+            hasLava |= lava;
             pos.set(section.getX() * 16 + x, baseY + y, section.getZ() * 16 + z);
-            values[x + 16 * (y + 16 * z)] = (byte) Math.round(fluid.getHeight(level, pos) * 255.0F);
+            final int cell = x + 16 * (y + 16 * z);
+            values[2 * cell + (lava ? 1 : 0)] = (byte) Math.round(fluid.getHeight(level, pos) * 255.0F);
         }
+        if (hasLava) lavaSections.add(section);
         return values;
     }
 
     @Override public void close() {
         if (texture != 0) GL11.glDeleteTextures(texture);
         texture = 0; minimum = null; level = null; initialized = false;
-        sections.clear(); pending.clear(); chunks.clear();
+        sections.clear(); pending.clear(); chunks.clear(); lavaSections.clear();
     }
 }

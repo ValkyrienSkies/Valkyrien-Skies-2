@@ -105,6 +105,7 @@ class FluidOcclusionShaderTest {
             verifyRendererUploadAndCleanup(production)
             glDeleteProgram(production)
             verifyOverflowRendering(fragmentSource)
+            verifyOverflowRendering(resource("core/rendertype_solid.fsh"))
             verifyOverflowRendering(fragmentSource, "sodium")
             verifyOverflowRendering(fragmentSource, "iris")
             verifyInstalledTerrainShaders()
@@ -346,6 +347,8 @@ class FluidOcclusionShaderTest {
             assertTrue(field.update(level, BlockPos.ZERO))
             val texture = field.texture()
             assertTrue(glIsTexture(texture))
+            assertFalse(field.hasLava())
+            assertEquals(GL_RG8, glGetTexLevelParameteri(GL_TEXTURE_3D, 0, GL_TEXTURE_INTERNAL_FORMAT))
             for (x in listOf(16, 0, -16, -32, -16)) {
                 val camera = BlockPos(x, 0, 0)
                 assertTrue(field.update(level, camera), "crossing a chunk boundary must keep the overlapping field visible")
@@ -455,24 +458,26 @@ class FluidOcclusionShaderTest {
             val matrix = BufferUtils.createFloatBuffer(16)
             Matrix4f().translation(0f, 0f, 10f).get(matrix)
             glUniformMatrix4fv(glGetUniformLocation(shader, "InverseViewProjection"), false, matrix)
-            fun uploadWater(height: Int, offset: Int = 0, start: Int = 6) {
-                val data = BufferUtils.createByteBuffer(16 * 16 * 16)
+            fun uploadFluid(height: Int, offset: Int = 0, start: Int = 6, lavaFrom: Int = 9) {
+                val data = BufferUtils.createByteBuffer(16 * 16 * 16 * 2)
                 for (z in start..8) for (y in 0..15) for (x in 0..15) {
-                    data.put(x + 16 * (y + 16 * ((z + offset) % 16)), height.toByte())
+                    val cell = x + 16 * (y + 16 * ((z + offset) % 16))
+                    data.put(2 * cell + if (z >= lavaFrom) 1 else 0, height.toByte())
                 }
                 glUniform3f(glGetUniformLocation(shader, "WaterGridOffset"), 0f, 0f, offset.toFloat())
                 glActiveTexture(GL_TEXTURE1)
                 glBindTexture(GL_TEXTURE_3D, water)
-                glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, 16, 16, 16, 0, GL_RED, GL_UNSIGNED_BYTE, data)
+                glTexImage3D(GL_TEXTURE_3D, 0, GL_RG8, 16, 16, 16, 0, GL_RG, GL_UNSIGNED_BYTE, data)
             }
-            fun opacity(): Double {
+            fun drawFog(): List<Double> {
                 glDrawArrays(GL_TRIANGLES, 0, 3)
                 val pixel = BufferUtils.createByteBuffer(4)
                 glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel)
                 assertEquals(GL_NO_ERROR, glGetError())
-                return (pixel.get(3).toInt() and 255) / 255.0
+                return List(4) { (pixel.get(it).toInt() and 255) / 255.0 }
             }
-            uploadWater(255)
+            fun opacity() = drawFog()[3]
+            uploadFluid(255)
             val strength = glGetUniformLocation(shader, "FogStrength")
             glUniform1f(strength, 1f)
             assertEquals(0.0, opacity(), 0.004, "open water has no exterior hull fog")
@@ -488,24 +493,59 @@ class FluidOcclusionShaderTest {
                 glGetUniformLocation(shader, "VsFluidOverflowCount"), 1)
             glUniform1f(glGetUniformLocation(shader, "VsFluidOcclusionEnabled"), 1f)
             assertEquals(0.0, opacity(), 0.004, "a dry cabin above the water must not fog a lake")
-            uploadWater(255, start = 5)
+            uploadFluid(255, lavaFrom = 6)
+            assertEquals(0.0, opacity(), 0.004, "an open lava lake in view must not trigger hull fog")
+            uploadFluid(255, start = 5, lavaFrom = 6)
+            assertEquals(0.0, opacity(), 0.004, "a masked water cell cannot start lava fog")
+            uploadFluid(255, offset = 10, start = 5, lavaFrom = 5)
+            val lava = drawFog()
+            assertEquals(0.6, lava[0], 0.004)
+            assertEquals(0.1, lava[1], 0.004)
+            assertEquals(0.0, lava[2], 0.004)
+            assertEquals(1.0, lava[3], 0.004)
+            val mode = glGetUniformLocation(shader, "FogMode")
+            glUniform1i(mode, 1)
+            val path = drawFog()
+            assertEquals(0.0, path[0], 0.004, "shader packs must not treat lava as water")
+            assertEquals(1.0, path[1], 0.004)
+            glUniform1i(mode, 2)
+            glActiveTexture(GL_TEXTURE0)
+            glBindTexture(GL_TEXTURE_2D, depth)
+            for (alpha in listOf(0f, 0.5f, 1f)) {
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, 1, 1, 0, GL_RG, GL_FLOAT,
+                    BufferUtils.createFloatBuffer(2).put(0, 0.5f).put(1, alpha))
+                val overlay = drawFog()
+                assertEquals(lava.take(3), overlay.take(3))
+                assertEquals(alpha.toDouble(), overlay[3], 0.004)
+            }
+            glUniform1i(mode, 0)
+            glUniform1f(strength, 0f)
+            assertEquals(0.0, opacity(), 0.004)
+            glUniform1f(strength, 1f)
+            uploadFluid(128, start = 5, lavaFrom = 5)
+            glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.75f, 2.5f)
+            assertEquals(0.0, opacity(), 0.004, "clear sight line above the lava")
+            glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.25f, 2.5f)
+            assertEquals(1.0, opacity(), 0.004)
+            glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.5f, 2.5f)
+            uploadFluid(255, start = 5)
             glUniform1f(strength, 0f)
             assertEquals(0.0, opacity(), 0.004)
             glUniform1f(strength, 0.5f)
             assertEquals(1.0 - exp(-1.5 * 0.075), opacity(), 0.008)
             glUniform1f(strength, 1f)
             assertEquals(1.0 - exp(-3.0 * 0.075), opacity(), 0.008)
-            uploadWater(255, 10, start = 5)
+            uploadFluid(255, 10, start = 5)
             assertEquals(1.0 - exp(-3.0 * 0.075), opacity(), 0.008,
                 "water samples must remain correct across the circular texture boundary")
-            uploadWater(0)
+            uploadFluid(0)
             assertEquals(0.0, opacity(), 0.004, "an air cave below ocean level must remain clear")
-            uploadWater(128, start = 5)
+            uploadFluid(128, start = 5)
             glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.75f, 2.5f)
             assertEquals(0.0, opacity(), 0.004, "ray is above the partial water surface")
             glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.25f, 2.5f)
             assertEquals(1.0 - exp(-3.0 * 0.075), opacity(), 0.008)
-            uploadWater(255)
+            uploadFluid(255)
             glUniform3f(glGetUniformLocation(shader, "CameraInWaterGrid"), 2.5f, 2.5f, 2.5f)
             val innerMask = FluidOcclusionMaskData.build(maskTopology(Triple(2, 2, 7)), null)!!
             val innerEntries = listOf(FluidOcclusionOverflow.Entry(ship, innerMask))
@@ -540,7 +580,7 @@ class FluidOcclusionShaderTest {
             assertEquals(0.0, opacity(), 0.004,
                 "crossing only the submerged part of a partially filled cell leaves the surface visible")
 
-            uploadWater(255, start = 5)
+            uploadFluid(255, start = 5)
             val shifted = mockk<ClientShip>(relaxed = true)
             every { shifted.id } returns 9L
             every { shifted.renderTransform.shipToWorld } returns Matrix4d().translation(0.0, 0.0, -0.5)
@@ -576,6 +616,7 @@ class FluidOcclusionShaderTest {
         val vertex = """
             #version 150
             uniform vec3 TestPoint;
+            uniform vec2 TestUv;
             out float vertexDistance;
             out vec4 vertexColor;
             out vec2 texCoord0;
@@ -587,7 +628,7 @@ class FluidOcclusionShaderTest {
                 vec2 p = gl_VertexID == 0 ? vec2(-1.0, -1.0) :
                     (gl_VertexID == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0));
                 gl_Position = vec4(p, 0.0, 1.0);
-                vertexDistance = 0.0; vertexColor = vec4(1.0); texCoord0 = vec2(0.5);
+                vertexDistance = 0.0; vertexColor = vec4(1.0); texCoord0 = TestUv;
                 normal = vec4(0.0, 1.0, 0.0, 0.0); v_VsWorldNormal = normal.xyz;
                 valkyrienair_CamRelPos = TestPoint; v_VsLightCoordRaw = vec2(0.5);
             }
@@ -596,7 +637,6 @@ class FluidOcclusionShaderTest {
         val directSlots = 0
         val compactVertex = vertex.replace("uniform vec3 TestPoint;", """
             uniform vec3 TestPoint;
-            uniform vec2 TestUv;
             vec3 _vert_position;
             vec3 u_RegionOffset = vec3(0.0);
             uint _draw_id = 0u;
@@ -635,8 +675,14 @@ class FluidOcclusionShaderTest {
         val atlas = mockk<Function<ResourceLocation, TextureAtlasSprite>>()
         every { atlas.apply(any()) } returns sprite
         every { minecraft.getTextureAtlas(any()) } returns atlas
-        every { sprite.u0 } returns 0f; every { sprite.v0 } returns 0f
-        every { sprite.u1 } returns 1f; every { sprite.v1 } returns 1f
+        every { sprite.u0 } returns 0.4f; every { sprite.v0 } returns 0f
+        every { sprite.u1 } returns 0.6f; every { sprite.v1 } returns 1f
+        for ((name, u) in listOf("lava_still" to 0.1f, "lava_flow" to 0.8f)) {
+            val lava = mockk<TextureAtlasSprite>()
+            every { lava.u0 } returns u; every { lava.v0 } returns 0f
+            every { lava.u1 } returns u + 0.1f; every { lava.v1 } returns 1f
+            every { atlas.apply(ResourceLocation("minecraft", "block/$name")) } returns lava
+        }
         every { world.loadedShips.iterator() } answers { ships.iterator() }
         every { world.getFluidGameplaySnapshot(any()) } answers { snapshots[firstArg()] }
         fun add(id: Long, transform: Matrix4d, fill: Int = 0) {
@@ -705,18 +751,21 @@ class FluidOcclusionShaderTest {
             pixel(shader, Vector3d(120.5, 0.25, 0.5), false)
             pixel(shader, Vector3d(9000.0, 0.75, 0.5), false)
 
-            if (compact) {
-                assertEquals(-1, glGetUniformLocation(shader, "VsFluidOcclusionMask0"))
-                glUniform2f(glGetUniformLocation(shader, "TestUv"), 1.5f, 0.5f)
-                pixel(shader, queries.getValue(1), false)
-                bindProgram(shader)
-                VSGameConfig.CLIENT.renderFluidOcclusion = false
-                bindProgram(shader)
-                pixel(shader, queries.getValue(1), false)
-                VSGameConfig.CLIENT.renderFluidOcclusion = true
-                bindProgram(shader)
+            assertEquals(-1, glGetUniformLocation(shader, "VsFluidOcclusionMask0"))
+            for (u in listOf(0.15f, 0.85f)) {
+                glUniform2f(glGetUniformLocation(shader, "TestUv"), u, 0.5f)
                 pixel(shader, queries.getValue(1), true)
+                pixel(shader, Vector3d(120.5, 0.25, 0.5), false)
             }
+            glUniform2f(glGetUniformLocation(shader, "TestUv"), 0.3f, 0.5f)
+            pixel(shader, queries.getValue(1), false)
+            VSGameConfig.CLIENT.renderFluidOcclusion = false
+            bindProgram(shader)
+            glUniform2f(glGetUniformLocation(shader, "TestUv"), 0.15f, 0.5f)
+            pixel(shader, queries.getValue(1), false)
+            VSGameConfig.CLIENT.renderFluidOcclusion = true
+            bindProgram(shader)
+            pixel(shader, queries.getValue(1), true)
 
             // Optional independent before/after reproduction using the exact archived production shader.
             System.getenv("FLUID_MASK_BASELINE_SHADER")?.let { source ->
@@ -1026,6 +1075,7 @@ class FluidOcclusionShaderTest {
 
     private fun verifyShadingSamplerIsolation() {
         val sources = listOf(
+            "rendertype_solid" to "rendertype_solid",
             "rendertype_translucent" to "rendertype_translucent",
             "rendertype_ship_translucent" to "rendertype_ship_translucent",
             "vs_retained_fluid" to "vs_retained_fluid",

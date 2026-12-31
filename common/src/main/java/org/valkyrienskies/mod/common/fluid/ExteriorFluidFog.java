@@ -36,15 +36,13 @@ public final class ExteriorFluidFog {
     private static boolean framePending;
     private static boolean drewFog;
     private static long fadeStart = -1;
-    private static boolean distanceOnly;
+    private static final int DRAW_FOG = 0, WRITE_PATH = 1, DRAW_LAVA = 2;
     private static final IntBuffer VIEWPORT_BUFFER = BufferUtils.createIntBuffer(4);
     private static final ByteBuffer COLOR_MASK_BUFFER = BufferUtils.createByteBuffer(4);
     private static final Int2ObjectOpenHashMap<WaterFieldUniforms> WATER_FIELD_UNIFORMS = new Int2ObjectOpenHashMap<>();
     private static int cachedWorldWaterProgram = -1;
     private static int cachedWorldWaterLocation = -1;
     private record WaterFieldUniforms(int worldWater, int waterCamera, int waterOffset) { }
-
-    private static boolean distanceWritten;
 
     private ExteriorFluidFog() { }
 
@@ -63,11 +61,11 @@ public final class ExteriorFluidFog {
         final var camera = minecraft.gameRenderer.getMainCamera().getPosition();
         final var position = BlockPos.containing(camera);
         final var ambient = level.getFluidState(position);
-        final boolean underwater = ambient.is(FluidTags.WATER)
-            && camera.y < position.getY() + ambient.getHeight(level, position);
-        if ((!ambient.isEmpty() && !ambient.is(FluidTags.WATER))
+        final boolean supported = ambient.is(FluidTags.WATER) || ambient.is(FluidTags.LAVA);
+        final boolean submerged = supported && camera.y < position.getY() + ambient.getHeight(level, position);
+        if ((!ambient.isEmpty() && !supported)
             || !FluidOcclusionRenderer.hasActiveCandidates(VSGameUtilsKt.getShipObjectWorld(level), camera)
-            || (underwater && !CameraFluidState.sample(level, camera, ambient, true).dryDomain())) {
+            || (submerged && !CameraFluidState.sample(level, camera, ambient, true).dryDomain())) {
             framePending = false;
             return false;
         }
@@ -114,23 +112,30 @@ public final class ExteriorFluidFog {
     }
 
     public static void renderToShaderTarget(final int framebuffer, final int width, final int height) {
-        if (!needsRenderForCamera()) return;
+        drawToShaderTarget(framebuffer, width, height, DRAW_FOG, 0);
+    }
+
+    public static boolean renderDistance(final int framebuffer, final int width, final int height) {
+        return drawToShaderTarget(framebuffer, width, height, WRITE_PATH, 0);
+    }
+
+    public static void renderLavaToShaderTarget(final int framebuffer, final int width, final int height,
+        final int pathTexture) {
+        if (FIELD.hasLava()) drawToShaderTarget(framebuffer, width, height, DRAW_LAVA, pathTexture);
+    }
+
+    private static boolean drawToShaderTarget(final int framebuffer, final int width, final int height,
+        final int mode, final int pathTexture) {
+        if (mode != DRAW_LAVA && !needsRenderForCamera()) return false;
         final int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         final int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
         try {
-            renderWithKnownDraw(framebuffer, width, height, framebuffer);
+            return renderWithKnownDraw(framebuffer, width, height, framebuffer, mode, pathTexture);
         } finally {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
         }
-    }
-
-    public static boolean renderDistance(final int framebuffer, final int width, final int height) {
-        distanceOnly = true;
-        distanceWritten = false;
-        try { renderToShaderTarget(framebuffer, width, height); return distanceWritten; }
-        finally { distanceOnly = false; }
     }
 
     public static void bindWaterField(final int program, final int unit) {
@@ -181,16 +186,21 @@ public final class ExteriorFluidFog {
 
     private static void renderWithKnownDraw(final int framebuffer, final int width, final int height,
         final int knownDrawFramebuffer) {
-        if (!framePending || shader == null || !VSGameConfig.CLIENT.getRenderFloodedFluidFog()
-            || !VSGameConfig.CLIENT.getRenderFluidOcclusion()) return;
+        renderWithKnownDraw(framebuffer, width, height, knownDrawFramebuffer, DRAW_FOG, 0);
+    }
+
+    private static boolean renderWithKnownDraw(final int framebuffer, final int width, final int height,
+        final int knownDrawFramebuffer, final int mode, final int pathTexture) {
+        if ((mode != DRAW_LAVA && !framePending) || shader == null || !VSGameConfig.CLIENT.getRenderFloodedFluidFog()
+            || !VSGameConfig.CLIENT.getRenderFluidOcclusion()) return false;
         final var minecraft = Minecraft.getInstance();
         final var level = minecraft.level;
-        if (level == null) { clear(); return; }
+        if (level == null) { clear(); return false; }
         final var target = minecraft.getMainRenderTarget();
         final int currentDraw = knownDrawFramebuffer >= 0
             ? knownDrawFramebuffer
             : GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        if (currentDraw != framebuffer) return;
+        if (currentDraw != framebuffer) return false;
         framePending = false;
         final var camera = minecraft.gameRenderer.getMainCamera().getPosition();
         final var position = BlockPos.containing(camera);
@@ -216,24 +226,28 @@ public final class ExteriorFluidFog {
         final int sampler1 = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
         try (final var masks = new FluidOcclusionTextureState()) {
             GL33.glBindSampler(0, 0); GL33.glBindSampler(1, 0);
-            if (!FIELD.update(level, position)) return;
-            if (vertexArray == 0) vertexArray = GL30.glGenVertexArrays();
-            copyDepth(target);
-            shader.setSampler("SceneDepth", depthTexture);
-            shader.safeGetUniform("InverseViewProjection").set(INVERSE);
-            final var minimum = FIELD.minimum();
-            shader.safeGetUniform("WaterGridOffset").set((float) Math.floorMod(minimum.getX() * 16, ExteriorFluidField.SIZE),
-                (float) Math.floorMod(minimum.getY() * 16, ExteriorFluidField.SIZE),
-                (float) Math.floorMod(minimum.getZ() * 16, ExteriorFluidField.SIZE));
-            shader.safeGetUniform("CameraInWaterGrid").set((float) (camera.x - minimum.getX() * 16.0),
-                (float) (camera.y - minimum.getY() * 16.0), (float) (camera.z - minimum.getZ() * 16.0));
-            final int color = level.getBiome(position).value().getWaterFogColor();
-            shader.safeGetUniform("WaterFogColor").set(((color >> 16) & 255) / 255.0F,
-                ((color >> 8) & 255) / 255.0F, (color & 255) / 255.0F);
-            final long now = Util.getMillis();
-            if (fadeStart < 0) fadeStart = now;
-            shader.safeGetUniform("FogStrength").set(Math.min(1.0F, (now - fadeStart) / 200.0F));
-            shader.safeGetUniform("DistanceOnly").set(distanceOnly ? 1 : 0);
+            if (mode == DRAW_LAVA) {
+                shader.setSampler("SceneDepth", pathTexture);
+            } else {
+                if (!FIELD.update(level, position)) return false;
+                if (vertexArray == 0) vertexArray = GL30.glGenVertexArrays();
+                copyDepth(target);
+                shader.setSampler("SceneDepth", depthTexture);
+                shader.safeGetUniform("InverseViewProjection").set(INVERSE);
+                final var minimum = FIELD.minimum();
+                shader.safeGetUniform("WaterGridOffset").set((float) Math.floorMod(minimum.getX() * 16, ExteriorFluidField.SIZE),
+                    (float) Math.floorMod(minimum.getY() * 16, ExteriorFluidField.SIZE),
+                    (float) Math.floorMod(minimum.getZ() * 16, ExteriorFluidField.SIZE));
+                shader.safeGetUniform("CameraInWaterGrid").set((float) (camera.x - minimum.getX() * 16.0),
+                    (float) (camera.y - minimum.getY() * 16.0), (float) (camera.z - minimum.getZ() * 16.0));
+                final int color = level.getBiome(position).value().getWaterFogColor();
+                shader.safeGetUniform("WaterFogColor").set(((color >> 16) & 255) / 255.0F,
+                    ((color >> 8) & 255) / 255.0F, (color & 255) / 255.0F);
+                final long now = Util.getMillis();
+                if (fadeStart < 0) fadeStart = now;
+                shader.safeGetUniform("FogStrength").set(Math.min(1.0F, (now - fadeStart) / 200.0F));
+            }
+            shader.safeGetUniform("FogMode").set(mode);
             shader.apply();
             if (LoadedMods.getIris() && IrisCompat.isIrisShaderActive()) IrisCompat.unlockDepthColor();
             GlStateManager._activeTexture(GL13.GL_TEXTURE1);
@@ -244,9 +258,10 @@ public final class ExteriorFluidFog {
                 cachedWorldWaterLocation = GL20.glGetUniformLocation(shaderId, "WorldWater");
             }
             if (cachedWorldWaterLocation >= 0) GL20.glUniform1i(cachedWorldWaterLocation, 1);
-            FluidOcclusionRenderer.setupForProgram(shader.getId(), level, camera.x, camera.y, camera.z);
-            RenderSystem.enableBlend();
-            if (distanceOnly) RenderSystem.disableBlend();
+            if (mode != DRAW_LAVA) {
+                FluidOcclusionRenderer.setupForProgram(shaderId, level, camera.x, camera.y, camera.z);
+            }
+            if (mode == WRITE_PATH) RenderSystem.disableBlend(); else RenderSystem.enableBlend();
             RenderSystem.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);
             RenderSystem.disableDepthTest(); RenderSystem.depthMask(false); RenderSystem.disableCull();
             RenderSystem.colorMask(true, true, true, false);
@@ -254,8 +269,8 @@ public final class ExteriorFluidFog {
             GL30.glBindVertexArray(vertexArray);
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
             drewFog = true;
-            distanceWritten = distanceOnly;
             shader.clear();
+            return true;
         } finally {
             GlStateManager._activeTexture(GL13.GL_TEXTURE0); GlStateManager._bindTexture(texture0);
             GL33.glBindSampler(0, sampler0);

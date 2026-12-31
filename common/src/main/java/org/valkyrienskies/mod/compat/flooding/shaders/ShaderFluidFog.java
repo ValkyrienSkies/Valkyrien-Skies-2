@@ -62,6 +62,14 @@ public final class ShaderFluidFog {
         }
     }
 
+    public static void render(final int framebuffer, final int width, final int height) {
+        if (ready) {
+            ExteriorFluidFog.renderLavaToShaderTarget(framebuffer, width, height, distance.getColorTextureId());
+        } else if (!NativeFluidCompat.active()) {
+            ExteriorFluidFog.renderToShaderTarget(framebuffer, width, height);
+        }
+    }
+
     public static void bind(final int program) {
         final Uniforms uniforms = UNIFORMS.computeIfAbsent(program, p -> new Uniforms(
             GL20.glGetUniformLocation(p, "vs_ExteriorFogEnabled"),
