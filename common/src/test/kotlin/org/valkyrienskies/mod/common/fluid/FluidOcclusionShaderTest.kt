@@ -34,6 +34,7 @@ import org.valkyrienskies.mod.common.dimensionId
 import org.valkyrienskies.mod.common.shipObjectWorld
 import org.valkyrienskies.mod.common.config.VSGameConfig
 import org.valkyrienskies.mod.compat.flooding.shaders.ShaderFluidFog
+import org.valkyrienskies.mod.compat.flooding.shaders.bliss.BlissFluidCompat
 import org.valkyrienskies.mod.compat.flooding.shaders.derivative.DerivativeFluidCompat
 import org.valkyrienskies.mod.compat.sodium.SodiumCompat
 import net.minecraft.SharedConstants
@@ -392,6 +393,60 @@ class FluidOcclusionShaderTest {
         }
     }
 
+    private fun verifyBlissFog() {
+        val blend = BlissFluidCompat::class.java.getDeclaredMethod("blendExteriorFog", String::class.java)
+            .apply { isAccessible = true }
+        val source = """
+            #version 150
+            #define texture2D texture
+            #define fp10Dither(value, noise) value
+            uniform int isEyeInWater;
+            uniform bool sky;
+            out vec4 color;
+            vec4 BilateralUpscale_VLFOG() { return vec4(0.0, 0.0, 1.0, 0.0); }
+            void main() {
+                vec2 texcoord = gl_FragCoord.xy;
+                float translucentMasks = 0.0;
+                bool isWater = false;
+                vec3 Background = vec3(texcoord / vec2(1.0) - vec2(0.5), 0.0);
+                if (sky) {
+                    gl_FragData[0].rgb = clamp(fp10Dither(Background, triangularize(noise_2)), 0.0, 65000.);
+                } else {
+                    gl_FragData[0].rgb = Background;
+                    if(translucentMasks > 0.0){
+                        vec4 vlBehingTranslucents = BilateralUpscale_VLFOG();
+                        gl_FragData[0].rgb = gl_FragData[0].rgb * vlBehingTranslucents.a + vlBehingTranslucents.rgb;
+                    }
+                }
+            }
+        """.trimIndent()
+        val patched = blend.invoke(null, source) as String
+        val shader = program(resource("core/vs_exterior_fluid_fog.vsh"), patched.replace("gl_FragData[0]", "color"))
+        try {
+            glUseProgram(shader)
+            glUniform1i(glGetUniformLocation(shader, "vs_ExteriorFogEnabled"), 1)
+            glUniform1i(glGetUniformLocation(shader, "vs_ExteriorWaterPath"), 0)
+            fun pixel(water: Float, lava: Float): List<Int> {
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, 1, 1, 0, GL_RG, GL_FLOAT,
+                    BufferUtils.createFloatBuffer(2).put(0, water).put(1, lava))
+                glDrawArrays(GL_TRIANGLES, 0, 3)
+                val rgb = BufferUtils.createByteBuffer(4)
+                glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgb)
+                assertEquals(GL_NO_ERROR, glGetError())
+                return List(3) { rgb[it].toInt() and 255 }
+            }
+            for (sky in 0..1) {
+                glUniform1i(glGetUniformLocation(shader, "sky"), sky)
+                glUniform1i(glGetUniformLocation(shader, "isEyeInWater"), 0)
+                assertEquals(listOf(0, 0, 255), pixel(1f, 0f))
+                val lava = pixel(0f, 1f)
+                assertTrue(lava[0] == 255 && lava[1] in 127..128 && lava[2] in 25..26)
+                glUniform1i(glGetUniformLocation(shader, "isEyeInWater"), 2)
+                assertEquals(listOf(0, 0, 0), pixel(0f, 1f))
+            }
+        } finally { glUseProgram(0); glDeleteProgram(shader) }
+    }
+
     private fun verifyDerivativeViewport() {
         val fogDepth = DerivativeFluidCompat::class.java.getDeclaredMethod("fogDepth", String::class.java)
             .apply { isAccessible = true }
@@ -440,6 +495,7 @@ class FluidOcclusionShaderTest {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
             verifyDerivativeViewport()
+            verifyBlissFog()
             glUseProgram(shader)
             glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 1, 1, 0, GL_RED, GL_FLOAT,
                 BufferUtils.createFloatBuffer(1).put(0, 0.5f))

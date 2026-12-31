@@ -110,17 +110,22 @@ public final class BlissFluidCompat {
         final int end = source.indexOf(apply, sample);
         final var scale = RENDER_SCALE.matcher(source);
         if (sample < 0 || end < 0 || !scale.find() || !source.contains(sky) || !source.contains(behind)) return source;
-        final String wet = """
-            (vs_ExteriorFogEnabled && isEyeInWater == 0 && !isWater
-                && texture2D(vs_ExteriorWaterPath, texcoord / %s).r > 0.001)
-            """.formatted(scale.group(1)).stripTrailing();
+        final String path = """
+            vec2 vs_Path = vs_ExteriorFogEnabled && isEyeInWater == 0
+                ? texture2D(vs_ExteriorWaterPath, texcoord / %s).rg : vec2(0.0);
+            """.formatted(scale.group(1));
+        final String lava = """
+            gl_FragData[0].rgb = mix(gl_FragData[0].rgb, vec3(4.0, 0.5, 0.1), vs_Path.g);
+            """;
+        final String wet = "(!isWater && vs_Path.r > 0.001)";
         return source.replace(MAIN, """
                 uniform bool vs_ExteriorFogEnabled;
                 uniform sampler2D vs_ExteriorWaterPath;
                 void main() {
                 """)
-            .replace(behind, "if(translucentMasks > 0.0 || " + wet + "){")
-            .replace(sky, sky + "\nif " + wet + " {\n" + source.substring(sample, end + apply.length()) + "\n}\n");
+            .replace(behind, path + lava + "if(translucentMasks > 0.0 || " + wet + "){")
+            .replace(sky, sky + "\n" + path + "if " + wet + " {\n" + source.substring(sample, end + apply.length())
+                + "\n}\n" + lava);
     }
 
     private static String maskAirFog(final String source) {

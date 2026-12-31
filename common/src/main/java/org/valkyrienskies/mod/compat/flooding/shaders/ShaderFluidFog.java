@@ -63,7 +63,7 @@ public final class ShaderFluidFog {
     }
 
     public static void render(final int framebuffer, final int width, final int height) {
-        if (ready) {
+        if (ready && !NativeFluidCompat.blissSelected()) {
             ExteriorFluidFog.renderLavaToShaderTarget(framebuffer, width, height, distance.getColorTextureId());
         } else if (!NativeFluidCompat.active()) {
             ExteriorFluidFog.renderToShaderTarget(framebuffer, width, height);
