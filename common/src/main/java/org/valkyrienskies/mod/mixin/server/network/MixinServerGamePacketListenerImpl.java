@@ -252,7 +252,7 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
         shift = At.Shift.AFTER))
     private void vs$receiveWorldMovement(ServerboundMovePlayerPacket packet, CallbackInfo ci) {
         final EntityDraggingInformation info = ((IEntityDraggingInformationProvider) player).getDraggingInformation();
-        if (!info.getHandlingClientMovement()) {
+        if (!info.getHandlingClientMovement() && packet.hasPosition()) {
             vs$sweptBy = info.isSwept() ? info.getSweptBy() : null;
             vs$positionBefore = player.position();
             info.setLastShipStoodOn(null);
@@ -307,6 +307,11 @@ public abstract class MixinServerGamePacketListenerImpl implements ShipMovementL
             info.setSweptBy(vs$sweptBy);
             ServerShipMovement.INSTANCE.correct(player, vehicle, into, before);
         }
+    }
+
+    @Inject(method = {"handleAcceptTeleportPacket", "teleport(DDDFFLjava/util/Set;)V"}, at = @At("RETURN"))
+    private void vs$reseatAfterTeleport(final CallbackInfo ci) {
+        VSGameUtilsKt.reseatAfterTeleport(player);
     }
 
 }

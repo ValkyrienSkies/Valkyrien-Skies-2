@@ -20,6 +20,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.joml.primitives.AABBic;
 import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.Final;
@@ -80,6 +81,19 @@ public abstract class MixinEntity {
                 WorldMountOffset.record(instance, passenger, new Vec3(x, y, z));
                 VSEntityManager.INSTANCE.getHandler(passenger).positionSetFromVehicle(passenger, instance, x, y, z);
             });
+    }
+
+    // A mod may move a rider after positionRider, so the seat offset follows where the rider ends up
+    @Inject(method = "setPos(DDD)V", at = @At("TAIL"))
+    private void recordRiderPosition(final double x, final double y, final double z, final CallbackInfo ci) {
+        final Entity rider = Entity.class.cast(this);
+        final Entity vehicle = rider.getVehicle();
+        if (vehicle == null || VSGameUtilsKt.isBlockInShipyard(level(), rider.position())) return;
+        final Ship ship =
+            VSGameUtilsKt.getLoadedShipManagingPos(level(), vehicle.getX(), vehicle.getY(), vehicle.getZ());
+        if (ship == null) return;
+        final Vector3dc point = ship.getWorldToShip().transformPosition(VectorConversionsMCKt.toJOML(rider.position()));
+        WorldMountOffset.record(vehicle, rider, VectorConversionsMCKt.toMinecraft(point));
     }
 
     @Unique
