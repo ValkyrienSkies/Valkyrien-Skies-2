@@ -35,7 +35,9 @@ import net.minecraftforge.fml.common.Mod.EventBusSubscriber.Bus
 import net.minecraftforge.fml.config.ModConfig
 import net.minecraftforge.fml.event.config.ModConfigEvent
 import net.minecraftforge.fml.event.lifecycle.FMLLoadCompleteEvent
+import net.minecraftforge.fml.loading.FMLConfig
 import net.minecraftforge.fml.loading.FMLEnvironment
+import net.minecraftforge.fml.loading.FMLPaths
 import net.minecraftforge.registries.DeferredRegister
 import net.minecraftforge.registries.ForgeRegistries
 import net.minecraftforge.registries.RegistryObject
@@ -70,9 +72,11 @@ import org.valkyrienskies.mod.common.blockentity.TestAntigravBlockEntity
 import org.valkyrienskies.mod.common.blockentity.TestHingeBlockEntity
 import org.valkyrienskies.mod.common.blockentity.TestThrusterBlockEntity
 import org.valkyrienskies.mod.common.command.VSCommands
+import org.valkyrienskies.mod.common.config.ConfigType
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver
 import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.SlugDatapackResolver
+import org.valkyrienskies.mod.common.config.VSConfigEdits
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
 import org.valkyrienskies.mod.common.config.VSEntityHandlerDataLoader
 import org.valkyrienskies.mod.common.config.VSGameConfig
@@ -101,6 +105,8 @@ import org.valkyrienskies.mod.forge.compat.dynmap.ForgeDynmapHandler
 import org.valkyrienskies.mod.forge.compat.epicfight.FracturedBlockStateInfoProvider
 import org.valkyrienskies.mod.forge.compat.hexcasting.ForgeShipAmbit
 import org.valkyrienskies.mod.util.ClientConnectivityUpdateQueue
+import java.nio.file.Files
+import java.nio.file.Path
 
 @Mod(MOD_ID)
 class ValkyrienSkiesModForge {
@@ -137,11 +143,20 @@ class ValkyrienSkiesModForge {
         val forgeBus = Bus.FORGE.bus().get()
 
         ModLoadingContext.get().apply {
-            registerConfig(ModConfig.Type.SERVER, VSConfigUpdater.SERVER_SPEC, "valkyrienskies/valkyrienskies-server.toml")
-            registerConfig(ModConfig.Type.SERVER, VSConfigUpdater.CORE_SERVER_SPEC, "valkyrienskies/vs-core-server.toml")
+            registerConfig(ModConfig.Type.SERVER, VSConfigUpdater.SERVER_SPEC, VSConfigEdits.serverFileName(ConfigType.SERVER))
+            registerConfig(ModConfig.Type.SERVER, VSConfigUpdater.CORE_SERVER_SPEC, VSConfigEdits.serverFileName(ConfigType.CORE_SERVER))
             registerConfig(ModConfig.Type.COMMON, VSConfigUpdater.COMMON_SPEC, "valkyrienskies/valkyrienskies-common.toml")
             registerConfig(ModConfig.Type.CLIENT, VSConfigUpdater.CLIENT_SPEC, "valkyrienskies/valkyrienskies-client.toml")
             registerConfig(ModConfig.Type.CLIENT, VSConfigUpdater.CORE_CLIENT_SPEC, "valkyrienskies/vs-core-client.toml")
+        }
+        VSConfigEdits.folders = object : VSConfigEdits.ServerConfigFolders {
+            override val shared: Path? = null
+            override val defaults: Path get() = FMLPaths.GAMEDIR.get().resolve(FMLConfig.defaultConfigPath())
+        }
+        VSConfigEdits.modIcons = { modId ->
+            ModList.get().getModFileById(modId)?.let { file ->
+                file.mods.firstOrNull { it.modId == modId }?.logoFile?.orElse(null)?.let { file.file.findResource(it) }
+            }?.takeIf { Files.exists(it) }?.let { Files.newInputStream(it) }
         }
 
         modBus.addListener(::onConfigLoad)
@@ -161,6 +176,7 @@ class ValkyrienSkiesModForge {
             modBus.addListener(::registerLayerDefinitions)
             modBus.addListener(::registerShaders)
             modBus.addListener(ValkyrienSkiesModForgeClient::clientInit)
+            ValkyrienSkiesModForgeClient.registerConfigScreen()
             if (LoadedMods.flywheel == LoadedMods.FlywheelVersion.V1) FlywheelCompat.initClient()
             if (ModList.get().isLoaded("flywheel")) {
                 forgeBus.addListener(::registerFlywheelReload)

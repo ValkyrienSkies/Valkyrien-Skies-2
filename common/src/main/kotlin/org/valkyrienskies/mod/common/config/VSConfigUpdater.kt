@@ -1,6 +1,8 @@
 package org.valkyrienskies.mod.common.config
 
 import com.electronwill.nightconfig.core.UnmodifiableConfig
+import net.minecraft.network.chat.Component
+import net.minecraft.resources.ResourceLocation
 import net.minecraftforge.common.ForgeConfigSpec
 import net.minecraftforge.fml.config.ModConfig
 import org.apache.logging.log4j.LogManager
@@ -12,6 +14,10 @@ import org.valkyrienskies.core.internal.config.VsiConfigModelEntry
 import org.valkyrienskies.mod.api.config.VSConfigApi
 import org.valkyrienskies.mod.api.config.VSConfigApi.buildForgeConfigSpec
 import org.valkyrienskies.mod.api.config.VSConfigApi.updateFrom
+import org.valkyrienskies.mod.api.config.VSConfigFile
+import org.valkyrienskies.mod.api.config.VSConfigLogo
+import org.valkyrienskies.mod.api.config.VSConfigMod
+import org.valkyrienskies.mod.api.config.VSConfigScreens
 import org.valkyrienskies.mod.common.IShipObjectWorldServerProvider
 import org.valkyrienskies.mod.common.ValkyrienSkiesMod
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
@@ -101,6 +107,24 @@ object VSConfigUpdater {
         ConfigModel(COMMON_SPEC, common_config, ConfigType.COMMON),
         ConfigModel(CLIENT_SPEC, client_config, ConfigType.CLIENT),
     )
+
+    val vsFiles: Map<ConfigType, VSConfigFile> = mapOf(
+        ConfigType.SERVER to VSConfigFile("server", ModConfig.Type.SERVER, SERVER_SPEC, server_config,
+            VSConfigEdits.serverFileName(ConfigType.SERVER)),
+        ConfigType.CLIENT to VSConfigFile("client", ModConfig.Type.CLIENT, CLIENT_SPEC, client_config),
+        ConfigType.COMMON to VSConfigFile("common", ModConfig.Type.COMMON, COMMON_SPEC, common_config),
+        ConfigType.CORE_SERVER to VSConfigFile("core_server", ModConfig.Type.SERVER, CORE_SERVER_SPEC, core_server_config,
+            VSConfigEdits.serverFileName(ConfigType.CORE_SERVER)),
+        ConfigType.CORE_CLIENT to VSConfigFile("core_client", ModConfig.Type.CLIENT, CORE_CLIENT_SPEC, core_client_config),
+    )
+
+    init {
+        fun texture(name: String) = ResourceLocation(ValkyrienSkiesMod.MOD_ID, "textures/gui/config/$name.png")
+        VSConfigScreens.register(VSConfigMod(
+            ValkyrienSkiesMod.MOD_ID, Component.translatable("valkyrienskies.config.name"), vsFiles.values.toList(),
+            VSConfigLogo(texture("logo"), texture("logo_clouds_back"), texture("logo_clouds_front")),
+        ))
+    }
 
     /**
      * Call this from platform events when config is loaded or updated

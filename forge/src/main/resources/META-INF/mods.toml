@@ -12,6 +12,7 @@ description = '''
 Moving blocks with physics :)
 '''
 logoFile = "icon.png"
+logoBlur = false
 displayTest = "MATCH_VERSION"
 
 [[dependencies.valkyrienskies]]
