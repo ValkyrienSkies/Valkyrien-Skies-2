@@ -21,6 +21,7 @@ object PhysicsBlockEntityUtil {
 
     @JvmStatic
     fun onRemove(pos: BlockPos, level: Level, reason: String = "") {
+        if (level.isClientSide) return
         ValkyrienSkiesMod.removeBlockEntityPhysTicker(pos, level.dimensionId)
         // println("[$pos], $reason")
     }
