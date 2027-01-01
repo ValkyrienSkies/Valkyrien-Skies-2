@@ -69,6 +69,10 @@ public abstract class MixinServerLevel {
     @WrapOperation(method = "tickChunk", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;getBiome(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/Holder;"))
     private Holder<Biome> useBiomeAtWorldPos(ServerLevel level, BlockPos pos, Operation<Holder<Biome>> original,
         LevelChunk chunk) {
+        if (pos.getY() < level.getMinBuildHeight()) {
+            // Occluded, see above. The biome has no effect below the world, and the ship transform would lead to one far away.
+            return original.call(level, chunk.getPos().getMiddleBlockPosition(pos.getY()));
+        }
         return original.call(level, vs$weatherPosition(level, chunk, pos));
     }
 
