@@ -169,6 +169,7 @@
     "feature.entity_collision.MixinMoveControl",
     "feature.entity_collision.MixinPlayer",
     "feature.entity_fall_particles.MixinLivingEntity",
+    "feature.ship_collision_damage.MixinLivingEntity",
     "feature.entity_movement_packets.MixinServerEntity",
     "feature.entity_touching_block.MixinBigDripleafBlock",
     "feature.explosions.MixinClientboundExplodePacket",
