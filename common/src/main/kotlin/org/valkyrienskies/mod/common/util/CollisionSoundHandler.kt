@@ -1,18 +1,12 @@
 package org.valkyrienskies.mod.common.util
 
 import net.minecraft.client.Minecraft
-import net.minecraft.core.BlockPos
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.sounds.SoundEvent
 import net.minecraft.util.Mth
 import net.minecraft.util.RandomSource
-import net.minecraft.world.level.block.Block
-import net.minecraft.world.level.block.NoteBlock
-import net.minecraft.world.level.block.WallSkullBlock
-import net.minecraft.world.level.block.entity.SkullBlockEntity
 import net.minecraft.world.level.block.state.BlockState
-import net.minecraft.world.level.block.state.properties.NoteBlockInstrument
 import net.minecraft.world.level.gameevent.GameEvent
 import org.joml.Vector3d
 import org.valkyrienskies.mod.client.audio.CollisionSoundInstance
@@ -78,7 +72,9 @@ internal object CollisionSoundHandler : CollisionEffect {
         val pitch = (hit.approach / PITCH_SPEED).pow(0.2) * (mass / PITCH_MASS).pow(-0.4)
         val sounds = struck.indices.map { i ->
             val own = ImpactSoundResolver.sounds(states[i], families[i])
-            val note = states.getOrNull(1 - i)?.let { other -> note(level, states[i], other, struck[1 - i]) }
+            val note = states.getOrNull(1 - i)?.let { other ->
+                ImpactSoundResolver.note(level, states[i], other, struck[1 - i])
+            }
             if (note == null) own else own.copy(list = listOf(note))
         }
         // Each side gets energy in proportion to its density, as the denser side rings louder
@@ -109,20 +105,6 @@ internal object CollisionSoundHandler : CollisionEffect {
             }
         }
         return true
-    }
-
-    /** The note [state] would play with the block [other] at [otherPos] under it, or on it if that is a head. */
-    private fun note(level: ServerLevel, state: BlockState, other: BlockState, otherPos: BlockPos): ImpactSoundResolver.Sound? {
-        if (state.block !is NoteBlock) return null
-        // Only standing heads have an instrument
-        val standing = if (other.block is WallSkullBlock) Block.byItem(other.block.asItem()).defaultBlockState() else other
-        val struck = standing.instrument()
-        val custom = if (struck.hasCustomSound()) (level.getBlockEntity(otherPos) as? SkullBlockEntity)?.noteBlockSound else null
-        // A player head has no sound unless it was given one
-        val instrument = if (struck.hasCustomSound() && custom == null) NoteBlockInstrument.HARP else struck
-        val sound = custom ?: instrument.soundEvent.value().location
-        val pitch = if (instrument.isTunable) NoteBlock.getPitchFromNote(state.getValue(NoteBlock.NOTE)).toDouble() else 1.0
-        return ImpactSoundResolver.Sound(sound.toString(), pitch = pitch..pitch)
     }
 
     override fun finish(level: ServerLevel) {

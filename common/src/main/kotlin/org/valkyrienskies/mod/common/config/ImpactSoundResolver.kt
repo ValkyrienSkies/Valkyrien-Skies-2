@@ -14,8 +14,12 @@ import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener
 import net.minecraft.tags.TagKey
 import net.minecraft.util.profiling.ProfilerFiller
 import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.block.NoteBlock
 import net.minecraft.world.level.block.SoundType
+import net.minecraft.world.level.block.WallSkullBlock
+import net.minecraft.world.level.block.entity.SkullBlockEntity
 import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.block.state.properties.NoteBlockInstrument
 import org.valkyrienskies.mod.common.hooks.VSGameEvents
 import org.valkyrienskies.mod.util.logger
 import java.util.concurrent.ConcurrentHashMap
@@ -93,6 +97,20 @@ object ImpactSoundResolver {
             .sortedWith(compareByDescending<Entry> { it.priority }.thenByDescending { it.specificity })
         Sounds(matching.firstNotNullOfOrNull { it.sounds } ?: DEFAULT_SOUNDS,
             matching.firstNotNullOfOrNull { it.loudness } ?: 1.0)
+    }
+
+    /** The note [state] would play with the block [other] at [otherPos] under it, or on it if that is a head. */
+    internal fun note(level: ServerLevel, state: BlockState, other: BlockState, otherPos: BlockPos): Sound? {
+        if (state.block !is NoteBlock) return null
+        // Only standing heads have an instrument
+        val standing = if (other.block is WallSkullBlock) Block.byItem(other.block.asItem()).defaultBlockState() else other
+        val struck = standing.instrument()
+        val custom = if (struck.hasCustomSound()) (level.getBlockEntity(otherPos) as? SkullBlockEntity)?.noteBlockSound else null
+        // A player head has no sound unless it was given one
+        val instrument = if (struck.hasCustomSound() && custom == null) NoteBlockInstrument.HARP else struck
+        val sound = custom ?: instrument.soundEvent.value().location
+        val pitch = if (instrument.isTunable) NoteBlock.getPitchFromNote(state.getValue(NoteBlock.NOTE)).toDouble() else 1.0
+        return Sound(sound.toString(), pitch = pitch..pitch)
     }
 
     private val SLOTS = setOf("fall", "place", "step", "hit", "break")
