@@ -17,6 +17,7 @@ import org.valkyrienskies.mod.common.entity.ShipMountingEntity
 import org.valkyrienskies.mod.common.entity.handling.VSEntityManager
 import org.valkyrienskies.mod.common.fluid.ClientFluidTypes
 import org.valkyrienskies.mod.common.getLoadedShipManagingPos
+import org.valkyrienskies.mod.common.util.CollisionSoundHandler
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
 import org.valkyrienskies.mod.common.vsCore
 import org.valkyrienskies.mod.mixinducks.feature.tickets.PlayerKnownShipsDuck
@@ -97,6 +98,7 @@ object VSGamePackets {
         VsMessages.ENTITY_SHIP_MOTION.onReceiveFromServer { motion -> ClientShipMovement.receive(motion) }
 
         VsMessages.SHIP_CORRECTION.onReceiveFromServer { ClientShipMovement.correct(it) }
+        VsMessages.COLLISION_SOUND.onReceiveFromServer(CollisionSoundHandler::hear)
         VsMessages.RECONNECT_SHIP.onReceiveFromServer { ClientShipMovement.reconnect(it) }
         VsMessages.PLAYER_SHIP_MOTION.onReceiveFromClient { motion, iPlayer ->
             ServerShipMovement.handle((iPlayer as MinecraftPlayer).player as ServerPlayer, motion)

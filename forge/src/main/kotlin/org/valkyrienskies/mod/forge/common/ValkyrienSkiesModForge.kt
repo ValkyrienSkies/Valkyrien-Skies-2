@@ -8,6 +8,7 @@ import net.minecraft.client.renderer.ShaderInstance
 import net.minecraft.commands.Commands.CommandSelection.ALL
 import net.minecraft.commands.Commands.CommandSelection.INTEGRATED
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.sounds.SoundEvent
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.entity.EntityType
@@ -71,6 +72,7 @@ import org.valkyrienskies.mod.common.blockentity.TestHingeBlockEntity
 import org.valkyrienskies.mod.common.blockentity.TestThrusterBlockEntity
 import org.valkyrienskies.mod.common.command.VSCommands
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver
+import org.valkyrienskies.mod.common.config.ImpactSoundResolver
 import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.SlugDatapackResolver
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
@@ -108,6 +110,7 @@ class ValkyrienSkiesModForge {
     private val ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MOD_ID)
     private val ENTITIES = DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MOD_ID)
     private val BLOCK_ENTITIES = DeferredRegister.create(ForgeRegistries.BLOCK_ENTITY_TYPES, MOD_ID)
+    private val SOUNDS = DeferredRegister.create(ForgeRegistries.SOUND_EVENTS, MOD_ID)
     private val TEST_CHAIR_REGISTRY: RegistryObject<Block>
     private val TEST_HINGE_REGISTRY: RegistryObject<Block>
     private val TEST_FLAP_REGISTRY: RegistryObject<Block>
@@ -148,6 +151,7 @@ class ValkyrienSkiesModForge {
         modBus.addListener(::onConfigReload)
 
         ValkyrienSkiesMod.init()
+        ImpactSoundResolver.soundTypeAt = { state, level, pos -> state.getSoundType(level, pos, null) }
         VSEntityManager.registerContraptionHandler(ContraptionShipyardEntityHandlerForge)
 
         BLOCKS.register(modBus)
@@ -155,6 +159,8 @@ class ValkyrienSkiesModForge {
 
         ENTITIES.register(modBus)
         BLOCK_ENTITIES.register(modBus)
+        SOUNDS.register("metal_pipe") { SoundEvent.createVariableRangeEvent(ResourceLocation(MOD_ID, "metal_pipe")) }
+        SOUNDS.register(modBus)
         if (isClient) {
             modBus.addListener(::registerKeyBindings)
             modBus.addListener(::entityRenderers)
@@ -333,6 +339,7 @@ class ValkyrienSkiesModForge {
         event.addListener(MassDatapackResolver.loader)
         event.addListener(VSEntityHandlerDataLoader)
         event.addListener(DimensionParametersResolver)
+        event.addListener(ImpactSoundResolver.loader)
     }
 
     private fun registerKeyBindings(event: RegisterKeyMappingsEvent) {

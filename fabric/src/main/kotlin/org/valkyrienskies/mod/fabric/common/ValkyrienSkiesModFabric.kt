@@ -28,6 +28,7 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider.Context
 import net.minecraft.core.Registry
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.sounds.SoundEvent
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.server.packs.PackType.SERVER_DATA
 import net.minecraft.server.packs.resources.PreparableReloadListener.PreparationBarrier
@@ -73,6 +74,7 @@ import org.valkyrienskies.mod.common.blockentity.TestHingeBlockEntity
 import org.valkyrienskies.mod.common.blockentity.TestThrusterBlockEntity
 import org.valkyrienskies.mod.common.command.VSCommands
 import org.valkyrienskies.mod.common.config.DimensionParametersResolver
+import org.valkyrienskies.mod.common.config.ImpactSoundResolver
 import org.valkyrienskies.mod.common.config.MassDatapackResolver
 import org.valkyrienskies.mod.common.config.SlugDatapackResolver
 import org.valkyrienskies.mod.common.config.VSConfigUpdater
@@ -267,6 +269,8 @@ class ValkyrienSkiesModFabric : ModInitializer {
             BuiltInRegistries.BLOCK_ENTITY_TYPE, ResourceLocation(ValkyrienSkiesMod.MOD_ID, "test_antigrav_block_entity"),
             ValkyrienSkiesMod.TEST_ANTIGRAV_BLOCK_ENTITY_TYPE
         )
+        val metalPipe = ResourceLocation(ValkyrienSkiesMod.MOD_ID, "metal_pipe")
+        Registry.register(BuiltInRegistries.SOUND_EVENT, metalPipe, SoundEvent.createVariableRangeEvent(metalPipe))
 
         // Registry.register(
         //     BuiltInRegistries.CREATIVE_MODE_TAB,
@@ -317,6 +321,7 @@ class ValkyrienSkiesModFabric : ModInitializer {
         val loader2 = VSEntityHandlerDataLoader // the get makes a new instance so get it only once
         val loader3 = DimensionParametersResolver
         val loader4 = SlugDatapackResolver.loader
+        val loader5 = ImpactSoundResolver.loader
         ResourceManagerHelper.get(SERVER_DATA)
             .registerReloadListener(object : IdentifiableResourceReloadListener {
                 override fun getFabricId(): ResourceLocation {
@@ -377,6 +382,26 @@ class ValkyrienSkiesModFabric : ModInitializer {
                     gameExecutor: Executor
                 ): CompletableFuture<Void> {
                     return loader4.reload(
+                        stage, resourceManager, preparationsProfiler, reloadProfiler,
+                        backgroundExecutor, gameExecutor
+                    )
+                }
+            })
+        ResourceManagerHelper.get(SERVER_DATA)
+            .registerReloadListener(object : IdentifiableResourceReloadListener {
+                override fun getFabricId(): ResourceLocation {
+                    return ResourceLocation(ValkyrienSkiesMod.MOD_ID, "vs_impact_sounds")
+                }
+
+                override fun reload(
+                    stage: PreparationBarrier,
+                    resourceManager: ResourceManager,
+                    preparationsProfiler: ProfilerFiller,
+                    reloadProfiler: ProfilerFiller,
+                    backgroundExecutor: Executor,
+                    gameExecutor: Executor
+                ): CompletableFuture<Void> {
+                    return loader5.reload(
                         stage, resourceManager, preparationsProfiler, reloadProfiler,
                         backgroundExecutor, gameExecutor
                     )
