@@ -4,9 +4,11 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import net.minecraft.core.BlockPos
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.packs.resources.ResourceManager
 import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener
 import net.minecraft.tags.TagKey
@@ -81,6 +83,9 @@ object ImpactSoundResolver {
     }
 
     val loader get() = Loader()
+
+    /** A block's sound type, which Forge replaces with a lookup at the block's position. */
+    var soundTypeAt: (BlockState, ServerLevel, BlockPos) -> SoundType = { state, _, _ -> state.soundType }
 
     fun sounds(state: BlockState, family: SoundFamily): Sounds = resolved.getOrPut(state to family) {
         val id = BuiltInRegistries.BLOCK.getKey(state.block)

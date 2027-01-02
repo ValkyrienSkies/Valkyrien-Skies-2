@@ -93,7 +93,6 @@ import org.valkyrienskies.mod.common.item.ShipCreatorItem
 import org.valkyrienskies.mod.common.item.ShipRemoverItem
 import org.valkyrienskies.mod.common.item.VSBlockItem
 import org.valkyrienskies.mod.common.playerWrapper
-import org.valkyrienskies.mod.common.util.CollisionSoundHandler
 import org.valkyrienskies.mod.common.util.MinecraftPlayer
 import org.valkyrienskies.mod.compat.LoadedMods
 import org.valkyrienskies.mod.compat.flywheel.FlywheelCompat
@@ -152,7 +151,7 @@ class ValkyrienSkiesModForge {
         modBus.addListener(::onConfigReload)
 
         ValkyrienSkiesMod.init()
-        CollisionSoundHandler.soundTypeAt = { state, level, pos -> state.getSoundType(level, pos, null) }
+        ImpactSoundResolver.soundTypeAt = { state, level, pos -> state.getSoundType(level, pos, null) }
         VSEntityManager.registerContraptionHandler(ContraptionShipyardEntityHandlerForge)
 
         BLOCKS.register(modBus)
